@@ -540,12 +540,46 @@ fn fixed_readouts_share_one_dynamic_layer() {
         Refresh::Unchanged
     ));
 
+    // Compare the bounded and full texture paths on identical readout pixels.
+    let full_dynamic = compositor
+        .create_surface(EXTENT, AlphaMode::Premultiplied)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_texture(
+        batch.surface().texture().as_image_copy(),
+        full_dynamic.texture().as_image_copy(),
+        full_dynamic.texture().size(),
+    );
+    queue.submit(Some(encoder.finish()));
+    let full_composition = compositor
+        .prepare(
+            EXTENT,
+            &[
+                Layer::at(window.surface().unwrap(), [0.0, 0.0]),
+                Layer::at(&full_dynamic, [0.0, 0.0]),
+            ],
+        )
+        .unwrap();
+    let expected = read_composition(&device, &queue, &compositor, &full_composition, &target);
+    let actual = read_composition(&device, &queue, &compositor, &composition, &target);
+    assert!(
+        actual
+            .iter()
+            .zip(&expected)
+            .all(|(a, b)| a.abs_diff(*b) <= 2),
+        "bounded readout composition must match full texture sampling"
+    );
+
     if timestamps_available {
         measure_readout_gpu(
             &device,
             &queue,
             &compositor,
-            &composition,
+            CompositionPair {
+                bounded: &composition,
+                full: &full_composition,
+                reference: &full_dynamic,
+            },
             &target,
             &mut batch,
             COUNT,
@@ -570,6 +604,13 @@ fn fixed_readouts_share_one_dynamic_layer() {
     ));
 }
 
+#[cfg(feature = "readouts")]
+struct CompositionPair<'a> {
+    bounded: &'a Composition,
+    full: &'a Composition,
+    reference: &'a Surface,
+}
+
 // Isolate GPU raster/composition using timestamps. Queue staging uploads happen
 // before the first encoder timestamp, and formatting is outside these intervals.
 #[cfg(feature = "readouts")]
@@ -577,13 +618,14 @@ fn measure_readout_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     compositor: &Compositor,
-    composition: &Composition,
+    pair: CompositionPair<'_>,
     target: &Surface,
     batch: &mut yarugc::ReadoutBatch,
     count: usize,
 ) {
     const SAMPLES: u32 = 64;
-    const QUERY_COUNT: u32 = SAMPLES * 3;
+    const TIMESTAMPS: u32 = 5;
+    const QUERY_COUNT: u32 = SAMPLES * TIMESTAMPS;
     const BYTES: u64 = QUERY_COUNT as u64 * 8;
     let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
         label: Some("readout timings"),
@@ -612,14 +654,28 @@ fn measure_readout_gpu(
                 );
             }
             let mut encoder = device.create_command_encoder(&Default::default());
-            let base = frame * 3;
+            let base = frame * TIMESTAMPS;
             encoder.write_timestamp(&query_set, base);
             assert!(
                 batch.render(&mut encoder),
                 "changed readout must encode a raster pass"
             );
             encoder.write_timestamp(&query_set, base + 1);
-            {
+            // Copy identical current pixels into the unbounded reference.
+            // Exclude the copy from both measured composition intervals.
+            encoder.copy_texture_to_texture(
+                batch.surface().texture().as_image_copy(),
+                pair.reference.texture().as_image_copy(),
+                pair.reference.texture().size(),
+            );
+            encoder.write_timestamp(&query_set, base + 2);
+            // Alternate ordering to avoid systematically favoring the warm path.
+            let order = if frame % 2 == 0 {
+                [pair.bounded, pair.full]
+            } else {
+                [pair.full, pair.bounded]
+            };
+            for (i, composition) in order.into_iter().enumerate() {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("readout host composition"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -634,8 +690,9 @@ fn measure_readout_gpu(
                     ..Default::default()
                 });
                 compositor.draw(&mut pass, composition).unwrap();
+                drop(pass);
+                encoder.write_timestamp(&query_set, base + 3 + u32::try_from(i).unwrap());
             }
-            encoder.write_timestamp(&query_set, base + 2);
             queue.submit(Some(encoder.finish()));
         }
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -651,21 +708,30 @@ fn measure_readout_gpu(
             let bytes = read.slice(..).get_mapped_range().unwrap();
             let stamps: &[u64] = bytemuck::cast_slice(&bytes);
             let period = f64::from(queue.get_timestamp_period());
-            let mut raster: Vec<_> = stamps
-                .chunks_exact(3)
-                .map(|s| (s[1] - s[0]) as f64 * period / 1000.0)
-                .collect();
-            let mut compose: Vec<_> = stamps
-                .chunks_exact(3)
-                .map(|s| (s[2] - s[1]) as f64 * period / 1000.0)
-                .collect();
-            raster.sort_by(f64::total_cmp);
-            compose.sort_by(f64::total_cmp);
+            let mut raster = Vec::new();
+            let mut bounded = Vec::new();
+            let mut full = Vec::new();
+            let us = |delta: u64| delta as f64 * period / 1000.0;
+            for (frame, s) in stamps.chunks_exact(TIMESTAMPS as usize).enumerate() {
+                raster.push(us(s[1] - s[0]));
+                let first = us(s[3] - s[2]);
+                let second = us(s[4] - s[3]);
+                if frame % 2 == 0 {
+                    bounded.push(first);
+                    full.push(second);
+                } else {
+                    bounded.push(second);
+                    full.push(first);
+                }
+            }
+            for values in [&mut raster, &mut bounded, &mut full] {
+                values.sort_by(f64::total_cmp);
+            }
             let mid = raster.len() / 2;
             let p95 = raster.len() * 95 / 100;
             eprintln!(
-                "GPU ({changed} changed, {count} visible): raster median {:.1} µs p95 {:.1} µs; compose median {:.1} µs p95 {:.1} µs",
-                raster[mid], raster[p95], compose[mid], compose[p95]
+                "GPU ({changed} changed, {count} visible): raster median {:.1} µs p95 {:.1} µs; bounded compose median {:.1} µs p95 {:.1} µs; full compose median {:.1} µs p95 {:.1} µs",
+                raster[mid], raster[p95], bounded[mid], bounded[p95], full[mid], full[p95]
             );
         }
         read.unmap();
