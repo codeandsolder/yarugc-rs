@@ -45,7 +45,7 @@ enum ImageState {
 }
 
 impl HttpCats {
-    fn view(&mut self, runtime: &tokio::runtime::Handle) -> impl WidgetView<Self> + use<> {
+    fn view(&self, runtime: &tokio::runtime::Handle) -> impl WidgetView<Self> + use<> {
         let left_column = flex_col((
             prose("Status"),
             self.statuses
