@@ -254,7 +254,7 @@ impl Placehero {
 }
 
 fn app_logic(
-    app_state: &mut Placehero,
+    app_state: &Placehero,
     runtime: &tokio::runtime::Handle,
 ) -> impl WidgetView<Placehero> + use<> {
     Avatars::provide(
@@ -333,8 +333,8 @@ fn load_contexts(
                 }
             }
         },
-        |app_state: &mut Placehero, sender| app_state.context_sender = Some(sender),
-        |app_state: &mut Placehero, (event, id)| match event {
+        |app_state: &Placehero, sender| app_state.context_sender = Some(sender),
+        |app_state: &Placehero, (event, id)| match event {
             Ok(context)
                 if app_state
                     .show_context
@@ -376,7 +376,7 @@ fn load_instance(
                 drop(result.message(instance_result));
             }
         },
-        |app_state: &mut Placehero, event| match event {
+        |app_state: &Placehero, event| match event {
             Ok(instance) => app_state.instance = Some(instance),
             Err(error) => {
                 tracing::warn!(%error, "Could not load instance");
@@ -404,8 +404,8 @@ fn load_account(
                 }
             }
         },
-        |app_state: &mut Placehero, sender| app_state.account_sender = Some(sender),
-        |app_state: &mut Placehero, (event, acct)| {
+        |app_state: &Placehero, sender| app_state.account_sender = Some(sender),
+        |app_state: &Placehero, (event, acct)| {
             if !app_state.loading_timeline || app_state.timeline_box_contents != acct {
                 return;
             }
