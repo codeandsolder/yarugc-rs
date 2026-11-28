@@ -120,17 +120,20 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
     let refresh = |w: &mut CachedWindow, r: &mut Renderer| {
         w.refresh(&compositor, r, adapter, device, queue).unwrap()
     };
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Painted {
-            reallocated: true,
-            ..
-        }
-    ));
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Unchanged
-    ));
+    assert!(
+        matches!(
+            refresh(&mut window, &mut renderer),
+            Refresh::Painted {
+                reallocated: true,
+                ..
+            }
+        ),
+        "initial paint allocates the retained surface"
+    );
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "idle window stays unchanged after first paint"
+    );
 
     let dynamic = compositor
         .create_surface([2, 2], AlphaMode::Premultiplied)
@@ -159,19 +162,19 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
     // Changing only dynamic data preserves the static texture AND the
     // prepared composition, so the root never performs another paint.
     write_dynamic(queue, &dynamic, [128, 128, 0, 128]);
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Unchanged
-    ));
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "updating dynamic data does not repaint the window"
+    );
     let pixels = read_composition(device, queue, &compositor, &composition, &target).await;
     assert_pixel(&pixels, 5, 5, [192, 128, 63, 255]);
 
     // Moving the window requires only a placement update, with viewport clipping.
     let moved = prepare(&window, -1.0);
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Unchanged
-    ));
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "moving a layer does not repaint the window"
+    );
     let pixels = read_composition(device, queue, &compositor, &moved, &target).await;
     assert_pixel(&pixels, 0, 4, [128, 0, 127, 255]);
     assert_pixel(&pixels, 0, 5, [192, 128, 63, 255]);
@@ -197,10 +200,13 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         window
             .root()
             .handle_window_event(WindowEvent::EnableAccessTree);
-        assert!(matches!(
-            window.refresh(&compositor, &mut renderer, adapter, device, queue),
-            Err(yarugc::RefreshError::ExternalLayer)
-        ));
+        assert!(
+            matches!(
+                window.refresh(&compositor, &mut renderer, adapter, device, queue),
+                Err(yarugc::RefreshError::ExternalLayer)
+            ),
+            "unsupported external layer must return a typed error"
+        );
         window.root().remove_layer(external_id);
         let Refresh::Painted {
             accessibility: Some(update),
@@ -213,28 +219,35 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
             update.nodes.iter().any(|(id, _)| *id == base_id),
             "retry must include the original base widget"
         );
-        assert!(matches!(
-            refresh(&mut window, &mut renderer),
-            Refresh::Unchanged
-        ));
+        assert!(
+            matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+            "accessibility retry settles back to idle"
+        );
     }
 
     // Resize invalidates the static texture; the next idle frame does not.
     window
         .root()
         .handle_window_event(WindowEvent::Resize(PhysicalSize::new(8, 8)));
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Painted {
-            reallocated: true,
-            ..
-        }
-    ));
-    assert_eq!(window.surface().unwrap().size(), [8, 8]);
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Unchanged
-    ));
+    assert!(
+        matches!(
+            refresh(&mut window, &mut renderer),
+            Refresh::Painted {
+                reallocated: true,
+                ..
+            }
+        ),
+        "resizing reallocates the retained surface"
+    );
+    assert_eq!(
+        window.surface().unwrap().size(),
+        [8, 8],
+        "resized surface has the requested physical extent"
+    );
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "resized window becomes idle after paint"
+    );
 }
 
 pub(super) async fn exercise_readouts(
@@ -285,10 +298,10 @@ pub(super) async fn exercise_readouts(
     let refresh = |w: &mut CachedWindow, r: &mut Renderer| {
         w.refresh(&compositor, r, adapter, device, queue).unwrap()
     };
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Painted { .. }
-    ));
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Painted { .. }),
+        "readout grid is initially painted"
+    );
     let slots: Vec<_> = ids
         .iter()
         .map(|&id| ReadoutSlot {
@@ -301,19 +314,34 @@ pub(super) async fn exercise_readouts(
     let glyphs =
         ReadoutRenderer::new(device, queue, FONT, 14.0, "0123456789.+-− kMµ°m/s".chars()).unwrap();
     let mut batch = glyphs.prepare(&compositor, EXTENT, &slots).unwrap();
-    assert_eq!(batch.cell_count(), COUNT * 10);
-    assert!(batch.set_text(0, "−1.0 µm").unwrap());
-    assert!(!batch.set_text(0, "−1.0 µm").unwrap());
+    assert_eq!(
+        batch.cell_count(),
+        COUNT * 10,
+        "all fixed-width slots retain their cells"
+    );
+    assert!(
+        batch.set_text(0, "−1.0 µm").unwrap(),
+        "first telemetry value changes glyphs"
+    );
+    assert!(
+        !batch.set_text(0, "−1.0 µm").unwrap(),
+        "identical telemetry value does not change glyphs"
+    );
     for i in 0..COUNT {
-        assert!(batch.set_text(i, "999 m").unwrap());
+        assert!(
+            batch.set_text(i, "999 m").unwrap(),
+            "slot {i} receives its initial value"
+        );
     }
     assert_eq!(
         batch.set_text(0, "not in atlas"),
-        Err(ReadoutError::TextTooLong)
+        Err(ReadoutError::TextTooLong),
+        "oversized input returns a typed error"
     );
     assert_eq!(
         batch.set_text(0, "X"),
-        Err(ReadoutError::UnknownCharacter('X'))
+        Err(ReadoutError::UnknownCharacter('X')),
+        "unavailable glyph returns a typed error"
     );
     assert!(
         !batch.set_text(0, "999 m").unwrap(),
@@ -328,10 +356,16 @@ pub(super) async fn exercise_readouts(
         rendered
     };
     let mut discarded = device.create_command_encoder(&Default::default());
-    assert!(batch.render(&mut discarded));
+    assert!(
+        batch.render(&mut discarded),
+        "discarded encoder initially has work"
+    );
     drop(discarded);
     batch.invalidate_surface();
-    assert!(draw_batch(&mut batch));
+    assert!(
+        draw_batch(&mut batch),
+        "explicit invalidation recovers discarded encoder"
+    );
     assert!(
         !draw_batch(&mut batch),
         "unchanged dynamic layer must not encode work"
@@ -352,13 +386,19 @@ pub(super) async fn exercise_readouts(
     let before = read_composition(device, queue, &compositor, &composition, &target).await;
 
     for i in 0..COUNT {
-        assert!(batch.set_text(i, "1.00 km").unwrap());
+        assert!(
+            batch.set_text(i, "1.00 km").unwrap(),
+            "slot {i} changes to new magnitude and units"
+        );
     }
-    assert!(draw_batch(&mut batch));
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Unchanged
-    ));
+    assert!(
+        draw_batch(&mut batch),
+        "updated dynamic layer encodes a draw"
+    );
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "dynamic updates never repaint static grid"
+    );
     let after = read_composition(device, queue, &compositor, &composition, &target).await;
     let width = usize::try_from(EXTENT[0]).unwrap();
     let cell_width = width / usize::from(COLUMNS);
@@ -400,11 +440,14 @@ pub(super) async fn exercise_readouts(
                 start.elapsed() / ITERATIONS
             );
         }
-        assert!(draw_batch(&mut batch));
-        assert!(matches!(
-            refresh(&mut window, &mut renderer),
-            Refresh::Unchanged
-        ));
+        assert!(
+            draw_batch(&mut batch),
+            "changed benchmark values require rendering"
+        );
+        assert!(
+            matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+            "benchmark must not repaint the static grid"
+        );
 
         if timestamps_available {
             measure_readout_gpu(
@@ -423,18 +466,25 @@ pub(super) async fn exercise_readouts(
     window
         .root()
         .handle_window_event(WindowEvent::Resize(PhysicalSize::new(1024, EXTENT[1])));
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Painted {
-            reallocated: true,
-            ..
-        }
-    ));
-    assert_ne!(window.slot(ids[0]).unwrap(), slots[0].geometry);
-    assert!(matches!(
-        refresh(&mut window, &mut renderer),
-        Refresh::Unchanged
-    ));
+    assert!(
+        matches!(
+            refresh(&mut window, &mut renderer),
+            Refresh::Painted {
+                reallocated: true,
+                ..
+            }
+        ),
+        "resized grid reallocates its surface"
+    );
+    assert_ne!(
+        window.slot(ids[0]).unwrap(),
+        slots[0].geometry,
+        "grid resize recomputes slot geometry"
+    );
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "resized grid settles to idle"
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]

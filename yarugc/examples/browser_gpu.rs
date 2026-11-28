@@ -14,7 +14,11 @@ pub async fn exercise_gpu() {
     console_error_panic_hook::set_once();
     let instance = wgpu::Instance::default();
     let adapter = instance.request_adapter(&Default::default()).await.unwrap();
-    assert_eq!(adapter.get_info().backend, wgpu::Backend::BrowserWebGpu);
+    assert_eq!(
+        adapter.get_info().backend,
+        wgpu::Backend::BrowserWebGpu,
+        "browser regression must use WebGPU"
+    );
     let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
     host_contract::exercise(&adapter, &device, &queue).await;
     host_contract::exercise_readouts(&adapter, &device, &queue).await;
