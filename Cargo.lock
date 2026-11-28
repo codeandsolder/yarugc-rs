@@ -1614,8 +1614,7 @@ dependencies = [
 [[package]]
 name = "glifo"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ae2e3b09ea1cc45c994a405e4d4154901d4caa867d3e1be3a02be641f62fefa"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -2145,7 +2144,7 @@ checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 [[package]]
 name = "imaging"
 version = "0.0.1"
-source = "git+https://github.com/forest-rs/imaging.git?rev=e9123c47b719f392a4803b1587a865fca3660be6#e9123c47b719f392a4803b1587a865fca3660be6"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "kurbo",
  "peniko",
@@ -2154,7 +2153,7 @@ dependencies = [
 [[package]]
 name = "imaging_skia"
 version = "0.0.1"
-source = "git+https://github.com/forest-rs/imaging.git?rev=e9123c47b719f392a4803b1587a865fca3660be6#e9123c47b719f392a4803b1587a865fca3660be6"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "ash",
  "imaging",
@@ -2170,7 +2169,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello"
 version = "0.0.2"
-source = "git+https://github.com/forest-rs/imaging.git?rev=e9123c47b719f392a4803b1587a865fca3660be6#e9123c47b719f392a4803b1587a865fca3660be6"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "imaging",
  "imaging_wgpu",
@@ -2182,7 +2181,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello_cpu"
 version = "0.0.2"
-source = "git+https://github.com/forest-rs/imaging.git?rev=e9123c47b719f392a4803b1587a865fca3660be6#e9123c47b719f392a4803b1587a865fca3660be6"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "glifo",
  "imaging",
@@ -2195,13 +2194,14 @@ dependencies = [
 [[package]]
 name = "imaging_vello_hybrid"
 version = "0.0.2"
-source = "git+https://github.com/forest-rs/imaging.git?rev=e9123c47b719f392a4803b1587a865fca3660be6#e9123c47b719f392a4803b1587a865fca3660be6"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "glifo",
  "imaging",
  "imaging_wgpu",
  "kurbo",
  "peniko",
+ "skrifa 0.49.0",
  "vello_common",
  "vello_gpu",
  "wgpu",
@@ -2210,7 +2210,7 @@ dependencies = [
 [[package]]
 name = "imaging_wgpu"
 version = "0.0.2"
-source = "git+https://github.com/forest-rs/imaging.git?rev=e9123c47b719f392a4803b1587a865fca3660be6#e9123c47b719f392a4803b1587a865fca3660be6"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "imaging",
  "wgpu",
@@ -5423,8 +5423,7 @@ dependencies = [
 [[package]]
 name = "vello_gpu"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a1f838f79b2ef62a4acc61057eca19ffadf496c36317093e2d6961836d6c92f"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
 dependencies = [
  "bytemuck",
  "glifo",
