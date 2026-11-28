@@ -1,19 +1,24 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+mod damage;
+
+use damage::DamageGrid;
+pub use damage::ReadoutRasterStats;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use ab_glyph_rasterizer::{Rasterizer, point};
 use masonry_core::kurbo::Rect;
+use masonry_imaging::{
+    texture_render::Renderer,
+    vello_hybrid::{OutlineGlyphStyle, PreparedOutlineGlyphs},
+};
+use peniko::FontData;
 use skrifa::{
     FontRef, MetadataProvider,
-    instance::{LocationRef, Size},
-    outline::{
-        DrawSettings,
-        pen::{ControlBoundsPen, PathElement},
-    },
+    instance::{LocationRef, NormalizedCoord, Size},
 };
 use wgpu::util::DeviceExt;
 
@@ -49,6 +54,10 @@ pub enum ReadoutError {
     UnknownSlot,
     /// The compositor must use the same device as the renderer.
     DifferentDevice,
+    /// The selected backend could not prepare the shared glyph atlas.
+    Atlas(String),
+    /// Formatting the generated atlas shader failed.
+    ShaderSource,
 }
 
 impl std::fmt::Display for ReadoutError {
@@ -61,13 +70,29 @@ impl std::fmt::Display for ReadoutError {
             Self::TextTooLong => f.write_str("readout exceeds its fixed cell capacity"),
             Self::UnknownSlot => f.write_str("unknown readout slot"),
             Self::DifferentDevice => f.write_str("readout compositor uses a different device"),
+            Self::Atlas(error) => write!(f, "shared glyph atlas: {error}"),
+            Self::ShaderSource => f.write_str("could not generate atlas shader source"),
         }
     }
 }
 
 impl std::error::Error for ReadoutError {}
 
-/// Shared glyph atlas and GPU pipeline for fixed-width readouts.
+/// Fixed-cell font policy, independent of geometry and current text.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadoutStyle<'a> {
+    /// Physical pixels per em, matching the ordinary text renderer.
+    pub font_size: f32,
+    /// Optional explicit physical cell advance. Otherwise use the maximum
+    /// advance and ink width of the preflight alphabet, with padding.
+    pub advance: Option<f32>,
+    /// Enable font hinting, matching the ordinary glyph cache policy.
+    pub hint: bool,
+    /// Signed `F2Dot14` variation coordinates, in font-axis order.
+    pub normalized_coords: &'a [i16],
+}
+
+/// Leased glyph subset and GPU pipeline for fixed-width readouts.
 ///
 /// This is a scalar telemetry renderer, not a general Unicode shaping engine.
 /// Ordinary rich, bidi and editable text should use Masonry/Parley.
@@ -76,11 +101,14 @@ pub struct ReadoutRenderer {
     device: wgpu::Device,
     glyphs: Arc<GlyphMap>,
     queue: wgpu::Queue,
-    cell_size: [u32; 2],
-    atlas: wgpu::TextureView,
+    cell_size: [f32; 2],
+    ink: Rect,
+    atlas: PreparedOutlineGlyphs,
+    glyph_table: wgpu::Buffer,
     sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    clear_pipeline: wgpu::RenderPipeline,
 }
 
 /// Persistent readout geometry and glyph data for a single dynamic layer.
@@ -88,8 +116,13 @@ pub struct ReadoutRenderer {
 #[derive(Debug)]
 pub struct ReadoutBatch {
     surface: Surface,
+    // Keep the shared atlas allocations pinned for the lifetime of the batch.
+    _atlas: PreparedOutlineGlyphs,
     glyphs: Arc<GlyphMap>,
     pipeline: wgpu::RenderPipeline,
+    clear_pipeline: wgpu::RenderPipeline,
+    damage: DamageGrid,
+    last_stats: Option<ReadoutRasterStats>,
     queue: wgpu::Queue,
     ranges: Vec<Range<usize>>,
     values: Vec<u32>,
@@ -100,41 +133,87 @@ pub struct ReadoutBatch {
     binding: wgpu::BindGroup,
 }
 
-fn create_pipeline(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+fn create_atlas_layout(
+    device: &wgpu::Device,
+    pages: usize,
+) -> Result<(wgpu::BindGroupLayout, String), ReadoutError> {
+    use std::fmt::Write as _;
+    let count = u32::try_from(pages).map_err(|_| ReadoutError::InvalidExtent)?;
+    let limits = device.limits();
+    if count > limits.max_sampled_textures_per_shader_stage
+        || count
+            .checked_add(3)
+            .is_none_or(|n| n > limits.max_bindings_per_bind_group)
+    {
+        return Err(ReadoutError::InvalidExtent);
+    }
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+    ];
+    let mut declarations = String::new();
+    let mut cases = String::new();
+    for page in 0..count {
+        let binding = page + 3;
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        });
+        writeln!(
+            declarations,
+            "@group(0) @binding({binding}) var page_{page}: texture_2d<f32>;"
+        )
+        .map_err(|_| ReadoutError::ShaderSource)?;
+        writeln!(cases, "case {page}u: {{ return textureSampleLevel(page_{page}, atlas_sampler, texel / vec2<f32>(textureDimensions(page_{page})), 0.0).a; }}").map_err(|_| ReadoutError::ShaderSource)?;
+    }
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("yarugc readout layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
+        entries: &entries,
     });
+    let source = include_str!("readout.wgsl")
+        .replace("// ATLAS_BINDINGS", &declarations)
+        .replace("// ATLAS_CASES", &cases);
+    Ok((layout, source))
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    pages: usize,
+) -> Result<(wgpu::BindGroupLayout, wgpu::RenderPipeline), ReadoutError> {
+    let (layout, source) = create_atlas_layout(device, pages)?;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("yarugc readout shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("readout.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("yarugc readout pipeline layout"),
@@ -170,79 +249,74 @@ fn create_pipeline(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::Rende
             multiview_mask: None,
             cache: None,
         });
-    (layout, pipeline)
+    Ok((layout, pipeline))
 }
 
 impl ReadoutRenderer {
-    /// Rasterize a caller-selected font and alphabet once into a texture array.
-    /// Space and empty cells are transparent; other characters must be in the font.
-    ///
+    /// Prewarm only the requested alphabet in the same atlas used by ordinary UI text.
+    /// Pass the same `FontData` identity used for normal text to reuse matching entries.
+    /// The empty cell and space are transparent.
     /// # Errors
-    /// Returns an error for invalid fonts, missing glyphs or unsupported atlas extents.
+    /// Returns an error for invalid fonts, unsupported glyphs, extents or backend.
     pub fn new(
+        renderer: &mut Renderer,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        font: &[u8],
-        pixel_height: f32,
+        font: &FontData,
+        style: ReadoutStyle<'_>,
         alphabet: impl IntoIterator<Item = char>,
     ) -> Result<Self, ReadoutError> {
-        let atlas = rasterize(font, pixel_height, alphabet, &device.limits())?;
-        let [width, height] = atlas.cell_size;
-        let extent = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: atlas.layers,
-        };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("yarugc glyph atlas"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            texture.as_image_copy(),
-            &atlas.pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width),
-                rows_per_image: Some(height),
-            },
-            extent,
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
+        let limits = device.limits();
+        let metrics = preflight(font, style, alphabet, &limits)?;
+        let atlas = renderer
+            .prepare_outline_glyphs(
+                device,
+                queue,
+                font,
+                OutlineGlyphStyle {
+                    font_size: style.font_size,
+                    hint: style.hint,
+                    normalized_coords: style.normalized_coords,
+                },
+                &metrics.ids,
+            )
+            .map_err(|error| ReadoutError::Atlas(error.to_string()))?;
+        let (cell_size, table) = atlas_layout(&metrics, style, &atlas, &limits)?;
+        let ink = ink_envelope(cell_size, &table);
+        let glyph_table = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("yarugc shared glyph metadata"),
+            contents: bytemuck::cast_slice(&table),
+            usage: wgpu::BufferUsages::STORAGE,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let (layout, pipeline) = create_pipeline(device);
+        let (layout, pipeline) = create_pipeline(device, atlas.pages().len())?;
         Ok(Self {
             device: device.clone(),
-            glyphs: Arc::new(GlyphMap::new(atlas.glyphs)),
+            glyphs: Arc::new(GlyphMap::new(metrics.glyphs)),
             queue: queue.clone(),
-            cell_size: atlas.cell_size,
-            atlas: view,
+            cell_size,
+            ink,
+            atlas,
+            glyph_table,
             sampler,
             layout,
             pipeline,
+            clear_pipeline: damage::clear_pipeline(device),
         })
     }
 
-    /// Glyph cell dimensions in pixels.
+    /// Physical cell advance and height in pixels.
     #[must_use = "Use the glyph cell dimensions."]
-    pub const fn cell_size(&self) -> [u32; 2] {
+    pub const fn cell_size(&self) -> [f32; 2] {
         self.cell_size
     }
 
     /// Prepare fixed readout geometry. Repeat only after layout/DPI changes.
-    /// All cells of all slots are rendered in a single draw call.
+    /// Retain the geometry and spatial damage index for all visible cells.
     ///
     /// # Errors
     /// Returns an error for mismatched devices, invalid extents or resource limits.
@@ -282,6 +356,7 @@ impl ReadoutRenderer {
                 &mut vertices,
                 slot,
                 self.cell_size,
+                self.ink,
                 extent,
                 start_u32..end_u32,
                 limits.max_buffer_size,
@@ -291,6 +366,7 @@ impl ReadoutRenderer {
         }
         let vertex_count =
             u32::try_from(vertices.len()).map_err(|_| ReadoutError::InvalidExtent)?;
+        let damage = DamageGrid::new(extent, &vertices)?;
         let vertex_buffer = (!vertices.is_empty()).then(|| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -318,30 +394,17 @@ impl ReadoutRenderer {
                 contents: bytemuck::cast_slice(&values),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
-        let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("yarugc readout batch"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&self.atlas),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: glyph_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let binding = self.create_batch_binding(&glyph_buffer)?;
         Ok(ReadoutBatch {
             surface: compositor
                 .create_surface(extent, AlphaMode::Premultiplied)
                 .ok_or(ReadoutError::InvalidExtent)?,
+            _atlas: self.atlas.clone(),
             glyphs: Arc::clone(&self.glyphs),
             pipeline: self.pipeline.clone(),
+            clear_pipeline: self.clear_pipeline.clone(),
+            damage,
+            last_stats: None,
             queue: self.queue.clone(),
             ranges,
             dirty: Some(0..0),
@@ -352,12 +415,44 @@ impl ReadoutRenderer {
             binding,
         })
     }
+
+    fn create_batch_binding(
+        &self,
+        glyph_buffer: &wgpu::Buffer,
+    ) -> Result<wgpu::BindGroup, ReadoutError> {
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: glyph_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: self.glyph_table.as_entire_binding(),
+            },
+        ];
+        for (page, view) in self.atlas.pages().iter().enumerate() {
+            entries.push(wgpu::BindGroupEntry {
+                binding: u32::try_from(page).map_err(|_| ReadoutError::InvalidExtent)? + 3,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("yarugc readout batch"),
+            layout: &self.layout,
+            entries: &entries,
+        }))
+    }
 }
 
 fn append_slot_vertices(
     vertices: &mut Vec<[u32; 9]>,
     slot: &ReadoutSlot,
-    cell_size: [u32; 2],
+    cell_size: [f32; 2],
+    ink: Rect,
     extent: [u32; 2],
     cells: Range<u32>,
     max_buffer_size: u64,
@@ -371,12 +466,16 @@ fn append_slot_vertices(
     if !dx.is_finite() || !dy.is_finite() || dx <= 0.0 || dy <= 0.0 {
         return Err(ReadoutError::InvalidExtent);
     }
+    if ink.width() <= 0.0 || ink.height() <= 0.0 || slot.color[3] == 0.0 {
+        return Ok(());
+    }
     let Some(mut mesh) = SubrectMesh::new(slot.geometry.placement(), extent) else {
         return Ok(());
     };
     let bounds = mesh.bounds();
-    let bottom = top + dy;
-    if bottom <= bounds.y0 || top >= bounds.y1 {
+    let ink_top = (ink.y0 / cell_h).mul_add(dy, top);
+    let ink_bottom = (ink.y1 / cell_h).mul_add(dy, top);
+    if ink_bottom <= bounds.y0 || ink_top >= bounds.y1 {
         return Ok(());
     }
     // Compute every boundary from the right edge, avoiding cumulative error.
@@ -385,7 +484,13 @@ fn append_slot_vertices(
     let visible = visible_cells(cells.clone(), &edge, bounds.x0, bounds.x1);
     let [r, g, b, a] = slot.color.map(f32::to_bits);
     for cell in visible {
-        let quad = mesh.vertices(Rect::new(edge(cell), top, edge(cell + 1), bottom));
+        let left = edge(cell);
+        let ink_left = (ink.x0 / cell_w).mul_add(dx, left);
+        let ink_right = (ink.x1 / cell_w).mul_add(dx, left);
+        let quad = mesh.vertices(
+            Rect::new(ink_left, ink_top, ink_right, ink_bottom),
+            Rect::new(left, top, edge(cell + 1), top + dy),
+        );
         let next_len = vertices
             .len()
             .checked_add(quad.len())
@@ -401,8 +506,8 @@ fn append_slot_vertices(
             [
                 x.to_bits(),
                 y.to_bits(),
-                u.to_bits(),
-                v.to_bits(),
+                (u * cell_size[0]).to_bits(),
+                (v * cell_size[1]).to_bits(),
                 cell,
                 r,
                 g,
@@ -451,7 +556,12 @@ impl ReadoutBatch {
             .get(slot)
             .ok_or(ReadoutError::UnknownSlot)?
             .clone();
-        let Some(changed) = replace_glyphs(&self.glyphs, &mut self.values[range.clone()], text)?
+        let Some(changed) = replace_glyphs(
+            &self.glyphs,
+            &mut self.values[range.clone()],
+            text,
+            |index| self.damage.mark(range.start + index),
+        )?
         else {
             return Ok(false);
         };
@@ -459,21 +569,31 @@ impl ReadoutBatch {
         Ok(true)
     }
 
-    /// Upload changed glyph IDs and redraw the dynamic layer in one draw call.
-    /// Returns false for an unchanged batch. Submit the encoder before changing
-    /// its values again; the caller owns frame scheduling and submission.
+    /// Upload changed glyph IDs and reconstruct damaged tiles in painter order.
+    /// Dense updates use one full-surface redraw. Returns false if no visible
+    /// pixels need reconstruction. Submit the encoder before changing its
+    /// values again; the caller owns frame scheduling and submission.
     /// If the encoder is discarded, call [`Self::invalidate_surface`] before retrying.
     pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder) -> bool {
-        let Some(dirty) = self.dirty.take() else {
-            return false;
-        };
-        if !dirty.is_empty() {
+        if let Some(dirty) = self.dirty.take()
+            && !dirty.is_empty()
+        {
             self.queue.write_buffer(
                 &self.glyph_buffer,
                 (dirty.start as u64) * 4,
                 bytemuck::cast_slice(&self.values[dirty]),
             );
         }
+        self.last_stats = self.damage.plan();
+        let Some(stats) = self.last_stats else {
+            return false;
+        };
+        self.encode_raster(encoder, stats.full);
+        self.damage.finish();
+        true
+    }
+
+    fn encode_raster(&self, encoder: &mut wgpu::CommandEncoder, full: bool) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("yarugc dynamic readout layer"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -481,27 +601,50 @@ impl ReadoutBatch {
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    load: if full {
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
                     store: wgpu::StoreOp::Store,
                 },
             })],
             ..Default::default()
         });
+        if !full {
+            pass.set_pipeline(&self.clear_pipeline);
+            for tile in self.damage.dirty_tiles() {
+                tile.rect.scissor(&mut pass);
+                pass.draw(0..3, 0..1);
+            }
+        }
         if let Some(vertices) = &self.vertices {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.binding, &[]);
             pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.draw(0..self.vertex_count, 0..1);
+            if full {
+                pass.draw(0..self.vertex_count, 0..1);
+            } else {
+                for tile in self.damage.dirty_tiles() {
+                    tile.rect.scissor(&mut pass);
+                    for range in &tile.vertices {
+                        pass.draw(range.clone(), 0..1);
+                    }
+                }
+            }
         }
-        true
     }
 
-    /// Request another raster pass without changing glyph IDs. Use after discarding
-    /// an encoded frame; queued buffer uploads are retained by the queue.
+    /// Request a full reconstruction without changing glyph IDs, including
+    /// after a discarded encoded frame. Queued uploads are retained by the queue.
     pub const fn invalidate_surface(&mut self) {
-        if self.dirty.is_none() {
-            self.dirty = Some(0..0);
-        }
+        self.damage.invalidate();
+    }
+
+    /// Work encoded by the last call to [`Self::render`], or none if unchanged.
+    #[must_use = "Inspect the actual raster work."]
+    pub const fn last_raster_stats(&self) -> Option<ReadoutRasterStats> {
+        self.last_stats
     }
 
     fn mark_dirty(&mut self, changed: Range<usize>) {
@@ -526,6 +669,7 @@ fn replace_glyphs(
     map: &GlyphMap,
     values: &mut [u32],
     text: &str,
+    mut on_change: impl FnMut(usize),
 ) -> Result<Option<Range<usize>>, ReadoutError> {
     let len = text.chars().count();
     let padding = values
@@ -546,6 +690,7 @@ fn replace_glyphs(
         let glyph = glyph?;
         if *value != glyph {
             *value = glyph;
+            on_change(index);
             changed = Some(changed.map_or(index..index + 1, |range| range.start..index + 1));
         }
     }
@@ -586,219 +731,188 @@ impl GlyphMap {
     }
 }
 
-struct RasterAtlas {
+#[derive(Debug)]
+struct Preflight {
     glyphs: BTreeMap<char, u32>,
-    cell_size: [u32; 2],
-    layers: u32,
-    pixels: Vec<u8>,
+    ids: Vec<u32>,
+    max_advance: f32,
+    top: f32,
+    bottom: f32,
 }
 
-// All raster bounds are checked against the device's limits before conversion.
-// The font rasterizer supplies integral pixel bounds and [0, 1] coverage.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Validated integral glyph bounds and normalized coverage"
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Validated glyph bounds and coverage are nonnegative"
-)]
-fn rasterize(
-    font: &[u8],
-    pixel_height: f32,
+fn preflight(
+    font: &FontData,
+    style: ReadoutStyle<'_>,
     alphabet: impl IntoIterator<Item = char>,
     limits: &wgpu::Limits,
-) -> Result<RasterAtlas, ReadoutError> {
-    if !pixel_height.is_finite()
-        || pixel_height <= 0.0
-        || f64::from(pixel_height) > f64::from(limits.max_texture_dimension_2d)
+) -> Result<Preflight, ReadoutError> {
+    if !style.font_size.is_finite()
+        || style.font_size <= 0.0
+        || style
+            .advance
+            .is_some_and(|advance| !advance.is_finite() || advance <= 0.0)
+        || f64::from(style.font_size) > f64::from(limits.max_texture_dimension_2d)
     {
         return Err(ReadoutError::InvalidExtent);
     }
-    let font = FontRef::from_index(font, 0).map_err(|_| ReadoutError::InvalidFont)?;
-    let location = LocationRef::default();
-    let unscaled = font.metrics(Size::unscaled(), location);
-    let height = unscaled.ascent - unscaled.descent;
-    if !height.is_finite() || height <= 0.0 || unscaled.units_per_em == 0 {
+    let font = FontRef::from_index(font.data.as_ref(), font.index)
+        .map_err(|_| ReadoutError::InvalidFont)?;
+    if style.normalized_coords.len() > font.axes().len()
+        || style
+            .normalized_coords
+            .iter()
+            .any(|&c| !(-16384..=16384).contains(&c))
+    {
         return Err(ReadoutError::InvalidFont);
     }
-    // Preserve the public pixel-height convention (ascent minus descent),
-    // whereas Skrifa uses pixels per em.
-    let size = Size::new(pixel_height * f32::from(unscaled.units_per_em) / height);
+    let coords: Vec<_> = style
+        .normalized_coords
+        .iter()
+        .copied()
+        .map(NormalizedCoord::from_bits)
+        .collect();
+    let location = LocationRef::new(&coords);
+    let size = Size::new(style.font_size);
     let metrics = font.metrics(size, location);
     let glyph_metrics = font.glyph_metrics(size, location);
     let charmap = font.charmap();
-    let glyph_outlines = font.outline_glyphs();
     let mut glyphs = BTreeMap::from([(' ', 0)]);
-    let mut outlines = Vec::new();
-    let mut width = 1.0_f32;
-    let mut top = -metrics.ascent.ceil();
-    let mut bottom = -metrics.descent.floor();
+    let mut ids = Vec::new();
+    let mut glyph_indices = BTreeMap::new();
+    let mut max_advance = 1.0_f32;
     for ch in alphabet {
         if glyphs.contains_key(&ch) {
             continue;
         }
         let id = charmap.map(ch).ok_or(ReadoutError::MissingGlyph(ch))?;
-        let layer = u32::try_from(outlines.len() + 1).map_err(|_| ReadoutError::InvalidExtent)?;
-        if layer >= limits.max_texture_array_layers {
-            return Err(ReadoutError::InvalidExtent);
-        }
         let advance = glyph_metrics
             .advance_width(id)
             .ok_or(ReadoutError::InvalidFont)?;
-        width = width.max(advance.ceil());
-        let outline = glyph_outlines
-            .get(id)
-            .map(|glyph| load_outline(&glyph, size, location))
-            .transpose()?
-            .flatten();
-        if let Some((bounds, _)) = &outline {
-            width = width.max(bounds[2] - bounds[0]);
-            top = top.min(bounds[1]);
-            bottom = bottom.max(bounds[3]);
+        if !advance.is_finite() {
+            return Err(ReadoutError::InvalidFont);
         }
-        glyphs.insert(ch, layer);
-        outlines.push(outline);
+        max_advance = max_advance.max(advance.ceil());
+        let index = if let Some(&index) = glyph_indices.get(&id.to_u32()) {
+            index
+        } else {
+            let index = u32::try_from(ids.len() + 1).map_err(|_| ReadoutError::InvalidExtent)?;
+            if (u64::from(index) + 1) * 32
+                > limits
+                    .max_storage_buffer_binding_size
+                    .min(limits.max_buffer_size)
+            {
+                return Err(ReadoutError::InvalidExtent);
+            }
+            glyph_indices.insert(id.to_u32(), index);
+            ids.push(id.to_u32());
+            index
+        };
+        glyphs.insert(ch, index);
     }
-    // Transparent padding avoids filtering across an ink cell's boundary.
-    let w = width + 2.0;
-    let h = bottom - top + 2.0;
-    if !w.is_finite()
-        || !h.is_finite()
-        || w <= 0.0
-        || h <= 0.0
-        || f64::from(w.max(h)) > f64::from(limits.max_texture_dimension_2d)
-    {
-        return Err(ReadoutError::InvalidExtent);
-    }
-    let cell_size = [w as u32, h as u32];
-    let layers = u32::try_from(outlines.len() + 1).map_err(|_| ReadoutError::InvalidExtent)?;
-    let area = usize::try_from(u64::from(cell_size[0]) * u64::from(cell_size[1]))
-        .map_err(|_| ReadoutError::InvalidExtent)?;
-    let total = area
-        .checked_mul(usize::try_from(layers).map_err(|_| ReadoutError::InvalidExtent)?)
-        .ok_or(ReadoutError::InvalidExtent)?;
-    let mut pixels = Vec::new();
-    pixels
-        .try_reserve_exact(total)
-        .map_err(|_| ReadoutError::InvalidExtent)?;
-    pixels.resize(total, 0);
-    for (index, outline) in outlines.into_iter().enumerate() {
-        if let Some((bounds, path)) = outline {
-            let layer = (index + 1) * area;
-            draw_outline(
-                &path,
-                bounds,
-                top,
-                w,
-                cell_size,
-                &mut pixels[layer..layer + area],
-            )?;
-        }
-    }
-    Ok(RasterAtlas {
+    Ok(Preflight {
         glyphs,
-        cell_size,
-        layers,
-        pixels,
+        ids,
+        max_advance,
+        top: -metrics.ascent.ceil(),
+        bottom: -metrics.descent.floor(),
     })
 }
 
-type GlyphOutline = ([f32; 4], Vec<PathElement>);
-
-fn load_outline(
-    glyph: &skrifa::outline::OutlineGlyph<'_>,
-    size: Size,
-    location: LocationRef<'_>,
-) -> Result<Option<GlyphOutline>, ReadoutError> {
-    let mut bounds = ControlBoundsPen::new();
-    glyph
-        .draw(DrawSettings::unhinted(size, location), &mut bounds)
-        .map_err(|_| ReadoutError::InvalidFont)?;
-    let Some(bounds) = bounds.bounding_box() else {
-        return Ok(None);
-    };
-    let bounds = [
-        bounds.x_min.floor(),
-        -bounds.y_max.ceil(),
-        bounds.x_max.ceil(),
-        -bounds.y_min.floor(),
-    ];
-    if !bounds.iter().all(|value| value.is_finite()) {
-        return Err(ReadoutError::InvalidFont);
+fn atlas_layout(
+    metrics: &Preflight,
+    style: ReadoutStyle<'_>,
+    atlas: &PreparedOutlineGlyphs,
+    limits: &wgpu::Limits,
+) -> Result<([f32; 2], Vec<[u32; 8]>), ReadoutError> {
+    let mut width = metrics.max_advance;
+    let mut top = metrics.top;
+    let mut bottom = metrics.bottom;
+    for slot in atlas.slots() {
+        width = width.max(f32::from(slot.width));
+        top = top.min(f32::from(slot.bearing_y));
+        bottom = bottom.max(f32::from(slot.bearing_y) + f32::from(slot.height));
     }
-    let mut path = Vec::new();
-    glyph
-        .draw(DrawSettings::unhinted(size, location), &mut path)
-        .map_err(|_| ReadoutError::InvalidFont)?;
-    Ok(Some((bounds, path)))
+    let cell_size = [style.advance.unwrap_or(width + 2.0), bottom - top + 2.0];
+    if cell_size.iter().any(|&v| {
+        !v.is_finite() || v <= 0.0 || f64::from(v) > f64::from(limits.max_texture_dimension_2d)
+    }) {
+        return Err(ReadoutError::InvalidExtent);
+    }
+    let mut table = vec![[0; 8]];
+    for slot in atlas.slots() {
+        let x = ((cell_size[0] - f32::from(slot.width)) * 0.5).floor();
+        let y = 1.0 - top + f32::from(slot.bearing_y);
+        table.push([
+            f32::from(slot.x).to_bits(),
+            f32::from(slot.y).to_bits(),
+            f32::from(slot.width).to_bits(),
+            f32::from(slot.height).to_bits(),
+            x.to_bits(),
+            y.to_bits(),
+            slot.page_index,
+            0,
+        ]);
+    }
+    Ok((cell_size, table))
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Coverage is normalized to 8-bit alpha"
-)]
-#[expect(clippy::cast_sign_loss, reason = "Coverage is clamped nonnegative")]
-fn draw_outline(
-    path: &[PathElement],
-    bounds: [f32; 4],
-    top: f32,
-    w: f32,
-    cell_size: [u32; 2],
-    pixels: &mut [u8],
-) -> Result<(), ReadoutError> {
-    let [width, height] =
-        cell_size.map(|v| usize::try_from(v).map_err(|_| ReadoutError::InvalidExtent));
-    let (width, height) = (width?, height?);
-    let x = ((w - (bounds[2] - bounds[0])) * 0.5).floor() - bounds[0];
-    let y = 1.0 - top;
-    let mut rasterizer = Rasterizer::new(width, height);
-    let transform = |px, py: f32| point(px + x, -py + y);
-    let mut current = point(0.0, 0.0);
-    let mut start = current;
-    for &element in path {
-        match element {
-            PathElement::MoveTo { x, y } => {
-                current = transform(x, y);
-                start = current;
-            }
-            PathElement::LineTo { x, y } => {
-                let end = transform(x, y);
-                rasterizer.draw_line(current, end);
-                current = end;
-            }
-            PathElement::QuadTo { cx0, cy0, x, y } => {
-                let end = transform(x, y);
-                rasterizer.draw_quad(current, transform(cx0, cy0), end);
-                current = end;
-            }
-            PathElement::CurveTo {
-                cx0,
-                cy0,
-                cx1,
-                cy1,
-                x,
-                y,
-            } => {
-                let end = transform(x, y);
-                rasterizer.draw_cubic(current, transform(cx0, cy0), transform(cx1, cy1), end);
-                current = end;
-            }
-            PathElement::Close => {
-                rasterizer.draw_line(current, start);
-                current = start;
-            }
+// Every glyph uses the same fixed cell and its own ink rectangle. The union
+// is a conservative layout-time bound, independent of the current glyph ID.
+// A one-texel guard keeps newly triangulated edges outside the sampled ink,
+// including fractional transformed placements. Never extend beyond the cell.
+fn ink_envelope(cell_size: [f32; 2], table: &[[u32; 8]]) -> Rect {
+    let cell = Rect::new(0.0, 0.0, f64::from(cell_size[0]), f64::from(cell_size[1]));
+    let mut ink: Option<Rect> = None;
+    for glyph in table.iter().skip(1) {
+        let [width, height, x, y] =
+            [glyph[2], glyph[3], glyph[4], glyph[5]].map(|bits| f64::from(f32::from_bits(bits)));
+        if width <= 0.0 || height <= 0.0 {
+            continue;
+        }
+        let bounds = Rect::new(x - 1.0, y - 1.0, x + width + 1.0, y + height + 1.0).intersect(cell);
+        if bounds.width() > 0.0 && bounds.height() > 0.0 {
+            ink = Some(ink.map_or(bounds, |previous| previous.union(bounds)));
         }
     }
-    rasterizer.for_each_pixel(|pixel, coverage| {
-        pixels[pixel] = (coverage.clamp(0.0, 1.0) * 255.0).round() as u8;
-    });
-    Ok(())
+    ink.unwrap_or(Rect::ZERO)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ink_envelope_contains_every_glyph_with_guard_and_cell_clipping() {
+        let glyph = |width: f32, height: f32, x: f32, y: f32| {
+            [
+                0,
+                0,
+                width.to_bits(),
+                height.to_bits(),
+                x.to_bits(),
+                y.to_bits(),
+                0,
+                0,
+            ]
+        };
+        let empty = [0; 8];
+        assert_eq!(ink_envelope([20.0, 30.0], &[empty]), Rect::ZERO);
+        assert_eq!(
+            ink_envelope(
+                [20.0, 30.0],
+                &[
+                    empty,
+                    glyph(4.0, 8.0, 6.0, 10.0),
+                    glyph(6.0, 9.0, 8.0, 12.0)
+                ]
+            ),
+            Rect::new(5.0, 9.0, 15.0, 22.0)
+        );
+        assert_eq!(
+            ink_envelope([5.0, 8.0], &[empty, glyph(9.0, 7.0, -2.0, 2.0)]),
+            Rect::new(0.0, 1.0, 5.0, 8.0)
+        );
+    }
 
     #[test]
     fn cell_culling_matches_brute_force_and_scales_logarithmically() {
@@ -837,51 +951,55 @@ mod tests {
     }
 
     #[test]
-    fn fontations_readout_rasterizes_distinct_padded_glyphs() {
-        let font =
-            include_bytes!("../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
-        let atlas = rasterize(font, 24.0, ['0', '1', '−', ' '], &wgpu::Limits::default()).unwrap();
-        let [w, h] = atlas.cell_size.map(|value| usize::try_from(value).unwrap());
-        let area = w * h;
-        assert_eq!(atlas.layers, 4);
-        assert!(atlas.pixels[..area].iter().all(|&pixel| pixel == 0));
-        for layer in atlas.pixels[area..].chunks_exact(area) {
-            assert!(layer.iter().any(|&pixel| pixel > 0));
-            assert!(
-                layer[..w]
-                    .iter()
-                    .chain(&layer[area - w..])
-                    .all(|&pixel| pixel == 0)
-            );
-            assert!(
-                layer
-                    .chunks_exact(w)
-                    .all(|row| row[0] == 0 && row[w - 1] == 0)
-            );
-        }
-        assert_ne!(
-            &atlas.pixels[area..2 * area],
-            &atlas.pixels[2 * area..3 * area]
+    fn preflight_deduplicates_and_maps_only_requested_glyphs() {
+        let font = FontData::new(
+            peniko::Blob::new(Arc::new(include_bytes!(
+                "../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf"
+            ))),
+            0,
         );
+        let style = ReadoutStyle {
+            font_size: 24.0,
+            advance: Some(12.5),
+            hint: false,
+            normalized_coords: &[],
+        };
+        let metrics = preflight(
+            &font,
+            style,
+            ['0', '1', '−', ' ', '0'],
+            &wgpu::Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(metrics.ids.len(), 3);
+        assert_eq!(metrics.glyphs.get(&' '), Some(&0));
+        assert_eq!(metrics.glyphs.get(&'0'), Some(&1));
+        assert!(!metrics.glyphs.contains_key(&'2'));
     }
 
     #[test]
     fn glyph_updates_are_transactional_and_report_exact_changed_range() {
         let map = GlyphMap::new(BTreeMap::from([(' ', 0), ('a', 1), ('b', 2), ('Ω', 3)]));
         let mut values = [0; 4];
-        assert_eq!(replace_glyphs(&map, &mut values, "abΩ"), Ok(Some(1..4)));
-        assert_eq!(values, [0, 1, 2, 3]);
-        assert_eq!(replace_glyphs(&map, &mut values, "abΩ"), Ok(None));
         assert_eq!(
-            replace_glyphs(&map, &mut values, "a?"),
+            replace_glyphs(&map, &mut values, "abΩ", |_| {}),
+            Ok(Some(1..4))
+        );
+        assert_eq!(values, [0, 1, 2, 3]);
+        assert_eq!(replace_glyphs(&map, &mut values, "abΩ", |_| {}), Ok(None));
+        assert_eq!(
+            replace_glyphs(&map, &mut values, "a?", |_| {}),
             Err(ReadoutError::UnknownCharacter('?'))
         );
         assert_eq!(
-            replace_glyphs(&map, &mut values, "abΩab"),
+            replace_glyphs(&map, &mut values, "abΩab", |_| {}),
             Err(ReadoutError::TextTooLong)
         );
         assert_eq!(values, [0, 1, 2, 3]);
-        assert_eq!(replace_glyphs(&map, &mut values, "Ω"), Ok(Some(1..3)));
+        assert_eq!(
+            replace_glyphs(&map, &mut values, "Ω", |_| {}),
+            Ok(Some(1..3))
+        );
         assert_eq!(values, [0, 0, 0, 3]);
     }
 }

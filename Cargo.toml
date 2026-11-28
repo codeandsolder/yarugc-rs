@@ -60,15 +60,15 @@ tree_arena = { version = "0.2.0", path = "tree_arena" }
 include_doc_path = { version = "0.1.0", path = "include_doc_path", package = "linebender_include_doc_path" }
 
 anymore = "1.0.0"
-# TODO: Switch back to released versions once imaging publishes its wgpu 30 support.
-imaging = { git = "https://github.com/forest-rs/imaging.git", rev = "e9123c47b719f392a4803b1587a865fca3660be6" }
-imaging_wgpu = { git = "https://github.com/forest-rs/imaging.git", rev = "e9123c47b719f392a4803b1587a865fca3660be6" }
-imaging_skia = { git = "https://github.com/forest-rs/imaging.git", rev = "e9123c47b719f392a4803b1587a865fca3660be6", features = [
+# Shared atlas family: all render adapters and atlas owners use one published source.
+imaging = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+imaging_wgpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+imaging_skia = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas", features = [
     "gpu",
 ] }
-imaging_vello = { git = "https://github.com/forest-rs/imaging.git", rev = "e9123c47b719f392a4803b1587a865fca3660be6" }
-imaging_vello_hybrid = { git = "https://github.com/forest-rs/imaging.git", rev = "e9123c47b719f392a4803b1587a865fca3660be6" }
-imaging_vello_cpu = { git = "https://github.com/forest-rs/imaging.git", rev = "e9123c47b719f392a4803b1587a865fca3660be6" }
+imaging_vello = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+imaging_vello_hybrid = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+imaging_vello_cpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
 kurbo = "0.13.1"
 parley = { version = "0.13.0", default-features = false, features = ["std"] }
@@ -173,6 +173,8 @@ debug-assertions = true # Keep always on for dependencies for cache reuse.
 
 # Shared reviewed dependency-owner patches. Locked revisions track the generated families.
 [patch.crates-io]
+glifo = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+vello_gpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 ui-events-winit = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
 winit = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
 wayland-backend = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
