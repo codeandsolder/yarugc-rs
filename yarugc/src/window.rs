@@ -9,10 +9,10 @@ use masonry_core::app::{RenderRoot, RenderRootOptions, RenderRootSignal, VisualL
 use masonry_core::core::{NewWidget, Widget};
 use masonry_core::imaging::record::Scene;
 use masonry_imaging::PreparedFrame;
-use masonry_imaging::texture_render::{RenderTarget, Renderer};
+use masonry_imaging::texture_render::{Backend, RenderTarget, Renderer};
 use peniko::Color;
 
-use crate::{AlphaMode, Compositor, Surface};
+use crate::{Compositor, Surface};
 
 /// Result of refreshing a cached window.
 #[derive(Debug)]
@@ -71,6 +71,7 @@ pub struct CachedWindow {
     root: RenderRoot,
     dirty: Rc<Cell<bool>>,
     surface: Option<Surface>,
+    painted_backend: Option<Backend>,
 }
 
 impl std::fmt::Debug for CachedWindow {
@@ -105,6 +106,7 @@ impl CachedWindow {
             root,
             dirty,
             surface: None,
+            painted_backend: None,
         }
     }
 
@@ -143,6 +145,8 @@ impl CachedWindow {
         }
         let size = self.root.size();
         let extent = [size.width, size.height];
+        let backend = renderer.backend();
+        let alpha_mode = backend.alpha_mode();
         let needs_rewrite = self.root.needs_rewrite_passes();
         if extent.contains(&0) && !needs_rewrite {
             self.surface = None;
@@ -151,6 +155,7 @@ impl CachedWindow {
         }
         if !self.dirty.get()
             && !needs_rewrite
+            && self.painted_backend == Some(backend)
             && self
                 .surface
                 .as_ref()
@@ -169,14 +174,13 @@ impl CachedWindow {
             self.surface = None;
             return Ok(Refresh::Hidden);
         }
-        let reallocated = self
-            .surface
-            .as_ref()
-            .is_none_or(|s| s.size() != extent || !s.belongs_to(device));
+        let reallocated = self.surface.as_ref().is_none_or(|s| {
+            s.size() != extent || !s.belongs_to(device) || s.alpha_mode() != alpha_mode
+        });
         let replacement = if reallocated {
             Some(
                 compositor
-                    .create_surface(extent, AlphaMode::Straight)
+                    .create_surface(extent, alpha_mode)
                     .ok_or(RefreshError::InvalidExtent)?,
             )
         } else {
@@ -218,6 +222,7 @@ impl CachedWindow {
         if let Some(surface) = replacement {
             self.surface = Some(surface);
         }
+        self.painted_backend = Some(backend);
         // Accessibility updates are incremental. Consume them only after the
         // rendering operation has succeeded, and retain deferred rewrite work.
         let accessibility = self.root.take_accessibility_update();

@@ -32,6 +32,15 @@ pub struct RenderTarget<'a> {
     pub view: &'a wgpu::TextureView,
 }
 
+/// Alpha representation of a rendered RGBA texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlphaMode {
+    /// RGB already multiplied by alpha.
+    Premultiplied,
+    /// RGB independent of alpha.
+    Straight,
+}
+
 /// A texture-rendering implementation. Cargo features determine availability,
 /// not the backend selected by a host.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +54,15 @@ pub enum Backend {
 }
 
 impl Backend {
+    /// Alpha representation of the backend's GPU texture output.
+    #[must_use = "composite the texture using its actual alpha representation"]
+    pub const fn alpha_mode(self) -> AlphaMode {
+        match self {
+            Self::Vello => AlphaMode::Straight,
+            Self::VelloHybrid | Self::Skia => AlphaMode::Premultiplied,
+        }
+    }
+
     /// Stable backend name for diagnostics.
     #[must_use = "use the selected backend name for diagnostics"]
     pub const fn name(self) -> &'static str {

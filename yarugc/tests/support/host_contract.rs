@@ -277,6 +277,39 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         );
     }
 
+    // Changing rasterizer must repaint even though the widget tree is idle.
+    // Hybrid emits premultiplied alpha, unlike compute Vello. The compositor
+    // must use the new encoding rather than multiply RGB a second time.
+    let mut hybrid = Renderer::new(Backend::VelloHybrid).unwrap();
+    for (renderer, encoding) in [
+        (&mut hybrid, AlphaMode::Premultiplied),
+        (&mut renderer, AlphaMode::Straight),
+    ] {
+        assert!(
+            matches!(
+                refresh(&mut window, renderer),
+                Refresh::Painted {
+                    reallocated: true,
+                    ..
+                }
+            ),
+            "changing alpha encoding reallocates and repaints the retained surface"
+        );
+        assert_eq!(
+            window.surface().unwrap().alpha_mode(),
+            encoding,
+            "surface encoding must match renderer output"
+        );
+        let composition = prepare(&window, 4.0);
+        let pixels = read_composition(device, queue, &compositor, &composition, &target).await;
+        assert_pixel(&pixels, 4, 4, [128, 0, 127, 255]);
+        assert_pixel(&pixels, 5, 5, [192, 128, 63, 255]);
+        assert!(
+            matches!(refresh(&mut window, renderer), Refresh::Unchanged),
+            "new backend becomes idle after successful paint"
+        );
+    }
+
     // Resize invalidates the static texture; the next idle frame does not.
     window
         .root()

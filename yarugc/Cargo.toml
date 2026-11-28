@@ -21,7 +21,7 @@ peniko.workspace = true
 
 [dev-dependencies]
 futures-channel = "0.3.34"
-masonry_imaging = { workspace = true, features = ["imaging_vello"] }
+masonry_imaging = { workspace = true, features = ["imaging_vello", "imaging_vello_hybrid"] }
 masonry.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
