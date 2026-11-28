@@ -654,13 +654,13 @@ impl Widget for WindowChrome {
 
     fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _: &PropertiesRef<'_>, size: Size) {
         let border = self.border().min(size.width * 0.5).min(size.height * 0.5);
-        let width = 2.0f64.mul_add(-border, size.width).max(0.0);
+        let width = 2.0_f64.mul_add(-border, size.width).max(0.0);
         let title_height = self
             .title_height()
-            .min(2.0f64.mul_add(-border, size.height).max(0.0));
+            .min(2.0_f64.mul_add(-border, size.height).max(0.0));
         let content_size = Size::new(
             width,
-            (2.0f64.mul_add(-border, size.height) - title_height).max(0.0),
+            (2.0_f64.mul_add(-border, size.height) - title_height).max(0.0),
         );
         ctx.set_stashed(&self.content, self.state.minimized);
         if !self.state.minimized {
