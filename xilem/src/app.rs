@@ -129,6 +129,7 @@ impl<State>
                     )
                     .with_options(|_| WindowOptions {
                         reactive: window_options.reactive.clone(),
+                        diagnostics: window_options.diagnostics,
                         initial: window_options.initial.clone(),
                         callbacks: WindowCallbacks {
                             on_close: Some(Box::new(on_close)),

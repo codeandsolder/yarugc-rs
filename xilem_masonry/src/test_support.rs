@@ -38,6 +38,7 @@ pub(crate) fn render_root(
         },
         RenderRootOptions {
             default_properties: Arc::new(masonry::theme::default_property_set()),
+            diagnostics: Default::default(),
             font_context: masonry::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: size.into(),

@@ -10,7 +10,8 @@ use crate::clipboard::NativeClipboard;
 use accesskit_winit::Adapter;
 use masonry::widgets::{ChromeAction, ChromePalette, ChromeState, WindowChrome};
 use masonry_core::app::{
-    RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind, WindowSizePolicy,
+    RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind,
+    WindowSizePolicy,
 };
 use masonry_core::core::keyboard::{Key, KeyState};
 use masonry_core::core::{
@@ -144,6 +145,8 @@ pub struct NewWindow {
     pub attributes: WindowAttributes,
     /// Choose shared or platform-rendered window chrome.
     pub decoration_mode: DecorationMode,
+    /// Diagnostic settings for this window.
+    pub diagnostics: RenderDiagnostics,
     /// The widget which will take up the entire contents of the new window.
     pub root_widget: NewWidget<dyn Widget>,
     /// The base color of the window.
@@ -176,6 +179,7 @@ impl NewWindow {
             id,
             attributes,
             decoration_mode: DecorationMode::default(),
+            diagnostics: RenderDiagnostics::default(),
             root_widget,
             base_color: Color::BLACK,
             default_properties: None,
@@ -186,6 +190,12 @@ impl NewWindow {
     /// are currently visible.
     pub const fn with_decoration_mode(mut self, mode: DecorationMode) -> Self {
         self.decoration_mode = mode;
+        self
+    }
+
+    /// Configure per-root diagnostics at creation.
+    pub const fn with_diagnostics(mut self, diagnostics: RenderDiagnostics) -> Self {
+        self.diagnostics = diagnostics;
         self
     }
 
@@ -914,6 +924,7 @@ impl MasonryState {
 
         let size = window_size(&handle);
 
+        let diagnostics = new_window.diagnostics;
         let window = Window::new(
             new_window,
             content_id,
@@ -924,6 +935,7 @@ impl MasonryState {
             RenderRootOptions {
                 default_properties: self.default_properties.clone(),
                 font_context: self.font_context.clone(),
+                diagnostics,
                 size_policy: WindowSizePolicy::User,
                 size,
                 scale_factor,

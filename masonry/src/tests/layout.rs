@@ -554,6 +554,7 @@ fn dpi_only_change_recomputes_user_and_content_sized_layout() {
             |_| {},
             RenderRootOptions {
                 default_properties: Arc::new(DefaultProperties::new()),
+                diagnostics: Default::default(),
                 font_context: crate::app::empty_font_context(),
                 size_policy: policy,
                 size: PhysicalSize::new(100, 80),

@@ -422,6 +422,7 @@ impl<W: Widget> TestHarness<W> {
                 },
                 RenderRootOptions {
                     default_properties: Arc::new(default_props),
+                    diagnostics: Default::default(),
                     font_context: test_font_context(),
                     size_policy: WindowSizePolicy::User,
                     size: window_size,

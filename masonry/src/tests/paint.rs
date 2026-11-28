@@ -230,6 +230,7 @@ fn create_render_root(root_widget: NewWidget<impl Widget>) -> RenderRoot {
         |_| {},
         RenderRootOptions {
             default_properties: Arc::new(test_property_set()),
+            diagnostics: Default::default(),
             font_context: test_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(40, 20),

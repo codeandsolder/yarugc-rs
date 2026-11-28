@@ -1,6 +1,7 @@
 // Copyright 2025 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use masonry::app::RenderDiagnostics;
 use masonry_winit::app::{DecorationMode, Window as HostedWindow};
 use winit::dpi::{Position, Size};
 use winit::window::{Cursor, Icon, WindowAttributes, WindowButtons, WindowLevel};
@@ -16,6 +17,7 @@ use winit::window::{Cursor, Icon, WindowAttributes, WindowButtons, WindowLevel};
 #[must_use = "Window options must be supplied to the window."]
 pub struct WindowOptions<State> {
     pub(crate) reactive: ReactiveWindowAttrs,
+    pub(crate) diagnostics: RenderDiagnostics,
     pub(crate) initial: InitialAttrs,
     pub(crate) callbacks: WindowCallbacks<State>,
 }
@@ -85,12 +87,19 @@ impl<State> WindowOptions<State> {
                 platform_specific: PlatformSpecificInitialWindowAttrs::default(),
             },
             callbacks: WindowCallbacks::default(),
+            diagnostics: RenderDiagnostics::default(),
         }
     }
 
     /// Sets a callback to execute when the user has requested to close the window.
     pub fn on_close(mut self, callback: impl Fn(&mut State) + 'static) -> Self {
         self.callbacks.on_close = Some(Box::new(callback));
+        self
+    }
+
+    /// Configure per-root debug painting and tracing.
+    pub const fn with_diagnostics(mut self, diagnostics: RenderDiagnostics) -> Self {
+        self.diagnostics = diagnostics;
         self
     }
 
@@ -217,6 +226,9 @@ impl<State> WindowOptions<State> {
 
     pub(crate) fn rebuild(&self, prev: &Self, window: &mut HostedWindow) {
         self.rebuild_reactive_window_attributes(prev, window);
+        if self.diagnostics != prev.diagnostics {
+            window.render_root().set_diagnostics(self.diagnostics);
+        }
         self.warn_for_changed_initial_attributes(prev);
     }
 

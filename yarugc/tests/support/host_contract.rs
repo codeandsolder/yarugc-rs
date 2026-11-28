@@ -162,6 +162,7 @@ pub(super) fn new_test_window() -> CachedWindow {
             .with_props(Background::Color(Color::from_rgba8(255, 0, 0, 128))),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
+            diagnostics: Default::default(),
             font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(4, 4),
@@ -332,6 +333,59 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
         "resized window becomes idle after paint"
     );
+
+    use masonry_core::app::{PassTracing, RenderDiagnostics, TracePass};
+    let trace_passes = PassTracing::default()
+        .with(TracePass::Paint)
+        .with(TracePass::Layout);
+    assert!(
+        trace_passes.enabled(TracePass::Paint),
+        "selected paint tracing is enabled"
+    );
+    assert!(
+        !trace_passes.enabled(TracePass::Access),
+        "unselected traversal is disabled"
+    );
+    window.root().set_diagnostics(RenderDiagnostics {
+        debug_paint: false,
+        trace_passes,
+    });
+    assert!(
+        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        "tracing alone does not invalidate pixels"
+    );
+    let mut other = new_test_window();
+    assert_eq!(
+        other.root().diagnostics(),
+        RenderDiagnostics::default(),
+        "diagnostic settings are independent per root"
+    );
+    window.root().set_debug_paint(true);
+    assert!(
+        matches!(
+            refresh(&mut window, &mut renderer),
+            Refresh::Painted {
+                reallocated: false,
+                ..
+            }
+        ),
+        "debug paint invalidates the existing texture without reallocating"
+    );
+    assert!(
+        !other.root().diagnostics().debug_paint,
+        "another root retains its own diagnostic policy"
+    );
+    window.root().set_debug_paint(false);
+    assert!(
+        matches!(
+            refresh(&mut window, &mut renderer),
+            Refresh::Painted {
+                reallocated: false,
+                ..
+            }
+        ),
+        "disabling debug paint removes diagnostic geometry"
+    );
 }
 
 #[cfg(feature = "readouts")]
@@ -373,6 +427,7 @@ pub(super) async fn exercise_readouts(
         NewWidget::new(grid).with_props(Dimensions::STRETCH),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
+            diagnostics: Default::default(),
             font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(EXTENT[0], EXTENT[1]),
@@ -408,6 +463,7 @@ pub(super) async fn exercise_readouts(
         ),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
+            diagnostics: Default::default(),
             font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(64, 32),

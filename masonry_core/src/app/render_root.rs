@@ -195,6 +195,15 @@ pub enum WindowSizePolicy {
     User,
 }
 
+/// Host-selected diagnostics for a single render root.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderDiagnostics {
+    /// Draw widget bounds and widget-provided debug geometry.
+    pub debug_paint: bool,
+    /// Per-widget tracing selection for expensive passes.
+    pub trace_passes: PassTracing,
+}
+
 /// Options for creating a [`RenderRoot`].
 pub struct RenderRootOptions {
     /// Default values that properties will have if not defined per-widget.
@@ -202,6 +211,9 @@ pub struct RenderRootOptions {
 
     /// Font collection and source cache selected and populated by the host.
     pub font_context: FontContext,
+
+    /// Diagnostic settings supplied by the host.
+    pub diagnostics: RenderDiagnostics,
 
     /// Defines how the window size should be determined.
     pub size_policy: WindowSizePolicy,
@@ -221,6 +233,7 @@ impl std::fmt::Debug for RenderRootOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RenderRootOptions")
             .field("default_properties", &self.default_properties)
+            .field("diagnostics", &self.diagnostics)
             .field("size_policy", &self.size_policy)
             .field("size", &self.size)
             .field("scale_factor", &self.scale_factor)
@@ -338,11 +351,11 @@ impl RenderRoot {
         let RenderRootOptions {
             default_properties,
             font_context,
+            diagnostics,
             size_policy,
             size,
             scale_factor,
         } = options;
-        let debug_paint = std::env::var("MASONRY_DEBUG_PAINT").is_ok_and(|it| !it.is_empty());
 
         // LayerStack can't use Dimensions::AUTO because it'll resolve to the window size.
         // Instead we want to always measure LayerStack, so it can measure its base layer.
@@ -367,7 +380,7 @@ impl RenderRoot {
                 focus_anchor: None,
                 focus_fallback: None,
                 flags: RootFlag::WindowFocused as u8
-                    | (u8::from(debug_paint) * RootFlag::DebugPaint as u8),
+                    | (u8::from(diagnostics.debug_paint) * RootFlag::DebugPaint as u8),
                 scroll_request_targets: Vec::new(),
                 hovered_path: Vec::new(),
                 active_path: Vec::new(),
@@ -381,7 +394,7 @@ impl RenderRoot {
                 scene_cache: HashMap::new(),
                 widget_tags: HashMap::new(),
                 attached_layers: HashMap::new(),
-                trace: PassTracing::from_env(),
+                trace: diagnostics.trace_passes,
                 inspector_state: InspectorState {
                     is_picking_widget: false,
                     hovered_widget: None,
@@ -427,6 +440,37 @@ impl RenderRoot {
         });
 
         self.run_rewrite_passes();
+    }
+
+    /// Current per-root diagnostics, including runtime debug-paint toggles.
+    #[must_use = "Inspect the current diagnostic settings."]
+    pub const fn diagnostics(&self) -> RenderDiagnostics {
+        RenderDiagnostics {
+            debug_paint: self.global_state.debug_paint(),
+            trace_passes: self.global_state.trace,
+        }
+    }
+
+    /// Change diagnostic settings without reinitializing the widget tree.
+    pub fn set_diagnostics(&mut self, diagnostics: RenderDiagnostics) {
+        self.global_state.trace = diagnostics.trace_passes;
+        self.set_debug_paint(diagnostics.debug_paint);
+    }
+
+    /// Toggle diagnostic drawing. Widgets may depend on this flag during paint.
+    pub fn set_debug_paint(&mut self, enabled: bool) {
+        if self.global_state.debug_paint() == enabled {
+            return;
+        }
+        self.global_state.set_debug_paint(enabled);
+        self.visit_widget_states(|state| {
+            state.set_needs_paint(true);
+            state.set_request_pre_paint(true);
+            state.set_request_paint(true);
+            state.set_request_post_paint(true);
+        });
+        self.global_state
+            .emit_signal(RenderRootSignal::RequestRedraw);
     }
 
     pub(crate) const fn root_id(&self) -> WidgetId {
