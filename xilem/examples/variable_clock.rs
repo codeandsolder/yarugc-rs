@@ -39,7 +39,7 @@ struct TimeZone {
 }
 
 fn app_logic(
-    data: &mut Clocks,
+    data: &Clocks,
     runtime: &tokio::runtime::Handle,
 ) -> impl WidgetView<Clocks> + use<> {
     let view = flex_col((

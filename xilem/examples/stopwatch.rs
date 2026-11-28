@@ -103,7 +103,7 @@ fn get_formatted_duration(dur: Duration) -> String {
 }
 
 fn app_logic(
-    data: &mut Stopwatch,
+    data: &Stopwatch,
     runtime: &tokio::runtime::Handle,
 ) -> impl WidgetView<Stopwatch> + use<> {
     fork(
