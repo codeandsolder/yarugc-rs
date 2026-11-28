@@ -621,7 +621,7 @@ mod tests {
     #[test]
     #[ignore = "requires a working wgpu adapter"]
     fn surface_alpha_conversion_gpu() {
-        let instance = wgpu::Instance::default();
+        let instance = Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
