@@ -254,7 +254,7 @@ impl Placehero {
 }
 
 fn app_logic(
-    app_state: &mut Placehero,
+    app_state: &Placehero,
     runtime: &tokio::runtime::Handle,
 ) -> impl WidgetView<Placehero> + use<> {
     Avatars::provide(
