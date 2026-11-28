@@ -38,10 +38,7 @@ struct TimeZone {
     offset: UtcOffset,
 }
 
-fn app_logic(
-    data: &Clocks,
-    runtime: &tokio::runtime::Handle,
-) -> impl WidgetView<Clocks> + use<> {
+fn app_logic(data: &Clocks, runtime: &tokio::runtime::Handle) -> impl WidgetView<Clocks> + use<> {
     let view = flex_col((
         // HACK: We add a spacer at the top for Android. See https://github.com/rust-windowing/winit/issues/2308
         FlexSpacer::Fixed(40.px()),
