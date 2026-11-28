@@ -409,7 +409,7 @@ impl Window {
             ChromeAction::ToggleMaximized => handle.set_maximized(!handle.is_maximized()),
             ChromeAction::ToggleMinimized => handle.set_minimized(true),
             ChromeAction::ShowMenu(position) => {
-                handle.show_window_menu(LogicalPosition::new(position.x, position.y))
+                handle.show_window_menu(LogicalPosition::new(position.x, position.y));
             }
             // Close policy belongs to the driver. Native drag continuation belongs to the compositor.
             ChromeAction::Close
