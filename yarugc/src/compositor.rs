@@ -183,6 +183,7 @@ impl Compositor {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const fn device(&self) -> &wgpu::Device {
         &self.device
     }
