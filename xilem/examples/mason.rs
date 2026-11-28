@@ -44,10 +44,7 @@ fn env_using() -> impl WidgetView<AppData> + use<> {
     })
 }
 
-fn app_logic(
-    data: &mut AppData,
-    runtime: &tokio::runtime::Handle,
-) -> impl WidgetView<AppData> + use<> {
+fn app_logic(data: &AppData, runtime: &tokio::runtime::Handle) -> impl WidgetView<AppData> + use<> {
     // here's some logic, deriving state for the view from our state
     let count = data.count;
     let button_label = if count == 1 {
