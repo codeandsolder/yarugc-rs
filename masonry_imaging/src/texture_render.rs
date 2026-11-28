@@ -10,6 +10,13 @@ use wgpu;
 
 use crate::PreparedFrame;
 
+#[cfg(any(
+    feature = "imaging_vello",
+    feature = "imaging_vello_hybrid",
+    all(feature = "imaging_skia", not(target_arch = "wasm32"))
+))]
+use cache::RendererCache;
+
 /// GPU target that Masonry content should be rendered into.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderTarget<'a> {
@@ -54,7 +61,7 @@ impl Backend {
         match self {
             Self::Vello => cfg!(feature = "imaging_vello"),
             Self::VelloHybrid => cfg!(feature = "imaging_vello_hybrid"),
-            Self::Skia => cfg!(feature = "imaging_skia"),
+            Self::Skia => cfg!(all(feature = "imaging_skia", not(target_arch = "wasm32"))),
         }
     }
 }
@@ -68,11 +75,11 @@ pub enum Error {
     /// Vello initialization failed.
     #[cfg(feature = "imaging_vello")]
     #[error("creating Vello renderer failed: {0}")]
-    CreateVello(#[source] crate::vello::Error),
+    CreateVello(#[source] imaging_vello::Error),
     /// Skia initialization failed.
-    #[cfg(feature = "imaging_skia")]
+    #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
     #[error("creating Skia renderer failed: {0}")]
-    CreateSkia(#[source] crate::skia::Error),
+    CreateSkia(#[source] imaging_skia::Error),
     /// The selected renderer could not paint the frame.
     #[error("rendering with {backend:?} failed: {source}")]
     Render {
@@ -90,11 +97,13 @@ pub struct Renderer(Inner);
 #[derive(Debug)]
 enum Inner {
     #[cfg(feature = "imaging_vello")]
-    Vello(Box<vello::Renderer>),
+    Vello(Box<cache::ViewRenderer<imaging_vello::VelloRenderer>>),
     #[cfg(feature = "imaging_vello_hybrid")]
-    VelloHybrid(Box<hybrid::Renderer>),
-    #[cfg(feature = "imaging_skia")]
-    Skia(Box<skia::Renderer>),
+    VelloHybrid(Box<cache::ViewRenderer<imaging_vello_hybrid::VelloHybridRenderer>>),
+    #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
+    Skia(
+        Box<RendererCache<imaging_skia::SkiaRenderer, (wgpu::Adapter, wgpu::Device, wgpu::Queue)>>,
+    ),
 }
 
 impl Renderer {
@@ -105,7 +114,8 @@ impl Renderer {
         all(
             feature = "imaging_vello",
             feature = "imaging_vello_hybrid",
-            feature = "imaging_skia"
+            feature = "imaging_skia",
+            not(target_arch = "wasm32")
         ),
         expect(
             clippy::unnecessary_wraps,
@@ -117,7 +127,7 @@ impl Renderer {
             Backend::Vello => {
                 #[cfg(feature = "imaging_vello")]
                 {
-                    Ok(Self(Inner::Vello(Box::new(vello::Renderer::new()))))
+                    Ok(Self(Inner::Vello(Box::new(RendererCache::new()))))
                 }
                 #[cfg(not(feature = "imaging_vello"))]
                 {
@@ -127,7 +137,7 @@ impl Renderer {
             Backend::VelloHybrid => {
                 #[cfg(feature = "imaging_vello_hybrid")]
                 {
-                    Ok(Self(Inner::VelloHybrid(Box::new(hybrid::Renderer::new()))))
+                    Ok(Self(Inner::VelloHybrid(Box::new(RendererCache::new()))))
                 }
                 #[cfg(not(feature = "imaging_vello_hybrid"))]
                 {
@@ -135,11 +145,11 @@ impl Renderer {
                 }
             }
             Backend::Skia => {
-                #[cfg(feature = "imaging_skia")]
+                #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
                 {
-                    Ok(Self(Inner::Skia(Box::new(skia::Renderer::new()))))
+                    Ok(Self(Inner::Skia(Box::new(RendererCache::new()))))
                 }
-                #[cfg(not(feature = "imaging_skia"))]
+                #[cfg(not(all(feature = "imaging_skia", not(target_arch = "wasm32"))))]
                 {
                     Err(Error::Unavailable(backend))
                 }
@@ -155,7 +165,7 @@ impl Renderer {
             Inner::Vello(_) => Backend::Vello,
             #[cfg(feature = "imaging_vello_hybrid")]
             Inner::VelloHybrid(_) => Backend::VelloHybrid,
-            #[cfg(feature = "imaging_skia")]
+            #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
             Inner::Skia(_) => Backend::Skia,
         }
     }
@@ -171,7 +181,7 @@ impl Renderer {
         #[cfg(not(any(
             feature = "imaging_vello",
             feature = "imaging_vello_hybrid",
-            feature = "imaging_skia"
+            all(feature = "imaging_skia", not(target_arch = "wasm32"))
         )))]
         {
             let _ = (target, frame);
@@ -180,15 +190,155 @@ impl Renderer {
         #[cfg(any(
             feature = "imaging_vello",
             feature = "imaging_vello_hybrid",
-            feature = "imaging_skia"
+            all(feature = "imaging_skia", not(target_arch = "wasm32"))
         ))]
         match &mut self.0 {
             #[cfg(feature = "imaging_vello")]
-            Inner::Vello(renderer) => renderer.render_to_texture(target, frame),
+            Inner::Vello(renderer) => {
+                renderer.render_view(target, frame, Backend::Vello, |device, queue| {
+                    imaging_vello::VelloRenderer::new(device, queue).map_err(Error::CreateVello)
+                })
+            }
             #[cfg(feature = "imaging_vello_hybrid")]
-            Inner::VelloHybrid(renderer) => renderer.render_to_texture(target, frame),
-            #[cfg(feature = "imaging_skia")]
-            Inner::Skia(renderer) => renderer.render_to_texture(target, frame),
+            Inner::VelloHybrid(renderer) => {
+                renderer.render_view(target, frame, Backend::VelloHybrid, |device, queue| {
+                    Ok(imaging_vello_hybrid::VelloHybridRenderer::new(
+                        device, queue,
+                    ))
+                })
+            }
+            #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
+            Inner::Skia(renderer) => renderer.render(
+                (
+                    target.adapter.clone(),
+                    target.device.clone(),
+                    target.queue.clone(),
+                ),
+                |(adapter, device, queue)| {
+                    imaging_skia::SkiaRenderer::new(adapter.clone(), device.clone(), queue.clone())
+                        .map_err(Error::CreateSkia)
+                },
+                Backend::Skia,
+                frame,
+                target.texture.clone(),
+            ),
+        }
+    }
+}
+
+#[cfg(any(
+    feature = "imaging_vello",
+    feature = "imaging_vello_hybrid",
+    all(feature = "imaging_skia", not(target_arch = "wasm32"))
+))]
+mod cache {
+    use imaging_wgpu::TextureRenderer;
+
+    use super::{Backend, Error, PreparedFrame};
+
+    // Store identity together with state: failed replacement retains the previous renderer.
+    #[derive(Debug)]
+    pub(super) struct RendererCache<R, K> {
+        entry: Option<(K, R)>,
+    }
+
+    impl<R, K: Eq> RendererCache<R, K> {
+        pub(super) const fn new() -> Self {
+            Self { entry: None }
+        }
+
+        fn get_or_try_init<E>(
+            &mut self,
+            key: K,
+            create: impl FnOnce(&K) -> Result<R, E>,
+        ) -> Result<&mut R, E> {
+            match &mut self.entry {
+                Some((cached, renderer)) if *cached == key => Ok(renderer),
+                entry => {
+                    let renderer = create(&key)?;
+                    Ok(&mut entry.insert((key, renderer)).1)
+                }
+            }
+        }
+    }
+
+    impl<R: TextureRenderer, K: Eq> RendererCache<R, K> {
+        pub(super) fn render(
+            &mut self,
+            key: K,
+            create: impl FnOnce(&K) -> Result<R, Error>,
+            backend: Backend,
+            mut frame: PreparedFrame<'_>,
+            target: R::TextureTarget,
+        ) -> Result<(), Error> {
+            self.get_or_try_init(key, create)?
+                .render_source_into_texture(&mut frame, target)
+                .map_err(|source| Error::Render { backend, source })
+        }
+    }
+
+    #[cfg(any(feature = "imaging_vello", feature = "imaging_vello_hybrid"))]
+    pub(super) type ViewRenderer<R> = RendererCache<R, (wgpu::Device, wgpu::Queue)>;
+
+    #[cfg(any(feature = "imaging_vello", feature = "imaging_vello_hybrid"))]
+    impl<R: TextureRenderer<TextureTarget = imaging_wgpu::TextureViewTarget>> ViewRenderer<R> {
+        pub(super) fn render_view(
+            &mut self,
+            target: super::RenderTarget<'_>,
+            frame: PreparedFrame<'_>,
+            backend: Backend,
+            create: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<R, Error>,
+        ) -> Result<(), Error> {
+            self.render(
+                (target.device.clone(), target.queue.clone()),
+                |(device, queue)| create(device.clone(), queue.clone()),
+                backend,
+                frame,
+                imaging_wgpu::TextureViewTarget::new(target.view, frame.width, frame.height),
+            )
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::RendererCache;
+
+        #[test]
+        fn cache_reuses_equal_keys_and_preserves_old_renderer_on_failure() {
+            let mut cache = RendererCache::new();
+            let first_key = String::from("first device");
+            let second_key = String::from("second device");
+            assert_eq!(
+                *cache
+                    .get_or_try_init(first_key.clone(), |_| Ok::<_, &str>(17))
+                    .unwrap(),
+                17
+            );
+            // Independent wrappers containing the same identity must not recreate the renderer.
+            assert_eq!(
+                *cache
+                    .get_or_try_init(first_key.clone(), |_| Err::<i32, _>("unexpected creation"))
+                    .unwrap(),
+                17
+            );
+            assert_eq!(
+                cache.get_or_try_init(second_key.clone(), |_| Err::<i32, _>(
+                    "device creation failed"
+                )),
+                Err("device creation failed")
+            );
+            assert_eq!(
+                *cache
+                    .get_or_try_init(first_key, |_| Err::<i32, _>("old renderer was lost"))
+                    .unwrap(),
+                17
+            );
+            assert_eq!(
+                *cache
+                    .get_or_try_init(second_key, |_| Ok::<_, &str>(42))
+                    .unwrap(),
+                42
+            );
         }
     }
 }
@@ -211,259 +361,6 @@ mod selection_tests {
                 }
                 Err(err) => panic!("unexpected renderer initialization error: {err}"),
             }
-        }
-    }
-}
-
-#[cfg(any(
-    all(feature = "imaging_skia", not(target_arch = "wasm32")),
-    feature = "imaging_vello",
-    feature = "imaging_vello_hybrid"
-))]
-mod shared_texture_renderer {
-    use imaging_wgpu::{TextureRenderer, TextureRendererError};
-
-    use crate::PreparedFrame;
-
-    // Store key and value together: an initialized renderer always has its
-    // corresponding GPU identity, and failed replacement retains the old entry.
-    #[derive(Debug)]
-    pub(super) struct RendererCache<R, K> {
-        entry: Option<(K, R)>,
-    }
-
-    impl<R, K: Eq> RendererCache<R, K> {
-        pub(super) const fn new() -> Self {
-            Self { entry: None }
-        }
-
-        pub(super) fn get_or_try_init<E>(
-            &mut self,
-            key: K,
-            create: impl FnOnce() -> Result<R, E>,
-        ) -> Result<&mut R, E> {
-            match &mut self.entry {
-                Some((cached, renderer)) if *cached == key => Ok(renderer),
-                entry => Ok(&mut entry.insert((key, create()?)).1),
-            }
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::RendererCache;
-
-        #[test]
-        fn cache_reuses_equal_keys_and_preserves_old_renderer_on_failure() {
-            let mut cache = RendererCache::new();
-            let first_key = String::from("first device");
-            let second_key = String::from("second device");
-            assert_eq!(
-                *cache
-                    .get_or_try_init(first_key.clone(), || Ok::<_, &str>(17))
-                    .unwrap(),
-                17
-            );
-            // Independent wrappers containing the same identity must not recreate the renderer.
-            assert_eq!(
-                *cache
-                    .get_or_try_init(first_key.clone(), || Err::<i32, _>("unexpected creation"))
-                    .unwrap(),
-                17
-            );
-            assert_eq!(
-                cache.get_or_try_init(second_key.clone(), || Err::<i32, _>(
-                    "device creation failed"
-                )),
-                Err("device creation failed")
-            );
-            assert_eq!(
-                *cache
-                    .get_or_try_init(first_key, || Err::<i32, _>("old renderer was lost"))
-                    .unwrap(),
-                17
-            );
-            assert_eq!(
-                *cache
-                    .get_or_try_init(second_key, || Ok::<_, &str>(42))
-                    .unwrap(),
-                42
-            );
-        }
-    }
-
-    // WGPU handles implement equality using their underlying resource identity.
-    // Cloned handles compare equal, unlike addresses of wrapper objects.
-    #[cfg(any(feature = "imaging_vello", feature = "imaging_vello_hybrid"))]
-    #[inline]
-    pub(super) fn device_queue_key(target: super::RenderTarget<'_>) -> (wgpu::Device, wgpu::Queue) {
-        (target.device.clone(), target.queue.clone())
-    }
-
-    pub(super) fn render_window_source_to_texture<R>(
-        renderer: &mut R,
-        frame: PreparedFrame<'_>,
-        target: R::TextureTarget,
-    ) -> Result<(), TextureRendererError>
-    where
-        R: TextureRenderer,
-    {
-        let mut frame = frame;
-        renderer.render_source_into_texture(&mut frame, target)
-    }
-}
-
-#[cfg(feature = "imaging_skia")]
-mod skia {
-    use super::shared_texture_renderer::{RendererCache, render_window_source_to_texture};
-    use crate::skia::{TargetRenderer, new_target_renderer};
-
-    use super::RenderTarget;
-    use super::{Backend, Error};
-    use crate::PreparedFrame;
-
-    /// Runtime renderer state for the Skia backend.
-    #[derive(Debug)]
-    pub(super) struct Renderer {
-        inner: RendererCache<TargetRenderer, (wgpu::Adapter, wgpu::Device, wgpu::Queue)>,
-    }
-
-    impl Renderer {
-        /// Create an empty renderer state.
-        pub(super) const fn new() -> Self {
-            Self {
-                inner: RendererCache::new(),
-            }
-        }
-
-        /// Render the given Masonry paint output into the provided target texture.
-        pub(super) fn render_to_texture(
-            &mut self,
-            target: RenderTarget<'_>,
-            frame: PreparedFrame<'_>,
-        ) -> Result<(), Error> {
-            let renderer = self.inner.get_or_try_init(
-                (
-                    target.adapter.clone(),
-                    target.device.clone(),
-                    target.queue.clone(),
-                ),
-                || {
-                    new_target_renderer(
-                        target.adapter.clone(),
-                        target.device.clone(),
-                        target.queue.clone(),
-                    )
-                    .map_err(Error::CreateSkia)
-                },
-            )?;
-
-            render_window_source_to_texture(renderer, frame, target.texture.clone()).map_err(
-                |source| Error::Render {
-                    backend: Backend::Skia,
-                    source,
-                },
-            )
-        }
-    }
-}
-
-#[cfg(feature = "imaging_vello")]
-mod vello {
-    use super::shared_texture_renderer::{
-        RendererCache, device_queue_key, render_window_source_to_texture,
-    };
-    use crate::vello::{TargetRenderer, TextureTarget, new_target_renderer};
-
-    use super::RenderTarget;
-    use super::{Backend, Error};
-    use crate::PreparedFrame;
-
-    /// Runtime renderer state for the Vello backend.
-    #[derive(Debug)]
-    pub(super) struct Renderer {
-        inner: RendererCache<TargetRenderer, (wgpu::Device, wgpu::Queue)>,
-    }
-
-    impl Renderer {
-        /// Create an empty renderer state.
-        pub(super) const fn new() -> Self {
-            Self {
-                inner: RendererCache::new(),
-            }
-        }
-
-        /// Render the given Masonry paint output into the provided target texture.
-        pub(super) fn render_to_texture(
-            &mut self,
-            target: RenderTarget<'_>,
-            frame: PreparedFrame<'_>,
-        ) -> Result<(), Error> {
-            let renderer = self.inner.get_or_try_init(device_queue_key(target), || {
-                new_target_renderer(target.device.clone(), target.queue.clone())
-                    .map_err(Error::CreateVello)
-            })?;
-
-            render_window_source_to_texture(
-                renderer,
-                frame,
-                TextureTarget::new(target.view, frame.width, frame.height),
-            )
-            .map_err(|source| Error::Render {
-                backend: Backend::Vello,
-                source,
-            })
-        }
-    }
-}
-
-#[cfg(feature = "imaging_vello_hybrid")]
-mod hybrid {
-    use super::shared_texture_renderer::{
-        RendererCache, device_queue_key, render_window_source_to_texture,
-    };
-    use crate::vello_hybrid::{TargetRenderer, TextureTarget, new_target_renderer};
-
-    use super::RenderTarget;
-    use super::{Backend, Error};
-    use crate::PreparedFrame;
-
-    /// Runtime renderer state for the Vello Hybrid backend.
-    #[derive(Debug)]
-    pub(super) struct Renderer {
-        inner: RendererCache<TargetRenderer, (wgpu::Device, wgpu::Queue)>,
-    }
-
-    impl Renderer {
-        /// Create an empty renderer state.
-        pub(super) const fn new() -> Self {
-            Self {
-                inner: RendererCache::new(),
-            }
-        }
-
-        /// Render the given Masonry paint output into the provided target texture.
-        pub(super) fn render_to_texture(
-            &mut self,
-            target: RenderTarget<'_>,
-            frame: PreparedFrame<'_>,
-        ) -> Result<(), Error> {
-            let renderer = self.inner.get_or_try_init(device_queue_key(target), || {
-                Ok(new_target_renderer(
-                    target.device.clone(),
-                    target.queue.clone(),
-                ))
-            })?;
-
-            render_window_source_to_texture(
-                renderer,
-                frame,
-                TextureTarget::new(target.view, frame.width, frame.height),
-            )
-            .map_err(|source| Error::Render {
-                backend: Backend::VelloHybrid,
-                source,
-            })
         }
     }
 }

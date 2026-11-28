@@ -2716,7 +2716,6 @@ dependencies = [
  "imaging",
  "imaging_skia",
  "imaging_vello",
- "imaging_vello_cpu",
  "imaging_vello_hybrid",
  "imaging_wgpu",
  "kurbo",
@@ -6692,12 +6691,16 @@ version = "0.4.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
+ "console_error_panic_hook",
+ "futures-channel",
  "masonry",
  "masonry_core",
  "masonry_imaging",
  "peniko",
  "pollster",
  "skrifa 0.49.0",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wgpu",
 ]
 

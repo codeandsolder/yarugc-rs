@@ -7,11 +7,9 @@
 //! Imaging helpers owned by Masonry.
 //!
 //! `masonry_imaging` owns the bridge between Masonry paint output and concrete imaging backends.
-//! In this first slice that means:
 //!
 //! - preparing flattened Masonry frame content from base content plus overlays
-//! - exposing backend-specific renderer modules for `imaging_vello`,
-//!   `imaging_vello_hybrid`, `imaging_vello_cpu`, and `imaging_skia`
+//! - selecting explicitly enabled GPU rendering backends without owning their device
 //! - exposing host-neutral texture rendering helpers for writing into caller-provided WGPU
 //!   targets
 //!
@@ -21,10 +19,9 @@
 //!
 //! No rendering backend is enabled by default. Hosts opt into the implementations they use.
 //!
-//! - `imaging_vello`: Enables the `vello` module and texture rendering support.
-//! - `imaging_vello_hybrid`: Enables the `vello_hybrid` module and texture rendering support.
-//! - `imaging_vello_cpu`: Enables the `vello_cpu` module for headless image rendering only.
-//! - `imaging_skia`: Enables the `skia` module and texture rendering support on non-wasm targets.
+//! - `imaging_vello`: Enables Vello texture rendering on native and browser WebGPU.
+//! - `imaging_vello_hybrid`: Enables Vello Hybrid texture rendering on native and browser WebGPU.
+//! - `imaging_skia`: Enables native Skia texture rendering.
 
 // LINEBENDER LINT SET - lib.rs - v3
 // See https://linebender.org/wiki/canonical-lints/
@@ -40,40 +37,10 @@ use imaging::{PaintSink, Painter};
 use kurbo::{Affine, Rect};
 use peniko::Color;
 
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "imaging_vello", feature = "imaging_vello_hybrid")
-))]
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Keep device initialization internal under the workspace unreachable_pub lint."
-)]
-mod headless_wgpu;
-
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "imaging_vello", feature = "imaging_vello_hybrid")
-))]
-pub use headless_wgpu::InitError as HeadlessInitError;
-
-/// Masonry helpers for rendering retained scenes with `imaging_skia`.
-#[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
-pub mod skia;
 /// Host-neutral texture rendering helpers for texture-capable backends.
-#[cfg(not(target_arch = "wasm32"))]
 pub mod texture_render;
-/// Masonry helpers for rendering retained scenes with `imaging_vello`.
-#[cfg(all(not(target_arch = "wasm32"), feature = "imaging_vello"))]
-pub mod vello;
-/// Masonry helpers for rendering retained scenes with `imaging_vello_cpu`.
-#[cfg(feature = "imaging_vello_cpu")]
-pub mod vello_cpu;
-/// Masonry helpers for rendering retained scenes with `imaging_vello_hybrid`.
-#[cfg(all(not(target_arch = "wasm32"), feature = "imaging_vello_hybrid"))]
-pub mod vello_hybrid;
 
 pub use imaging::render::ImageRenderer;
-#[cfg(not(target_arch = "wasm32"))]
 pub use imaging_wgpu::TextureRenderer;
 
 /// A Masonry overlay layer ready to be composited into window space.

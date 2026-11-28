@@ -3,25 +3,15 @@
 // Serve the wasm-bindgen output of the browser_lifecycle example to Chromium.
 // Usage: node lifecycle.mjs <wasm-bindgen-output-directory> <chromium-executable>
 
-import { createServer } from "node:http";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { spawn } from "node:child_process";
-import assert from "node:assert/strict";
+import { runBrowserTest } from "../../../.github/scripts/browser-test.mjs";
 
 const [directory, chromium] = process.argv.slice(2);
-if (!directory || !chromium) {
-    throw new Error("Specify the generated wasm-bindgen directory and Chromium executable");
-}
-const root = resolve(directory);
-const html = '<!doctype html><html><body data-result="pending"><script type="module" src="/test.js"></script></body></html>';
-const test = [
-    'import init from "/browser_lifecycle.js";',
+const script = [
+    'const {default: init} = await import("/browser_lifecycle.js");',
     'const node = id => document.getElementById(id);',
     'const check = (condition, detail) => { if (!condition) throw new Error(detail); };',
     'const wait = ms => new Promise(resolve => setTimeout(resolve, ms));',
     'const until = async predicate => { for (let n = 0; n < 100; n++) { if (predicate()) return; await wait(10); } throw new Error("Timed out"); };',
-    'try {',
     '  await init();',
     '  await until(() => typeof globalThis.resolveRequest0 === "function" && node("target"));',
     '  const old = node("target");',
@@ -105,51 +95,7 @@ const test = [
     '  await until(() => typeof globalThis.resolveRequest1 === "function");',
     '  globalThis.resolveRequest1("current");',
     '  await until(() => node("output").textContent === "current");',
-    '  document.body.dataset.result = "passed";',
-    '} catch (error) {',
-    '  document.body.dataset.result = "failed";',
-    '  document.body.dataset.error = String(error);',
-    '}',
 ].join("\n");
 
-const server = createServer(async (request, response) => {
-    try {
-        if (request.url === "/") {
-            response.writeHead(200, { "Content-Type": "text/html" }).end(html);
-        } else if (request.url === "/test.js") {
-            response.writeHead(200, { "Content-Type": "application/javascript" }).end(test);
-        } else if (request.url === "/browser_lifecycle.js" || request.url === "/browser_lifecycle_bg.wasm") {
-            const file = request.url.slice(1);
-            response.writeHead(200, { "Content-Type": file.endsWith(".wasm") ? "application/wasm" : "application/javascript" });
-            response.end(await readFile(join(root, file)));
-        } else {
-            response.writeHead(404).end();
-        }
-    } catch {
-        response.writeHead(500).end();
-    }
-});
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-const profile = await mkdtemp(join(root, "chromium-"));
-try {
-    const browser = spawn(chromium, [
-        "--headless", "--disable-gpu", "--disable-background-networking",
-        "--no-first-run", "--no-default-browser-check", "--disable-sync",
-        "--user-data-dir=" + profile,
-        "--dump-dom", "--virtual-time-budget=5000",
-        "http://127.0.0.1:" + server.address().port + "/",
-    ]);
-    let output = "", errors = "";
-    browser.stdout.on("data", chunk => output += chunk);
-    browser.stderr.on("data", chunk => errors += chunk);
-    const code = await new Promise((resolve, reject) => {
-        browser.once("error", reject);
-        browser.once("close", resolve);
-    });
-    assert.equal(code, 0, errors);
-    assert.match(output, /data-result="passed"/, output + "\n" + errors);
-    console.log("Browser lifecycle regression passed");
-} finally {
-    server.close();
-    await rm(profile, { recursive: true, force: true });
-}
+await runBrowserTest({directory, chromium, script});
+console.log("Browser lifecycle regression passed");
