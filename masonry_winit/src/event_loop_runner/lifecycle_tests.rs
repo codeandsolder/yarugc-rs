@@ -15,14 +15,7 @@ struct Driver {
 }
 
 impl AppDriver for Driver {
-    fn on_action(
-        &mut self,
-        _: WindowId,
-        _: &mut DriverCtx<'_>,
-        _: WidgetId,
-        _: ErasedAction,
-    ) {
-    }
+    fn on_action(&mut self, _: WindowId, _: &mut DriverCtx<'_>, _: WidgetId, _: ErasedAction) {}
 
     fn on_start(&mut self, _: &mut MasonryState) {
         self.starts += 1;
