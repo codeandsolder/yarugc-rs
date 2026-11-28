@@ -162,11 +162,10 @@ pub(super) fn new_test_window() -> CachedWindow {
             .with_props(Background::Color(Color::from_rgba8(255, 0, 0, 128))),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
-            use_system_fonts: false,
+            font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(4, 4),
             scale_factor: 1.0,
-            test_font: None,
         },
         |_| {},
     )
@@ -372,11 +371,10 @@ pub(super) async fn exercise_readouts(
         NewWidget::new(grid).with_props(Dimensions::STRETCH),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
-            use_system_fonts: false,
+            font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(EXTENT[0], EXTENT[1]),
             scale_factor: 1.0,
-            test_font: None,
         },
         |_| {},
     );

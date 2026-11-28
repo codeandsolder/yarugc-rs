@@ -5,7 +5,7 @@ use crate::Placement;
 use masonry_core::kurbo::Rect;
 use wgpu::util::DeviceExt;
 
-pub use masonry_imaging::texture_render::AlphaMode;
+pub use masonry_imaging::AlphaMode;
 
 /// Persistent RGBA8 content, in physical pixels.
 #[derive(Debug)]

@@ -132,11 +132,10 @@ fn content_window_refresh_uses_post_rewrite_extent() {
         NewWidget::new(SizedBox::empty().size(Length::ZERO, Length::ZERO)),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
-            use_system_fonts: false,
+            font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::Content,
             size: PhysicalSize::new(0, 0),
             scale_factor: 1.0,
-            test_font: None,
         },
         |_| {},
     );

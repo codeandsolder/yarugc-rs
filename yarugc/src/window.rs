@@ -146,7 +146,7 @@ impl CachedWindow {
         let size = self.root.size();
         let extent = [size.width, size.height];
         let backend = renderer.backend();
-        let alpha_mode = backend.alpha_mode();
+        let alpha_mode = backend.output_alpha();
         let needs_rewrite = self.root.needs_rewrite_passes();
         if extent.contains(&0) && !needs_rewrite {
             self.surface = None;
