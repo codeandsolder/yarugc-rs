@@ -56,6 +56,8 @@ pub enum ReadoutError {
     DifferentDevice,
     /// The selected backend could not prepare the shared glyph atlas.
     Atlas(String),
+    /// Formatting the generated atlas shader failed.
+    ShaderSource,
 }
 
 impl std::fmt::Display for ReadoutError {
@@ -69,6 +71,7 @@ impl std::fmt::Display for ReadoutError {
             Self::UnknownSlot => f.write_str("unknown readout slot"),
             Self::DifferentDevice => f.write_str("readout compositor uses a different device"),
             Self::Atlas(error) => write!(f, "shared glyph atlas: {error}"),
+            Self::ShaderSource => f.write_str("could not generate atlas shader source"),
         }
     }
 }
@@ -85,7 +88,7 @@ pub struct ReadoutStyle<'a> {
     pub advance: Option<f32>,
     /// Enable font hinting, matching the ordinary glyph cache policy.
     pub hint: bool,
-    /// Signed F2Dot14 variation coordinates, in font-axis order.
+    /// Signed `F2Dot14` variation coordinates, in font-axis order.
     pub normalized_coords: &'a [i16],
 }
 
@@ -130,10 +133,11 @@ pub struct ReadoutBatch {
     binding: wgpu::BindGroup,
 }
 
-fn create_pipeline(
+fn create_atlas_layout(
     device: &wgpu::Device,
     pages: usize,
-) -> Result<(wgpu::BindGroupLayout, wgpu::RenderPipeline), ReadoutError> {
+) -> Result<(wgpu::BindGroupLayout, String), ReadoutError> {
+    use std::fmt::Write as _;
     let count = u32::try_from(pages).map_err(|_| ReadoutError::InvalidExtent)?;
     let limits = device.limits();
     if count > limits.max_sampled_textures_per_shader_stage
@@ -173,7 +177,6 @@ fn create_pipeline(
     ];
     let mut declarations = String::new();
     let mut cases = String::new();
-    use std::fmt::Write as _;
     for page in 0..count {
         let binding = page + 3;
         entries.push(wgpu::BindGroupLayoutEntry {
@@ -190,8 +193,8 @@ fn create_pipeline(
             declarations,
             "@group(0) @binding({binding}) var page_{page}: texture_2d<f32>;"
         )
-        .expect("writing to a string cannot fail");
-        writeln!(cases, "case {page}u: {{ return textureSampleLevel(page_{page}, atlas_sampler, texel / vec2<f32>(textureDimensions(page_{page})), 0.0).a; }}").expect("writing to a string cannot fail");
+        .map_err(|_| ReadoutError::ShaderSource)?;
+        writeln!(cases, "case {page}u: {{ return textureSampleLevel(page_{page}, atlas_sampler, texel / vec2<f32>(textureDimensions(page_{page})), 0.0).a; }}").map_err(|_| ReadoutError::ShaderSource)?;
     }
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("yarugc readout layout"),
@@ -200,6 +203,14 @@ fn create_pipeline(
     let source = include_str!("readout.wgsl")
         .replace("// ATLAS_BINDINGS", &declarations)
         .replace("// ATLAS_CASES", &cases);
+    Ok((layout, source))
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    pages: usize,
+) -> Result<(wgpu::BindGroupLayout, wgpu::RenderPipeline), ReadoutError> {
+    let (layout, source) = create_atlas_layout(device, pages)?;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("yarugc readout shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -243,7 +254,7 @@ fn create_pipeline(
 
 impl ReadoutRenderer {
     /// Prewarm only the requested alphabet in the same atlas used by ordinary UI text.
-    /// Pass the same FontData identity used for normal text to reuse matching entries.
+    /// Pass the same `FontData` identity used for normal text to reuse matching entries.
     /// The empty cell and space are transparent.
     /// # Errors
     /// Returns an error for invalid fonts, unsupported glyphs, extents or backend.
@@ -383,6 +394,32 @@ impl ReadoutRenderer {
                 contents: bytemuck::cast_slice(&values),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
+        let binding = self.create_batch_binding(&glyph_buffer)?;
+        Ok(ReadoutBatch {
+            surface: compositor
+                .create_surface(extent, AlphaMode::Premultiplied)
+                .ok_or(ReadoutError::InvalidExtent)?,
+            _atlas: self.atlas.clone(),
+            glyphs: Arc::clone(&self.glyphs),
+            pipeline: self.pipeline.clone(),
+            clear_pipeline: self.clear_pipeline.clone(),
+            damage,
+            last_stats: None,
+            queue: self.queue.clone(),
+            ranges,
+            dirty: Some(0..0),
+            values,
+            vertices: vertex_buffer,
+            vertex_count,
+            glyph_buffer,
+            binding,
+        })
+    }
+
+    fn create_batch_binding(
+        &self,
+        glyph_buffer: &wgpu::Buffer,
+    ) -> Result<wgpu::BindGroup, ReadoutError> {
         let mut entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -403,30 +440,11 @@ impl ReadoutRenderer {
                 resource: wgpu::BindingResource::TextureView(view),
             });
         }
-        let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("yarugc readout batch"),
             layout: &self.layout,
             entries: &entries,
-        });
-        Ok(ReadoutBatch {
-            surface: compositor
-                .create_surface(extent, AlphaMode::Premultiplied)
-                .ok_or(ReadoutError::InvalidExtent)?,
-            _atlas: self.atlas.clone(),
-            glyphs: Arc::clone(&self.glyphs),
-            pipeline: self.pipeline.clone(),
-            clear_pipeline: self.clear_pipeline.clone(),
-            damage,
-            last_stats: None,
-            queue: self.queue.clone(),
-            ranges,
-            dirty: Some(0..0),
-            values,
-            vertices: vertex_buffer,
-            vertex_count,
-            glyph_buffer,
-            binding,
-        })
+        }))
     }
 }
 
