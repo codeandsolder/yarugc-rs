@@ -89,6 +89,13 @@ pub enum Error {
     #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
     #[error("creating Skia renderer failed: {0}")]
     CreateSkia(#[source] imaging_skia::Error),
+    /// The selected renderer does not expose a shared glyph atlas.
+    #[error("renderer {0:?} does not expose a shared glyph atlas")]
+    NoGlyphAtlas(Backend),
+    /// Preparing fixed-cell glyphs failed.
+    #[cfg(feature = "imaging_vello_hybrid")]
+    #[error("preparing shared glyph atlas failed: {0}")]
+    PrepareGlyphs(#[from] crate::PrepareOutlineGlyphsError),
     /// The selected renderer could not paint the frame.
     #[error("rendering with {backend:?} failed: {source}")]
     Render {
@@ -179,6 +186,51 @@ impl Renderer {
         }
     }
 
+    /// Prewarm a fixed-cell monochrome glyph subset in the selected renderer's atlas.
+    ///
+    /// The returned lease keeps glyphs resident while an external layer uses them.
+    /// # Errors
+    /// Returns an error if the backend cannot expose its atlas or a glyph cannot be cached.
+    #[cfg(feature = "imaging_vello_hybrid")]
+    pub fn prepare_outline_glyphs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        font: &peniko::FontData,
+        style: crate::OutlineGlyphStyle<'_>,
+        glyph_ids: &[u32],
+    ) -> Result<crate::PreparedOutlineGlyphs, Error> {
+        match &mut self.0 {
+            Inner::VelloHybrid(renderer) => Ok(renderer
+                .get_or_try_init((device.clone(), queue.clone()), |(device, queue)| {
+                    Ok::<_, Error>(imaging_vello_hybrid::VelloHybridRenderer::new(
+                        device.clone(),
+                        queue.clone(),
+                    ))
+                })?
+                .prepare_outline_glyphs(font, style, glyph_ids)?),
+            #[cfg(feature = "imaging_vello")]
+            Inner::Vello(_) => Err(Error::NoGlyphAtlas(Backend::Vello)),
+            #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
+            Inner::Skia(_) => Err(Error::NoGlyphAtlas(Backend::Skia)),
+        }
+    }
+
+    /// Cache residency on the currently initialized device.
+    #[cfg(feature = "imaging_vello_hybrid")]
+    #[must_use = "Inspect the current shared glyph atlas residency and reuse."]
+    pub fn glyph_atlas_stats(&self) -> Option<crate::GlyphAtlasStats> {
+        match &self.0 {
+            Inner::VelloHybrid(renderer) => renderer
+                .get()
+                .and_then(imaging_vello_hybrid::VelloHybridRenderer::glyph_atlas_stats),
+            #[cfg(feature = "imaging_vello")]
+            Inner::Vello(_) => None,
+            #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
+            Inner::Skia(_) => None,
+        }
+    }
+
     /// Render the given Masonry paint output into the provided target texture.
     /// # Errors
     /// Returns an error if backend initialization or rendering fails.
@@ -256,7 +308,12 @@ mod cache {
             Self { entry: None }
         }
 
-        fn get_or_try_init<E>(
+        #[cfg(feature = "imaging_vello_hybrid")]
+        pub(super) fn get(&self) -> Option<&R> {
+            self.entry.as_ref().map(|(_, renderer)| renderer)
+        }
+
+        pub(super) fn get_or_try_init<E>(
             &mut self,
             key: K,
             create: impl FnOnce(&K) -> Result<R, E>,

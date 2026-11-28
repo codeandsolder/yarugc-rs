@@ -41,6 +41,10 @@ use peniko::Color;
 pub mod texture_render;
 
 pub use imaging::render::ImageRenderer;
+#[cfg(feature = "imaging_vello_hybrid")]
+pub use imaging_vello_hybrid::{
+    GlyphAtlasStats, OutlineGlyphStyle, PrepareOutlineGlyphsError, PreparedOutlineGlyphs,
+};
 pub use imaging_wgpu::TextureRenderer;
 
 /// Alpha representation of a GPU texture.

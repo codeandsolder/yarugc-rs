@@ -334,14 +334,16 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
     );
 }
 
+#[cfg(feature = "readouts")]
 pub(super) async fn exercise_readouts(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     #[cfg(not(target_arch = "wasm32"))] timestamps_available: bool,
 ) {
-    use masonry::widgets::{Grid, GridParams};
-    use yarugc::{ReadoutError, ReadoutRenderer, ReadoutSlot};
+    use masonry::parley::{FontFamily, FontFamilyName, StyleProperty};
+    use masonry::widgets::{Grid, GridParams, Label};
+    use yarugc::{ReadoutError, ReadoutRenderer, ReadoutSlot, ReadoutStyle};
 
     const EXTENT: [u32; 2] = [2048, 512];
     const COUNT: usize = 256;
@@ -351,7 +353,7 @@ pub(super) async fn exercise_readouts(
         include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
 
     let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut renderer = Renderer::new(Backend::Vello).unwrap();
+    let mut renderer = Renderer::new(Backend::VelloHybrid).unwrap();
     let mut grid = Grid::with_dimensions(usize::from(COLUMNS), usize::from(ROWS));
     let mut ids = Vec::with_capacity(COUNT);
     for row in 0..ROWS {
@@ -394,8 +396,72 @@ pub(super) async fn exercise_readouts(
         })
         .collect();
 
-    let glyphs =
-        ReadoutRenderer::new(device, queue, FONT, 14.0, "0123456789.+-− kMµ°m/s".chars()).unwrap();
+    let font = peniko::FontData::new(peniko::Blob::new(Arc::new(FONT)), 0);
+    // Register the exact same Blob, then let Parley shape an ordinary label.
+    // A single leading glyph at integral x with vertical hinting has phase 0.
+    let mut label = CachedWindow::new(
+        NewWidget::new(
+            Label::new("0")
+                .with_style(FontFamily::Single(FontFamilyName::named("Roboto")))
+                .with_style(StyleProperty::FontSize(14.0))
+                .with_hint(true),
+        ),
+        RenderRootOptions {
+            default_properties: Arc::new(DefaultProperties::new()),
+            font_context: masonry_core::app::empty_font_context(),
+            size_policy: WindowSizePolicy::User,
+            size: PhysicalSize::new(64, 32),
+            scale_factor: 1.0,
+        },
+        |_| {},
+    );
+    assert!(!label.root().register_fonts(font.data.clone()).is_empty());
+    assert!(matches!(
+        refresh(&mut label, &mut renderer),
+        Refresh::Painted { .. }
+    ));
+    let ordinary = renderer.glyph_atlas_stats().unwrap();
+    assert_eq!(ordinary.entries, 1);
+    let glyphs = ReadoutRenderer::new(
+        &mut renderer,
+        device,
+        queue,
+        &font,
+        ReadoutStyle {
+            font_size: 14.0,
+            advance: None,
+            hint: true,
+            normalized_coords: &[],
+        },
+        "0123456789.+-− kMµ°m/s".chars(),
+    )
+    .unwrap();
+    let preflight = renderer.glyph_atlas_stats().unwrap();
+    assert!(preflight.entries > 0);
+    assert!(
+        preflight.hits > ordinary.hits,
+        "prewarm must reuse the ordinary label glyph"
+    );
+    assert_eq!(glyphs.cell_size()[0], glyphs.cell_size()[0].ceil());
+    let second = ReadoutRenderer::new(
+        &mut renderer,
+        device,
+        queue,
+        &font,
+        ReadoutStyle {
+            font_size: 14.0,
+            advance: Some(12.5),
+            hint: true,
+            normalized_coords: &[],
+        },
+        "0123".chars(),
+    )
+    .unwrap();
+    assert_eq!(second.cell_size()[0], 12.5);
+    let reused = renderer.glyph_atlas_stats().unwrap();
+    assert_eq!(reused.entries, preflight.entries);
+    assert!(reused.hits >= preflight.hits + 4);
+    drop(second);
     let mut batch = glyphs.prepare(&compositor, EXTENT, &slots).unwrap();
     assert_eq!(
         batch.cell_count(),
@@ -505,6 +571,57 @@ pub(super) async fn exercise_readouts(
         );
     }
 
+    // A changed slot should reconstruct only its actual tiles, and produce
+    // exactly the same image as reconstructing the entire layer.
+    assert!(batch.set_text(0, "0").unwrap());
+    assert!(draw_batch(&mut batch));
+    let sparse_stats = batch.last_raster_stats().unwrap();
+    assert!(!sparse_stats.full);
+    assert!(sparse_stats.pixels < u64::from(EXTENT[0]) * u64::from(EXTENT[1]));
+    let sparse_pixels = read_composition(device, queue, &compositor, &composition, &target).await;
+    batch.invalidate_surface();
+    assert!(draw_batch(&mut batch));
+    let full_stats = batch.last_raster_stats().unwrap();
+    assert!(full_stats.full);
+    assert!(sparse_stats.vertices < full_stats.vertices);
+    assert_eq!(
+        sparse_pixels,
+        read_composition(device, queue, &compositor, &composition, &target).await
+    );
+    assert!(batch.set_text(0, "1.00 km").unwrap());
+    assert!(draw_batch(&mut batch));
+
+    // The test below uses a second slot at the same transformed geometry.
+    // Reconstructing a changed lower readout must retain the translucent
+    // unchanged readout drawn over it, in the same painter order.
+    let mut overlap_slots = slots.clone();
+    overlap_slots.insert(
+        1,
+        ReadoutSlot {
+            geometry: slots[0].geometry.clone(),
+            cells: 10,
+            color: [0.2, 0.8, 0.3, 0.5],
+        },
+    );
+    let mut overlap = glyphs.prepare(&compositor, EXTENT, &overlap_slots).unwrap();
+    assert!(overlap.set_text(0, "999 m").unwrap());
+    assert!(overlap.set_text(1, "999 m").unwrap());
+    assert!(overlap.set_text(COUNT, "1.00 km").unwrap());
+    assert!(draw_batch(&mut overlap));
+    let overlap_composition = compositor
+        .prepare(EXTENT, &[Layer::at(overlap.surface(), [0., 0.])])
+        .unwrap();
+    assert!(overlap.set_text(0, "1").unwrap());
+    assert!(draw_batch(&mut overlap));
+    assert!(!overlap.last_raster_stats().unwrap().full);
+    let partial = read_composition(device, queue, &compositor, &overlap_composition, &target).await;
+    overlap.invalidate_surface();
+    assert!(draw_batch(&mut overlap));
+    assert_eq!(
+        partial,
+        read_composition(device, queue, &compositor, &overlap_composition, &target).await
+    );
+
     #[cfg(not(target_arch = "wasm32"))]
     {
         // Exercise the CPU-only update path without measuring text formatting,
@@ -570,7 +687,7 @@ pub(super) async fn exercise_readouts(
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
 // Isolate GPU raster/composition using timestamps. Queue staging uploads happen
 // before the first encoder timestamp, and formatting is outside these intervals.
 fn measure_readout_gpu(

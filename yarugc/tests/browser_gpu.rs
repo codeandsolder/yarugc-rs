@@ -31,6 +31,7 @@ pub async fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) {
     );
     let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
     host_contract::exercise(&adapter, &device, &queue).await;
+    #[cfg(feature = "readouts")]
     host_contract::exercise_readouts(&adapter, &device, &queue).await;
     present_window(&adapter, &device, &queue, &surface, extent).await;
 }

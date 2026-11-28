@@ -26,6 +26,7 @@ fn cached_window_and_dynamic_layer_on_host_device() {
     pollster::block_on(host_contract::exercise(&adapter, &device, &queue));
 }
 
+#[cfg(feature = "readouts")]
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn fixed_readouts_share_one_dynamic_layer() {

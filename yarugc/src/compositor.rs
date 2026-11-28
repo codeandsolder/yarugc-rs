@@ -5,7 +5,7 @@ use crate::Placement;
 use masonry_core::kurbo::Rect;
 use wgpu::util::DeviceExt;
 
-pub use masonry_imaging::AlphaMode;
+use masonry_imaging::AlphaMode;
 
 /// Persistent RGBA8 content, in physical pixels.
 #[derive(Debug)]
@@ -183,6 +183,7 @@ impl Compositor {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const fn device(&self) -> &wgpu::Device {
         &self.device
     }
