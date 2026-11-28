@@ -111,7 +111,9 @@ pub(crate) fn status_html_to_plaintext(content: &str) -> String {
             html5gum::Token::EndTag(tag) => text.end(&tag.name.0),
             html5gum::Token::String(value) => text.emit(&String::from_utf8_lossy(&value.value.0)),
             html5gum::Token::Error(error) => tracing::debug!(?error, "Malformed HTML token"),
-            html5gum::Token::Comment(_) | html5gum::Token::Doctype(_) => {}
+            html5gum::Token::Comment(_)
+            | html5gum::Token::Doctype(_)
+            | html5gum::Token::ProcessingInstruction(_) => {}
         }
     }
     text.result.truncate(text.result.trim_end().len());
@@ -129,6 +131,14 @@ mod tests {
                 "<p>A &amp; B<br>hello</p><p><a><span class='invisible'>https://</span><span class='ellipsis'>example</span><span class='invisible'>.com</span></a></p>"
             ),
             "A & B\nhello\n\nexample..."
+        );
+    }
+
+    #[test]
+    fn non_displayed_document_metadata() {
+        assert_eq!(
+            status_html_to_plaintext("<!DOCTYPE html><?test hidden?>a<!-- hidden -->b"),
+            "ab"
         );
     }
 
