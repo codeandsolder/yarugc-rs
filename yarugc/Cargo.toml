@@ -22,14 +22,13 @@ peniko.workspace = true
 [dev-dependencies]
 futures-channel = "0.3.34"
 masonry_imaging = { workspace = true, features = ["imaging_vello"] }
+masonry.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles", "parking_lot"] }
-masonry = { workspace = true, features = ["testing"] }
 pollster = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-masonry.workspace = true
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook.workspace = true

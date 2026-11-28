@@ -100,6 +100,52 @@ fn write_dynamic(queue: &wgpu::Queue, surface: &Surface, color: [u8; 4]) {
     );
 }
 
+// A real leaf widget marks its paint as an external host surface. Using the
+// core Widget contract avoids pulling the native test harness into WebGPU.
+struct ExternalLayerWidget;
+
+impl masonry_core::core::Widget for ExternalLayerWidget {
+    type Action = masonry_core::core::NoAction;
+
+    fn register_children(&mut self, _: &mut masonry_core::core::RegisterCtx<'_>) {}
+
+    fn measure(
+        &mut self,
+        _: &mut masonry_core::core::MeasureCtx<'_>,
+        _: &masonry_core::core::PropertiesRef<'_>,
+        _: masonry_core::kurbo::Axis,
+        _: masonry_core::layout::LenReq,
+        _: Option<masonry_core::layout::Length>,
+    ) -> masonry_core::layout::Length {
+        masonry_core::layout::Length::px(2.0)
+    }
+
+    fn layout(
+        &mut self,
+        _: &mut masonry_core::core::LayoutCtx<'_>,
+        _: &masonry_core::core::PropertiesRef<'_>,
+        _: masonry_core::kurbo::Size,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        ctx: &mut masonry_core::core::PaintCtx<'_>,
+        _: &masonry_core::core::PropertiesRef<'_>,
+        _: &mut masonry_core::imaging::Painter<'_>,
+    ) {
+        ctx.set_paint_layer_mode(masonry_core::core::PaintLayerMode::External);
+    }
+
+    fn accessibility_role(&self) -> masonry_core::accesskit::Role {
+        masonry_core::accesskit::Role::GenericContainer
+    }
+
+    fn children_ids(&self) -> masonry_core::core::ChildrenIds {
+        Default::default()
+    }
+}
+
 pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, queue: &wgpu::Queue) {
     let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
     let mut renderer = Renderer::new(Backend::Vello).unwrap();
@@ -180,18 +226,11 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
     assert_pixel(&pixels, 0, 5, [192, 128, 63, 255]);
     assert_pixel(&pixels, 3, 5, [0, 0, 255, 255]);
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         // Failed visual refreshes must not consume the incremental accessibility
         // update: retry after removing an unsupported external layer.
         let base_id = window.root().get_layer_root(0).unwrap().id();
-        let external = NewWidget::new(
-            masonry::testing::ModularWidget::new(())
-                .measure_fn(|_, _, _, _, _, _| masonry::layout::AsUnit::px(2.0))
-                .paint_fn(|_, ctx, _, _| {
-                    ctx.set_paint_layer_mode(masonry_core::core::PaintLayerMode::External)
-                }),
-        );
+        let external = NewWidget::new(ExternalLayerWidget);
         let external_id = external.id();
         window.root().add_layer(
             external,
