@@ -249,6 +249,26 @@ mod shared_texture_renderer {
         }
     }
 
+    // WGPU handles implement equality using their underlying resource identity.
+    // Cloned handles compare equal, unlike addresses of wrapper objects.
+    #[cfg(any(feature = "imaging_vello", feature = "imaging_vello_hybrid"))]
+    #[inline]
+    pub(super) fn device_queue_key(target: super::RenderTarget<'_>) -> (wgpu::Device, wgpu::Queue) {
+        (target.device.clone(), target.queue.clone())
+    }
+
+    pub(super) fn render_window_source_to_texture<R>(
+        renderer: &mut R,
+        frame: PreparedFrame<'_>,
+        target: R::TextureTarget,
+    ) -> Result<(), TextureRendererError>
+    where
+        R: TextureRenderer,
+    {
+        let mut frame = frame;
+        renderer.render_source_into_texture(&mut frame, target)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::RendererCache;
@@ -290,26 +310,6 @@ mod shared_texture_renderer {
                 42
             );
         }
-    }
-
-    // WGPU handles implement equality using their underlying resource identity.
-    // Cloned handles compare equal, unlike addresses of wrapper objects.
-    #[cfg(any(feature = "imaging_vello", feature = "imaging_vello_hybrid"))]
-    #[inline]
-    pub(super) fn device_queue_key(target: super::RenderTarget<'_>) -> (wgpu::Device, wgpu::Queue) {
-        (target.device.clone(), target.queue.clone())
-    }
-
-    pub(super) fn render_window_source_to_texture<R>(
-        renderer: &mut R,
-        frame: PreparedFrame<'_>,
-        target: R::TextureTarget,
-    ) -> Result<(), TextureRendererError>
-    where
-        R: TextureRenderer,
-    {
-        let mut frame = frame;
-        renderer.render_source_into_texture(&mut frame, target)
     }
 }
 
