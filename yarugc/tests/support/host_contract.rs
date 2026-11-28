@@ -32,25 +32,7 @@ async fn read_composition(
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
-    // A real host would already have drawn its scene. Clear in an independent
-    // pass and load it in the compositor pass to test the actual integration.
-    for load in [wgpu::LoadOp::Clear(wgpu::Color::BLUE), wgpu::LoadOp::Load] {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.view(),
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        if load == wgpu::LoadOp::Load {
-            compositor.draw(&mut pass, composition).unwrap();
-        }
-    }
+    draw_over_host_scene(&mut encoder, target.view(), compositor, composition);
     encoder.copy_texture_to_buffer(
         target.texture().as_image_copy(),
         wgpu::TexelCopyBufferInfo {
@@ -76,6 +58,33 @@ async fn read_composition(
     let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
     buffer.unmap();
     bytes
+}
+
+pub(super) fn draw_over_host_scene(
+    encoder: &mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    compositor: &Compositor,
+    composition: &Composition,
+) {
+    // A real host would already have drawn its scene. Clear in an independent
+    // pass and load it in the compositor pass to test the actual integration.
+    for load in [wgpu::LoadOp::Clear(wgpu::Color::BLUE), wgpu::LoadOp::Load] {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if load == wgpu::LoadOp::Load {
+            compositor.draw(&mut pass, composition).unwrap();
+        }
+    }
 }
 
 fn assert_pixel(bytes: &[u8], x: u32, y: u32, expected: [u8; 4]) {
@@ -146,10 +155,8 @@ impl masonry_core::core::Widget for ExternalLayerWidget {
     }
 }
 
-pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, queue: &wgpu::Queue) {
-    let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut renderer = Renderer::new(Backend::Vello).unwrap();
-    let mut window = CachedWindow::new(
+pub(super) fn new_test_window() -> CachedWindow {
+    CachedWindow::new(
         NewWidget::new(SizedBox::empty())
             .with_props(Dimensions::STRETCH)
             .with_props(Background::Color(Color::from_rgba8(255, 0, 0, 128))),
@@ -162,7 +169,13 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
             test_font: None,
         },
         |_| {},
-    );
+    )
+}
+
+pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, queue: &wgpu::Queue) {
+    let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut renderer = Renderer::new(Backend::Vello).unwrap();
+    let mut window = new_test_window();
     let refresh = |w: &mut CachedWindow, r: &mut Renderer| {
         w.refresh(&compositor, r, adapter, device, queue).unwrap()
     };

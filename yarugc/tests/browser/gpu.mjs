@@ -9,7 +9,11 @@ await runBrowserTest({
     script: [
         'const {default: init, exercise_gpu} = await import("/browser_gpu.js");',
         'await init();',
-        'await exercise_gpu();',
+        'const canvas = document.createElement("canvas");',
+        'canvas.width = 64; canvas.height = 16;',
+        'document.body.appendChild(canvas);',
+        'await exercise_gpu(canvas);',
+        'await new Promise(resolve => requestAnimationFrame(resolve));',
     ].join("\n"),
 });
 console.log("Shared browser WebGPU contract passed");

@@ -420,7 +420,7 @@ jobs:
           set -euo pipefail
           output="$RUNNER_TEMP/yarugc-browser-gpu"
           mkdir -p "$output"
-          cargo build --locked --profile ci --target wasm32-unknown-unknown -p yarugc --example browser_gpu --message-format=json > "$output/build.jsonl"
+          cargo build --locked --profile ci --target wasm32-unknown-unknown -p yarugc --test browser_gpu --message-format=json > "$output/build.jsonl"
           wasm=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "browser_gpu") | .executable' "$output/build.jsonl")
           wasm-bindgen --target web --out-dir "$output" --out-name browser_gpu "$wasm"
           node yarugc/tests/browser/gpu.mjs "$output" "$(command -v google-chrome)"
