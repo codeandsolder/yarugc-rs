@@ -240,8 +240,11 @@ impl DamageGrid {
 
 #[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
     reason = "Conservative integer bounds are clamped to the finite u32 texture extent."
+)]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "Conservative integer bounds are clamped to the nonnegative texture extent."
 )]
 fn vertex_bounds(extent: [u32; 2], group: &[[u32; 9]]) -> Option<PixelRect> {
     let [width, height] = extent.map(f64::from);
