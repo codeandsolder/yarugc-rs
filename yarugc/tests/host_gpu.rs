@@ -674,6 +674,105 @@ fn measure_readout_gpu(
 
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
+fn sparse_composition_matches_full_sampling_and_blending() {
+    use masonry_core::kurbo::{Affine, Rect};
+    use yarugc::Placement;
+
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let compositor = Compositor::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let extent = [128, 64];
+    let texture_extent = [64, 32];
+    let target = compositor
+        .create_surface(extent, AlphaMode::Premultiplied)
+        .unwrap();
+    let bounds = [
+        Rect::new(4.0, 3.0, 15.0, 12.0),
+        Rect::new(11.0, 8.0, 23.0, 17.0),
+        Rect::new(51.0, 25.0, 64.0, 32.0),
+    ];
+    for alpha in [AlphaMode::Straight, AlphaMode::Premultiplied] {
+        let full = compositor.create_surface(texture_extent, alpha).unwrap();
+        let sparse = compositor
+            .create_surface_with_content_bounds(texture_extent, alpha, bounds)
+            .unwrap();
+        let mut pixels = Vec::new();
+        for y in 0..texture_extent[1] {
+            for x in 0..texture_extent[0] {
+                let covered = bounds
+                    .iter()
+                    .any(|r| r.contains((f64::from(x) + 0.5, f64::from(y) + 0.5)));
+                let pixel = if covered {
+                    let opacity = u8::try_from(80 + (x + y) % 128).unwrap();
+                    if alpha == AlphaMode::Straight {
+                        [255, 0, 120, opacity]
+                    } else {
+                        [opacity, 0, opacity / 2, opacity]
+                    }
+                } else if alpha == AlphaMode::Straight {
+                    // Transparent RGB is deliberately nonzero: straight alpha
+                    // must premultiply before filtering even in the sparse path.
+                    [0, 255, 0, 0]
+                } else {
+                    [0; 4]
+                };
+                pixels.extend(pixel);
+            }
+        }
+        for surface in [&full, &sparse] {
+            queue.write_texture(
+                surface.texture().as_image_copy(),
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(texture_extent[0] * 4),
+                    rows_per_image: Some(texture_extent[1]),
+                },
+                surface.texture().size(),
+            );
+        }
+        for transform in [
+            Affine::new([64.0, 0.0, 0.0, 32.0, 10.25, 5.75]),
+            Affine::new([90.0, 9.0, 16.0, 37.0, 8.25, 4.5]),
+            Affine::translate((85.25, 4.75))
+                * Affine::rotate(0.35)
+                * Affine::scale_non_uniform(-80.0, 50.0),
+            Affine::new([35.0, 0.0, 0.0, 19.0, -5.0, -4.0]),
+        ] {
+            let placement =
+                Placement::from_transform(transform).clipped(Rect::new(4.0, 2.0, 119.0, 60.0));
+            let draw = |surface| {
+                let composition = compositor
+                    .prepare(
+                        extent,
+                        &[Layer {
+                            surface,
+                            placement: placement.clone(),
+                        }],
+                    )
+                    .unwrap();
+                read_composition(&device, &queue, &compositor, &composition, &target)
+            };
+            let expected = draw(&full);
+            let actual = draw(&sparse);
+            assert!(
+                expected.chunks_exact(4).any(|p| p[0] > 0),
+                "fixture must show nontransparent content"
+            );
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.abs_diff(*b) <= 2),
+                "coverage changed pixels for {alpha:?} {transform:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn composition_rejects_foreign_device_before_encoding() {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();

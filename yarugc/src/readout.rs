@@ -408,10 +408,15 @@ impl ReadoutRenderer {
             layout: &self.layout,
             entries: &entries,
         });
+        let surface = compositor
+            .create_surface_with_content_bounds(
+                extent,
+                AlphaMode::Premultiplied,
+                damage.content_bounds(),
+            )
+            .ok_or(ReadoutError::InvalidExtent)?;
         Ok(ReadoutBatch {
-            surface: compositor
-                .create_surface(extent, AlphaMode::Premultiplied)
-                .ok_or(ReadoutError::InvalidExtent)?,
+            surface,
             _atlas: self.atlas.clone(),
             glyphs: Arc::clone(&self.glyphs),
             pipeline: self.pipeline.clone(),
@@ -522,6 +527,7 @@ fn visible_cells(cells: Range<u32>, edge: &impl Fn(u32) -> f64, min: f64, max: f
 
 impl ReadoutBatch {
     /// Cached dynamic surface; compose it after the static window content.
+    /// Its transparent-outside support is owned by this batch; do not write to it externally.
     #[must_use = "Use the dynamic surface."]
     pub const fn surface(&self) -> &Surface {
         &self.surface
