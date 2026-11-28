@@ -203,6 +203,7 @@ impl Renderer {
 
     /// Cache residency on the currently initialized device.
     #[cfg(feature = "imaging_vello_hybrid")]
+    #[must_use = "Inspect the current shared glyph atlas residency and reuse."]
     pub fn glyph_atlas_stats(&self) -> Option<crate::vello_hybrid::GlyphAtlasStats> {
         match &self.0 {
             Inner::VelloHybrid(renderer) => renderer.glyph_atlas_stats(),
