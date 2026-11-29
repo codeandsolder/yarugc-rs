@@ -880,7 +880,7 @@ pub(crate) fn run_update_pointer_pass(root: &mut RenderRoot) {
         && !root.is_still_interactive(id)
     {
         // The event pass will clear the captured interaction.
-        run_on_pointer_event_pass(root, &dummy_pointer_cancel());
+        run_on_pointer_event_pass(root, &dummy_pointer_cancel(), false);
     }
 
     // -- UPDATE ACTIVE --

@@ -152,24 +152,27 @@ fn run_event_pass<E>(
 impl PointerPress {
     // Capture owns a single pointer/button interaction. Identity-free cancellation
     // is a window-wide synthetic cancel; an unrelated contact is not.
+    pub(crate) fn matches_pointer(self, pointer: &PointerInfo) -> bool {
+        self.pointer.pointer_id.map_or_else(
+            || *pointer == self.pointer,
+            |id| pointer.pointer_id == Some(id),
+        )
+    }
+
     fn accepts_event(self, event: &PointerEvent) -> bool {
-        let same_pointer = |pointer: &PointerInfo| {
-            self.pointer.pointer_id.map_or_else(
-                || *pointer == self.pointer,
-                |id| pointer.pointer_id == Some(id),
-            )
-        };
         match event {
             PointerEvent::Down(_) => false,
             PointerEvent::Up(release) => {
-                same_pointer(&release.pointer) && self.button == release.button
+                self.matches_pointer(&release.pointer) && self.button == release.button
             }
-            PointerEvent::Cancel(pointer) => pointer.pointer_id.is_none() || same_pointer(pointer),
+            PointerEvent::Cancel(pointer) => {
+                pointer.pointer_id.is_none() || self.matches_pointer(pointer)
+            }
             PointerEvent::Move(PointerUpdate { pointer, .. })
             | PointerEvent::Scroll(PointerScrollEvent { pointer, .. })
             | PointerEvent::Gesture(PointerGestureEvent { pointer, .. })
             | PointerEvent::Enter(pointer)
-            | PointerEvent::Leave(pointer) => same_pointer(pointer),
+            | PointerEvent::Leave(pointer) => self.matches_pointer(pointer),
         }
     }
 }
@@ -241,7 +244,11 @@ fn prepare_pointer_press(
 }
 
 /// See the [passes documentation](crate::doc::pass_system#event-passes).
-pub(crate) fn run_on_pointer_event_pass(root: &mut RenderRoot, event: &PointerEvent) -> Handled {
+pub(crate) fn run_on_pointer_event_pass(
+    root: &mut RenderRoot,
+    event: &PointerEvent,
+    visible: bool,
+) -> Handled {
     let _span = info_span!("dispatch_pointer_event").entered();
 
     trace!(
@@ -255,7 +262,11 @@ pub(crate) fn run_on_pointer_event_pass(root: &mut RenderRoot, event: &PointerEv
         return Handled::No;
     }
 
-    let event_pos = try_event_position(event).map(|p| p.to_logical(root.global_state.scale_factor));
+    let event_pos = if visible {
+        try_event_position(event).map(|p| p.to_logical(root.global_state.scale_factor))
+    } else {
+        None
+    };
 
     let position_changed = event_pos != root.global_state.last_mouse_pos;
     root.global_state.last_mouse_pos = event_pos;
@@ -402,6 +413,7 @@ pub(crate) fn run_on_text_event_pass(root: &mut RenderRoot, event: &TextEvent) -
                 persistent_device_id: None,
                 pointer_type: PointerType::default(),
             }),
+            false,
         );
     }
 
