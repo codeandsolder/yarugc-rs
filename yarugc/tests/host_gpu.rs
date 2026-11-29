@@ -17,6 +17,14 @@ use yarugc::{AlphaMode, CachedWindow, CompositionError, Compositor, Layer, Refre
 mod host_contract;
 use host_contract::EXTENT;
 
+#[path = "support/input_contract.rs"]
+mod input_contract;
+
+#[test]
+fn shared_composited_window_input() {
+    input_contract::exercise_input();
+}
+
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn cached_window_and_dynamic_layer_on_host_device() {

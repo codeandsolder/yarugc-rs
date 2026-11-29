@@ -100,8 +100,8 @@ pub(crate) struct RenderRootState {
     /// Current size of the window.
     pub(crate) size: PhysicalSize<u32>,
 
-    /// Last mouse position. Updated by `on_pointer_event` pass, used by other passes.
-    pub(crate) last_mouse_pos: Option<LogicalPosition<f64>>,
+    /// Latest visible pointer identity and position, used by hit-testing and host routing.
+    pub(crate) last_pointer: Option<(PointerInfo, LogicalPosition<f64>)>,
 
     /// Currently focused widget.
     pub(crate) focused_widget: Option<WidgetId>,
@@ -372,7 +372,7 @@ impl RenderRoot {
                 window_node_id: AccessCtx::next_node_id(),
                 size_policy,
                 size,
-                last_mouse_pos: None,
+                last_pointer: None,
                 focused_widget: None,
                 focused_path: Vec::new(),
                 next_focused_widget: None,
@@ -473,7 +473,9 @@ impl RenderRoot {
             .emit_signal(RenderRootSignal::RequestRedraw);
     }
 
-    pub(crate) const fn root_id(&self) -> WidgetId {
+    /// Stable identifier of the root-owned layer stack.
+    #[must_use = "Identify the render root."]
+    pub const fn root_id(&self) -> WidgetId {
         self.layer_stack.id()
     }
 
@@ -551,8 +553,20 @@ impl RenderRoot {
     // --- MARK: PUB FUNCTIONS
     /// Handles a pointer event.
     pub fn handle_pointer_event(&mut self, event: &PointerEvent) -> Handled {
+        self.handle_pointer_event_with_visibility(event, true)
+    }
+
+    /// Dispatch an event in window-local physical coordinates.
+    ///
+    /// A compositor can hide the pointer from geometric hit-testing while still
+    /// delivering its true coordinates to a captured widget outside the visible clip.
+    pub fn handle_pointer_event_with_visibility(
+        &mut self,
+        event: &PointerEvent,
+        visible: bool,
+    ) -> Handled {
         let _span = info_span!("pointer_event");
-        let handled = run_on_pointer_event_pass(self, event);
+        let handled = run_on_pointer_event_pass(self, event, visible);
         self.run_rewrite_passes();
 
         handled
@@ -1032,6 +1046,28 @@ impl RenderRoot {
     /// Returns the [`WidgetId`] of the widget which [captures pointer events](crate::doc::masonry_concepts#pointer-capture).
     pub const fn pointer_capture_target(&self) -> Option<WidgetId> {
         self.global_state.pointer_capture_target()
+    }
+
+    /// Whether this root captures events from the specified pointer.
+    #[must_use = "Route captured pointer events to the owning root."]
+    pub fn captures_pointer(&self, pointer: &PointerInfo) -> bool {
+        self.global_state
+            .pointer_capture
+            .is_some_and(|capture| capture.press.matches_pointer(pointer))
+    }
+
+    /// Whether the visible pointer position belongs to this pointer.
+    #[must_use = "Route leave events only to roots showing this pointer."]
+    pub fn has_pointer_position_for(&self, pointer: PointerInfo) -> bool {
+        self.global_state
+            .last_pointer
+            .is_some_and(|(previous, _)| crate::core::same_pointer(previous, pointer))
+    }
+
+    /// Whether the host has assigned keyboard focus to this root.
+    #[must_use = "Inspect host focus."]
+    pub const fn window_focused(&self) -> bool {
+        self.global_state.window_focused()
     }
 
     /// Sets the [focused widget](crate::doc::masonry_concepts#text-focus)

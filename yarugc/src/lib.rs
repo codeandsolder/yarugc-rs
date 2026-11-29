@@ -9,12 +9,14 @@
 
 mod compositor;
 mod geometry;
+mod input;
 #[cfg(feature = "readouts")]
 mod readout;
 mod window;
 
 pub use compositor::{Composition, CompositionError, Compositor, Layer, Surface};
 pub use geometry::{Placement, SlotGeometry};
+pub use input::{InputRouter, PlacedWindow};
 pub use masonry_core;
 pub use masonry_imaging;
 pub use masonry_imaging::AlphaMode;

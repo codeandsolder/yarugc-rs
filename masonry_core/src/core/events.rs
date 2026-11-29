@@ -6,7 +6,28 @@
 use kurbo::Rect;
 use ui_events::keyboard::{Code, Key, KeyState, KeyboardEvent};
 
-use crate::core::WidgetId;
+use crate::core::{PointerEvent, PointerInfo, PointerState, WidgetId};
+
+/// Identify the pointer and current sample carried by an event.
+/// Enter, leave and cancellation have no positional sample.
+#[must_use = "Inspect the pointer identity and position."]
+pub const fn pointer_event_state(event: &PointerEvent) -> (PointerInfo, Option<&PointerState>) {
+    match event {
+        PointerEvent::Down(e) | PointerEvent::Up(e) => (e.pointer, Some(&e.state)),
+        PointerEvent::Move(e) => (e.pointer, Some(&e.current)),
+        PointerEvent::Scroll(e) => (e.pointer, Some(&e.state)),
+        PointerEvent::Gesture(e) => (e.pointer, Some(&e.state)),
+        PointerEvent::Cancel(info) | PointerEvent::Enter(info) | PointerEvent::Leave(info) => {
+            (*info, None)
+        }
+    }
+}
+
+pub(crate) fn same_pointer(first: PointerInfo, second: PointerInfo) -> bool {
+    first
+        .pointer_id
+        .map_or(first == second, |id| second.pointer_id == Some(id))
+}
 use crate::dpi::PhysicalSize;
 use crate::util::Duration;
 

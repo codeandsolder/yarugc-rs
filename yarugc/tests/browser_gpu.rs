@@ -7,11 +7,16 @@
 #[path = "support/host_contract.rs"]
 mod host_contract;
 
+#[cfg(target_arch = "wasm32")]
+#[path = "support/input_contract.rs"]
+mod input_contract;
+
 /// Run the shared GPU pixel and retained-widget regressions.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) {
     console_error_panic_hook::set_once();
+    input_contract::exercise_input();
     let instance = wgpu::Instance::default();
     let extent = [canvas.width(), canvas.height()];
     let surface = instance
