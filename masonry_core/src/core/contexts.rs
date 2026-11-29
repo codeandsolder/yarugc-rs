@@ -2242,7 +2242,7 @@ impl PaintCtx<'_> {
     /// Please note that when debug painting is enabled, each widget's layout boundaries are
     /// outlined by Masonry, so you should avoid duplicating that.
     ///
-    /// Debug paint can be enabled by setting the environment variable `MASONRY_DEBUG_PAINT`.
+    /// Debug paint is configured by the host through the render root.
     #[must_use = "Check whether debug painting is enabled."]
     pub const fn debug_paint_enabled(&self) -> bool {
         self.global_state.debug_paint()

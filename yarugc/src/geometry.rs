@@ -123,7 +123,7 @@ impl Placement {
 
 // Reuse the clipped slot and working buffers for a series of glyph subrectangles.
 // Clip in slot-local space so the cell bounds and culling use the same coordinates.
-#[cfg(any(test, all(not(target_arch = "wasm32"), feature = "readouts")))]
+#[cfg(any(test, feature = "readouts"))]
 #[expect(
     clippy::redundant_pub_crate,
     reason = "Shared with readout internally; public visibility conflicts with unreachable_pub"
@@ -138,7 +138,7 @@ pub(crate) struct SubrectMesh {
     vertices: Vec<[f32; 4]>,
 }
 
-#[cfg(any(test, all(not(target_arch = "wasm32"), feature = "readouts")))]
+#[cfg(any(test, feature = "readouts"))]
 impl SubrectMesh {
     pub(crate) fn new(placement: &Placement, extent: [u32; 2]) -> Option<Self> {
         let extent = extent.map(f64::from);
@@ -184,7 +184,7 @@ impl SubrectMesh {
         })
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
+    #[cfg(feature = "readouts")]
     pub(crate) const fn bounds(&self) -> Rect {
         self.bounds
     }

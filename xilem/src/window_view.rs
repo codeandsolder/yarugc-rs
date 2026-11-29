@@ -100,7 +100,8 @@ impl<State> View<State, (), ViewCtx> for WindowView<State> {
         let mut window =
             NewWindow::new_with_id(self.id, initial_attributes, root_widget.new_widget.erased())
                 .with_base_color(base_color)
-                .with_decoration_mode(self.options.initial.decoration_mode);
+                .with_decoration_mode(self.options.initial.decoration_mode)
+                .with_diagnostics(self.options.diagnostics);
         if let Some(properties) = &self.default_properties {
             window = window.with_default_properties(properties.clone());
         }

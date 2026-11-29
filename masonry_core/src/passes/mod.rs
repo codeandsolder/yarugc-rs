@@ -71,110 +71,52 @@ pub(crate) fn merge_state_up(arena: &mut WidgetArena, widget_id: WidgetId) {
     parent_node_mut.item.state.merge_up(&child_node.item.state);
 }
 
-/// Masonry has a significant number of passes which may traverse a significant number of
-/// items.
+/// Opt-in tracing for passes that visit many widgets.
 ///
-/// In most cases, including these elements in traces adds noise and makes operations extremely slow.
-/// Because of this, we default these traces to false.
-///
-/// Using the default tracing filtering mechanism for this would be non-ideal, as it would prevent child
-/// spans of the item from running, which may make end-user debugging harder.
-///
-/// The detailed traces for these passes therefore default to false, but can be enabled using the
-/// `MASONRY_TRACE_PASSES` environment variable.
-///
-/// Note that passes which are bounded by depth (rather than absolute size) are never filtered out here.
-///
-/// Ideally, we'd cache the spans, which would make a lot (but not all) of this unnecessary.
-/// However, each pass uses a different parent span (with the individual pass's name), so it's
-/// (at best) non-trivial to make that work.
-///
-/// We could *maybe* use a global parent span called "Pass", with a name field, but that's extremely ugly.
-pub(crate) struct PassTracing(u8);
+/// Disabled by default because per-widget spans can be expensive. The host
+/// selects these independently of the tracing subscriber's filtering policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassTracing(u8);
 
-#[derive(Clone, Copy)]
+/// A traversal for which the host may enable per-widget spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub(crate) enum TracePass {
+pub enum TracePass {
+    /// Register and update the widget tree.
     UpdateTree = 1 << 0,
+    /// Update animations.
     Anim = 1 << 1,
+    /// Measure and lay out widgets.
     Layout = 1 << 2,
+    /// Compose widget transforms.
     Compose = 1 << 3,
+    /// Generate paint content.
     Paint = 1 << 4,
+    /// Build accessibility updates.
     Access = 1 << 5,
 }
 
 impl PassTracing {
-    const ALL: u8 = TracePass::UpdateTree as u8
-        | TracePass::Anim as u8
-        | TracePass::Layout as u8
-        | TracePass::Compose as u8
-        | TracePass::Paint as u8
-        | TracePass::Access as u8;
+    /// Enable all supported per-widget spans.
+    pub const ALL: Self = Self(
+        TracePass::UpdateTree as u8
+            | TracePass::Anim as u8
+            | TracePass::Layout as u8
+            | TracePass::Compose as u8
+            | TracePass::Paint as u8
+            | TracePass::Access as u8,
+    );
 
-    pub(crate) const fn enabled(&self, pass: TracePass) -> bool {
-        self.0 & pass as u8 != 0
+    /// Enable a specific traversal.
+    #[must_use = "Use the updated pass tracing selection."]
+    pub const fn with(mut self, pass: TracePass) -> Self {
+        self.0 |= pass as u8;
+        self
     }
 
-    pub(crate) fn from_env() -> Self {
-        let env_var = match std::env::var("MASONRY_TRACE_PASSES") {
-            Ok(env_var) => env_var,
-            Err(std::env::VarError::NotPresent) => return Self(0),
-            Err(std::env::VarError::NotUnicode(value)) => {
-                tracing::error!(
-                    ?value,
-                    "Couldn't parse `MASONRY_TRACE_PASSES` environment variable: Not valid UTF-8",
-                );
-                return Self(0);
-            }
-        };
-
-        let env_var = env_var.trim();
-        if env_var.eq_ignore_ascii_case("all") {
-            return Self(Self::ALL);
-        }
-        let mut result = Self(0);
-        let mut show_help = false;
-        let supported_passes = [
-            ("update_tree", TracePass::UpdateTree),
-            ("anim", TracePass::Anim),
-            ("layout", TracePass::Layout),
-            ("compose", TracePass::Compose),
-            ("paint", TracePass::Paint),
-            ("access", TracePass::Access),
-        ];
-        for input_name in env_var.split(',').map(str::trim) {
-            if input_name.eq_ignore_ascii_case("all") {
-                tracing::warn!(
-                    "`MASONRY_TRACE_PASSES=all` cannot be meaningfully combined with other passes"
-                );
-                return Self(Self::ALL);
-            }
-            if let Some((_, pass)) = supported_passes
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(input_name))
-            {
-                if result.enabled(*pass) {
-                    tracing::warn!(
-                        pass = input_name,
-                        "MASONRY_TRACE_PASSES: Enabled tracing for same pass twice"
-                    );
-                }
-                result.0 |= *pass as u8;
-            } else {
-                tracing::warn!(pass = input_name, "MASONRY_TRACE_PASSES: Unknown pass");
-                show_help = true;
-            }
-        }
-        if show_help {
-            let supported_str = supported_passes
-                .iter()
-                .map(|(name, _)| *name)
-                .collect::<Vec<_>>()
-                .join(", ");
-            tracing::warn!(
-                "Supported passes for the `MASONRY_TRACE_PASSES` environment variable are {supported_str}"
-            );
-        }
-        result
+    /// Check whether a traversal emits detailed spans.
+    #[must_use = "Use the selected tracing policy."]
+    pub const fn enabled(self, pass: TracePass) -> bool {
+        self.0 & pass as u8 != 0
     }
 }

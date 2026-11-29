@@ -35,8 +35,8 @@ use tracing::debug;
 use masonry_core::accesskit::{Action, ActionRequest, Node, Role, TreeId, TreeInfo, TreeUpdate};
 use masonry_core::anymore::AnyDebug;
 use masonry_core::app::{
-    RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind, VisualLayerPlan,
-    WindowSizePolicy,
+    RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind,
+    VisualLayerPlan, WindowSizePolicy,
 };
 use masonry_core::core::keyboard::{Code, Key, KeyState, NamedKey};
 use masonry_core::core::{
@@ -422,6 +422,7 @@ impl<W: Widget> TestHarness<W> {
                 },
                 RenderRootOptions {
                     default_properties: Arc::new(default_props),
+                    diagnostics: RenderDiagnostics::default(),
                     font_context: test_font_context(),
                     size_policy: WindowSizePolicy::User,
                     size: window_size,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use std::assert_matches;
 
-use crate::app::{RenderRoot, RenderRootOptions, WindowSizePolicy};
+use crate::app::{RenderDiagnostics, RenderRoot, RenderRootOptions, WindowSizePolicy};
 use crate::core::{NewWidget, PaintLayerMode, PropertySet, Widget, WidgetTag};
 use crate::dpi::PhysicalSize;
 use crate::kurbo::{Circle, Dashes, Point, Stroke, Vec2};
@@ -230,6 +230,7 @@ fn create_render_root(root_widget: NewWidget<impl Widget>) -> RenderRoot {
         |_| {},
         RenderRootOptions {
             default_properties: Arc::new(test_property_set()),
+            diagnostics: RenderDiagnostics::default(),
             font_context: test_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(40, 20),

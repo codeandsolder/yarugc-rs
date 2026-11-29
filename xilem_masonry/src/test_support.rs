@@ -29,7 +29,7 @@ pub(crate) fn render_root(
     masonry::app::RenderRoot,
     std::sync::mpsc::Receiver<masonry::app::RenderRootSignal>,
 ) {
-    use masonry::app::{RenderRoot, RenderRootOptions, WindowSizePolicy};
+    use masonry::app::{RenderDiagnostics, RenderRoot, RenderRootOptions, WindowSizePolicy};
     let (send, receive) = std::sync::mpsc::channel();
     let root = RenderRoot::new(
         widget,
@@ -38,6 +38,7 @@ pub(crate) fn render_root(
         },
         RenderRootOptions {
             default_properties: Arc::new(masonry::theme::default_property_set()),
+            diagnostics: RenderDiagnostics::default(),
             font_context: masonry::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: size.into(),

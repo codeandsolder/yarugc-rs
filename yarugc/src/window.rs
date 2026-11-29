@@ -9,7 +9,7 @@ use masonry_core::app::{RenderRoot, RenderRootOptions, RenderRootSignal, VisualL
 use masonry_core::core::{NewWidget, Widget};
 use masonry_core::imaging::record::Scene;
 use masonry_imaging::PreparedFrame;
-use masonry_imaging::texture_render::{RenderTarget, Renderer};
+use masonry_imaging::texture_render::{Backend, RenderTarget, Renderer};
 use peniko::Color;
 
 use crate::{Compositor, Surface};
@@ -71,6 +71,7 @@ pub struct CachedWindow {
     root: RenderRoot,
     dirty: Rc<Cell<bool>>,
     surface: Option<Surface>,
+    painted_backend: Option<Backend>,
 }
 
 impl std::fmt::Debug for CachedWindow {
@@ -105,6 +106,7 @@ impl CachedWindow {
             root,
             dirty,
             surface: None,
+            painted_backend: None,
         }
     }
 
@@ -141,9 +143,10 @@ impl CachedWindow {
         if compositor.device() != device {
             return Err(RefreshError::DifferentDevice);
         }
-        let alpha_mode = renderer.backend().output_alpha();
         let size = self.root.size();
         let extent = [size.width, size.height];
+        let backend = renderer.backend();
+        let alpha_mode = backend.output_alpha();
         let needs_rewrite = self.root.needs_rewrite_passes();
         if extent.contains(&0) && !needs_rewrite {
             self.surface = None;
@@ -152,9 +155,11 @@ impl CachedWindow {
         }
         if !self.dirty.get()
             && !needs_rewrite
-            && self.surface.as_ref().is_some_and(|s| {
-                s.size() == extent && s.belongs_to(device) && s.alpha_mode() == alpha_mode
-            })
+            && self.painted_backend == Some(backend)
+            && self
+                .surface
+                .as_ref()
+                .is_some_and(|s| s.size() == extent && s.belongs_to(device))
         {
             return Ok(Refresh::Unchanged);
         }
@@ -217,6 +222,7 @@ impl CachedWindow {
         if let Some(surface) = replacement {
             self.surface = Some(surface);
         }
+        self.painted_backend = Some(backend);
         // Accessibility updates are incremental. Consume them only after the
         // rendering operation has succeeded, and retain deferred rewrite work.
         let accessibility = self.root.take_accessibility_update();

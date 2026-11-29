@@ -16,6 +16,13 @@ pages. The same renderer supplies pinned glyph subsets to fixed-cell layers.
 Use the same FontData identity, physical size and hinting policy to reuse entries.
 Large or transformed outlines that cannot use the atlas remain GPU vector draws.
 
+## Host integration
+
+Native and browser hosts use the same cached windows, GPU compositor and retained
+readouts. The host owns the wgpu adapter, device, queue, render target and event
+loop. Browser integration uses WebGPU; it does not translate widgets into DOM
+elements. The separate Xilem DOM backend remains available for DOM applications.
+
 ## Fixed-layout telemetry
 
 - Resolve widget geometry with `CachedWindow::slot(widget_id)` after layout.
@@ -55,6 +62,12 @@ moving/clipping, resizing, and 256 visible Masonry grid readouts changing
 magnitude/units without modifying layout or repainting the static surface.
 The CPU timing printed by the readout test measures only value updates, not
 formatting or GPU frame time.
+
+### Browser regression
+
+CI also runs the shared window and 256-readout GPU fixtures in Chromium using
+WebGPU. GPU readback is asynchronous in the browser. The browser test requires
+wasm-bindgen CLI matching Cargo.lock, Node.js and Chromium.
 
 ### Optimized telemetry benchmark
 

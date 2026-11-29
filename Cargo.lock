@@ -1614,7 +1614,7 @@ dependencies = [
 [[package]]
 name = "glifo"
 version = "0.5.0"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -2141,7 +2141,7 @@ checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 [[package]]
 name = "imaging"
 version = "0.0.1"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "kurbo",
  "peniko",
@@ -2150,7 +2150,7 @@ dependencies = [
 [[package]]
 name = "imaging_skia"
 version = "0.0.1"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "ash",
  "imaging",
@@ -2166,7 +2166,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello"
 version = "0.0.2"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "imaging",
  "imaging_wgpu",
@@ -2178,7 +2178,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello_cpu"
 version = "0.0.2"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "glifo",
  "imaging",
@@ -2191,7 +2191,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello_hybrid"
 version = "0.0.2"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "glifo",
  "imaging",
@@ -2207,7 +2207,7 @@ dependencies = [
 [[package]]
 name = "imaging_wgpu"
 version = "0.0.2"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "imaging",
  "wgpu",
@@ -2695,7 +2695,6 @@ dependencies = [
  "imaging",
  "imaging_skia",
  "imaging_vello",
- "imaging_vello_cpu",
  "imaging_vello_hybrid",
  "imaging_wgpu",
  "kurbo",
@@ -5386,8 +5385,7 @@ dependencies = [
 [[package]]
 name = "vello_cpu"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "bytemuck",
  "fearless_simd",
@@ -5414,7 +5412,7 @@ dependencies = [
 [[package]]
 name = "vello_gpu"
 version = "0.4.0"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#8657eaa112a67923264c29f2b375d1e5dc2abd64"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#849926c13f7455cde4b8a15244e773db5cace302"
 dependencies = [
  "bytemuck",
  "glifo",
@@ -6649,12 +6647,17 @@ name = "yarugc"
 version = "0.4.0"
 dependencies = [
  "bytemuck",
+ "console_error_panic_hook",
+ "futures-channel",
  "masonry",
  "masonry_core",
  "masonry_imaging",
  "peniko",
  "pollster",
  "skrifa 0.49.0",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
 ]
 

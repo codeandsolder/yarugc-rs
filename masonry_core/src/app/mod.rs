@@ -7,8 +7,10 @@ mod layer_stack;
 mod render_root;
 mod visual_layers;
 
+pub use crate::passes::{PassTracing, TracePass};
 pub use render_root::{
-    RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy, empty_font_context,
+    RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy,
+    empty_font_context,
 };
 pub use visual_layers::{VisualLayer, VisualLayerKind, VisualLayerPlan};
 

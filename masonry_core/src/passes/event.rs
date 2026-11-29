@@ -465,11 +465,7 @@ fn handle_global_shortcut(root: &mut RenderRoot, event: &TextEvent) -> Handled {
             }
         }
         Key::Named(NamedKey::F12) if !key.repeat => {
-            root.global_state
-                .set_debug_paint(!root.global_state.debug_paint());
-            if let Some(state) = root.root_state_mut() {
-                state.set_needs_paint(true);
-            }
+            root.set_debug_paint(!root.diagnostics().debug_paint);
         }
         _ => return Handled::No,
     }

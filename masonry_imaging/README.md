@@ -1,13 +1,13 @@
 # Masonry Imaging
 
-Masonry-owned imaging helpers and backend adapters.
+Host-neutral preparation and GPU rendering of retained Masonry scenes.
 
-This crate currently provides:
+The host provides its adapter, device, queue and texture; the adapter owns only
+the renderer state and scene conversion. Vello and Vello Hybrid are available
+on both native and browser WebGPU. Skia is available on supported native
+targets. Select the backend explicitly using `texture_render::Renderer::new(Backend)`
+and enable its Cargo feature. No concrete renderer is enabled by default.
 
-- shared helpers for preparing retained scenes from Masonry-style base content plus overlays
-- a `vello` module backed by `imaging_vello`
-- a `vello_hybrid` module backed by `imaging_vello_hybrid`
-- a `vello_cpu` module backed by `imaging_vello_cpu`
-- a `skia` module backed by `imaging_skia`
-
-No concrete renderer is enabled by default. The native host selects a backend using `texture_render::Renderer::new(Backend)` and enables the matching Cargo feature.
+CPU image rendering and headless device initialization are not responsibilities
+of this adapter. Native tests requiring image readback use the upstream CPU
+renderer or the host's own GPU readback.

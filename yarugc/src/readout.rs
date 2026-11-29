@@ -11,10 +11,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use masonry_core::kurbo::Rect;
-use masonry_imaging::{
-    texture_render::Renderer,
-    vello_hybrid::{OutlineGlyphStyle, PreparedOutlineGlyphs},
-};
+use masonry_imaging::{OutlineGlyphStyle, PreparedOutlineGlyphs, texture_render::Renderer};
 use peniko::FontData;
 use skrifa::{
     FontRef, MetadataProvider,
