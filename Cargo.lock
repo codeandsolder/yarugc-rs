@@ -2692,13 +2692,11 @@ dependencies = [
 name = "masonry_imaging"
 version = "0.4.0"
 dependencies = [
- "imaging",
  "imaging_skia",
  "imaging_vello",
  "imaging_vello_hybrid",
  "imaging_wgpu",
- "kurbo",
- "peniko",
+ "masonry_core",
  "thiserror 2.0.21",
  "wgpu",
 ]

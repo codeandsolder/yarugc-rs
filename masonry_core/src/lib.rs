@@ -64,10 +64,6 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // TODO: Remove any items listed as "Deferred"
 #![expect(clippy::cast_possible_truncation, reason = "Deferred: Noisy")]
-#![cfg_attr(
-    not(target_arch = "wasm32"),
-    expect(clippy::large_enum_variant, reason = "FIXME: NewWidget is too large")
-)]
 
 pub use imaging;
 pub use peniko::color::palette;

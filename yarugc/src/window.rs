@@ -5,10 +5,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use masonry_core::accesskit::TreeUpdate;
-use masonry_core::app::{RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind};
+use masonry_core::app::{
+    PreparedFrame, RenderRoot, RenderRootOptions, RenderRootSignal, UnresolvedExternalLayer,
+};
 use masonry_core::core::{NewWidget, Widget};
-use masonry_core::imaging::record::Scene;
-use masonry_imaging::PreparedFrame;
+use masonry_core::kurbo::Affine;
 use masonry_imaging::texture_render::{Backend, RenderTarget, Renderer};
 use peniko::Color;
 
@@ -38,7 +39,7 @@ pub enum RefreshError {
     /// The compositor and rendering target use different devices.
     DifferentDevice,
     /// This flattened window cannot contain external placeholders.
-    ExternalLayer,
+    ExternalLayer(UnresolvedExternalLayer),
     /// Failed to rasterize the scene.
     Render(masonry_imaging::texture_render::Error),
 }
@@ -48,7 +49,7 @@ impl std::fmt::Display for RefreshError {
         match self {
             Self::InvalidExtent => f.write_str("invalid window texture extent"),
             Self::DifferentDevice => f.write_str("window compositor uses a different device"),
-            Self::ExternalLayer => f.write_str("external layers require host composition"),
+            Self::ExternalLayer(error) => error.fmt(f),
             Self::Render(err) => err.fmt(f),
         }
     }
@@ -58,7 +59,8 @@ impl std::error::Error for RefreshError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Render(error) => Some(error),
-            Self::InvalidExtent | Self::DifferentDevice | Self::ExternalLayer => None,
+            Self::ExternalLayer(error) => Some(error),
+            Self::InvalidExtent | Self::DifferentDevice => None,
         }
     }
 }
@@ -190,23 +192,13 @@ impl CachedWindow {
             .as_ref()
             .or(self.surface.as_ref())
             .ok_or(RefreshError::InvalidExtent)?;
-        if plan
-            .layers
-            .iter()
-            .any(|layer| matches!(layer.kind, VisualLayerKind::External { .. }))
-        {
-            return Err(RefreshError::ExternalLayer);
-        }
-        let mut scene = Scene::new();
-        plan.replay_into(&mut scene);
         let frame = PreparedFrame::new(
-            size.width,
-            size.height,
-            self.root.scale_factor(),
+            extent,
             Color::TRANSPARENT,
-            &scene,
-            &[],
-        );
+            Affine::scale(self.root.scale_factor()),
+            &plan,
+        )
+        .map_err(RefreshError::ExternalLayer)?;
         renderer
             .render_to_texture(
                 RenderTarget {

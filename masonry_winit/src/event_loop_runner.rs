@@ -10,7 +10,7 @@ use crate::clipboard::NativeClipboard;
 use accesskit_winit::Adapter;
 use masonry::widgets::{ChromeAction, ChromePalette, ChromeState, WindowChrome};
 use masonry_core::app::{
-    RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind,
+    PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
 };
 use masonry_core::core::keyboard::{Key, KeyState};
@@ -20,7 +20,6 @@ use masonry_core::core::{
 use masonry_core::peniko::Color;
 use masonry_core::util::Instant;
 use masonry_imaging::texture_render::{Backend, RenderTarget as ImagingRenderTarget};
-use masonry_imaging::{Layer as ImagingLayer, PreparedFrame};
 use tracing::{info, info_span, trace};
 use ui_events_winit::{WindowEventReducer, WindowEventTranslation};
 use winit::application::ApplicationHandler;
@@ -1016,34 +1015,19 @@ impl MasonryState {
         }
 
         let (visual_layers, tree_update) = window.render_root.redraw();
-        let overlays: Vec<_> = visual_layers
-            .overlay_layers()
-            .filter_map(|layer| match &layer.kind {
-                VisualLayerKind::Scene(scene) => Some(ImagingLayer {
-                    scene,
-                    transform: layer.transform,
-                }),
-                VisualLayerKind::External { .. } => None,
-            })
-            .collect();
         let size = window.render_root.size();
-        let empty_scene = masonry_core::imaging::record::Scene::new();
-        let root_scene = visual_layers
-            .root_layer()
-            .and_then(|layer| match &layer.kind {
-                VisualLayerKind::Scene(scene) => Some(scene),
-                VisualLayerKind::External { .. } => None,
-            })
-            .unwrap_or(&empty_scene);
-        let frame = PreparedFrame::new(
-            size.width,
-            size.height,
-            window.render_root.scale_factor(),
+        let outcome = match PreparedFrame::new(
+            [size.width, size.height],
             window.base_color,
-            root_scene,
-            &overlays,
-        );
-        let outcome = Self::render(surface, window, frame, &mut self.render_cx);
+            masonry_core::kurbo::Affine::scale(window.render_root.scale_factor()),
+            &visual_layers,
+        ) {
+            Ok(frame) => Self::render(surface, window, frame, &mut self.render_cx),
+            Err(error) => {
+                tracing::error!(%error, "Cannot flatten the window's visual layers");
+                FrameOutcome::Skipped
+            }
+        };
         match outcome {
             FrameOutcome::Presented => window.surface_recovery_attempted = false,
             FrameOutcome::Skipped => {}
@@ -1603,13 +1587,6 @@ impl MasonryState {
             }
             RenderRootSignal::WidgetSelectedInInspector(widget_id) => {
                 Self::report_inspector_selection(window, widget_id);
-            }
-            RenderRootSignal::NewLayer(_type, root, pos) => {
-                window.render_root.add_layer(root, pos);
-            }
-            RenderRootSignal::RemoveLayer(root_id) => window.render_root.remove_layer(root_id),
-            RenderRootSignal::RepositionLayer(root_id, new_pos) => {
-                window.render_root.reposition_layer(root_id, new_pos);
             }
         }
     }

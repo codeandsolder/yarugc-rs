@@ -4,61 +4,18 @@
 use kurbo::{Affine, Rect};
 
 use crate::core::WidgetId;
-use crate::imaging::PaintSink;
-use crate::imaging::record::{Scene, replay_transformed};
+use crate::imaging::record::{Scene, ValidateError, replay_transformed};
+use crate::imaging::render::RenderSource;
+use crate::imaging::{PaintSink, Painter};
+use peniko::Color;
 
 /// Snapshot of Masonry's current visual layers in painter order.
 ///
-/// This is the semantic paint output of Masonry. Current hosts still consume it through
-/// compatibility helpers that flatten or reinterpret it, but the plan is the source of truth.
+/// This is the semantic paint output of Masonry, shared by every host.
 #[derive(Debug)]
 pub struct VisualLayerPlan {
     /// Layers in painter order, back to front.
     pub layers: Vec<VisualLayer>,
-}
-
-impl VisualLayerPlan {
-    /// Replay all layers into a sink in window coordinate space.
-    ///
-    /// This preserves current flattened rendering behavior for hosts that do not yet realize
-    /// layers differently.
-    pub fn replay_into<S>(&self, sink: &mut S)
-    where
-        S: PaintSink + ?Sized,
-    {
-        for layer in &self.layers {
-            if let VisualLayerKind::Scene(scene) = &layer.kind {
-                replay_transformed(scene, sink, layer.transform);
-            }
-        }
-    }
-
-    /// The first scene layer, if one exists.
-    ///
-    /// In the current compatibility model, this is the first scene layer that
-    /// flattened consumers treat as the base scene.
-    #[must_use = "Use the first scene layer if present."]
-    pub fn root_layer(&self) -> Option<&VisualLayer> {
-        self.layers
-            .iter()
-            .find(|layer| matches!(layer.kind, VisualLayerKind::Scene(_)))
-    }
-
-    /// All scene layers after the first one, in painter order.
-    ///
-    /// In the current compatibility model, these are replayed after the root layer
-    /// in painter order. External placeholders are skipped.
-    pub fn overlay_layers(&self) -> impl Iterator<Item = &VisualLayer> {
-        let mut saw_root_scene = false;
-        self.layers.iter().filter(move |layer| match layer.kind {
-            VisualLayerKind::Scene(_) if !saw_root_scene => {
-                saw_root_scene = true;
-                false
-            }
-            VisualLayerKind::Scene(_) => true,
-            VisualLayerKind::External { .. } => false,
-        })
-    }
 }
 
 /// A single visual layer in Masonry's paint output.
@@ -90,14 +47,97 @@ pub enum VisualLayerKind {
     },
 }
 
+/// A placeholder that must be realized by a host compositor rather than dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnresolvedExternalLayer {
+    /// Widget whose external content has not been supplied.
+    pub widget_id: WidgetId,
+}
+
+impl core::fmt::Display for UnresolvedExternalLayer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "external layer for widget {} requires host composition",
+            self.widget_id
+        )
+    }
+}
+
+impl core::error::Error for UnresolvedExternalLayer {}
+
+/// A borrowed, validated-for-flattening frame source shared by all rasterizers.
+///
+/// The host supplies the physical extent, background and window-to-target transform.
+/// Scene transforms remain in painter order; no intermediate scene or overlay list
+/// is allocated. External content must be resolved by a compositor instead.
+#[derive(Clone, Copy, Debug)]
+pub struct PreparedFrame<'a> {
+    extent: [u32; 2],
+    background: Color,
+    transform: Affine,
+    plan: &'a VisualLayerPlan,
+}
+
+impl<'a> PreparedFrame<'a> {
+    /// Prepare a single-target render source.
+    /// # Errors
+    /// Returns the first unresolved external layer in painter order.
+    pub fn new(
+        extent: [u32; 2],
+        background: Color,
+        transform: Affine,
+        plan: &'a VisualLayerPlan,
+    ) -> Result<Self, UnresolvedExternalLayer> {
+        if let Some(layer) = plan
+            .layers
+            .iter()
+            .find(|layer| matches!(layer.kind, VisualLayerKind::External { .. }))
+        {
+            return Err(UnresolvedExternalLayer {
+                widget_id: layer.widget_id,
+            });
+        }
+        Ok(Self {
+            extent,
+            background,
+            transform,
+            plan,
+        })
+    }
+
+    /// Physical dimensions of the target.
+    #[must_use = "Use the frame's physical extent."]
+    pub const fn extent(&self) -> [u32; 2] {
+        self.extent
+    }
+}
+
+impl RenderSource for PreparedFrame<'_> {
+    fn validate(&self) -> Result<(), ValidateError> {
+        for layer in &self.plan.layers {
+            if let VisualLayerKind::Scene(scene) = &layer.kind {
+                scene.validate()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn paint_into(&mut self, sink: &mut dyn PaintSink) {
+        let [width, height] = self.extent.map(f64::from);
+        Painter::new(sink).fill_rect(Rect::new(0.0, 0.0, width, height), self.background);
+        for layer in &self.plan.layers {
+            // Construction rejects external layers and the plan is immutably borrowed.
+            if let VisualLayerKind::Scene(scene) = &layer.kind {
+                replay_transformed(scene, sink, self.transform * layer.transform);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{VisualLayer, VisualLayerKind, VisualLayerPlan};
-    use crate::core::WidgetId;
-    use crate::imaging::Painter;
-    use crate::imaging::record::{Scene, replay_transformed};
-    use kurbo::{Affine, Rect};
-    use peniko::Color;
+    use super::*;
 
     fn filled_scene(rect: Rect, color: Color) -> Scene {
         let mut scene = Scene::new();
@@ -106,81 +146,58 @@ mod tests {
     }
 
     #[test]
-    fn replay_into_replays_layers_in_window_space() {
-        let root_scene = filled_scene(Rect::new(0.0, 0.0, 10.0, 10.0), Color::from_rgb8(255, 0, 0));
-        let overlay_scene =
-            filled_scene(Rect::new(0.0, 0.0, 4.0, 4.0), Color::from_rgb8(0, 0, 255));
-
+    fn frame_replays_all_scenes_in_painter_order_with_the_host_transform() {
+        let first = filled_scene(Rect::new(0.0, 0.0, 10.0, 10.0), Color::from_rgb8(255, 0, 0));
+        let second = filled_scene(Rect::new(0.0, 0.0, 4.0, 4.0), Color::from_rgb8(0, 0, 255));
+        let first_transform = Affine::translate((1.0, 2.0));
+        let second_transform = Affine::translate((20.0, 5.0));
         let plan = VisualLayerPlan {
             layers: vec![
                 VisualLayer {
-                    kind: VisualLayerKind::Scene(root_scene.clone()),
-                    transform: Affine::IDENTITY,
+                    kind: VisualLayerKind::Scene(first.clone()),
+                    transform: first_transform,
                     widget_id: WidgetId::next(),
                 },
                 VisualLayer {
-                    kind: VisualLayerKind::External {
-                        bounds: Rect::new(10.0, 0.0, 20.0, 10.0),
-                    },
-                    transform: Affine::IDENTITY,
-                    widget_id: WidgetId::next(),
-                },
-                VisualLayer {
-                    kind: VisualLayerKind::Scene(overlay_scene.clone()),
-                    transform: Affine::translate((20.0, 5.0)),
+                    kind: VisualLayerKind::Scene(second.clone()),
+                    transform: second_transform,
                     widget_id: WidgetId::next(),
                 },
             ],
         };
-
+        let transform = Affine::translate((3.0, 4.0)) * Affine::scale(2.0);
+        let background = Color::from_rgb8(10, 20, 30);
+        let mut frame = PreparedFrame::new([64, 32], background, transform, &plan).unwrap();
+        frame.validate().unwrap();
         let mut actual = Scene::new();
-        plan.replay_into(&mut actual);
-
+        frame.paint_into(&mut actual);
         let mut expected = Scene::new();
-        replay_transformed(&root_scene, &mut expected, Affine::IDENTITY);
-        replay_transformed(
-            &overlay_scene,
-            &mut expected,
-            Affine::translate((20.0, 5.0)),
+        Painter::new(&mut expected).fill_rect(Rect::new(0.0, 0.0, 64.0, 32.0), background);
+        replay_transformed(&first, &mut expected, transform * first_transform);
+        replay_transformed(&second, &mut expected, transform * second_transform);
+        assert_eq!(
+            actual, expected,
+            "all render sources preserve exact transformed painter order"
         );
-
-        assert_eq!(actual, expected);
     }
 
     #[test]
-    fn scene_layer_helpers_skip_external_placeholders() {
-        let root_scene = filled_scene(Rect::new(0.0, 0.0, 10.0, 10.0), Color::from_rgb8(255, 0, 0));
-        let overlay_scene =
-            filled_scene(Rect::new(0.0, 0.0, 4.0, 4.0), Color::from_rgb8(0, 0, 255));
-
+    fn flattening_never_silently_omits_external_content() {
+        let id = WidgetId::next();
         let plan = VisualLayerPlan {
-            layers: vec![
-                VisualLayer {
-                    kind: VisualLayerKind::Scene(root_scene),
-                    transform: Affine::IDENTITY,
-                    widget_id: WidgetId::next(),
+            layers: vec![VisualLayer {
+                kind: VisualLayerKind::External {
+                    bounds: Rect::new(0.0, 0.0, 1.0, 1.0),
                 },
-                VisualLayer {
-                    kind: VisualLayerKind::External {
-                        bounds: Rect::new(10.0, 0.0, 20.0, 10.0),
-                    },
-                    transform: Affine::IDENTITY,
-                    widget_id: WidgetId::next(),
-                },
-                VisualLayer {
-                    kind: VisualLayerKind::Scene(overlay_scene),
-                    transform: Affine::translate((20.0, 5.0)),
-                    widget_id: WidgetId::next(),
-                },
-            ],
+                transform: Affine::IDENTITY,
+                widget_id: id,
+            }],
         };
-
-        assert!(matches!(
-            plan.root_layer().map(|layer| &layer.kind),
-            Some(VisualLayerKind::Scene(_))
-        ));
-        let overlays: Vec<_> = plan.overlay_layers().collect();
-        assert_eq!(overlays.len(), 1);
-        assert!(matches!(overlays[0].kind, VisualLayerKind::Scene(_)));
+        let error =
+            PreparedFrame::new([64, 32], Color::TRANSPARENT, Affine::IDENTITY, &plan).unwrap_err();
+        assert_eq!(
+            error.widget_id, id,
+            "the error identifies the unresolved producer"
+        );
     }
 }

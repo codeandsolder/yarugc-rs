@@ -12,6 +12,10 @@ pub use render_root::{
     RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy,
     empty_font_context,
 };
-pub use visual_layers::{VisualLayer, VisualLayerKind, VisualLayerPlan};
+pub use visual_layers::{
+    PreparedFrame, UnresolvedExternalLayer, VisualLayer, VisualLayerKind, VisualLayerPlan,
+};
 
-pub(crate) use render_root::{MutateCallback, PointerCapture, PointerPress, RenderRootState};
+pub(crate) use render_root::{
+    LayerCommand, MutateCallback, PointerCapture, PointerPress, RenderRootState,
+};

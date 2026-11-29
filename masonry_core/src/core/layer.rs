@@ -6,26 +6,6 @@ use crate::kurbo::{Point, Rect, Size};
 
 use crate::core::{EventCtx, PointerEvent, PropertiesMut};
 
-/// The type of a new [`Layer`].
-///
-/// When adding a new [layer](crate::doc::masonry_concepts#layers) to the app,
-/// this tells the app driver what type of item to add.
-#[derive(Clone, Debug, Default)]
-pub enum LayerType {
-    /// A simple tooltip showing some text until the mouse moves.
-    Tooltip(String),
-    /// A menu showing the different options of a selector widget.
-    Selector {
-        /// The text of the options.
-        options: Vec<String>,
-        /// The initially selected option.
-        selected_option: usize,
-    },
-    /// Unknown layer type. Always use the widget fallback.
-    #[default]
-    Other,
-}
-
 /// Placement policy for a top-level layer, in window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LayerPlacement {

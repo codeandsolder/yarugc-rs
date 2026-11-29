@@ -7,7 +7,7 @@ use tracing::{Span, trace_span};
 use super::selection_control::Activation;
 use crate::core::keyboard::{Key, NamedKey};
 use crate::core::{
-    AccessCtx, AccessEvent, ComposeCtx, EventCtx, LayerPlacement, LayerType, PointerButton,
+    AccessCtx, AccessEvent, ComposeCtx, EventCtx, LayerPlacement, PointerButton,
     PointerButtonEvent, PointerEvent, PropertiesMut, PropertiesRef, TextEvent, Update, UpdateCtx,
     Widget, WidgetId, WidgetMut, WidgetPod,
 };
@@ -207,17 +207,13 @@ impl Selector {
         let Some(selected_option) = self.selected_option else {
             return;
         };
-        let layer_type = LayerType::Selector {
-            options: self.options.clone(),
-            selected_option,
-        };
         let menu = SelectorMenu::new(ctx.widget_id(), &self.options, selected_option);
         let active = menu.active_option_id();
         let menu = menu.prepare();
         self.active_option = active.map(|option| (menu.id(), option));
         let anchor = ctx.window_transform().transform_rect_bbox(ctx.border_box());
         self.popup_anchor = Some(anchor);
-        ctx.create_attached_layer(layer_type, menu, LayerPlacement::Popup(anchor));
+        ctx.create_attached_layer(menu, LayerPlacement::Popup(anchor));
     }
 }
 
@@ -417,6 +413,83 @@ mod tests {
             .get_widget_with_id(id)?
             .ctx()
             .get_attached_layer::<SelectorMenu>()
+    }
+
+    #[test]
+    fn render_root_owns_selector_layers_without_host_signal_dispatch() {
+        use crate::app::{RenderDiagnostics, RenderRoot, RenderRootOptions, WindowSizePolicy};
+        use crate::dpi::PhysicalSize;
+        use crate::widgets::SizedBox;
+        use std::sync::Arc;
+
+        let selector = Selector::new(vec!["A".into(), "B".into()]).prepare();
+        let id = selector.id();
+        let mut root = RenderRoot::new(
+            SizedBox::new(selector).prepare(),
+            |_| {},
+            RenderRootOptions {
+                default_properties: Arc::new(test_property_set()),
+                diagnostics: RenderDiagnostics::default(),
+                font_context: crate::testing::test_font_context(),
+                size_policy: WindowSizePolicy::User,
+                size: PhysicalSize::new(160, 100),
+                scale_factor: 1.0,
+            },
+        );
+        assert!(root.focus_on(Some(id)), "selector accepts focus");
+        root.handle_text_event(&TextEvent::key_down(Key::Named(NamedKey::Enter)));
+        let menu = root
+            .get_widget(id)
+            .unwrap()
+            .ctx()
+            .get_attached_layer::<SelectorMenu>()
+            .unwrap();
+        assert_eq!(
+            root.get_layer_root(1).unwrap().id(),
+            menu,
+            "the root registers its own popup"
+        );
+        root.handle_text_event(&TextEvent::key_down(Key::Named(NamedKey::Escape)));
+        assert!(
+            root.get_layer_root(1).is_none(),
+            "escape removes the popup without driver intervention"
+        );
+        assert!(
+            !root.has_widget(menu),
+            "the removed popup is no longer registered"
+        );
+        root.handle_text_event(&TextEvent::key_down(Key::Named(NamedKey::Enter)));
+        let menu = root.get_layer_root(1).unwrap().id();
+        root.edit_widget(id, |mut selector: WidgetMut<'_, Selector>| {
+            Selector::set_options(&mut selector, vec!["replacement".into()]);
+        })
+        .unwrap();
+        assert!(
+            !root.has_widget(menu),
+            "owner mutation closes its attached layer"
+        );
+        assert!(
+            root.get_widget(id)
+                .unwrap()
+                .ctx()
+                .get_attached_layer::<SelectorMenu>()
+                .is_none(),
+            "attachment bookkeeping is cleared"
+        );
+        root.handle_text_event(&TextEvent::key_down(Key::Named(NamedKey::Enter)));
+        let menu = root.get_layer_root(1).unwrap().id();
+        root.edit_content_root(|mut owner: WidgetMut<'_, SizedBox>| {
+            SizedBox::remove_child(&mut owner)
+        })
+        .unwrap();
+        assert!(
+            !root.has_widget(id),
+            "owner was removed from the widget tree"
+        );
+        assert!(
+            !root.has_widget(menu),
+            "owner deletion removes attached layers without a host callback"
+        );
     }
 
     #[test]

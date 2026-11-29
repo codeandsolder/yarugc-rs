@@ -257,7 +257,7 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         assert!(
             matches!(
                 window.refresh(&compositor, &mut renderer, adapter, device, queue),
-                Err(yarugc::RefreshError::ExternalLayer)
+                Err(yarugc::RefreshError::ExternalLayer(error)) if error.widget_id == external_id
             ),
             "unsupported external layer must return a typed error"
         );

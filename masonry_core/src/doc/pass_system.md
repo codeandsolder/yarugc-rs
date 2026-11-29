@@ -55,6 +55,8 @@ After an event pass, some flags may have been changed, and some values may have 
 To address these invalidations, Masonry runs a set of **rewrite passes** over the tree, in the following order:
 
 - **`mutate`:** Runs callbacks with mutable access to the tree.
+- **`action`:** Propagates widget actions.
+- **Layer commands:** Applies pending root-owned layer additions, removals and placement changes before registering the new tree.
 - **`update_widget_tree`:** Updates the tree when widgets are added or removed.
 - **`update_disabled`:** Updates the disabled status of widgets.
 - **`update_stashed`:** Updates the stashed status of widgets.

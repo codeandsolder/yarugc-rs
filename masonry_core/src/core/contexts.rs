@@ -18,12 +18,13 @@ use parley::{FontContext, LayoutContext};
 use tracing::{trace, warn};
 use tree_arena::{ArenaMutList, ArenaRef, ArenaRefList};
 
-use crate::app::{MutateCallback, PointerCapture, PointerPress, RenderRootSignal, RenderRootState};
+use crate::app::{
+    LayerCommand, MutateCallback, PointerCapture, PointerPress, RenderRootSignal, RenderRootState,
+};
 use crate::core::{
-    AllowRawMut, BrushIndex, ClassSet, ErasedAction, FromDynWidget, LayerPlacement, LayerType,
-    NewWidget, PaintLayerMode, PropertiesMut, PropertiesRef, PropertyArena, PropertyCache,
-    ResizeDirection, Widget, WidgetArenaNode, WidgetId, WidgetMut, WidgetPod, WidgetRef,
-    WidgetState,
+    AllowRawMut, BrushIndex, ClassSet, ErasedAction, FromDynWidget, LayerPlacement, NewWidget,
+    PaintLayerMode, PropertiesMut, PropertiesRef, PropertyArena, PropertyCache, ResizeDirection,
+    Widget, WidgetArenaNode, WidgetId, WidgetMut, WidgetPod, WidgetRef, WidgetState,
 };
 use crate::kurbo::{Affine, Axis, Insets, Point, Rect, Size, Vec2};
 use crate::layout::{LayoutSize, LenDef, LenReq, Length, SizeDef, UnitPoint};
@@ -1715,7 +1716,9 @@ impl_context_method!(
 
                 if let Some(layers) = global_state.attached_layers.remove(&state.id) {
                     for (_, layer_id) in layers {
-                        global_state.emit_signal(RenderRootSignal::RemoveLayer(layer_id));
+                        global_state
+                            .layer_commands
+                            .push(LayerCommand::Remove(layer_id));
                     }
                 }
             }
@@ -2023,25 +2026,22 @@ impl_context_method!(
         /// [layer]: crate::doc::masonry_concepts#layers
         pub fn create_layer<W: Widget + ?Sized>(
             &mut self,
-            layer_type: LayerType,
-            mut fallback_widget: NewWidget<W>,
+            mut widget: NewWidget<W>,
             placement: LayerPlacement,
         ) {
             trace!("create_layer");
 
-            if fallback_widget.widget.as_layer().is_none() {
+            if widget.widget.as_layer().is_none() {
                 debug_panic!(
                     "cannot create layer of type {} - `Widget::as_layer()` returned None",
-                    fallback_widget.widget.short_type_name()
+                    widget.widget.short_type_name()
                 );
                 return;
             }
 
-            self.global_state.emit_signal(RenderRootSignal::NewLayer(
-                layer_type,
-                fallback_widget.erased(),
-                placement,
-            ));
+            self.global_state
+                .layer_commands
+                .push(LayerCommand::Add(widget.erased().into_pod(), placement));
         }
 
         /// Creates a new [layer] at a specified `position`, and ties it to the current widget.
@@ -2059,22 +2059,21 @@ impl_context_method!(
         /// [layer]: crate::doc::masonry_concepts#layers
         pub fn create_attached_layer<W: Widget + ?Sized>(
             &mut self,
-            layer_type: LayerType,
-            mut fallback_widget: NewWidget<W>,
+            mut widget: NewWidget<W>,
             placement: LayerPlacement,
         ) {
             trace!("create_attached_layer");
 
-            if fallback_widget.widget.as_layer().is_none() {
+            if widget.widget.as_layer().is_none() {
                 debug_panic!(
                     "cannot create layer of type {} - `Widget::as_layer()` returned None",
-                    fallback_widget.widget.short_type_name()
+                    widget.widget.short_type_name()
                 );
                 return;
             }
 
             // FIXME - Add LayerId type and use that instead.
-            let layer_id = fallback_widget.id;
+            let layer_id = widget.id;
 
             let layers = self
                 .global_state
@@ -2083,22 +2082,22 @@ impl_context_method!(
                 .or_default();
             if let Some(prev) = layers.insert(TypeId::of::<W>(), layer_id) {
                 self.global_state
-                    .emit_signal(RenderRootSignal::RemoveLayer(prev));
+                    .layer_commands
+                    .push(LayerCommand::Remove(prev));
             }
             self.widget_state.set_request_accessibility(true);
             self.widget_state.set_needs_accessibility(true);
-            self.global_state.emit_signal(RenderRootSignal::NewLayer(
-                layer_type,
-                fallback_widget.erased(),
-                placement,
-            ));
+            self.global_state
+                .layer_commands
+                .push(LayerCommand::Add(widget.erased().into_pod(), placement));
         }
 
         /// Removes the layer with the specified widget as root.
         pub fn remove_layer(&mut self, root_widget_id: WidgetId) {
             trace!("remove_layer");
             self.global_state
-                .emit_signal(RenderRootSignal::RemoveLayer(root_widget_id));
+                .layer_commands
+                .push(LayerCommand::Remove(root_widget_id));
 
             let Some(layers) = self.global_state.attached_layers.get_mut(&self.widget_id()) else {
                 return;
@@ -2129,7 +2128,8 @@ impl_context_method!(
         /// Updates the placement policy of an existing layer.
         pub fn reposition_layer(&mut self, root_widget_id: WidgetId, placement: LayerPlacement) {
             self.global_state
-                .emit_signal(RenderRootSignal::RepositionLayer(root_widget_id, placement));
+                .layer_commands
+                .push(LayerCommand::Reposition(root_widget_id, placement));
         }
     }
 );
