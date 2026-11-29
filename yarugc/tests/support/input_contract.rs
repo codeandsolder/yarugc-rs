@@ -9,7 +9,7 @@ use masonry::widgets::{Button, SizedBox};
 use masonry_core::app::{
     RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy,
 };
-use masonry_core::core::keyboard::{Key, NamedKey};
+use masonry_core::core::keyboard::Key;
 use masonry_core::core::{
     PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerState,
     PointerType, PointerUpdate, TextEvent, Widget,
@@ -172,12 +172,9 @@ pub(super) fn exercise_input() {
     );
     router.text(
         &mut windows,
-        &TextEvent::key_down(Key::Named(NamedKey::Space)),
+        &TextEvent::key_down(Key::Character(" ".into())),
     );
-    router.text(
-        &mut windows,
-        &TextEvent::key_up(Key::Named(NamedKey::Space)),
-    );
+    router.text(&mut windows, &TextEvent::key_up(Key::Character(" ".into())));
     assert_eq!(
         front_actions.get(),
         2,
