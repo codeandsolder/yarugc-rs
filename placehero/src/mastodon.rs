@@ -180,7 +180,7 @@ mod tests {
     ) -> Result<(Mastodon, tokio::task::JoinHandle<Result<String>>)> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let mut api = Mastodon::new(&format!("http://{}", listener.local_addr()?))?;
-        api.client = Client::builder()
+        api.client = demo_support::client_builder("Placehero")?
             .no_proxy()
             .timeout(Duration::from_secs(5))
             .build()?;
