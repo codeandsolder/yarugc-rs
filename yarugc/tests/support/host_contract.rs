@@ -472,13 +472,16 @@ pub(super) async fn exercise_readouts(
         },
         |_| {},
     );
-    assert!(!label.root().register_fonts(font.data.clone()).is_empty());
-    assert!(matches!(
-        refresh(&mut label, &mut renderer),
-        Refresh::Painted { .. }
-    ));
+    assert!(
+        !label.root().register_fonts(font.data.clone()).is_empty(),
+        "host registers the bundled Roboto face"
+    );
+    assert!(
+        matches!(refresh(&mut label, &mut renderer), Refresh::Painted { .. }),
+        "ordinary label rasterizes before prewarming"
+    );
     let ordinary = renderer.glyph_atlas_stats().unwrap();
-    assert_eq!(ordinary.entries, 1);
+    assert_eq!(ordinary.entries, 1, "one ordinary glyph occupies the atlas");
     let glyphs = ReadoutRenderer::new(
         &mut renderer,
         device,
@@ -494,12 +497,16 @@ pub(super) async fn exercise_readouts(
     )
     .unwrap();
     let preflight = renderer.glyph_atlas_stats().unwrap();
-    assert!(preflight.entries > 0);
+    assert!(preflight.entries > 0, "prewarm populates glyph entries");
     assert!(
         preflight.hits > ordinary.hits,
         "prewarm must reuse the ordinary label glyph"
     );
-    assert_eq!(glyphs.cell_size()[0], glyphs.cell_size()[0].ceil());
+    assert_eq!(
+        glyphs.cell_size()[0],
+        glyphs.cell_size()[0].ceil(),
+        "default cell advance is integral"
+    );
     let second = ReadoutRenderer::new(
         &mut renderer,
         device,
@@ -514,10 +521,20 @@ pub(super) async fn exercise_readouts(
         "0123".chars(),
     )
     .unwrap();
-    assert_eq!(second.cell_size()[0], 12.5);
+    assert_eq!(
+        second.cell_size()[0],
+        12.5,
+        "explicit fractional advance is preserved"
+    );
     let reused = renderer.glyph_atlas_stats().unwrap();
-    assert_eq!(reused.entries, preflight.entries);
-    assert!(reused.hits >= preflight.hits + 4);
+    assert_eq!(
+        reused.entries, preflight.entries,
+        "second subset reuses resident glyphs"
+    );
+    assert!(
+        reused.hits >= preflight.hits + 4,
+        "all four prewarmed glyphs are atlas hits"
+    );
     drop(second);
     let mut batch = glyphs.prepare(&compositor, EXTENT, &slots).unwrap();
     assert_eq!(
@@ -630,23 +647,42 @@ pub(super) async fn exercise_readouts(
 
     // A changed slot should reconstruct only its actual tiles, and produce
     // exactly the same image as reconstructing the entire layer.
-    assert!(batch.set_text(0, "0").unwrap());
-    assert!(draw_batch(&mut batch));
+    assert!(
+        batch.set_text(0, "0").unwrap(),
+        "sparse update changes the first slot"
+    );
+    assert!(draw_batch(&mut batch), "sparse update encodes work");
     let sparse_stats = batch.last_raster_stats().unwrap();
-    assert!(!sparse_stats.full);
-    assert!(sparse_stats.pixels < u64::from(EXTENT[0]) * u64::from(EXTENT[1]));
+    assert!(
+        !sparse_stats.full,
+        "single-slot update uses sparse reconstruction"
+    );
+    assert!(
+        sparse_stats.pixels < u64::from(EXTENT[0]) * u64::from(EXTENT[1]),
+        "sparse reconstruction covers fewer pixels than the surface"
+    );
     let sparse_pixels = read_composition(device, queue, &compositor, &composition, &target).await;
     batch.invalidate_surface();
-    assert!(draw_batch(&mut batch));
+    assert!(
+        draw_batch(&mut batch),
+        "explicit invalidation encodes full reconstruction"
+    );
     let full_stats = batch.last_raster_stats().unwrap();
-    assert!(full_stats.full);
-    assert!(sparse_stats.vertices < full_stats.vertices);
+    assert!(full_stats.full, "invalidated layer reconstructs fully");
+    assert!(
+        sparse_stats.vertices < full_stats.vertices,
+        "sparse reconstruction emits fewer vertices"
+    );
     assert_eq!(
         sparse_pixels,
-        read_composition(device, queue, &compositor, &composition, &target).await
+        read_composition(device, queue, &compositor, &composition, &target).await,
+        "sparse and full reconstruction produce identical pixels"
     );
-    assert!(batch.set_text(0, "1.00 km").unwrap());
-    assert!(draw_batch(&mut batch));
+    assert!(
+        batch.set_text(0, "1.00 km").unwrap(),
+        "restore first readout value"
+    );
+    assert!(draw_batch(&mut batch), "restored readout encodes work");
 
     // The test below uses a second slot at the same transformed geometry.
     // Reconstructing a changed lower readout must retain the translucent
@@ -661,22 +697,44 @@ pub(super) async fn exercise_readouts(
         },
     );
     let mut overlap = glyphs.prepare(&compositor, EXTENT, &overlap_slots).unwrap();
-    assert!(overlap.set_text(0, "999 m").unwrap());
-    assert!(overlap.set_text(1, "999 m").unwrap());
-    assert!(overlap.set_text(COUNT, "1.00 km").unwrap());
-    assert!(draw_batch(&mut overlap));
+    assert!(
+        overlap.set_text(0, "999 m").unwrap(),
+        "initialize lower overlapping slot"
+    );
+    assert!(
+        overlap.set_text(1, "999 m").unwrap(),
+        "initialize upper overlapping slot"
+    );
+    assert!(
+        overlap.set_text(COUNT, "1.00 km").unwrap(),
+        "initialize final slot"
+    );
+    assert!(
+        draw_batch(&mut overlap),
+        "initial overlapping batch encodes work"
+    );
     let overlap_composition = compositor
         .prepare(EXTENT, &[Layer::at(overlap.surface(), [0., 0.])])
         .unwrap();
-    assert!(overlap.set_text(0, "1").unwrap());
-    assert!(draw_batch(&mut overlap));
-    assert!(!overlap.last_raster_stats().unwrap().full);
+    assert!(
+        overlap.set_text(0, "1").unwrap(),
+        "change lower readout independently"
+    );
+    assert!(draw_batch(&mut overlap), "overlapping damage encodes work");
+    assert!(
+        !overlap.last_raster_stats().unwrap().full,
+        "overlap update remains sparse"
+    );
     let partial = read_composition(device, queue, &compositor, &overlap_composition, &target).await;
     overlap.invalidate_surface();
-    assert!(draw_batch(&mut overlap));
+    assert!(
+        draw_batch(&mut overlap),
+        "invalidated overlapping layer encodes work"
+    );
     assert_eq!(
         partial,
-        read_composition(device, queue, &compositor, &overlap_composition, &target).await
+        read_composition(device, queue, &compositor, &overlap_composition, &target).await,
+        "sparse overlap reconstruction matches full painter order"
     );
 
     #[cfg(not(target_arch = "wasm32"))]
