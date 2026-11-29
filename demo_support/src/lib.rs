@@ -23,12 +23,26 @@ static IMAGE_LOADS: Semaphore = Semaphore::const_new(4);
 /// # Errors
 /// Returns an error if the HTTP client cannot be constructed.
 pub fn client(user_agent: &str) -> Result<Client> {
-    Client::builder()
+    client_builder(user_agent)?.build().map_err(Into::into)
+}
+
+/// Construct a client builder using the bundled `WebPKI` trust roots and ring.
+/// The crypto provider belongs to this client, not the process.
+/// # Errors
+/// Returns an error if the TLS configuration cannot be constructed.
+pub fn client_builder(user_agent: &str) -> Result<reqwest::ClientBuilder> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(Client::builder()
+        .tls_backend_preconfigured(tls)
         .user_agent(user_agent)
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(Into::into)
+        .timeout(Duration::from_secs(30)))
 }
 
 /// Bound the actual streamed bytes even when Content-Length is absent or misleading.
