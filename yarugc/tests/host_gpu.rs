@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use masonry::widgets::SizedBox;
-use masonry_core::app::{RenderRootOptions, WindowSizePolicy};
+use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use masonry_core::core::{DefaultProperties, NewWidget};
 use masonry_core::dpi::PhysicalSize;
 use masonry_imaging::texture_render::{Backend, Renderer};
@@ -133,7 +133,7 @@ fn content_window_refresh_uses_post_rewrite_extent() {
         NewWidget::new(SizedBox::empty().size(Length::ZERO, Length::ZERO)),
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
-            diagnostics: Default::default(),
+            diagnostics: RenderDiagnostics::default(),
             font_context: masonry_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::Content,
             size: PhysicalSize::new(0, 0),

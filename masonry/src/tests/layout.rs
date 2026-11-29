@@ -536,7 +536,7 @@ fn content_box_clamps_when_insets_exceed_size() {
 
 #[test]
 fn dpi_only_change_recomputes_user_and_content_sized_layout() {
-    use crate::app::{RenderRoot, RenderRootOptions, WindowSizePolicy};
+    use crate::app::{RenderDiagnostics, RenderRoot, RenderRootOptions, WindowSizePolicy};
     use crate::core::{DefaultProperties, WindowEvent};
     use crate::dpi::PhysicalSize;
     use std::sync::Arc;
@@ -554,7 +554,7 @@ fn dpi_only_change_recomputes_user_and_content_sized_layout() {
             |_| {},
             RenderRootOptions {
                 default_properties: Arc::new(DefaultProperties::new()),
-                diagnostics: Default::default(),
+                diagnostics: RenderDiagnostics::default(),
                 font_context: crate::app::empty_font_context(),
                 size_policy: policy,
                 size: PhysicalSize::new(100, 80),
