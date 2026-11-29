@@ -1,0 +1,20 @@
+[package]
+name = "yarugc-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/codeandsolder/yarugc-rs"
+description = "Shared runtime for GPU-first simulation and presentation"
+keywords = ["game", "simulation", "gpu"]
+categories = ["game-development", "simulation"]
+readme = "README.md"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+anyhow = "1"
+profiling = "1.0.18"
+rayon = "1.11"
+tokio = { version = "1.48", features = ["rt", "sync", "macros"] }
+
+[lints]
+workspace = true
