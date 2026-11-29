@@ -1,9 +1,10 @@
 # Masonry Imaging
 
-Host-neutral preparation and GPU rendering of retained Masonry scenes.
+Host-neutral GPU rendering of retained Masonry scenes. The core supplies the
+validated `masonry_core::app::PreparedFrame` for GPU and CPU rasterizers.
 
 The host provides its adapter, device, queue and texture; the adapter owns only
-the renderer state and scene conversion. Vello and Vello Hybrid are available
+the renderer state and backend-specific GPU conversion. Vello and Vello Hybrid are available
 on both native and browser WebGPU. Skia is available on supported native
 targets. Select the backend explicitly using `texture_render::Renderer::new(Backend)`
 and enable its Cargo feature. No concrete renderer is enabled by default.

@@ -17,7 +17,7 @@ use crate::app::VisualLayerPlan;
 use crate::app::layer_stack::LayerStack;
 use crate::core::{
     AccessCtx, AccessEvent, BrushIndex, CursorIcon, DefaultProperties, ErasedAction, FromDynWidget,
-    Handled, Ime, LayerPlacement, LayerType, NewWidget, PointerButton, PointerEvent, PointerInfo,
+    Handled, Ime, LayerPlacement, NewWidget, PointerButton, PointerEvent, PointerInfo,
     PropertyArena, PropertyStack, PropertyStackId, ResizeDirection, TextEvent, Widget, WidgetArena,
     WidgetArenaNode, WidgetId, WidgetMut, WidgetPod, WidgetRef, WidgetState, WidgetTag,
     WidgetTagInner, WindowEvent,
@@ -164,6 +164,9 @@ pub(crate) struct RenderRootState {
     /// Map of layers attached to widgets, keyed by the attached widget id, then the type of the layer root.
     pub(crate) attached_layers: HashMap<WidgetId, HashMap<TypeId, WidgetId>>,
 
+    /// Deferred changes to the root-owned layer stack.
+    pub(crate) layer_commands: Vec<LayerCommand>,
+
     /// Pass tracing configuration, used to skip tracing to limit overhead.
     pub(crate) trace: PassTracing,
 
@@ -174,6 +177,14 @@ pub(crate) struct RenderRootState {
     ///
     /// Kurbo coordinates are assumed to be in logical pixels
     pub(crate) scale_factor: f64,
+}
+
+// Widget contexts cannot mutate the root stack while a widget is borrowed.
+// Apply these commands in order at the rewrite boundary.
+pub(crate) enum LayerCommand {
+    Add(WidgetPod<dyn Widget>, LayerPlacement),
+    Remove(WidgetId),
+    Reposition(WidgetId, LayerPlacement),
 }
 
 type DeferredMutation = Box<dyn FnOnce(WidgetMut<'_, dyn Widget>)>;
@@ -310,18 +321,6 @@ pub enum RenderRootSignal {
     ShowWindowMenu(LogicalPosition<f64>),
     /// The widget picker has selected this widget.
     WidgetSelectedInInspector(WidgetId),
-    /// A new [layer] should be created with the widget as root.
-    ///
-    /// The placement is expressed in window coordinates.
-    ///
-    /// [layer]: crate::doc::masonry_concepts#layers
-    NewLayer(LayerType, NewWidget<dyn Widget>, LayerPlacement),
-    /// The layer with the given widget as root should be removed.
-    RemoveLayer(WidgetId),
-    /// The layer with the given widget as root should be repositioned to the specified point.
-    ///
-    /// The placement is expressed in window coordinates.
-    RepositionLayer(WidgetId, LayerPlacement),
 }
 
 /// State of the widget inspector. Useful for debugging.
@@ -390,6 +389,7 @@ impl RenderRoot {
                 text_layout_context: LayoutContext::new(),
                 mutate_callbacks: Vec::new(),
                 actions: Vec::new(),
+                layer_commands: Vec::new(),
                 last_sent_ime_area: INVALID_IME_AREA,
                 scene_cache: HashMap::new(),
                 widget_tags: HashMap::new(),
@@ -775,6 +775,14 @@ impl RenderRoot {
     ///
     /// The placement is expressed in window coordinates.
     pub fn add_layer(&mut self, root: NewWidget<impl Widget + ?Sized>, placement: LayerPlacement) {
+        self.global_state
+            .layer_commands
+            .push(LayerCommand::Add(root.erased().into_pod(), placement));
+        self.run_layer_commands();
+        self.run_rewrite_passes();
+    }
+
+    fn add_layer_now(&mut self, root: WidgetPod<dyn Widget>, placement: LayerPlacement) {
         debug!("added layer to stack");
         let _ = mutate_widget(
             self,
@@ -783,8 +791,6 @@ impl RenderRoot {
                 LayerStack::add_layer(&mut layer_stack, root, placement);
             },
         );
-
-        self.run_rewrite_passes();
     }
 
     /// Removes the layer with the given widget as root.
@@ -796,6 +802,14 @@ impl RenderRoot {
     /// Panics in debug mode if the intended layer is the base layer.
     /// An already removed layer is ignored.
     pub fn remove_layer(&mut self, root_id: WidgetId) {
+        self.global_state
+            .layer_commands
+            .push(LayerCommand::Remove(root_id));
+        self.run_layer_commands();
+        self.run_rewrite_passes();
+    }
+
+    fn remove_layer_now(&mut self, root_id: WidgetId) {
         // A driver may close an attached layer directly. Clear its owner mapping
         // even if no widget requested the removal.
         let mut owner = None;
@@ -819,8 +833,6 @@ impl RenderRoot {
                 LayerStack::remove_layer(&mut layer_stack, root_id);
             },
         );
-
-        self.run_rewrite_passes();
     }
 
     /// Repositions the layer with the given widget as root.
@@ -834,6 +846,14 @@ impl RenderRoot {
     /// Panics in debug mode if the intended layer is the base layer.
     /// A layer removed before a queued reposition is ignored.
     pub fn reposition_layer(&mut self, root_id: WidgetId, placement: LayerPlacement) {
+        self.global_state
+            .layer_commands
+            .push(LayerCommand::Reposition(root_id, placement));
+        self.run_layer_commands();
+        self.run_rewrite_passes();
+    }
+
+    fn reposition_layer_now(&mut self, root_id: WidgetId, placement: LayerPlacement) {
         let _ = mutate_widget(
             self,
             self.root_id(),
@@ -841,8 +861,16 @@ impl RenderRoot {
                 LayerStack::reposition_layer(&mut layer_stack, root_id, placement);
             },
         );
+    }
 
-        self.run_rewrite_passes();
+    fn run_layer_commands(&mut self) {
+        for command in std::mem::take(&mut self.global_state.layer_commands) {
+            match command {
+                LayerCommand::Add(root, placement) => self.add_layer_now(root, placement),
+                LayerCommand::Remove(id) => self.remove_layer_now(id),
+                LayerCommand::Reposition(id, placement) => self.reposition_layer_now(id, placement),
+            }
+        }
     }
 
     /// Returns the current size of the window.
@@ -882,6 +910,7 @@ impl RenderRoot {
 
             run_mutate_pass(self);
             run_action_pass(self);
+            self.run_layer_commands();
             run_update_widget_tree_pass(self);
             run_update_disabled_pass(self);
             run_update_stashed_pass(self);
@@ -1222,6 +1251,7 @@ impl RenderRootState {
             || self.focused_widget != self.next_focused_widget
             || !self.mutate_callbacks.is_empty()
             || !self.actions.is_empty()
+            || !self.layer_commands.is_empty()
     }
 }
 

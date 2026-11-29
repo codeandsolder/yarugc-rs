@@ -23,9 +23,7 @@ imaging_vello_hybrid = ["dep:imaging_vello_hybrid"]
 imaging_skia = ["dep:imaging_skia"]
 
 [dependencies]
-imaging.workspace = true
-kurbo.workspace = true
-peniko.workspace = true
+masonry_core.workspace = true
 imaging_wgpu.workspace = true
 thiserror = "2.0.18"
 imaging_vello = { workspace = true, optional = true }

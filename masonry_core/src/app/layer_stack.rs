@@ -75,13 +75,10 @@ impl LayerStack {
     /// then that coordinate space will exactly match the window's coordinate space.
     pub(crate) fn add_layer(
         this: &mut WidgetMut<'_, Self>,
-        root: NewWidget<impl Widget + ?Sized>,
+        root: WidgetPod<dyn Widget>,
         placement: LayerPlacement,
     ) {
-        let layer = LayerEntry {
-            root: root.erased().into_pod(),
-            placement,
-        };
+        let layer = LayerEntry { root, placement };
         this.widget.layers.push(layer);
         this.ctx.children_changed();
     }

@@ -8,7 +8,9 @@
 
 use wgpu;
 
-use crate::{AlphaMode, PreparedFrame};
+use masonry_core::app::PreparedFrame;
+
+use crate::AlphaMode;
 
 #[cfg(any(
     feature = "imaging_vello",
@@ -96,6 +98,14 @@ pub enum Error {
     #[cfg(feature = "imaging_vello_hybrid")]
     #[error("preparing shared glyph atlas failed: {0}")]
     PrepareGlyphs(#[from] crate::PrepareOutlineGlyphsError),
+    /// Physical extent of the frame does not match its backing texture.
+    #[error("frame extent {frame:?} does not match texture extent {target:?}")]
+    TargetExtent {
+        /// Requested frame dimensions.
+        frame: [u32; 2],
+        /// Actual backing texture dimensions.
+        target: [u32; 2],
+    },
     /// The selected renderer could not paint the frame.
     #[error("rendering with {backend:?} failed: {source}")]
     Render {
@@ -196,7 +206,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        font: &peniko::FontData,
+        font: &masonry_core::peniko::FontData,
         style: crate::OutlineGlyphStyle<'_>,
         glyph_ids: &[u32],
     ) -> Result<crate::PreparedOutlineGlyphs, Error> {
@@ -253,36 +263,49 @@ impl Renderer {
             feature = "imaging_vello_hybrid",
             all(feature = "imaging_skia", not(target_arch = "wasm32"))
         ))]
-        match &mut self.0 {
-            #[cfg(feature = "imaging_vello")]
-            Inner::Vello(renderer) => {
-                renderer.render_view(target, frame, Backend::Vello, |device, queue| {
-                    imaging_vello::VelloRenderer::new(device, queue).map_err(Error::CreateVello)
-                })
+        {
+            let texture_extent = [target.texture.width(), target.texture.height()];
+            if frame.extent() != texture_extent {
+                return Err(Error::TargetExtent {
+                    frame: frame.extent(),
+                    target: texture_extent,
+                });
             }
-            #[cfg(feature = "imaging_vello_hybrid")]
-            Inner::VelloHybrid(renderer) => {
-                renderer.render_view(target, frame, Backend::VelloHybrid, |device, queue| {
-                    Ok(imaging_vello_hybrid::VelloHybridRenderer::new(
-                        device, queue,
-                    ))
-                })
-            }
-            #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
-            Inner::Skia(renderer) => renderer.render(
-                (
-                    target.adapter.clone(),
-                    target.device.clone(),
-                    target.queue.clone(),
-                ),
-                |(adapter, device, queue)| {
-                    imaging_skia::SkiaRenderer::new(adapter.clone(), device.clone(), queue.clone())
+            match &mut self.0 {
+                #[cfg(feature = "imaging_vello")]
+                Inner::Vello(renderer) => {
+                    renderer.render_view(target, frame, Backend::Vello, |device, queue| {
+                        imaging_vello::VelloRenderer::new(device, queue).map_err(Error::CreateVello)
+                    })
+                }
+                #[cfg(feature = "imaging_vello_hybrid")]
+                Inner::VelloHybrid(renderer) => {
+                    renderer.render_view(target, frame, Backend::VelloHybrid, |device, queue| {
+                        Ok(imaging_vello_hybrid::VelloHybridRenderer::new(
+                            device, queue,
+                        ))
+                    })
+                }
+                #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
+                Inner::Skia(renderer) => renderer.render(
+                    (
+                        target.adapter.clone(),
+                        target.device.clone(),
+                        target.queue.clone(),
+                    ),
+                    |(adapter, device, queue)| {
+                        imaging_skia::SkiaRenderer::new(
+                            adapter.clone(),
+                            device.clone(),
+                            queue.clone(),
+                        )
                         .map_err(Error::CreateSkia)
-                },
-                Backend::Skia,
-                frame,
-                target.texture.clone(),
-            ),
+                    },
+                    Backend::Skia,
+                    frame,
+                    target.texture.clone(),
+                ),
+            }
         }
     }
 }
@@ -355,12 +378,13 @@ mod cache {
             backend: Backend,
             create: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<R, Error>,
         ) -> Result<(), Error> {
+            let [width, height] = frame.extent();
             self.render(
                 (target.device.clone(), target.queue.clone()),
                 |(device, queue)| create(device.clone(), queue.clone()),
                 backend,
                 frame,
-                imaging_wgpu::TextureViewTarget::new(target.view, frame.width, frame.height),
+                imaging_wgpu::TextureViewTarget::new(target.view, width, height),
             )
         }
     }

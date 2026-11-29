@@ -20,6 +20,9 @@ pub enum HarnessError {
     /// The renderer returned an invalid pixel buffer.
     #[error("Renderer returned an invalid pixel buffer")]
     InvalidPixels,
+    /// An external layer requires a host compositor.
+    #[error(transparent)]
+    ExternalLayer(#[from] masonry_core::app::UnresolvedExternalLayer),
     /// Rendering failed.
     #[error(transparent)]
     Render(#[from] ImageRendererError),

@@ -269,15 +269,7 @@ They are drawn on top of the base layer. Absolute layers have a fixed origin, wh
 
 <!-- TODO - Flesh this out -->
 
-Most context methods have a `create_layer(layer_type, fallback_widget, placement)` method.
-
-`layer_type` and `fallback_widget` are two redundant representations of the same layer:
-
-- `layer_type` represents the layer's "semantic" content, as an enum with variants for common layer types.
-- `fallback_widget` represents the layer's "visual" content, as a widget which should be drawn at the root of the new layer.
-
-These two values are sent to the Masonry driver running the app; if the driver has built-in behavior for the given `layer_type`, this behavior will be used.
-Otherwise, the driver will add a new layer to the current [`RenderRoot`] with `fallback_widget` as its root.
+Widget contexts can call `create_layer(widget, placement)` or `create_attached_layer(widget, placement)`. The root owns the stack; requests are applied in order during rewrite passes, before layout and composition. The attached variant also tracks the owner and removes the layer when its owner is removed. All hosts use the same widget content and placement policy.
 
 
 ## Safety rails

@@ -27,15 +27,14 @@ use std::time::UNIX_EPOCH;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use imaging_vello_cpu::VelloCpuRenderer;
-use masonry_core::imaging::record::{Scene, replay_transformed};
-use masonry_core::imaging::{ImageRenderer as _, Painter};
+use masonry_core::imaging::ImageRenderer as _;
 
 use tracing::debug;
 
 use masonry_core::accesskit::{Action, ActionRequest, Node, Role, TreeId, TreeInfo, TreeUpdate};
 use masonry_core::anymore::AnyDebug;
 use masonry_core::app::{
-    RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, VisualLayerKind,
+    PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     VisualLayerPlan, WindowSizePolicy,
 };
 use masonry_core::core::keyboard::{Code, Key, KeyState, NamedKey};
@@ -46,7 +45,7 @@ use masonry_core::core::{
     WidgetId, WidgetMut, WidgetRef, WidgetTag, WindowEvent,
 };
 use masonry_core::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
-use masonry_core::kurbo::{Affine, Point, Rect, Vec2};
+use masonry_core::kurbo::{Affine, Point, Vec2};
 use masonry_core::parley::{
     FontContext,
     fontique::{FallbackKey, Script},
@@ -540,13 +539,6 @@ impl<W: Widget> TestHarness<W> {
                 | RenderRootSignal::Exit
                 | RenderRootSignal::ShowWindowMenu(_)
                 | RenderRootSignal::WidgetSelectedInInspector(_) => {}
-                RenderRootSignal::NewLayer(_type, root, pos) => {
-                    self.render_root.add_layer(root, pos);
-                }
-                RenderRootSignal::RemoveLayer(root_id) => self.render_root.remove_layer(root_id),
-                RenderRootSignal::RepositionLayer(root_id, new_pos) => {
-                    self.render_root.reposition_layer(root_id, new_pos);
-                }
             }
         }
 
@@ -597,27 +589,20 @@ impl<W: Widget> TestHarness<W> {
             (width, height)
         };
 
-        let mut full_scene = Scene::new();
-        {
-            let (width, height) = { (f64::from(width), f64::from(height)) };
-            let mut painter = Painter::new(&mut full_scene);
-            painter.fill_rect(Rect::new(0.0, 0.0, width, height), self.background_color);
-
-            let root_transform =
-                Affine::translate((f64::from(self.root_padding), f64::from(self.root_padding)))
-                    * Affine::scale(self.render_root.scale_factor());
-
-            for layer in &visual_layers.layers {
-                if let VisualLayerKind::Scene(scene) = &layer.kind {
-                    replay_transformed(scene, &mut full_scene, root_transform * layer.transform);
-                }
-            }
-        }
+        let transform =
+            Affine::translate((f64::from(self.root_padding), f64::from(self.root_padding)))
+                * Affine::scale(self.render_root.scale_factor());
+        let mut frame = PreparedFrame::new(
+            [width, height],
+            self.background_color,
+            transform,
+            &visual_layers,
+        )?;
 
         let renderer = self
             .renderer
             .get_or_insert_with(|| VelloCpuRenderer::new(1, 1));
-        let image = renderer.render_source(&mut full_scene, width, height)?;
+        let image = renderer.render_source(&mut frame, width, height)?;
         RgbaImage::from_vec(image.width, image.height, image.data)
             .ok_or(HarnessError::InvalidPixels)
     }

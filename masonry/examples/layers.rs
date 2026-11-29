@@ -8,9 +8,9 @@
 
 use masonry::accesskit::{Node, Role};
 use masonry::core::{
-    AccessCtx, ChildrenIds, ErasedAction, EventCtx, LayerType, LayoutCtx, MeasureCtx, NewWidget,
-    NoAction, PaintCtx, PointerEvent, PointerUpdate, PropertiesMut, PropertiesRef, PropertySet,
-    RegisterCtx, StyleProperty, Update, UpdateCtx, Widget, WidgetId, WidgetPod,
+    AccessCtx, ChildrenIds, ErasedAction, EventCtx, LayoutCtx, MeasureCtx, NewWidget, NoAction,
+    PaintCtx, PointerEvent, PointerUpdate, PropertiesMut, PropertiesRef, PropertySet, RegisterCtx,
+    StyleProperty, Update, UpdateCtx, Widget, WidgetId, WidgetPod,
 };
 use masonry::imaging::Painter;
 use masonry::kurbo::{Axis, Point, Size, Vec2};
@@ -42,7 +42,7 @@ impl AppDriver for Driver {
 
 struct OverlayBox {
     child: WidgetPod<dyn Widget>,
-    overlayer: Box<dyn Fn() -> (NewWidget<dyn Widget>, LayerType)>,
+    overlayer: Box<dyn Fn() -> NewWidget<dyn Widget>>,
     layer_root_id: Option<WidgetId>,
     last_mouse_move: Option<Instant>,
     last_cursor_pos: Point,
@@ -53,7 +53,7 @@ impl OverlayBox {
     /// Construct container with child, and both width and height not set.
     fn new(
         child: NewWidget<impl Widget + ?Sized>,
-        overlayer: Box<dyn Fn() -> (NewWidget<dyn Widget>, LayerType)>,
+        overlayer: Box<dyn Fn() -> NewWidget<dyn Widget>>,
     ) -> Self {
         Self {
             child: child.erased().into_pod(),
@@ -91,14 +91,10 @@ impl Widget for OverlayBox {
         if let Some(last_mouse_move) = self.last_mouse_move {
             let now = Instant::now();
             if now.duration_since(last_mouse_move) > Duration::from_millis(300) {
-                let (overlay, layer_type) = (self.overlayer)();
+                let overlay = (self.overlayer)();
                 self.layer_root_id = Some(overlay.id());
                 let layer_pos = self.last_cursor_pos + Vec2::new(5., -25.);
-                ctx.create_layer(
-                    layer_type,
-                    overlay,
-                    masonry::core::LayerPlacement::Absolute(layer_pos),
-                );
+                ctx.create_layer(overlay, masonry::core::LayerPlacement::Absolute(layer_pos));
             } else {
                 ctx.request_anim_frame();
             }
@@ -171,7 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_style(StyleProperty::FontWeight(FontWeight::BOLD));
 
     let overlayer = || {
-        let tooltip = NewWidget::new(Tooltip::new(
+        NewWidget::new(Tooltip::new(
             NewWidget::new(Label::new("Tooltip!!!"))
                 .with_props(PropertySet::one(ContentColor::new(Color::BLACK))),
         ))
@@ -180,8 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             BorderColor::new(Color::BLACK),
             Background::Color(Color::WHITE),
         )))
-        .erased();
-        (tooltip, LayerType::Tooltip("Tooltip!!!".to_string()))
+        .erased()
     };
 
     let overlay_box = OverlayBox::new(label.prepare(), Box::new(overlayer));
