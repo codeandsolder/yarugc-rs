@@ -23,6 +23,16 @@ readouts. The host owns the wgpu adapter, device, queue, render target and event
 loop. Browser integration uses WebGPU; it does not translate widgets into DOM
 elements. The separate Xilem DOM backend remains available for DOM applications.
 
+Use `InputRouter` with `PlacedWindow` entries in the same back-to-front order as
+their composition layers. Forward host-physical pointer events; the router maps
+coordinates and contact geometry through the actual affine placement, including
+its clip, and dispatches to the topmost visible root. Masonry owns pointer
+capture and hover state, so a captured widget still receives a release outside
+its window without activating an occluded or clipped control. Route keyboard,
+IME and clipboard events to the focused root; call `focus` on host activation
+or before removing a focused root. The host still owns platform event translation,
+IME and clipboard integration.
+
 ## Fixed-layout telemetry
 
 - Resolve widget geometry with `CachedWindow::slot(widget_id)` after layout.
@@ -44,7 +54,7 @@ elements. The separate Xilem DOM backend remains available for DOM applications.
 
 Damage tracking is confined to the fixed-cell layer; ordinary window paint
 is retained independently.
-Window-local input routing, docking, and extraction of foreground/popup layers
+Docking and extraction of foreground/popup layers
 above dynamic content are subsequent work. The compositor accepts straight or
 premultiplied RGBA8 layers in painter order. Vello writes straight alpha; Hybrid writes premultiplied alpha. The
 compositor premultiplies straight-alpha input before interpolation.

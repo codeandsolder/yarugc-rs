@@ -100,8 +100,8 @@ pub(crate) struct RenderRootState {
     /// Current size of the window.
     pub(crate) size: PhysicalSize<u32>,
 
-    /// Last mouse position. Updated by `on_pointer_event` pass, used by other passes.
-    pub(crate) last_mouse_pos: Option<LogicalPosition<f64>>,
+    /// Latest visible pointer identity and position, used by hit-testing and host routing.
+    pub(crate) last_pointer: Option<(PointerInfo, LogicalPosition<f64>)>,
 
     /// Currently focused widget.
     pub(crate) focused_widget: Option<WidgetId>,
@@ -372,7 +372,7 @@ impl RenderRoot {
                 window_node_id: AccessCtx::next_node_id(),
                 size_policy,
                 size,
-                last_mouse_pos: None,
+                last_pointer: None,
                 focused_widget: None,
                 focused_path: Vec::new(),
                 next_focused_widget: None,
@@ -1054,6 +1054,14 @@ impl RenderRoot {
         self.global_state
             .pointer_capture
             .is_some_and(|capture| capture.press.matches_pointer(pointer))
+    }
+
+    /// Whether the visible pointer position belongs to this pointer.
+    #[must_use = "Route leave events only to roots showing this pointer."]
+    pub fn has_pointer_position_for(&self, pointer: PointerInfo) -> bool {
+        self.global_state
+            .last_pointer
+            .is_some_and(|(previous, _)| crate::core::same_pointer(previous, pointer))
     }
 
     /// Whether the host has assigned keyboard focus to this root.

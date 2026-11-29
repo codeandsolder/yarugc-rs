@@ -1,11 +1,9 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use masonry_core::app::RenderRoot;
 use masonry_core::core::{
-    Handled, PointerEvent, PointerInfo, PointerState, ScrollDelta, TextEvent, WidgetId,
+    Handled, PointerEvent, PointerState, ScrollDelta, TextEvent, WidgetId, pointer_event_state,
 };
 use masonry_core::dpi::{PhysicalPosition, PhysicalSize};
 use masonry_core::kurbo::{Affine, Point, Vec2};
@@ -60,12 +58,11 @@ impl PlacedWindow<'_> {
 /// Routes host input to composited widget roots without owning the host's windows.
 ///
 /// Capture remains authoritative in Masonry. The router owns only cross-window
-/// hover and keyboard focus; pointer positions use the same affine placement
+/// keyboard focus; pointer positions use the same affine placement
 /// and clip as GPU composition. Hosts must pass all live roots on each dispatch.
 #[derive(Debug, Default)]
 pub struct InputRouter {
     focused: Option<WidgetId>,
-    hovered: HashMap<WidgetId, PointerInfo>,
 }
 
 impl InputRouter {
@@ -85,7 +82,6 @@ impl InputRouter {
                 window
                     .root
                     .handle_text_event(&TextEvent::WindowFocusChange(false));
-                self.hovered.remove(&window.root.root_id());
             }
         }
         if let Some(window) = windows
@@ -103,7 +99,6 @@ impl InputRouter {
     pub fn text(&mut self, windows: &mut [PlacedWindow<'_>], event: &TextEvent) -> Handled {
         if matches!(event, TextEvent::WindowFocusChange(false)) {
             self.focus(windows, None);
-            self.hovered.clear();
             return Handled::Yes;
         }
         if let Some(window) = windows
@@ -122,16 +117,14 @@ impl InputRouter {
     /// A captured interaction stays with its root outside the clip. Otherwise
     /// the topmost visible window receives the event; an unhandled event is
     /// returned to the host, never sent through an occluding window.
-    pub fn pointer(&mut self, windows: &mut [PlacedWindow<'_>], event: &PointerEvent) -> Handled {
-        self.hovered
-            .retain(|id, _| windows.iter().any(|w| w.root.root_id() == *id));
-        let (pointer, position) = pointer_location(event);
-        if matches!(event, PointerEvent::Cancel(info) if info.pointer_id.is_none()) {
+    pub fn pointer(&mut self, windows: &mut [PlacedWindow<'_>], event: PointerEvent) -> Handled {
+        let (pointer, state) = pointer_event_state(&event);
+        let position = state.map(PointerState::physical_point);
+        if matches!(&event, PointerEvent::Cancel(info) if info.pointer_id.is_none()) {
             let mut handled = false;
             for window in windows.iter_mut() {
-                handled |= window.root.handle_pointer_event(event).is_handled();
+                handled |= window.root.handle_pointer_event(&event).is_handled();
             }
-            self.hovered.clear();
             return Handled::from(handled);
         }
         let capture = windows
@@ -140,7 +133,7 @@ impl InputRouter {
         let hit = position.and_then(|point| windows.iter().rposition(|w| w.visible_at(point)));
         let target = capture.or(hit);
         let target_id = target.map(|i| windows[i].root.root_id());
-        if matches!(event, PointerEvent::Down(_)) {
+        if matches!(&event, PointerEvent::Down(_)) {
             self.focus(windows, target_id);
         }
         let mut handled = false;
@@ -148,29 +141,21 @@ impl InputRouter {
         // clear the root if this pointer supplied its most recent position.
         for window in windows.iter_mut() {
             let id = window.root.root_id();
-            if Some(id) != target_id
-                && self
-                    .hovered
-                    .get(&id)
-                    .is_some_and(|old| same_pointer(*old, pointer))
-            {
-                let leave = if matches!(event, PointerEvent::Cancel(_)) {
+            if Some(id) != target_id && window.root.has_pointer_position_for(pointer) {
+                let leave = if matches!(&event, PointerEvent::Cancel(_)) {
                     PointerEvent::Cancel(pointer)
                 } else {
                     PointerEvent::Leave(pointer)
                 };
                 handled |= window.root.handle_pointer_event(&leave).is_handled();
-                self.hovered.remove(&id);
             }
         }
         let Some(index) = target else {
             return Handled::from(handled);
         };
         let window = &mut windows[index];
-        let id = window.root.root_id();
         let Some(transform) = window.host_to_local() else {
             // A collapsed placement cannot provide coordinates to a capture.
-            self.hovered.remove(&id);
             return window
                 .root
                 .handle_pointer_event(&PointerEvent::Cancel(pointer));
@@ -181,36 +166,19 @@ impl InputRouter {
         }
         // A captured window can be obscured by a higher window as well as
         // clipped by its own placement. Neither should receive a hidden click.
+        if position.is_some_and(|point| !(transform * point).is_finite()) {
+            return window
+                .root
+                .handle_pointer_event(&PointerEvent::Cancel(pointer));
+        }
         let visible = hit == Some(index);
         let local = map_event(event, transform, window.root.scale_factor());
-        if visible {
-            self.hovered.insert(id, pointer);
-        } else {
-            self.hovered.remove(&id);
-        }
         handled |= window
             .root
             .handle_pointer_event_with_visibility(&local, visible)
             .is_handled();
         Handled::from(handled)
     }
-}
-
-fn same_pointer(a: PointerInfo, b: PointerInfo) -> bool {
-    a.pointer_id.map_or(a == b, |id| b.pointer_id == Some(id))
-}
-
-fn pointer_location(event: &PointerEvent) -> (PointerInfo, Option<Point>) {
-    let (info, state) = match event {
-        PointerEvent::Down(e) | PointerEvent::Up(e) => (e.pointer, Some(&e.state)),
-        PointerEvent::Move(e) => (e.pointer, Some(&e.current)),
-        PointerEvent::Scroll(e) => (e.pointer, Some(&e.state)),
-        PointerEvent::Gesture(e) => (e.pointer, Some(&e.state)),
-        PointerEvent::Cancel(info) | PointerEvent::Enter(info) | PointerEvent::Leave(info) => {
-            (*info, None)
-        }
-    };
-    (info, state.map(PointerState::physical_point))
 }
 
 fn map_state(state: &mut PointerState, transform: Affine, scale: f64) {
@@ -226,8 +194,7 @@ fn map_state(state: &mut PointerState, transform: Affine, scale: f64) {
     );
 }
 
-fn map_event(event: &PointerEvent, transform: Affine, scale: f64) -> PointerEvent {
-    let mut event = event.clone();
+fn map_event(mut event: PointerEvent, transform: Affine, scale: f64) -> PointerEvent {
     match &mut event {
         PointerEvent::Down(e) | PointerEvent::Up(e) => map_state(&mut e.state, transform, scale),
         PointerEvent::Move(e) => {

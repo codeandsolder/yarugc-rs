@@ -102,7 +102,7 @@ pub(super) fn exercise_input() {
         },
     ];
     let mut router = InputRouter::default();
-    router.pointer(&mut windows, &press(MOUSE, [190.0, 160.0], true));
+    router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], true));
     assert_eq!(
         router.focused(),
         Some(front_id),
@@ -116,11 +116,11 @@ pub(super) fn exercise_input() {
         windows[0].root.pointer_capture_target().is_none(),
         "occluded root does not receive press"
     );
-    router.pointer(&mut windows, &press(MOUSE, [190.0, 160.0], false));
+    router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], false));
     assert_eq!(front_actions.get(), 1, "transformed front button activates");
     // Press in the back-only area, release over the front. Capture still sees
     // the release, but the obscured back widget must not activate.
-    router.pointer(&mut windows, &press(MOUSE, [120.0, 160.0], true));
+    router.pointer(&mut windows, press(MOUSE, [120.0, 160.0], true));
     assert_eq!(
         router.focused(),
         Some(back_id),
@@ -130,8 +130,8 @@ pub(super) fn exercise_input() {
         windows[0].root.captures_pointer(&MOUSE),
         "back owns the new capture"
     );
-    router.pointer(&mut windows, &movement([190.0, 160.0]));
-    router.pointer(&mut windows, &press(MOUSE, [190.0, 160.0], false));
+    router.pointer(&mut windows, movement([190.0, 160.0]));
+    router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], false));
     assert_eq!(
         back_actions.get(),
         0,
@@ -142,8 +142,8 @@ pub(super) fn exercise_input() {
         "release ends capture outside visible region"
     );
     // The front window extends to x=292 but its clip ends at x=260.
-    router.pointer(&mut windows, &press(MOUSE, [240.0, 160.0], true));
-    router.pointer(&mut windows, &press(MOUSE, [275.0, 160.0], false));
+    router.pointer(&mut windows, press(MOUSE, [240.0, 160.0], true));
+    router.pointer(&mut windows, press(MOUSE, [275.0, 160.0], false));
     assert_eq!(
         front_actions.get(),
         1,
@@ -159,13 +159,13 @@ pub(super) fn exercise_input() {
         pointer_type: PointerType::Touch,
         ..MOUSE
     };
-    router.pointer(&mut windows, &press(MOUSE, [190.0, 160.0], true));
-    router.pointer(&mut windows, &press(other, [190.0, 160.0], false));
+    router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], true));
+    router.pointer(&mut windows, press(other, [190.0, 160.0], false));
     assert!(
         windows[1].root.captures_pointer(&MOUSE),
         "unrelated contact cannot release capture"
     );
-    router.pointer(&mut windows, &PointerEvent::Cancel(MOUSE));
+    router.pointer(&mut windows, PointerEvent::Cancel(MOUSE));
     assert!(
         windows[1].root.pointer_capture_target().is_none(),
         "cancel reaches captured root"
