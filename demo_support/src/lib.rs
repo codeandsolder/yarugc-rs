@@ -26,7 +26,7 @@ pub fn client(user_agent: &str) -> Result<Client> {
     client_builder(user_agent)?.build().map_err(Into::into)
 }
 
-/// Construct a client builder using the bundled WebPKI trust roots and ring.
+/// Construct a client builder using the bundled `WebPKI` trust roots and ring.
 /// The crypto provider belongs to this client, not the process.
 /// # Errors
 /// Returns an error if the TLS configuration cannot be constructed.
