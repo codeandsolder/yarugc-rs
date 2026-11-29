@@ -101,7 +101,7 @@ impl InputRouter {
 
     /// Dispatch keyboard, IME or clipboard input to the focused root.
     pub fn text(&mut self, windows: &mut [PlacedWindow<'_>], event: &TextEvent) -> Handled {
-        if let TextEvent::WindowFocusChange(false) = event {
+        if matches!(event, TextEvent::WindowFocusChange(false)) {
             self.focus(windows, None);
             self.hovered.clear();
             return Handled::Yes;
@@ -214,15 +214,15 @@ fn pointer_location(event: &PointerEvent) -> (PointerInfo, Option<Point>) {
 }
 
 fn map_state(state: &mut PointerState, transform: Affine, scale: f64) {
-    let p = transform * state.physical_point();
-    state.position = PhysicalPosition::new(p.x, p.y);
+    let position = transform * state.physical_point();
+    state.position = PhysicalPosition::new(position.x, position.y);
     state.scale_factor = scale;
     // Contact geometry is an axis-aligned bounding extent, not a position.
-    let [a, b, c, d, _, _] = transform.as_coeffs();
+    let [xx, yx, xy, yy, _, _] = transform.as_coeffs();
     let size = state.contact_geometry;
     state.contact_geometry = PhysicalSize::new(
-        a.abs() * size.width + c.abs() * size.height,
-        b.abs() * size.width + d.abs() * size.height,
+        xy.abs().mul_add(size.height, xx.abs() * size.width),
+        yy.abs().mul_add(size.height, yx.abs() * size.width),
     );
 }
 
@@ -240,9 +240,12 @@ fn map_event(event: &PointerEvent, transform: Affine, scale: f64) -> PointerEven
             map_state(&mut e.state, transform, scale);
             if let ScrollDelta::PixelDelta(delta) = &mut e.delta {
                 // A delta is a vector: translation must not affect scrolling.
-                let [a, b, c, d, _, _] = transform.as_coeffs();
-                let v = Vec2::new(a * delta.x + c * delta.y, b * delta.x + d * delta.y);
-                *delta = PhysicalPosition::new(v.x, v.y);
+                let [xx, yx, xy, yy, _, _] = transform.as_coeffs();
+                let vector = Vec2::new(
+                    xy.mul_add(delta.y, xx * delta.x),
+                    yy.mul_add(delta.y, yx * delta.x),
+                );
+                *delta = PhysicalPosition::new(vector.x, vector.y);
             }
         }
         PointerEvent::Gesture(e) => map_state(&mut e.state, transform, scale),
