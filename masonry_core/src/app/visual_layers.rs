@@ -67,6 +67,7 @@ impl core::fmt::Display for UnresolvedExternalLayer {
 impl core::error::Error for UnresolvedExternalLayer {}
 
 /// A borrowed, validated-for-flattening frame source shared by all rasterizers.
+///
 /// The host supplies the physical extent, background and window-to-target transform.
 /// Scene transforms remain in painter order; no intermediate scene or overlay list
 /// is allocated. External content must be resolved by a compositor instead.
