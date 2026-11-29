@@ -195,7 +195,10 @@ impl Dispatcher {
             self.cpu.spawn_fifo(move || {
                 let count = active.fetch_add(1, Ordering::AcqRel) + 1;
                 highwater.fetch_max(count, Ordering::AcqRel);
-                debug_assert!(count <= CPU_WORKERS);
+                debug_assert!(
+                    count <= CPU_WORKERS,
+                    "admitted more work than the shared worker budget"
+                );
                 let id = task.id;
                 let class = task.class;
                 // Every admitted task MUST release the global CPU slot,
@@ -540,7 +543,7 @@ mod tests {
                 observed.fetch_add(1, Ordering::Relaxed);
             })),
         };
-        assert!(once.step().is_none());
+        assert!(once.step().is_none(), "one-shot job yielded unexpectedly");
         assert_eq!(counter.load(Ordering::Relaxed), 1);
         let mut count = 0;
         let resume = Task {
@@ -557,7 +560,10 @@ mod tests {
         assert_eq!(next.id, 2);
         assert_eq!(next.class, WorkClass::Scatter);
         assert_eq!(next.priority, 3.0);
-        assert!(next.step().is_none());
+        assert!(
+            next.step().is_none(),
+            "resumable job did not finish its final slice"
+        );
         token.job.store(true, Ordering::Relaxed);
         let cancelled = Task {
             id: 3,
@@ -566,7 +572,10 @@ mod tests {
             token,
             run: Work::Once(Box::new(|_| panic!("cancelled task executed"))),
         };
-        assert!(cancelled.step().is_none());
+        assert!(
+            cancelled.step().is_none(),
+            "cancelled task remained eligible"
+        );
     }
     #[test]
     fn priority_and_interclass_fairness_are_independent_of_worker_timing() {
@@ -663,8 +672,11 @@ mod tests {
             pool.pump().unwrap();
         }
         ticket.cancel().unwrap();
-        assert!(rx.try_recv().is_err());
-        assert!(pool.peak_active() <= CPU_WORKERS);
+        assert!(rx.try_recv().is_err(), "unexpected extra task result");
+        assert!(
+            pool.peak_active() <= CPU_WORKERS,
+            "worker admission exceeded budget"
+        );
     }
 
     #[test]
@@ -687,7 +699,10 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         ticket.cancel().unwrap();
         pool.pump().unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(30)).is_err());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "obsolete task executed"
+        );
     }
 
     #[test]
@@ -734,7 +749,10 @@ mod tests {
         release_b.send(()).unwrap();
         wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         pool.pump().unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(30)).is_err());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "obsolete task executed"
+        );
     }
 
     #[test]
@@ -759,7 +777,10 @@ mod tests {
             assert!(Instant::now() < deadline, "worker slot lost on panic");
             std::thread::yield_now();
         }
-        assert!(pool.peak_active() <= CPU_WORKERS);
+        assert!(
+            pool.peak_active() <= CPU_WORKERS,
+            "worker admission exceeded budget"
+        );
     }
 
     #[test]
@@ -792,13 +813,22 @@ mod tests {
             while let Ok(class) = rx.try_recv() {
                 received.push(class);
             }
-            assert!(Instant::now() < timeout);
+            assert!(
+                Instant::now() < timeout,
+                "shared worker jobs did not finish"
+            );
             std::thread::yield_now();
         }
-        assert!(received.contains(&WorkClass::Terrain));
-        assert!(received.contains(&WorkClass::Scatter));
-        assert!(pool.peak_active() <= 2);
-        assert!(pool.active() <= 2);
+        assert!(
+            received.contains(&WorkClass::Terrain),
+            "terrain work was starved"
+        );
+        assert!(
+            received.contains(&WorkClass::Scatter),
+            "scatter work was starved"
+        );
+        assert!(pool.peak_active() <= 2, "peak worker budget exceeded");
+        assert!(pool.active() <= 2, "active worker budget exceeded");
         for ticket in tickets {
             ticket.cancel().unwrap();
         }
