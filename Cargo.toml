@@ -100,7 +100,7 @@ accesskit_winit = { version = "0.34.2", default-features = false, features = [
 ] }
 accesskit_consumer = "0.39.2"
 time = "0.3.47"
-reqwest = { version = "0.12.28", default-features = false, features = [
+reqwest = { version = "0.13.0", default-features = false, features = [
     # We use rustls as Android doesn't ship with openssl
     # and this is likely to be easiest to get working.
     "rustls-tls",
