@@ -215,33 +215,7 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     let mut commands = encoder(device);
     gpu.encode(device, &mut commands, &[grid])?;
     let expected = gpu.snapshot_samples(device, &mut commands, 0)?;
-    let malformed = TerrainPointRequest {
-        slot: 0,
-        addresses: &addresses[..1],
-    };
-    assert!(
-        gpu.encode_points(device, &mut commands, &[malformed])
-            .is_err(),
-        "Malformed explicit request must be rejected"
-    );
-    let outside = vec![[u32::MAX, 0]; addresses.len()];
-    assert!(
-        gpu.encode_points(
-            device,
-            &mut commands,
-            &[TerrainPointRequest {
-                slot: 0,
-                addresses: &outside,
-            }]
-        )
-        .is_err(),
-        "Out-of-region point addresses must be rejected"
-    );
-    // Neither rejected batch may mutate an existing grid.
-    assert!(
-        gpu.snapshot(device, &mut commands, 0).is_ok(),
-        "Invalid requests must preserve the previous regular grid"
-    );
+    check_invalid_points(device, &mut gpu, &mut commands, &addresses);
     gpu.encode_points(
         device,
         &mut commands,
@@ -308,6 +282,40 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         bytes(&expected).len()
     );
     Ok(())
+}
+
+fn check_invalid_points(
+    device: &wgpu::Device,
+    gpu: &mut TerrainGpu,
+    commands: &mut wgpu::CommandEncoder,
+    addresses: &[[u32; 2]],
+) {
+    let malformed = TerrainPointRequest {
+        slot: 0,
+        addresses: &addresses[..1],
+    };
+    assert!(
+        gpu.encode_points(device, commands, &[malformed]).is_err(),
+        "Malformed explicit request must be rejected"
+    );
+    let outside = vec![[u32::MAX, 0]; addresses.len()];
+    assert!(
+        gpu.encode_points(
+            device,
+            commands,
+            &[TerrainPointRequest {
+                slot: 0,
+                addresses: &outside,
+            }]
+        )
+        .is_err(),
+        "Out-of-region point addresses must be rejected"
+    );
+    // Neither rejected batch may mutate an existing grid.
+    assert!(
+        gpu.snapshot(device, commands, 0).is_ok(),
+        "Invalid requests must preserve the previous regular grid"
+    );
 }
 
 fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u16) -> Result<()> {
