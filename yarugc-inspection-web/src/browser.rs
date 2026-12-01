@@ -113,11 +113,10 @@ impl InspectionViewport {
     /// # Errors
     /// The nine row-major floats must describe a finite proper rotation.
     pub fn set_orientation(&mut self, rows: &[f32]) -> Result<(), JsValue> {
-        let &[a, b, c, d, e, f, g, h, i] = rows else {
+        let ([first, second, third], []) = rows.as_chunks::<3>() else {
             return Err(error("expected nine orientation values"));
         };
-        self.orientation =
-            Orientation::from_rows([[a, b, c], [d, e, f], [g, h, i]]).map_err(error)?;
+        self.orientation = Orientation::from_rows([*first, *second, *third]).map_err(error)?;
         Ok(())
     }
 
