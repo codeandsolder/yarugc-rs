@@ -81,7 +81,8 @@ fn measure(
 fn exhaustive(caps: impl Iterator<Item = Cap>, direction: [f64; 3], output: &mut Vec<usize>) {
     output.extend(
         caps.enumerate()
-            .filter_map(|(i, cap)| cap.includes(direction).then_some(i)),
+            .filter(|(_, cap)| cap.includes(direction))
+            .map(|(i, _)| i),
     );
 }
 
@@ -124,7 +125,8 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
         output.extend(
             caps.iter()
                 .enumerate()
-                .filter_map(|(i, cap)| cap.includes(direction).then_some(i)),
+                .filter(|(_, cap)| cap.includes(direction))
+                .map(|(i, _)| i),
         );
         Ok(())
     })?;

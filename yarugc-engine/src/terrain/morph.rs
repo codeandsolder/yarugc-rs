@@ -31,6 +31,7 @@ impl MorphKernel {
 
 /// Material-complete endpoints with one common indexed topology.
 /// Layer-major vertex arrays use the same local anchor at both endpoints.
+#[derive(Debug)]
 pub struct MorphInput<'a> {
     /// Original displayed endpoint.
     pub visual: &'a [SurfaceVertex],
@@ -142,8 +143,8 @@ fn factor(morph: f64) -> Result<f32> {
 
 /// Resident shared draw/support geometry with immutable source endpoints.
 ///
-/// This owner is deliberately not Clone. A cut handoff can retain it in an
-/// Arc, but only a unique mutable owner may advance its displayed morph.
+/// This owner is deliberately not `Clone`. A cut handoff can retain it in an
+/// `Arc`, but only a unique mutable owner may advance its displayed morph.
 /// Each successful update submits its own compute commands before publishing
 /// the new factor; callers cannot accidentally batch conflicting uniform writes
 /// into a later submission or cancel an encoded update.
@@ -369,6 +370,29 @@ mod tests {
         assert!(
             Layout::validate(&input, &limits).is_err(),
             "zero layers are not drawable"
+        );
+        input.layers = 2;
+        let mut bad_vertices = vertices;
+        bad_vertices[0].uv[0] = f32::NAN;
+        input.physical = &bad_vertices;
+        assert!(
+            Layout::validate(&input, &limits).is_err(),
+            "nonfinite vertex attributes rejected"
+        );
+        input.physical = &vertices;
+        input.anchor.phase.fraction[0] = 1.0;
+        assert!(
+            Layout::validate(&input, &limits).is_err(),
+            "invalid half-open material phase"
+        );
+        input.anchor = anchor;
+        let limited = wgpu::Limits {
+            max_storage_buffer_binding_size: 16,
+            ..limits
+        };
+        assert!(
+            Layout::validate(&input, &limited).is_err(),
+            "undersized storage rejected before allocation"
         );
         assert!(factor(f64::NAN).is_err(), "nonfinite morph rejected");
         assert!(factor(1.01).is_err(), "extrapolation is not a morph");
