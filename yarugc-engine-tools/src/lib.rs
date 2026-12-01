@@ -293,12 +293,8 @@ mod tests {
             };
             let mut surface = RegionalSurface::new(&device, &region, config)?;
             let layout = PatchLayout::new(u32::from(cells), 2, size_of::<SurfaceVertex>())?;
-            let mut arena = PatchArena::new(
-                &device,
-                &PatchArena::<Chunk, PatchAnchor>::anchor_layout(&device),
-                layout,
-                config.capacity,
-            )?;
+            let anchor_layout = PatchArena::<Chunk, PatchAnchor>::anchor_layout(&device);
+            let mut arena = PatchArena::new(&device, &anchor_layout, layout, config.capacity)?;
             let chunk = Chunk::root(Face::Px);
             let slot = 1;
             let topology = cut::build(
@@ -362,18 +358,49 @@ mod tests {
             );
             assert_eq!(stats.welded_slots, 0, "unchanged cut has no derived work");
             queue.submit([encoder.finish()]);
+            let old_bytes = read_words::<u32>(
+                gpu,
+                arena.vertices(),
+                u64::try_from(layout.slot_bytes())?,
+                layout.slot_bytes() / 4,
+            )?;
             let mut encoder = device.create_command_encoder(&Default::default());
-            let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&b)])?;
+            let (next, stats) =
+                surface.fork(gpu, &mut encoder, &anchor_layout, &arena, &[tile(&b)])?;
             assert_eq!(
                 stats.uploads.vertex_bytes,
                 layout.slot_bytes(),
                 "new sample coordinates require raw source refresh"
             );
             assert!(
-                !snapshot.matches(arena.sources()),
+                !snapshot.matches(next.sources()),
                 "new sampling identity invalidates physical consumers"
             );
+            assert!(
+                snapshot.matches(arena.sources()),
+                "previous display cut retains its source identity"
+            );
+            assert!(
+                surface.changed_cut(&arena, &[tile(&a)]).is_err(),
+                "old arena cannot reclaim evaluator ownership"
+            );
+            assert!(
+                next.fork_packed(gpu, &mut encoder, &anchor_layout, [])
+                    .is_err(),
+                "raw surface cannot be reused as packed geometry"
+            );
             queue.submit([encoder.finish()]);
+            assert_eq!(
+                read_words::<u32>(
+                    gpu,
+                    arena.vertices(),
+                    u64::try_from(layout.slot_bytes())?,
+                    layout.slot_bytes() / 4
+                )?,
+                old_bytes,
+                "old final vertices remain byte-identical across fork"
+            );
+            let arena = next;
             let point_count = grid.points();
             let samples = read_words::<TerrainSample>(
                 gpu,

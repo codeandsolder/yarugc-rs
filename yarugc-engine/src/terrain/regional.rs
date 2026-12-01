@@ -156,6 +156,12 @@ pub struct RegionalSurface {
     config: RegionalConfig,
 }
 
+struct PreparedCut<'a> {
+    sources: SlotPlan<Chunk, PatchAnchor>,
+    topology: Vec<Tile<'a>>,
+    dirty: DirtyCut,
+}
+
 impl RegionalSurface {
     /// Allocate the paired surface and specialize all kernels to its grid.
     /// # Errors
@@ -249,11 +255,11 @@ impl RegionalSurface {
         &self.terrain
     }
 
-    fn plan(
+    fn prepare<'a>(
         &self,
         arena: &PatchArena<Chunk, PatchAnchor>,
-        tiles: &[RegionalTile<'_>],
-    ) -> Result<SlotPlan<Chunk, PatchAnchor>> {
+        tiles: &[RegionalTile<'a>],
+    ) -> Result<PreparedCut<'a>> {
         ensure!(
             arena.layout() == self.layout && arena.capacity() == self.config.capacity,
             "regional arena layout differs from evaluator"
@@ -285,17 +291,19 @@ impl RegionalSurface {
             UploadMode::RawSource,
         )?;
         arena.check_mode(UploadMode::RawSource, &plan)?;
-        Ok(plan)
-    }
-
-    fn topology<'a>(tiles: &[RegionalTile<'a>]) -> Vec<Tile<'a>> {
-        tiles
+        let topology = tiles
             .iter()
             .map(|tile| Tile {
                 slot: tile.slot,
                 topology: tile.topology,
             })
-            .collect()
+            .collect::<Vec<_>>();
+        let dirty = self.cut.plan(&topology, plan.geometry())?;
+        Ok(PreparedCut {
+            sources: plan,
+            topology,
+            dirty,
+        })
     }
 
     /// Preview the exact derived geometry change closure.
@@ -306,10 +314,9 @@ impl RegionalSurface {
         arena: &PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
     ) -> Result<HashSet<u32>> {
-        let plan = self.plan(arena, tiles)?;
         Ok(self
-            .cut
-            .plan(&Self::topology(tiles), plan.geometry())?
+            .prepare(arena, tiles)?
+            .dirty
             .weld
             .into_iter()
             .map(|index| tiles[index].slot)
@@ -328,8 +335,8 @@ impl RegionalSurface {
         arena: &mut PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
     ) -> Result<RegionalUpdate> {
-        let plan = self.plan(arena, tiles)?;
-        self.encode_plan(gpu, encoder, arena, tiles, plan)
+        let prepared = self.prepare(arena, tiles)?;
+        self.encode_prepared(gpu, encoder, arena, tiles, prepared)
     }
 
     /// Fork a published regional cut with the same plan used for all
@@ -345,25 +352,25 @@ impl RegionalSurface {
         arena: &PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
     ) -> Result<(PatchArena<Chunk, PatchAnchor>, RegionalUpdate)> {
-        let plan = self.plan(arena, tiles)?;
-        // Preflight dependencies before recording copies. All subsequent
-        // work is against the same immutable tile slice and source plan.
-        self.cut.plan(&Self::topology(tiles), plan.geometry())?;
-        let mut next = arena.fork_plan(gpu.device, encoder, anchor_layout, &plan)?;
-        let stats = self.encode_plan(gpu, encoder, &mut next, tiles, plan)?;
+        let prepared = self.prepare(arena, tiles)?;
+        let mut next = arena.fork_plan(gpu.device, encoder, anchor_layout, &prepared.sources)?;
+        let stats = self.encode_prepared(gpu, encoder, &mut next, tiles, prepared)?;
         Ok((next, stats))
     }
 
-    fn encode_plan(
+    fn encode_prepared(
         &mut self,
         gpu: GpuContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
         arena: &mut PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
-        plan: SlotPlan<Chunk, PatchAnchor>,
+        prepared: PreparedCut<'_>,
     ) -> Result<RegionalUpdate> {
-        let topology = Self::topology(tiles);
-        let dirty = self.cut.plan(&topology, plan.geometry())?;
+        let PreparedCut {
+            sources: plan,
+            topology,
+            dirty,
+        } = prepared;
         let mut changed = tiles
             .iter()
             .zip(plan.uploads())
