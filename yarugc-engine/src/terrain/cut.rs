@@ -31,7 +31,7 @@ pub struct Stitch {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct NormalGroup {
-    /// Source addresses, with u32::MAX marking unused entries.
+    /// Source addresses, with `u32::MAX` marking unused entries.
     pub sources: [u32; 4],
 }
 
@@ -443,7 +443,7 @@ mod tests {
             topology
                 .iter()
                 .flat_map(|tile| &tile.stitches)
-                .any(|seam| seam.weight == 0.5),
+                .any(|seam| seam.weight.to_bits() == 0.5_f32.to_bits()),
             "fine edges contain interpolated samples"
         );
         Ok(())
