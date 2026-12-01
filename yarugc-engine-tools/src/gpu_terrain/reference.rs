@@ -6,7 +6,7 @@ use super::Result;
 use i_love_proland::terrain::Region;
 use yarugc_engine::terrain::CollisionGrid;
 
-pub fn compare(region: &Region, grid: &CollisionGrid) -> Result<()> {
+pub(super) fn compare(region: &Region, grid: &CollisionGrid) -> Result<()> {
     let mut largest_raise = 0.0_f64;
     let mut largest_cut = 0.0_f64;
     let mut min_slack = f64::INFINITY;
