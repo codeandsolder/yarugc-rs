@@ -28,6 +28,57 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
     ]
 }
 
+/// Right-handed model orientation relative to the inspection axes.
+///
+/// A rotation is incorporated into the view basis, so both rasterization
+/// and ray picking operate on unchanged retained vertices and spatial trees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Orientation {
+    rows: [Vec3; 3],
+}
+
+impl Orientation {
+    /// Definition-space axes.
+    pub const IDENTITY: Self = Self {
+        rows: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    };
+
+    /// Validate a row-major rotation matrix.
+    ///
+    /// # Errors
+    /// Rejects nonfinite, nonorthonormal and left-handed matrices.
+    pub fn from_rows(rows: [[f32; 3]; 3]) -> Result<Self> {
+        ensure!(
+            rows.iter().flatten().all(|v| v.is_finite()),
+            "nonfinite orientation"
+        );
+        // Rounding a physical f64 rotation to GPU f32 may perturb its
+        // unit lengths and orthogonality by a few representable values.
+        let tolerance = 16. * f32::EPSILON;
+        let [x, y, z] = rows;
+        let error = (dot(x, x) - 1.)
+            .abs()
+            .max((dot(y, y) - 1.).abs())
+            .max((dot(z, z) - 1.).abs())
+            .max(dot(x, y).abs())
+            .max(dot(x, z).abs())
+            .max(dot(y, z).abs())
+            .max((dot(cross(x, y), z) - 1.).abs());
+        ensure!(error <= tolerance, "orientation is not a proper rotation");
+        Ok(Self { rows })
+    }
+
+    fn inverse_vector(self, vector: Vec3) -> Vec3 {
+        std::array::from_fn(|i| dot([self.rows[0][i], self.rows[1][i], self.rows[2][i]], vector))
+    }
+}
+
+impl Default for Orientation {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
 /// Orthographic orbit camera, in a shared normalized geometry frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
@@ -39,6 +90,8 @@ pub struct Camera {
     pub zoom: f32,
     /// Horizontal and vertical translation in normalized device coordinates.
     pub pan: [f32; 2],
+    /// Orientation of the model around its normalized physical center.
+    pub orientation: Orientation,
 }
 
 impl Default for Camera {
@@ -48,6 +101,7 @@ impl Default for Camera {
             pitch: 0.5,
             zoom: 1.35,
             pan: [0.; 2],
+            orientation: Orientation::IDENTITY,
         }
     }
 }
@@ -79,6 +133,7 @@ impl Camera {
         let forward = [sy * cp, -cy * cp, -sp];
         let up = cross(forward, right);
         let fit = self.zoom * aspect.min(1.);
+        let [right, up, forward] = [right, up, forward].map(|v| self.orientation.inverse_vector(v));
         Some((right, up, forward, [fit / aspect, fit]))
     }
 
@@ -505,6 +560,45 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn oriented_model_projection_and_ray_share_the_same_inverse() -> Result<()> {
+        let orientation = Orientation::from_rows([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]])?;
+        let reference = Camera::default();
+        let oriented = Camera {
+            orientation,
+            ..reference
+        };
+        let local = [0.2, -0.3, 0.1];
+        let world = [0.3, 0.2, 0.1];
+        let uniform = reference.uniform(1., [1.; 3], false).unwrap();
+        let transformed = oriented.uniform(1., [1.; 3], false).unwrap();
+        for (a, b) in [
+            (uniform.x, transformed.x),
+            (uniform.y, transformed.y),
+            (uniform.z, transformed.z),
+        ] {
+            let expected = dot(world, a[..3].try_into()?) + a[3];
+            let actual = dot(local, b[..3].try_into()?) + b[3];
+            assert!((actual - expected).abs() <= 2. * f32::EPSILON);
+        }
+        let point = [
+            dot(world, uniform.x[..3].try_into()?) + uniform.x[3],
+            dot(world, uniform.y[..3].try_into()?) + uniform.y[3],
+        ];
+        let (origin, dir) = oriented.ray(1., point).unwrap();
+        let distance = dot(sub(local, origin), dir);
+        let hit: Vec3 = std::array::from_fn(|i| dir[i].mul_add(distance, origin[i]));
+        assert!(
+            hit.iter()
+                .zip(local)
+                .all(|(a, b)| (a - b).abs() <= 8. * f32::EPSILON)
+        );
+        assert!(Orientation::from_rows([[2., 0., 0.], [0., 1., 0.], [0., 0., 1.]]).is_err());
+        assert!(Orientation::from_rows([[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]).is_err());
+        assert!(Orientation::from_rows([[f32::NAN, 0., 0.], [0., 1., 0.], [0., 0., 1.]]).is_err());
+        Ok(())
+    }
+
     #[test]
     fn spatial_picking_matches_original_triangle_order() -> Result<()> {
         let mut vertices = Vec::new();

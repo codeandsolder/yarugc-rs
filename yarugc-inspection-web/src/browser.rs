@@ -3,7 +3,7 @@
 
 use wasm_bindgen::prelude::*;
 use yarugc_engine::{
-    inspection::{Camera, InspectionMesh, InspectionRenderer},
+    inspection::{Camera, InspectionMesh, InspectionRenderer, Orientation},
     scene::{SceneAttachments, SceneConfig, Viewport},
 };
 
@@ -23,9 +23,10 @@ pub struct InspectionViewport {
     attachments: SceneAttachments,
     renderer: InspectionRenderer,
     meshes: Vec<Option<InspectionMesh>>,
+    orientation: Orientation,
 }
 
-fn camera(state: &[f32]) -> Result<Camera, JsValue> {
+fn camera(state: &[f32], orientation: Orientation) -> Result<Camera, JsValue> {
     let &[yaw, pitch, zoom, x, y] = state else {
         return Err(error("expected five camera values"));
     };
@@ -34,6 +35,7 @@ fn camera(state: &[f32]) -> Result<Camera, JsValue> {
         pitch,
         zoom,
         pan: [x, y],
+        orientation,
     })
 }
 
@@ -100,11 +102,25 @@ pub async fn create_viewport(
         attachments,
         renderer,
         meshes,
+        orientation: Orientation::IDENTITY,
     })
 }
 
 #[wasm_bindgen]
 impl InspectionViewport {
+    /// Orient all comparison meshes around their common physical center.
+    ///
+    /// # Errors
+    /// The nine row-major floats must describe a finite proper rotation.
+    pub fn set_orientation(&mut self, rows: &[f32]) -> Result<(), JsValue> {
+        let &[a, b, c, d, e, f, g, h, i] = rows else {
+            return Err(error("expected nine orientation values"));
+        };
+        self.orientation =
+            Orientation::from_rows([[a, b, c], [d, e, f], [g, h, i]]).map_err(error)?;
+        Ok(())
+    }
+
     /// Replace one panel's resident mesh.
     ///
     /// # Errors
@@ -156,7 +172,7 @@ impl InspectionViewport {
         py: f32,
         state: &[f32],
     ) -> Result<u32, JsValue> {
-        let camera = camera(state)?;
+        let camera = camera(state, self.orientation)?;
         Ok(self
             .meshes
             .get(panel)
@@ -206,7 +222,7 @@ impl InspectionViewport {
         if width < count {
             return Ok(());
         }
-        let camera = camera(state)?;
+        let camera = camera(state, self.orientation)?;
         let palette = [[0.56, 0.70, 0.89], [0.33, 0.82, 0.72], [0.72, 0.59, 0.92]];
         let mut draws = Vec::new();
         for (i, &index) in indices.iter().enumerate() {
