@@ -197,28 +197,32 @@ where
     ) -> Result<usize> {
         self.scheduler.pump()?;
         let mut count = 0;
-        loop {
-            let mut ready = None;
-            for (&key, pending) in &self.pending {
-                let mut state = pending
-                    .mailbox
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("generation mailbox poisoned"))?;
-                if matches!(*state, Mailbox::Ready(_))
-                    && let Mailbox::Ready(result) = std::mem::replace(&mut *state, Mailbox::Revoked)
-                {
-                    ready = Some((key, result));
-                    break;
-                }
+        let completed = self.pending.extract_if(|_, pending| {
+            match pending.mailbox.lock() {
+                Ok(state) => matches!(*state, Mailbox::Ready(_)),
+                // A poisoned mailbox is a failed generation, not a
+                // permanently pending reservation.
+                Err(_) => true,
             }
-            let Some((key, result)) = ready else {
-                break;
+        });
+        for (key, pending) in completed {
+            let result = match pending.mailbox.lock() {
+                Ok(mut state) => match std::mem::replace(&mut *state, Mailbox::Revoked) {
+                    Mailbox::Ready(result) => result,
+                    _ => Err(anyhow::anyhow!("generation mailbox lost its ready payload")),
+                },
+                Err(_) => Err(anyhow::anyhow!("generation mailbox poisoned")),
             };
-            self.pending.remove(&key);
             consume(key, result)?;
             count += 1;
         }
         Ok(count)
+    }
+
+    /// Whether a key currently owns an uncollected generation request.
+    #[must_use = "Avoid duplicate admission of an already pending resource"]
+    pub fn contains(&self, key: &K) -> bool {
+        self.pending.contains_key(key)
     }
 
     /// Number of currently owned, uncollected jobs.
