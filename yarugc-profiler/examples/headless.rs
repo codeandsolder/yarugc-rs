@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
 use yarugc_engine::gpu_work::GpuContext;
 use yarugc_profiler::{
-    PanelOptions, ProfilerPanel,
+    OverlayMode, PanelOptions, ProfilerPanel,
     profiler::{Capture, Clock, GpuFrame, HistoryLimits, wgpu_profiler::GpuProfiler},
 };
 
@@ -96,7 +96,13 @@ fn main() -> Result<()> {
             }
             profiler.end_query(&mut encoder, query);
         }
-        panel.encode(gpu, &mut encoder, &target, wgpu::LoadOp::Load)?;
+        panel.encode(
+            gpu,
+            &mut encoder,
+            &target,
+            wgpu::LoadOp::Load,
+            OverlayMode::Frame,
+        )?;
         if frame_id > 0 {
             anyhow::ensure!(
                 panel.view().frame == Some(frame_id - 1),
@@ -161,5 +167,30 @@ fn main() -> Result<()> {
             );
         }
     }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    panel.encode(
+        gpu,
+        &mut encoder,
+        &target,
+        wgpu::LoadOp::Load,
+        OverlayMode::Inspection,
+    )?;
+    let submission = queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::Wait {
+        submission_index: Some(submission),
+        timeout: Some(Duration::from_secs(10)),
+    })?;
+    anyhow::ensure!(
+        !capture.has_pending_gpu(),
+        "inspection must not start a GPU frame"
+    );
+    anyhow::ensure!(
+        !capture.collect_gpu()?,
+        "inspection must not publish a trace"
+    );
+    anyhow::ensure!(
+        capture.history().frames().count() == 3,
+        "inspection must not manufacture a host frame"
+    );
     Ok(())
 }

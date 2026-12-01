@@ -44,6 +44,7 @@ struct Session {
     cpu: RefCell<CpuReader>,
     gpu: RefCell<Option<GpuReader>>,
     gpu_used: Cell<bool>,
+    awaiting_scope_snapshot: Cell<bool>,
     previous_boundary: Cell<u64>,
     next_frame: Cell<u64>,
 }
@@ -95,6 +96,7 @@ impl Capture {
             cpu: RefCell::new(CpuReader::default()),
             gpu: RefCell::new(None),
             gpu_used: Cell::new(false),
+            awaiting_scope_snapshot: Cell::new(true),
             previous_boundary: Cell::new(now()),
             next_frame: Cell::new(0),
         })))
@@ -209,17 +211,34 @@ impl Capture {
         }
     }
 
+    /// Whether submitted GPU queries still need asynchronous collection.
+    #[must_use = "Use the pending GPU state to schedule nonblocking polling."]
+    pub fn has_pending_gpu(&self) -> bool {
+        self.0
+            .gpu
+            .borrow()
+            .as_ref()
+            .is_some_and(|gpu| !gpu.pending.is_empty())
+    }
+
     /// Collect completed GPU results after the host has polled the device.
-    /// This does not wait for GPU work, and can be called before drawing the next frame.
+    /// Returns whether retained history changed; never waits for GPU work.
+    /// An idle inspector can refresh its existing snapshot without recording
+    /// another application frame.
     ///
     /// # Errors
     /// Reports an invalid GPU timestamp or frame association.
-    pub fn collect_gpu(&self) -> Result<()> {
-        puffin::profile_scope!("Profiler GPU readback");
+    pub fn collect_gpu(&self) -> Result<bool> {
         if let Some(gpu) = self.0.gpu.borrow_mut().as_mut() {
-            gpu.collect(&mut self.0.history.borrow_mut())?;
+            if gpu.pending.is_empty() {
+                return Ok(false);
+            }
+            let mut history = self.0.history.borrow_mut();
+            let revision = history.revision();
+            gpu.collect(&mut history)?;
+            return Ok(history.revision() != revision);
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Close exactly one host frame, after all game and profiler passes have
@@ -236,7 +255,15 @@ impl Capture {
         let start = self.0.previous_boundary.replace(boundary);
         let id = self.0.next_frame.get();
         self.0.next_frame.set(id.wrapping_add(1));
-        GlobalProfiler::lock().new_frame();
+        {
+            let mut profiler = GlobalProfiler::lock();
+            // Puffin consumes its full-snapshot request even if the frame has
+            // no completed scopes. Retry until a nonempty snapshot arrives.
+            if self.0.awaiting_scope_snapshot.get() {
+                profiler.emit_scope_snapshot();
+            }
+            profiler.new_frame();
+        }
         // This work belongs to the new frame, not the snapshot just closed.
         puffin::profile_scope!("Profiler process frame");
         let cpu_frame = self
@@ -261,6 +288,9 @@ impl Capture {
             })?;
         }
         if let Some(frame) = cpu_frame {
+            if frame.full_delta {
+                self.0.awaiting_scope_snapshot.set(false);
+            }
             self.0.cpu.borrow_mut().ingest(&frame, id, &mut history)?;
         }
         if let Some(gpu) = gpu.as_mut() {
@@ -648,6 +678,23 @@ mod tests {
             duration: Duration::from_secs(10),
         })?;
         assert!(capture.history().bytes() <= 1024, "global budget enforced");
+        drop(capture);
+        let reopened = Capture::new(HistoryLimits::default())?;
+        // A newly attached sink can encounter an empty boundary before
+        // any existing static callsite is executed again.
+        reopened.finish_frame()?;
+        shared_callsite();
+        reopened.finish_frame()?;
+        let history = reopened.history();
+        let frame = history.live_frame().context("missing reopened frame")?;
+        assert!(
+            history
+                .lanes()
+                .iter()
+                .flat_map(|lane| lane.visible(0, frame.cpu[0], frame.cpu[1]))
+                .any(|span| span.name() == "late metadata scope"),
+            "empty boundary must not lose the new sink's scope snapshot"
+        );
         Ok(())
     }
 }

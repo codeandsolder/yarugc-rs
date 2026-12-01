@@ -13,7 +13,7 @@ use winit::{
 use yarugc::masonry_imaging::texture_render::Renderer;
 use yarugc_engine::{gpu_work::GpuContext, profiler::Capture};
 
-use crate::{PanelOptions, ProfilerPanel};
+use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 
 /// Surface and window created by the application's event loop.
 #[derive(Debug)]
@@ -147,7 +147,7 @@ impl ProfilerWindow {
         match event {
             WindowEvent::CloseRequested => return Ok(WindowAction::Close),
             WindowEvent::RedrawRequested => {
-                self.redraw()?;
+                self.redraw(OverlayMode::Inspection)?;
                 return Ok(WindowAction::Continue);
             }
             WindowEvent::Resized(size) => self.resize(size.width, size.height),
@@ -277,8 +277,8 @@ impl ProfilerWindow {
     ///
     /// # Errors
     /// Reports resource preparation errors or unrecoverable surface loss.
-    pub fn redraw(&mut self) -> Result<()> {
-        puffin::profile_scope!("Profiler window");
+    pub fn redraw(&mut self, mode: OverlayMode) -> Result<()> {
+        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler window");
         if self.occluded || self.panel.view().extent.contains(&0) {
             return Ok(());
         }
@@ -325,8 +325,11 @@ impl ProfilerWindow {
                 b: 0.05,
                 a: 1.0,
             }),
+            mode,
         )?;
-        self.panel.capture().resolve_gpu(&mut encoder);
+        if mode == OverlayMode::Frame {
+            self.panel.capture().resolve_gpu(&mut encoder);
+        }
         self.queue.submit([encoder.finish()]);
         self.target.window.pre_present_notify();
         self.queue.present(frame);

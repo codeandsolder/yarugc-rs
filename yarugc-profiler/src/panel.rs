@@ -25,6 +25,16 @@ const MUTED: [u8; 4] = [155, 175, 198, 255];
 const ACCENT: [u8; 4] = [112, 208, 236, 255];
 const INITIAL_DURATION: u64 = 100_000_000;
 
+/// Distinguish application-frame self-profiling from standalone inspection.
+/// Inspection redraws must not add timestamps to a future game frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OverlayMode {
+    /// Include the viewer's work in the application's current frame.
+    Frame,
+    /// Redraw retained history without recording a new overlay scope.
+    Inspection,
+}
+
 /// Physical layout options. Capture history is configured on the session.
 #[derive(Clone, Copy, Debug)]
 pub struct PanelOptions {
@@ -532,8 +542,8 @@ impl ProfilerPanel {
     ///
     /// # Errors
     /// Reports GPU capacity or invalid target dimensions.
-    pub fn prepare(&mut self, gpu: GpuContext<'_>) -> Result<()> {
-        puffin::profile_scope!("Profiler prepare");
+    pub fn prepare(&mut self, gpu: GpuContext<'_>, mode: OverlayMode) -> Result<()> {
+        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler prepare");
         self.update_view();
         self.timeline
             .prepare(gpu.device, gpu.queue, &self.capture.history(), &self.view)?;
@@ -730,15 +740,19 @@ impl ProfilerPanel {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
+        mode: OverlayMode,
     ) -> Result<()> {
-        puffin::profile_scope!("Profiler panel");
-        self.prepare(gpu)?;
-        let profiler = self.capture.gpu_profiler();
+        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler panel");
+        self.prepare(gpu, mode)?;
+        let profiler = match mode {
+            OverlayMode::Frame => self.capture.gpu_profiler(),
+            OverlayMode::Inspection => None,
+        };
         let query = profiler
             .as_ref()
             .map(|profiler| profiler.begin_pass_query("Profiler overlay", encoder));
         {
-            puffin::profile_scope!("Profiler encode");
+            puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler encode");
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("profiler timeline and labels"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

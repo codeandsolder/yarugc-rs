@@ -9,6 +9,6 @@
 mod panel;
 mod window;
 
-pub use panel::{PanelOptions, ProfilerPanel};
+pub use panel::{OverlayMode, PanelOptions, ProfilerPanel};
 pub use window::{ProfilerWindow, WindowAction, WindowTarget};
 pub use yarugc_engine::profiler;
