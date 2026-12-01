@@ -1,0 +1,451 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Shared terrain cut topology and dependency-driven incremental updates.
+
+use anyhow::{Context, Result, ensure};
+use bytemuck::{Pod, Zeroable};
+use planetmap::{
+    cache::RenderableChunk,
+    cubemap::Edge,
+    grid::{GridKey, PatchGrid, coarse_neighbors},
+};
+use std::collections::{HashMap, HashSet};
+
+/// Read two raw vertices and interpolate the second with the given weight.
+/// The same addressing applies independently to each surface layer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct Stitch {
+    /// First source point address.
+    pub a: u32,
+    /// Second source point address.
+    pub b: u32,
+    /// Interpolation weight of the second point.
+    pub weight: f32,
+    /// Explicit ABI alignment word.
+    pub padding: u32,
+}
+
+/// Up to four incident terrain samples at the same exact cube lattice key.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct NormalGroup {
+    /// Source addresses, with u32::MAX marking unused entries.
+    pub sources: [u32; 4],
+}
+
+/// GPU-ready seam and boundary normal topology for one visible slot.
+#[derive(Clone, Debug)]
+pub struct Topology {
+    /// One interpolation descriptor per grid vertex.
+    pub stitches: Vec<Stitch>,
+    /// One coincident-sample group per grid vertex.
+    pub normals: Vec<NormalGroup>,
+}
+
+fn address(grid: PatchGrid, slot: u32, index: usize) -> Result<u32> {
+    let count = u32::try_from(grid.points())?;
+    ensure!(index < grid.points(), "terrain vertex outside patch grid");
+    slot.checked_mul(count)
+        .and_then(|base| base.checked_add(u32::try_from(index).ok()?))
+        .filter(|&value| value != u32::MAX)
+        .context("terrain point address overflow or reserved sentinel")
+}
+
+/// Construct GPU-ready topology from the ordered visible cut.
+///
+/// All interpolation uses Planetmap's exact integer seam mapping. Normal
+/// source order follows the cut order, then row-major boundary order.
+/// # Errors
+/// Rejects duplicate slots/chunks, overflowing point addresses, invalid
+/// coarse dependencies and more than four coincident boundary samples.
+pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> {
+    let mut visible = HashMap::with_capacity(cut.len());
+    let mut slots = HashSet::with_capacity(cut.len());
+    let mut incidence = HashMap::<GridKey, Vec<u32>>::new();
+    for item in cut {
+        ensure!(
+            visible.insert(item.chunk, item.slot).is_none(),
+            "duplicate visible terrain chunk"
+        );
+        ensure!(slots.insert(item.slot), "duplicate visible terrain slot");
+        address(grid, item.slot, grid.points() - 1)?;
+        for (index, key) in grid.boundary(item.chunk) {
+            let group = incidence.entry(key).or_default();
+            ensure!(group.len() < 4, "more than four incident terrain vertices");
+            group.push(address(grid, item.slot, index)?);
+        }
+    }
+    let mut output = Vec::with_capacity(cut.len());
+    for item in cut {
+        let mut stitches = (0..grid.points())
+            .map(|index| {
+                let a = address(grid, item.slot, index)?;
+                Ok(Stitch {
+                    a,
+                    b: a,
+                    weight: 0.0,
+                    padding: 0,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let coarse = coarse_neighbors(item.chunk, |chunk| visible.contains_key(&chunk));
+        for edge in Edge::iter() {
+            if let Some(neighbor) = coarse[edge as usize] {
+                let slot = visible[&neighbor];
+                for sample in grid
+                    .seam(item.chunk, edge, neighbor)
+                    .context("invalid coarse edge in visible cut")?
+                {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "GPU interpolation uses rounded f32 of a bounded exact dyadic weight"
+                    )]
+                    let weight = sample.weight as f32;
+                    stitches[sample.vertex] = Stitch {
+                        a: address(grid, slot, sample.first)?,
+                        b: address(grid, slot, sample.last)?,
+                        weight,
+                        padding: 0,
+                    };
+                }
+            }
+        }
+        let mut normals = vec![
+            NormalGroup {
+                sources: [u32::MAX; 4]
+            };
+            grid.points()
+        ];
+        for (index, key) in grid.boundary(item.chunk) {
+            let group = &incidence[&key];
+            normals[index].sources[..group.len()].copy_from_slice(group);
+        }
+        output.push(Topology { stitches, normals });
+    }
+    Ok(output)
+}
+
+/// Borrowed slot topology. Geometry payloads remain with their owner.
+#[derive(Clone, Copy, Debug)]
+pub struct Tile<'a> {
+    /// Physical slot in the point buffer.
+    pub slot: u32,
+    /// Current seam and normal topology.
+    pub topology: &'a Topology,
+}
+
+/// Indices into the supplied ordered tile slice requiring GPU work.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DirtyCut {
+    /// Recompute stitched positions and original normals.
+    pub stitch: Vec<usize>,
+    /// Recompute final welded normals.
+    pub weld: Vec<usize>,
+}
+
+/// Tracks previously published seam and normal dependencies.
+///
+/// The stitch pass reads only raw vertices. The weld pass reads only
+/// pre-weld normals; its invalidation is exactly one dependency hop.
+#[derive(Debug)]
+pub struct CutCache {
+    grid: PatchGrid,
+    previous: HashMap<u32, Topology>,
+}
+
+impl CutCache {
+    /// Create an empty cache for one fixed patch grid.
+    #[must_use = "Retain the cache across cut updates"]
+    pub fn new(grid: PatchGrid) -> Self {
+        Self {
+            grid,
+            previous: HashMap::new(),
+        }
+    }
+
+    /// Preview the exact invalidation closure, without changing the cache.
+    ///
+    /// The geometry set contains slots whose raw geometry or anchors have
+    /// changed, including recycled physical slots.
+    /// # Errors
+    /// Rejects inconsistent dimensions, duplicate slots, invalid weights
+    /// and references outside the visible cut.
+    pub fn plan(&self, tiles: &[Tile<'_>], geometry: &HashSet<u32>) -> Result<DirtyCut> {
+        let slots: HashSet<_> = tiles.iter().map(|tile| tile.slot).collect();
+        ensure!(slots.len() == tiles.len(), "duplicate terrain cut slot");
+        let points = u32::try_from(self.grid.points())?;
+        let mut dirty = DirtyCut::default();
+        let mut changed_normals = HashSet::new();
+        for (index, tile) in tiles.iter().enumerate() {
+            address(self.grid, tile.slot, self.grid.points() - 1)?;
+            let topology = tile.topology;
+            ensure!(
+                topology.stitches.len() == self.grid.points()
+                    && topology.normals.len() == self.grid.points(),
+                "invalid terrain topology size"
+            );
+            let mut source_changed = false;
+            for seam in &topology.stitches {
+                ensure!(
+                    (0.0..=1.0).contains(&seam.weight),
+                    "invalid seam interpolation weight"
+                );
+                for point in [seam.a, seam.b] {
+                    ensure!(
+                        point != u32::MAX && slots.contains(&(point / points)),
+                        "seam references invisible slot"
+                    );
+                    source_changed |= geometry.contains(&(point / points));
+                }
+            }
+            if geometry.contains(&tile.slot)
+                || source_changed
+                || self
+                    .previous
+                    .get(&tile.slot)
+                    .is_none_or(|old| old.stitches != topology.stitches)
+            {
+                changed_normals.insert(tile.slot);
+                dirty.stitch.push(index);
+            }
+        }
+        for (index, tile) in tiles.iter().enumerate() {
+            let mut source_changed = false;
+            for point in tile
+                .topology
+                .normals
+                .iter()
+                .flat_map(|group| group.sources)
+                .filter(|&point| point != u32::MAX)
+            {
+                ensure!(
+                    slots.contains(&(point / points)),
+                    "normal group references invisible slot"
+                );
+                source_changed |= changed_normals.contains(&(point / points));
+            }
+            if changed_normals.contains(&tile.slot)
+                || source_changed
+                || self
+                    .previous
+                    .get(&tile.slot)
+                    .is_none_or(|old| old.normals != tile.topology.normals)
+            {
+                dirty.weld.push(index);
+            }
+        }
+        Ok(dirty)
+    }
+
+    /// Validate dependencies and commit the new topology.
+    ///
+    /// # Errors
+    /// Invalid cuts leave the previously published cache unchanged.
+    pub fn update(&mut self, tiles: &[Tile<'_>], geometry: &HashSet<u32>) -> Result<DirtyCut> {
+        let dirty = self.plan(tiles, geometry)?;
+        let slots: HashSet<_> = tiles.iter().map(|tile| tile.slot).collect();
+        self.previous.retain(|slot, _| slots.contains(slot));
+        for tile in tiles {
+            let previous = self
+                .previous
+                .entry(tile.slot)
+                .or_insert_with(|| tile.topology.clone());
+            if previous.stitches != tile.topology.stitches {
+                previous.stitches.clone_from_slice(&tile.topology.stitches);
+            }
+            if previous.normals != tile.topology.normals {
+                previous.normals.clone_from_slice(&tile.topology.normals);
+            }
+        }
+        Ok(dirty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planetmap::{Chunk, cache::Neighborhood, cubemap::Face};
+
+    fn tile(slot: u32, coarse: Option<u32>, normal: Option<u32>) -> Topology {
+        let grid = PatchGrid::new(1).expect("unit grid");
+        let start = slot * 4;
+        let mut stitches = (0..4)
+            .map(|i| Stitch {
+                a: start + i,
+                b: start + i,
+                weight: 0.0,
+                padding: 0,
+            })
+            .collect::<Vec<_>>();
+        if let Some(coarse) = coarse {
+            stitches[0] = Stitch {
+                a: coarse * 4,
+                b: coarse * 4 + 1,
+                weight: 0.5,
+                padding: 0,
+            };
+        }
+        let mut normals = vec![
+            NormalGroup {
+                sources: [u32::MAX; 4]
+            };
+            grid.points()
+        ];
+        if let Some(normal) = normal {
+            normals[0].sources = [start, normal * 4, u32::MAX, u32::MAX];
+        }
+        Topology { stitches, normals }
+    }
+
+    fn refs(topology: &[Topology]) -> Vec<Tile<'_>> {
+        topology
+            .iter()
+            .enumerate()
+            .map(|(slot, topology)| Tile {
+                slot: u32::try_from(slot).expect("test slot"),
+                topology,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn exact_dependency_closure_and_recycled_slots() -> Result<()> {
+        let mut cache = CutCache::new(PatchGrid::new(1).context("grid")?);
+        let mut topology = vec![
+            tile(0, None, None),
+            tile(1, Some(0), None),
+            tile(2, None, Some(1)),
+            tile(3, None, None),
+        ];
+        let empty = HashSet::new();
+        let first = cache.update(&refs(&topology), &empty)?;
+        assert_eq!(
+            first,
+            DirtyCut {
+                stitch: vec![0, 1, 2, 3],
+                weld: vec![0, 1, 2, 3]
+            },
+            "initial complete cut"
+        );
+        assert_eq!(
+            cache.update(&refs(&topology), &empty)?,
+            DirtyCut::default(),
+            "no changes"
+        );
+        assert_eq!(
+            cache.update(&refs(&topology), &HashSet::from([0]))?,
+            DirtyCut {
+                stitch: vec![0, 1],
+                weld: vec![0, 1, 2]
+            },
+            "exact two-pass closure"
+        );
+        topology[2] = tile(2, None, None);
+        assert_eq!(
+            cache.update(&refs(&topology), &empty)?,
+            DirtyCut {
+                stitch: vec![],
+                weld: vec![2]
+            },
+            "departed neighbor restores normal"
+        );
+        topology.pop();
+        assert_eq!(
+            cache.update(&refs(&topology), &empty)?,
+            DirtyCut::default(),
+            "retire unused topology"
+        );
+        topology.push(tile(3, None, None));
+        assert_eq!(
+            cache.update(&refs(&topology), &empty)?,
+            DirtyCut {
+                stitch: vec![3],
+                weld: vec![3]
+            },
+            "recycled slot invalidated"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_cut_is_transactional() -> Result<()> {
+        let mut cache = CutCache::new(PatchGrid::new(1).context("grid")?);
+        let mut topology = vec![tile(0, None, None), tile(1, None, None)];
+        let empty = HashSet::new();
+        cache.update(&refs(&topology), &empty)?;
+        topology[0].stitches[0].a = 100;
+        assert!(
+            cache.update(&refs(&topology), &empty).is_err(),
+            "invisible source rejected"
+        );
+        topology[0] = tile(0, None, None);
+        assert_eq!(
+            cache.update(&refs(&topology), &empty)?,
+            DirtyCut::default(),
+            "invalid update did not mutate cache"
+        );
+        topology[0].stitches[0].weight = f32::NAN;
+        assert!(
+            cache.update(&refs(&topology), &empty).is_err(),
+            "nonfinite weight rejected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_depth_cross_face_cut_uses_exact_seams_and_incidence() -> Result<()> {
+        let grid = PatchGrid::new(8).context("grid")?;
+        let mut chunks = Face::iter().map(Chunk::root).collect::<Vec<_>>();
+        chunks.retain(|chunk| chunk.coords().face() != Face::Px);
+        chunks.extend(Chunk::root(Face::Px).children().context("children")?);
+        let cut = chunks
+            .iter()
+            .enumerate()
+            .map(|(i, &chunk)| RenderableChunk {
+                chunk,
+                neighborhood: Neighborhood::default(),
+                slot: u32::try_from(i).expect("test slot"),
+            })
+            .collect::<Vec<_>>();
+        let topology = build(grid, &cut)?;
+        let mut cache = CutCache::new(grid);
+        assert_eq!(
+            cache
+                .update(&refs(&topology), &HashSet::new())?
+                .stitch
+                .len(),
+            cut.len(),
+            "initial cut fully computed"
+        );
+        let count = u32::try_from(grid.points())?;
+        for (item, topology) in cut.iter().zip(&topology) {
+            for (index, key) in grid.boundary(item.chunk) {
+                let group = topology.normals[index].sources;
+                assert!(
+                    group.contains(&address(grid, item.slot, index)?),
+                    "boundary includes self"
+                );
+                for source in group.into_iter().filter(|&point| point != u32::MAX) {
+                    let source_chunk = cut[usize::try_from(source / count)?].chunk;
+                    let local = usize::try_from(source % count)?;
+                    let match_key = grid
+                        .boundary(source_chunk)
+                        .find(|&(i, _)| i == local)
+                        .context("source boundary")?
+                        .1;
+                    assert_eq!(key, match_key, "normal groups use exact identities");
+                }
+            }
+        }
+        assert!(
+            topology
+                .iter()
+                .flat_map(|tile| &tile.stitches)
+                .any(|seam| seam.weight == 0.5),
+            "fine edges contain interpolated samples"
+        );
+        Ok(())
+    }
+}
