@@ -3,7 +3,8 @@
 
 //! GPU-only, independently timestamped presentation poses.
 use super::{PhysicsGpu, RigidBody};
-use crate::terrain::{Kernel, RecordedReadback, invalid};
+use crate::readback::RecordedReadback;
+use crate::terrain::{Kernel, invalid};
 use std::io;
 use wgpu::util::DeviceExt;
 

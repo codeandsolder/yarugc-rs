@@ -9,7 +9,8 @@ mod contact_grid;
 pub use contact_grid::{ContactGrid, PinnedGrid};
 mod body_pairs;
 mod static_scene;
-use super::{GridProjection, Kernel, RecordedReadback, TerrainRequest, invalid, storage};
+use super::{GridProjection, Kernel, TerrainRequest, invalid, storage};
+use crate::readback::RecordedReadback;
 pub use articulation::{
     ARTICULATION_WGSL, ArticulationLayout, Island, Joint, JointDrive, JointFrame, JointKind,
 };

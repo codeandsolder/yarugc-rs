@@ -4,7 +4,7 @@
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
 use std::{error::Error, io};
-use yarugc_engine::terrain::RecordedReadback;
+use yarugc_engine::readback::RecordedReadback;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

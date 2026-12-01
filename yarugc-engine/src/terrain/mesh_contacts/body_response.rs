@@ -6,7 +6,8 @@
 //! This stage is intentionally not an overlap correction solver. Coincident
 //! witnesses and contained solids request refinement instead of guessing
 //! penetration axes. The existing articulated state buffer is authoritative.
-use super::{Kernel, MeshContact, RecordedReadback, invalid, output_buffer, storage};
+use super::{Kernel, MeshContact, invalid, output_buffer, storage};
+use crate::readback::RecordedReadback;
 use crate::terrain::physics::RigidBody;
 use std::io;
 
