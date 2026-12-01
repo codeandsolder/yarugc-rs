@@ -36,7 +36,7 @@ impl Candidate {
         // Enclose the entire spherical cap, including roundoff in the
         // terminal dot test and admissible query norm error. Round each
         // f32 bound outward, not the queried f64 direction.
-        let chord = (dot(center, center) + 1.0 - 2.0 * cosine + CHORD_ROUNDING)
+        let chord = ((-2.0_f64).mul_add(cosine, dot(center, center) + 1.0) + CHORD_ROUNDING)
             .max(0.0)
             .sqrt();
         #[expect(
@@ -55,7 +55,7 @@ impl Candidate {
         }
     }
 
-    fn includes(self, direction: [f64; 3]) -> bool {
+    fn includes(&self, direction: [f64; 3]) -> bool {
         dot(self.center, direction) >= self.cosine - DOT_ROUNDING
     }
 }
