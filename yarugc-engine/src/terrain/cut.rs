@@ -3,6 +3,9 @@
 
 //! Shared terrain cut topology and dependency-driven incremental updates.
 
+/// Incremental packed patch normal welding.
+pub mod boundary;
+
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use planetmap::{

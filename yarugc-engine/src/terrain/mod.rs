@@ -18,6 +18,9 @@ pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 /// Shared exact seam topology and dependency-driven cut invalidation.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cut;
+/// Resident terrain payload ownership and exact local dependency versions.
+pub mod slots;
+
 /// Native asynchronous cube-sphere terrain residency and cut publication.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod residency;
