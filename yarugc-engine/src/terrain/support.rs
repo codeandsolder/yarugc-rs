@@ -16,7 +16,7 @@ pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl");
 
 const SOURCE: &str = concat!(
     include_str!("visual_pose.wgsl"),
-    include_str!("support.wgsl")
+    include_str!("support.wgsl.inc")
 );
 
 // Keep CPU geometry in f64 until the validated GPU ABI is produced.
