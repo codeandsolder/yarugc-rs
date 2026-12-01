@@ -730,6 +730,108 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn surface_morph_preserves_endpoints_and_ordered_shared_draws() -> Result<()> {
+        use std::sync::Arc;
+        use yarugc_engine::{
+            geometry::position::SplitPosition,
+            terrain::morph::{MorphInput, MorphKernel, MorphedSurface},
+        };
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let kernel = MorphKernel::new(&device);
+        let anchor_layout = PatchArena::<u32, PatchAnchor>::anchor_layout(&device);
+        let mut visual = [SurfaceVertex::zeroed(); 6];
+        let mut physical = visual;
+        for (i, (a, b)) in visual.iter_mut().zip(&mut physical).enumerate() {
+            let x = f32::from(u16::try_from(i)?);
+            a.position = [x, 0.0, 1.0];
+            a.normal = [1.0, 0.0, 0.0];
+            a.color = [0.1, 0.2, 0.3];
+            b.position = [x, 4.0, 1.0];
+            b.normal = [0.0, 1.0, 0.0];
+            b.color = [0.5, 0.6, 0.7];
+        }
+        let origin = SplitPosition::new([6_000_000.012_3, -400_000.045_6, 500_000.078_9])?;
+        let anchor = PatchAnchor::xz(origin, 0.003)?;
+        let input = MorphInput {
+            visual: &visual,
+            physical: &physical,
+            indices: &[0, 1, 2],
+            layers: 2,
+            anchor,
+        };
+        let surface = MorphedSurface::new(gpu, &kernel, &anchor_layout, input, 0.0)?;
+        let first = read_words::<SurfaceVertex>(gpu, surface.vertices(), 0, 6)?;
+        assert_eq!(
+            bytemuck::cast_slice::<_, u32>(&first),
+            bytemuck::cast_slice::<_, u32>(&visual),
+            "zero morph is byte-exact"
+        );
+        assert_eq!(surface.draw(0)?.base_vertex, 0, "land range");
+        assert_eq!(
+            surface.draw(1)?.base_vertex,
+            3,
+            "second layer shares relative indices"
+        );
+        assert!(surface.draw(2).is_err(), "no layer outside topology");
+        assert_eq!(
+            surface.anchor().position,
+            origin,
+            "original split position unchanged"
+        );
+        let old = Arc::new(surface);
+        let mut producer = Arc::clone(&old);
+        assert!(
+            Arc::get_mut(&mut producer).is_none(),
+            "retained display snapshot prevents mutable morph ownership"
+        );
+        drop(old);
+        let surface = Arc::get_mut(&mut producer)
+            .ok_or_else(|| io::Error::other("missing unique replacement"))?;
+        assert!(
+            !surface.set_morph(gpu, -0.0)?,
+            "same canonical GPU factor produces no submission"
+        );
+        assert!(surface.set_morph(gpu, 0.25)?, "first queued update");
+        assert!(
+            surface.set_morph(gpu, 0.75)?,
+            "second queued update without waiting"
+        );
+        assert!(
+            surface.set_morph(gpu, f64::NAN).is_err(),
+            "invalid factor changes nothing"
+        );
+        let current = read_words::<SurfaceVertex>(gpu, surface.vertices(), 0, 6)?;
+        for vertex in current {
+            assert_eq!(
+                vertex.position[1].to_bits(),
+                3.0_f32.to_bits(),
+                "last submission determines displayed position"
+            );
+            assert!(
+                (vertex.normal[0] - 0.25_f32 / 0.625_f32.sqrt()).abs() < 1e-6,
+                "intermediate normal is renormalized"
+            );
+            assert!(
+                (vertex.color[0] - 0.4).abs() < 1e-6,
+                "intermediate material channels are blended"
+            );
+        }
+        assert!(surface.set_morph(gpu, 1.0)?, "physical endpoint");
+        let last = read_words::<SurfaceVertex>(gpu, surface.vertices(), 0, 6)?;
+        assert_eq!(
+            bytemuck::cast_slice::<_, u32>(&last),
+            bytemuck::cast_slice::<_, u32>(&physical),
+            "final morph is byte-exact"
+        );
+        Ok(())
+    }
+
     fn read_words<T: bytemuck::Pod>(
         gpu: GpuContext<'_>,
         source: &wgpu::Buffer,
