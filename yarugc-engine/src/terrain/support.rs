@@ -11,6 +11,9 @@ use anyhow::{Result, ensure};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
+mod candidates;
+pub use candidates::SupportCandidates;
+
 /// Shared visual pose storage-buffer ABI for render shader composition.
 pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl");
 
