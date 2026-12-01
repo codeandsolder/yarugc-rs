@@ -32,7 +32,7 @@ fn fs(input: Output, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let light = normalize(vec3f(-0.45,0.8,-1.0));
     let variation = f32((input.group * 2654435761u) >> 28u) / 15.0;
     var base = view.color.xyz * (0.84 + 0.22 * variation);
-    let hit = selected[input.group] != 0u;
+    let hit = (selected[input.group >> 5u] & (1u << (input.group & 31u))) != 0u;
     if hit { base = vec3f(1.0,0.58,0.16); }
     let diffuse = 0.37 + 0.63 * max(dot(n, light),0.0);
     let rim = pow(1.0 - abs(n.z),3.0) * 0.08;
