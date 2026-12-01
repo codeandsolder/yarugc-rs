@@ -499,11 +499,13 @@ mod tests {
         assert_eq!(layout.index_count(), 54, "two triangles per cell");
         let patterns = layout.patterns();
         for (positive, negative) in patterns[..54]
-            .chunks_exact(3)
-            .zip(patterns[54..].chunks_exact(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(patterns[54..].as_chunks::<3>().0)
         {
             assert_eq!(
-                positive,
+                *positive,
                 [negative[0], negative[2], negative[1]],
                 "reverse every triangle"
             );
