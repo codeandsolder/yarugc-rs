@@ -511,8 +511,11 @@ mod tests {
         let mut queue = queue()?;
         let steps = Arc::new(AtomicU64::new(0));
         let count = Arc::clone(&steps);
-        queue.submit_resumable(9, 0.0, move |_| {
+        queue.submit_resumable(9, 0.0, move |cancel| {
             count.fetch_add(1, Ordering::Relaxed);
+            while !cancel.cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             Ok(GenerationStep::Yield)
         })?;
         let start = Instant::now();
@@ -536,14 +539,18 @@ mod tests {
             (9, 42),
             "replacement owns the only published result"
         );
-        let before = steps.load(Ordering::Relaxed);
-        for _ in 0..10 {
+        let start = Instant::now();
+        while Arc::strong_count(&steps) != 1 {
             queue.scheduler.pump()?;
-            std::thread::yield_now();
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "revoked continuation must be dropped"
+            );
+            std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(
             steps.load(Ordering::Relaxed),
-            before,
+            1,
             "revoked continuation cannot resume"
         );
         Ok(())
