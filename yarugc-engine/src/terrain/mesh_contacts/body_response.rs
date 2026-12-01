@@ -91,6 +91,7 @@ pub struct MeshImpact {
     /// Actual impulse on A (N s), normal impulse magnitude.
     pub impulse_normal: [f32; 4],
     /// 0 no contact, 1 impulse, 2 separating, 3 refine/unresolved.
+    ///
     /// Second and third words retain the original triangle IDs.
     pub metadata: [u32; 4],
 }
@@ -145,8 +146,10 @@ pub struct MeshImpactLink {
     pub instances: [u32; 2],
 }
 
-/// One symmetric Jacobi impact sweep. Body poses remain unchanged;
-/// impulses are written back to their authoritative state buffer.
+/// One symmetric Jacobi impact sweep.
+///
+/// Body poses remain unchanged; impulses are written back to their
+/// authoritative state buffer.
 #[derive(Debug)]
 pub struct MeshImpulses {
     prediction: Kernel,

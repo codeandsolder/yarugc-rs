@@ -46,8 +46,10 @@ pub struct TerrainSample {
     pub water_kind: u32,
 }
 
-/// Square grid request in 1/16 metre chart ticks. Adjacent or nested grids
-/// must use matching integer addresses. Each job replaces one resident slot.
+/// Square grid request in 1/16 metre chart ticks.
+///
+/// Adjacent or nested grids must use matching integer addresses. Each job
+/// replaces one resident slot.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TerrainRequest {
@@ -177,7 +179,9 @@ enum Resident {
 }
 
 /// Fixed-size resident sample pool; both draw and scatter may consume it
-/// without any copy to the CPU. The caller owns slot lifetime and scheduling.
+/// without any copy to the CPU.
+///
+/// The caller owns slot lifetime and scheduling.
 #[derive(Debug)]
 pub struct TerrainGpu {
     source: Source,
@@ -286,15 +290,18 @@ impl TerrainGpu {
         self.side() * self.side()
     }
 
-    /// The canonical outward-facing solid grid topology. Reuse one index
-    /// buffer for all slots having the same side length.
+    /// The canonical outward-facing solid grid topology.
+    ///
+    /// Reuse one index buffer for all slots having the same side length.
     #[must_use = "Render exactly the triangles used by terrain collision"]
     pub fn triangles(&self) -> impl Iterator<Item = [u32; 3]> {
         collision::grid_triangles(self.side())
     }
 
-    /// Encode a batch of unique sorted slot replacements. No CPU evaluation
-    /// of terrain detail and no implicit readback. Submit encoders in order.
+    /// Encode a batch of unique sorted slot replacements.
+    ///
+    /// No CPU evaluation of terrain detail and no implicit readback. Submit
+    /// encoders in order.
     ///
     /// # Errors
     /// Rejects invalid coordinates, duplicate/unsorted slots, and device limits.

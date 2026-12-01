@@ -49,7 +49,9 @@ impl JointFrame {
 }
 
 /// Absolute force/torque-based motor (SI), not an acceleration gain.
-/// Set stiffness to zero for pure velocity control, both gains zero to coast.
+///
+/// Set stiffness to zero for pure velocity control, both gains zero to
+/// coast.
 #[derive(Clone, Copy, Debug)]
 pub struct JointDrive {
     /// Motor target displacement in metres or radians.
@@ -126,8 +128,10 @@ impl Joint {
     }
 }
 
-/// Disjoint contiguous ranges; every body and joint belongs to exactly
-/// one island. Loops are permitted, including closed kinematic chains.
+/// Disjoint contiguous ranges; every body and joint belongs to exactly one
+/// island.
+///
+/// Loops are permitted, including closed kinematic chains.
 #[derive(Clone, Copy, Debug)]
 pub struct Island {
     /// First body index in the island.

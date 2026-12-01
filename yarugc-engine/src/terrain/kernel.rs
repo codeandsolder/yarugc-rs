@@ -1,8 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Ordered compute dispatch with sequential buffer bindings. Terrain and
-//! physics use the same device/encoder scheduling and binding mechanics.
+//! Ordered compute dispatch with sequential buffer bindings.
+//!
+//! Terrain and physics use the same device/encoder scheduling and binding
+//! mechanics.
 #[derive(Debug)]
 pub(super) struct Kernel {
     pipeline: wgpu::ComputePipeline,

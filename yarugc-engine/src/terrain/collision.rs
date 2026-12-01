@@ -11,6 +11,7 @@ use std::io;
 
 impl CollisionGrid {
     /// Reconstruct the solid terrain vertices in body-fixed metres.
+    ///
     /// Water elevations and materials never become collision surfaces.
     ///
     /// # Errors

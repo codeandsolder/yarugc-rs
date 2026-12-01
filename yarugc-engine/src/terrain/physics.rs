@@ -1,8 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Experimental fixed-step GPU rigid-body terrain solver. This is a local
-//! chart-space sandbox, not yet a full planetary multi-body physics engine.
+//! Experimental fixed-step GPU rigid-body terrain solver.
+//!
+//! This is a local chart-space sandbox, not yet a full planetary multi-body
+//! physics engine.
 mod articulation;
 mod clock;
 mod contact_grid;
@@ -70,8 +72,10 @@ impl Collider {
     }
 }
 
-/// A GPU-resident rigid body. Position is tile-relative west/north/up;
-/// rotation is a unit quaternion xyzw. Last components encode properties.
+/// A GPU-resident rigid body.
+///
+/// Position is tile-relative west/north/up; rotation is a unit quaternion
+/// xyzw. Last components encode properties.
 ///
 /// Metadata is [first collider, collider count, status, contact recorded]:
 /// status 0 active, 1 terrain coverage exhausted, 2 step too large.
@@ -186,9 +190,11 @@ pub struct ContactEvent {
     pub slip_area: [f32; 4],
     /// [completed tick low, completed tick high, global shape ID, material index + 1].
     pub metadata: [u32; 4],
-    /// Pre-solve closing normal speed (m/s), normal impulse (N s),
-    /// friction impulse magnitude (N s), reserved. Never infer crash
-    /// severity from post-solve velocity or penetration bias.
+    /// Pre-solve closing normal speed (m/s), normal impulse (N s), friction
+    /// impulse magnitude (N s), reserved.
+    ///
+    /// Never infer crash severity from post-solve velocity or penetration
+    /// bias.
     pub impact: [f32; 4],
 }
 
@@ -211,6 +217,7 @@ pub enum ContactMaterialField<'a> {
     /// One material for the entire grid.
     Uniform(ContactMaterial),
     /// Row-major canonical cells, identical indexing to contact triangles.
+    ///
     /// The profile IDs remain stable for the entire integrated batch.
     Cells {
         /// Stable material palette.
@@ -424,6 +431,7 @@ impl PhysicsGpu {
     }
 
     /// Upload coupled islands with the same GPU terrain contact geometry.
+    ///
     /// Each island is an exclusive owner of its bodies during a dispatch.
     ///
     /// # Errors
@@ -546,13 +554,16 @@ impl PhysicsGpu {
     }
 
     /// Number of collider entries per body per integrated tick in the
-    /// optional observation buffer. Unused entries are explicit gaps.
+    /// optional observation buffer.
+    ///
+    /// Unused entries are explicit gaps.
     #[must_use = "Use the exact telemetry layout when decoding batches"]
     pub const fn contact_stride(&self) -> u32 {
         self.params.contact_stride
     }
 
     /// Record a bounded batch of authoritative contact observations.
+    ///
     /// This does not change integration or require synchronizing every tick.
     ///
     /// # Errors

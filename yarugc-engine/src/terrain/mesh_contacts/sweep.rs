@@ -17,6 +17,7 @@ pub struct RigidPose {
 }
 
 /// A pair of linearly translated, shortest-arc rotated meshes.
+///
 /// The four poses are A start/end followed by B start/end.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -53,6 +54,7 @@ pub struct SweepResult {
     /// Proven clear-before time, possible-until time, midpoint, radius.
     pub interval: [f32; 4],
     /// 0 clear, 1 candidate bracket, 2 invalid, 3 budget exhausted.
+    ///
     /// Second word: number of distance queries.
     pub status: [u32; 4],
     /// Closest features under the inflated midpoint query radius.
@@ -77,7 +79,9 @@ impl MeshCatalog {
     }
 
     /// Use the conservative coarse mesh envelope during every temporal
-    /// subdivision. Closed-solid containment is still evaluated.
+    /// subdivision.
+    ///
+    /// Closed-solid containment is still evaluated.
     ///
     /// # Errors
     /// Same validation as the unfiltered sweep.
