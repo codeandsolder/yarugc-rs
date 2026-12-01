@@ -8,8 +8,8 @@ mod trace;
 pub use renderer::{TimelineLabel, TimelineRenderer, TimelineRow, TimelineView};
 pub use trace::TraceLayer;
 
+use anyhow::{Context, Result};
 use std::{
-    cell::Cell,
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
     sync::{
@@ -88,7 +88,7 @@ pub struct Capture(Arc<Shared>);
 
 impl Capture {
     /// Start a capture with a bounded per-producer pending queue.
-    #[must_use]
+    #[must_use = "Use the new result."]
     pub fn new(capacity: NonZeroUsize) -> Self {
         Self(Arc::new(Shared {
             epoch: Instant::now(),
@@ -105,25 +105,25 @@ impl Capture {
     }
 
     /// Allocate an independent timestamp domain for a new GPU or external clock.
-    #[must_use]
+    #[must_use = "Use the new clock result."]
     pub fn new_clock(&self) -> Clock {
         Clock(self.0.next_clock.fetch_add(1, Ordering::Relaxed))
     }
 
     /// Whether new scopes and external events are being admitted.
-    #[must_use]
+    #[must_use = "Use the recording result."]
     pub fn recording(&self) -> bool {
         self.0.active.load(Ordering::Relaxed)
     }
 
     /// Host-relative monotonic nanoseconds.
-    #[must_use]
+    #[must_use = "Use the now result."]
     pub fn now(&self) -> u64 {
         u64::try_from(self.0.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
 
     /// Register the calling thread under its Rust name and thread identity.
-    #[must_use]
+    #[must_use = "Use the thread result."]
     pub fn thread(&self) -> Producer {
         let thread = std::thread::current();
         self.lane(LaneInfo {
@@ -138,7 +138,7 @@ impl Capture {
     }
 
     /// Register an independent source. Keep its producer for its lifetime.
-    #[must_use]
+    #[must_use = "Use the lane result."]
     pub fn lane(&self, info: LaneInfo) -> Producer {
         let (sender, receiver) = mpsc::sync_channel(self.0.capacity.get());
         let dropped = Arc::new(AtomicU64::new(0));
@@ -160,7 +160,6 @@ impl Capture {
             capture: self.clone(),
             sender,
             dropped,
-            depth: Cell::new(0),
         }
     }
 
@@ -176,14 +175,13 @@ impl Capture {
     }
 }
 
-/// Single-thread producer. Scope recording never locks the registration
+/// Single-thread producer. Recording never locks the registration
 /// mutex, allocates labels or waits for the consumer.
 #[derive(Debug)]
 pub struct Producer {
     capture: Capture,
     sender: SyncSender<Span>,
     dropped: Arc<AtomicU64>,
-    depth: Cell<u16>,
 }
 
 impl Producer {
@@ -202,57 +200,6 @@ impl Producer {
     fn send(&self, span: Span) {
         if span.end < span.start || self.sender.try_send(span).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    /// Measure a nested closure, including unwinding. The closure boundary
-    /// enforces stack discipline even when the caller uses early returns.
-    pub fn scope<R>(&self, name: &'static str, color: u32, work: impl FnOnce() -> R) -> R {
-        let _scope = self.begin_scope(name, color);
-        work()
-    }
-
-    fn begin_scope(&self, name: &'static str, color: u32) -> Scope<'_> {
-        let depth = self.depth.get();
-        let start = if self.capture.0.active.load(Ordering::Relaxed) && depth < u16::MAX {
-            self.depth.set(depth + 1);
-            Some(self.capture.now())
-        } else {
-            None
-        };
-        Scope {
-            producer: self,
-            name,
-            color,
-            depth,
-            start,
-        }
-    }
-}
-
-/// Scope ending on drop, including unwinding.
-#[derive(Debug)]
-struct Scope<'a> {
-    producer: &'a Producer,
-    name: &'static str,
-    color: u32,
-    depth: u16,
-    start: Option<u64>,
-}
-
-impl Drop for Scope<'_> {
-    fn drop(&mut self) {
-        if let Some(start) = self.start {
-            self.producer
-                .depth
-                .set(self.producer.depth.get().saturating_sub(1));
-            self.producer.send(Span {
-                start,
-                end: self.producer.capture.now(),
-                name: self.name,
-                depth: self.depth,
-                color: self.color,
-            });
         }
     }
 }
@@ -281,7 +228,7 @@ impl Row {
         self.reindex_from(index);
     }
 
-    fn remove(&mut self, span: Span) {
+    fn remove(&mut self, span: Span) -> Result<()> {
         let start = self.spans.partition_point(|s| s.start < span.start);
         let index = self
             .spans
@@ -290,12 +237,13 @@ impl Row {
             .take_while(|s| s.start == span.start)
             .position(|s| *s == span)
             .map(|offset| start + offset)
-            .expect("history and row index agree");
+            .context("history and row index disagree")?;
         self.spans.remove(index);
         let removed = self.max_end.remove(index);
         if self.max_end.get(index).copied() == removed {
             self.reindex_from(index);
         }
+        Ok(())
     }
 
     fn reindex_from(&mut self, index: usize) {
@@ -326,19 +274,19 @@ pub struct Lane {
 
 impl Lane {
     /// Lane identity and clock.
-    #[must_use]
+    #[must_use = "Use the info result."]
     pub const fn info(&self) -> &LaneInfo {
         &self.source.info
     }
 
     /// Producer-side loss, including queue overflow.
-    #[must_use]
+    #[must_use = "Use the dropped result."]
     pub fn dropped(&self) -> u64 {
         self.source.dropped.load(Ordering::Relaxed)
     }
 
     /// History loss due to the configured capacity.
-    #[must_use]
+    #[must_use = "Use the evicted result."]
     pub const fn evicted(&self) -> u64 {
         self.evicted
     }
@@ -349,7 +297,7 @@ impl Lane {
     }
 
     /// Latest retained interval end in this lane.
-    #[must_use]
+    #[must_use = "Use the latest result."]
     pub fn latest(&self) -> Option<u64> {
         self.rows
             .values()
@@ -366,20 +314,22 @@ impl Lane {
             .flat_map(move |row| row.visible(start, end))
     }
 
-    fn evict_oldest(&mut self) {
-        if let Some(old) = self.history.pop_front() {
+    fn evict_oldest(&mut self) -> Result<()> {
+        if let Some(old) = self.history.front().copied() {
             self.rows
                 .get_mut(&old.depth)
-                .expect("retained span has row")
-                .remove(old);
+                .context("retained span has no row")?
+                .remove(old)?;
+            self.history.pop_front();
             self.evicted = self.evicted.saturating_add(1);
         }
+        Ok(())
     }
 
-    fn drain(&mut self, capacity: usize) -> bool {
+    fn drain(&mut self, capacity: usize) -> Result<bool> {
         let mut changed = false;
         while self.history.len() > capacity {
-            self.evict_oldest();
+            self.evict_oldest()?;
             changed = true;
         }
         // Bound consumer work even if producers continuously refill.
@@ -388,13 +338,13 @@ impl Lane {
                 break;
             };
             if self.history.len() == capacity {
-                self.evict_oldest();
+                self.evict_oldest()?;
             }
             self.rows.entry(span.depth).or_default().insert(span);
             self.history.push_back(span);
             changed = true;
         }
-        changed
+        Ok(changed)
     }
 }
 
@@ -410,7 +360,7 @@ pub struct History {
 
 impl History {
     /// Attach the sole history consumer.
-    #[must_use]
+    #[must_use = "Use the new result."]
     pub fn new(capture: Capture, capacity: NonZeroUsize) -> Self {
         static IDENTITIES: AtomicU64 = AtomicU64::new(0);
         Self {
@@ -423,27 +373,30 @@ impl History {
     }
 
     /// Drain pending producers and report whether retained content changed.
-    pub fn collect(&mut self) -> bool {
+    ///
+    /// # Errors
+    /// Reports an inconsistent retained row index.
+    pub fn collect(&mut self) -> Result<bool> {
         let sources = self.capture.take_sources();
         let mut changed = !sources.is_empty();
         self.lanes.extend(sources);
         for lane in &mut self.lanes {
-            changed |= lane.drain(self.capacity.get());
+            changed |= lane.drain(self.capacity.get())?;
         }
         if changed {
             self.revision = self.revision.wrapping_add(1);
         }
-        changed
+        Ok(changed)
     }
 
     /// Stable registration-ordered lanes.
-    #[must_use]
+    #[must_use = "Use the lanes result."]
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
     }
 
     /// Latest retained end in a single clock domain.
-    #[must_use]
+    #[must_use = "Use the latest result."]
     pub fn latest(&self, clock: Clock) -> Option<u64> {
         self.lanes
             .iter()
@@ -453,7 +406,7 @@ impl History {
     }
 
     /// Content revision for retained rendering.
-    #[must_use]
+    #[must_use = "Use the revision result."]
     pub const fn revision(&self) -> u64 {
         self.revision
     }
@@ -495,7 +448,13 @@ impl GpuClock {
     #[must_use]
     #[expect(
         clippy::cast_precision_loss,
+        reason = "Subtract integer ticks before converting a finite, checked, nonnegative duration."
+    )]
+    #[expect(
         clippy::cast_possible_truncation,
+        reason = "Subtract integer ticks before converting a finite, checked, nonnegative duration."
+    )]
+    #[expect(
         clippy::cast_sign_loss,
         reason = "Subtract integer ticks before converting a finite, checked, nonnegative duration."
     )]
@@ -568,8 +527,11 @@ mod tests {
         gpu.record(span(20, 100));
         gpu.record(span(30, 35));
         gpu.record(span(0, 5));
-        assert!(history.collect(), "initial registration and events");
-        assert!(history.collect(), "bounded drain leaves one event");
+        assert!(
+            history.collect().unwrap(),
+            "initial registration and events"
+        );
+        assert!(history.collect().unwrap(), "bounded drain leaves one event");
         let lane = &history.lanes()[0];
         assert_eq!(lane.dropped(), 1, "overflow reported");
         assert_eq!(lane.evicted(), 1, "history capped");
@@ -587,12 +549,24 @@ mod tests {
         let cpu = capture.thread();
         {
             let mut first = History::new(capture.clone(), NonZeroUsize::new(8).unwrap());
-            cpu.scope("before", 0, || {});
-            assert!(first.collect());
+            cpu.record(Span {
+                start: 0,
+                end: 1,
+                name: "before",
+                depth: 0,
+                color: 0,
+            });
+            assert!(first.collect().unwrap());
         }
-        cpu.scope("after", 0, || {});
+        cpu.record(Span {
+            start: 2,
+            end: 3,
+            name: "after",
+            depth: 0,
+            color: 0,
+        });
         let mut second = History::new(capture, NonZeroUsize::new(8).unwrap());
-        assert!(second.collect());
+        assert!(second.collect().unwrap());
         assert_eq!(second.lanes()[0].visible(0, 0, u64::MAX).count(), 2);
     }
 
@@ -608,27 +582,29 @@ mod tests {
     }
 
     #[test]
-    fn nested_scopes_and_pause() {
+    fn external_events_respect_pause() {
         let capture = Capture::new(NonZeroUsize::new(8).unwrap());
         let mut history = History::new(capture.clone(), NonZeroUsize::new(8).unwrap());
         let cpu = capture.thread();
-        {
-            cpu.scope("outer", 0, || cpu.scope("inner", 0, || {}));
-        }
+        let event = Span {
+            start: 0,
+            end: 10,
+            name: "external interval",
+            depth: 0,
+            color: 0,
+        };
+        cpu.record(event);
         capture.set_recording(false);
-        cpu.scope("paused", 0, || {});
-        assert!(history.collect(), "scopes collected");
-        let lane = &history.lanes()[0];
-        let outer = lane.visible(0, 0, u64::MAX).next().unwrap();
-        let inner = lane.visible(1, 0, u64::MAX).next().unwrap();
-        assert!(
-            outer.start <= inner.start && inner.end <= outer.end,
-            "nested clock bounds"
-        );
+        cpu.record(Span {
+            start: 20,
+            end: 30,
+            ..event
+        });
+        assert!(history.collect().unwrap(), "one event collected");
         assert_eq!(
-            lane.visible(0, 0, u64::MAX).count(),
+            history.lanes()[0].visible(0, 0, u64::MAX).count(),
             1,
-            "paused scope omitted"
+            "paused event omitted"
         );
     }
 }

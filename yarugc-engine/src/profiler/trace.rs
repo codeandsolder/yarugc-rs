@@ -40,7 +40,7 @@ pub struct TraceLayer {
 
 impl TraceLayer {
     /// Construct a layer sharing a capture with the profiler panel.
-    #[must_use]
+    #[must_use = "Use the new result."]
     pub fn new(capture: Capture) -> Self {
         Self {
             capture,
@@ -242,7 +242,7 @@ mod tests {
             tracing::info!("ordinary logging is not a timeline event");
         });
         let mut history = History::new(capture, NonZeroUsize::new(64).unwrap());
-        assert!(history.collect());
+        assert!(history.collect().unwrap());
         let lane = &history.lanes()[0];
         let outer = lane
             .visible(0, 0, u64::MAX)
@@ -276,7 +276,7 @@ mod tests {
             drop(outer);
         });
         let mut history = History::new(capture, NonZeroUsize::new(64).unwrap());
-        assert!(history.collect());
+        assert!(history.collect().unwrap());
         let lane = &history.lanes()[0];
         let outer = lane.visible(0, 0, u64::MAX).next().unwrap();
         let inner = lane.visible(1, 0, u64::MAX).next().unwrap();
@@ -302,7 +302,7 @@ mod tests {
             }
         });
         let mut history = History::new(capture, NonZeroUsize::new(64).unwrap());
-        assert!(history.collect());
+        assert!(history.collect().unwrap());
         assert_eq!(history.lanes().len(), 2);
         for lane in history.lanes() {
             assert_eq!(lane.visible(0, 0, u64::MAX).next().unwrap().name, "poll");

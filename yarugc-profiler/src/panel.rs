@@ -114,13 +114,13 @@ impl ProfilerPanel {
     }
 
     /// Retained history for extensions, inspection and export.
-    #[must_use]
+    #[must_use = "Use the history result."]
     pub const fn history(&self) -> &History {
         &self.history
     }
 
     /// Current viewport, including clock origins and filter.
-    #[must_use]
+    #[must_use = "Use the view result."]
     pub const fn view(&self) -> &TimelineView {
         &self.view
     }
@@ -128,6 +128,9 @@ impl ProfilerPanel {
     /// Change the viewport dimensions, in physical pixels.
     #[expect(
         clippy::cast_possible_truncation,
+        reason = "The validated positive glyph cell size determines physical pixel spacing."
+    )]
+    #[expect(
         clippy::cast_sign_loss,
         reason = "The validated positive glyph cell size determines physical pixel spacing."
     )]
@@ -178,7 +181,7 @@ impl ProfilerPanel {
     }
 
     /// Whether keyboard input is currently directed into the filter.
-    #[must_use]
+    #[must_use = "Use the editing filter result."]
     pub const fn editing_filter(&self) -> bool {
         self.editing_filter
     }
@@ -305,8 +308,8 @@ impl ProfilerPanel {
         }
     }
 
-    fn update_view(&mut self) {
-        self.history.collect();
+    fn update_view(&mut self) -> Result<()> {
+        self.history.collect()?;
         // Keep all lanes using the same clock on exactly the same origin.
         for lane in self.history.lanes() {
             self.view
@@ -329,6 +332,7 @@ impl ProfilerPanel {
             }
         }
         self.clamp_scroll();
+        Ok(())
     }
 
     /// Drain traces and prepare retained GPU bars and labels.
@@ -336,7 +340,7 @@ impl ProfilerPanel {
     /// # Errors
     /// Reports GPU capacity or invalid target dimensions.
     pub fn prepare(&mut self, gpu: GpuContext<'_>) -> Result<()> {
-        self.update_view();
+        self.update_view()?;
         self.timeline
             .prepare(gpu.device, gpu.queue, &self.history, &self.view)?;
         let key = self.text_key();
@@ -487,7 +491,7 @@ impl ProfilerPanel {
     }
 
     /// Number of submitted timeline and glyph instances.
-    #[must_use]
+    #[must_use = "Use the instance counts result."]
     pub const fn instance_counts(&self) -> [u32; 2] {
         [self.timeline.instance_count(), self.text.instance_count()]
     }

@@ -247,6 +247,7 @@ impl ApplicationHandler for App {
                     self.fail(event_loop, error);
                     return;
                 }
+                profiling::finish_frame!();
             }
             if let Some(window) = &self.window {
                 window.request_redraw();

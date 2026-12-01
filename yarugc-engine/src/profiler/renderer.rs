@@ -44,7 +44,7 @@ pub struct TimelineRow {
 
 impl TimelineView {
     /// Number of flattened nesting rows, before vertical clipping.
-    #[must_use]
+    #[must_use = "Use the row count result."]
     pub fn row_count(&self, history: &History) -> usize {
         history
             .lanes()
@@ -115,7 +115,7 @@ impl TimelineView {
     }
 
     /// Physical x coordinate for a relative ruler offset.
-    #[must_use]
+    #[must_use = "Use the tick pixel result."]
     pub fn tick_pixel(&self, offset: u64) -> u32 {
         let width = self.extent[0].saturating_sub(self.label_width);
         let delta = u128::from(offset.min(self.duration)) * u128::from(width)
@@ -125,7 +125,7 @@ impl TimelineView {
     }
 
     /// Exact retained interval under a pixel, independent of display LOD.
-    #[must_use]
+    #[must_use = "Use the hit result."]
     pub fn hit<'a>(&self, history: &'a History, x: u32, y: u32) -> Option<(usize, &'a Span)> {
         if self.duration == 0 || x < self.label_width || x >= self.extent[0] || y >= self.extent[1]
         {
@@ -200,7 +200,13 @@ impl Geometry {
 
     #[expect(
         clippy::cast_precision_loss,
+        reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
+    )]
+    #[expect(
         clippy::cast_possible_truncation,
+        reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
+    )]
+    #[expect(
         clippy::cast_sign_loss,
         reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
     )]
@@ -327,7 +333,7 @@ pub struct TimelineRenderer {
 
 impl TimelineRenderer {
     /// Create a renderer for a host-owned native render target.
-    #[must_use]
+    #[must_use = "Use the new result."]
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("profiler timeline"),
@@ -419,19 +425,19 @@ impl TimelineRenderer {
     }
 
     /// Labels corresponding to the prepared timeline geometry.
-    #[must_use]
+    #[must_use = "Use the labels result."]
     pub fn labels(&self) -> &[TimelineLabel] {
         &self.geometry.labels
     }
 
     /// Changes whenever visible geometry or label metadata is prepared.
-    #[must_use]
+    #[must_use = "Use the generation result."]
     pub const fn generation(&self) -> u64 {
         self.generation
     }
 
     /// Number of visible rectangle instances after culling and LOD.
-    #[must_use]
+    #[must_use = "Use the instance count result."]
     pub const fn instance_count(&self) -> u32 {
         self.count
     }

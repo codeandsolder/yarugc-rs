@@ -141,7 +141,7 @@ impl DynamicTextBatch {
     }
 
     /// Physical glyph cell extent.
-    #[must_use]
+    #[must_use = "Use the cell size result."]
     pub const fn cell_size(&self) -> [f32; 2] {
         self.cell
     }
@@ -264,7 +264,7 @@ impl DynamicTextBatch {
     }
 
     /// Visible nonempty glyph count.
-    #[must_use]
+    #[must_use = "Use the instance count result."]
     pub const fn instance_count(&self) -> u32 {
         self.count
     }

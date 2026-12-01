@@ -99,19 +99,19 @@ impl ProfilerWindow {
     }
 
     /// The window ID used for event routing.
-    #[must_use]
+    #[must_use = "Use the id result."]
     pub fn id(&self) -> WindowId {
         self.target.window.id()
     }
 
     /// Native window handle.
-    #[must_use]
+    #[must_use = "Use the window result."]
     pub fn window(&self) -> &Window {
         &self.target.window
     }
 
     /// Access the reusable profiler panel.
-    #[must_use]
+    #[must_use = "Use the panel result."]
     pub const fn panel(&self) -> &ProfilerPanel {
         &self.panel
     }
@@ -309,6 +309,9 @@ impl ProfilerWindow {
 
 #[expect(
     clippy::cast_possible_truncation,
+    reason = "The physical pointer position is clamped to the unsigned pixel domain."
+)]
+#[expect(
     clippy::cast_sign_loss,
     reason = "The physical pointer position is clamped to the unsigned pixel domain."
 )]
