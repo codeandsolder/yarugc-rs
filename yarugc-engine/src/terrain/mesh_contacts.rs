@@ -341,7 +341,8 @@ impl MeshCatalog {
 
     /// Unfiltered feature-test reference for differential diagnostics.
     ///
-    /// # Errors Same input validation as the optimized query.
+    /// # Errors
+    /// Same input validation as the optimized query.
     pub fn reference_queries(
         &self,
         device: &wgpu::Device,
