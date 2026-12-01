@@ -46,7 +46,7 @@ fn catalog(device: &wgpu::Device) -> Result<MeshCatalog> {
     )?)
 }
 
-pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let catalog = catalog(device)?;
     let states = [
         body([0.; 3], [0., 0., 1.], [0.; 3]),
@@ -167,7 +167,8 @@ fn validate(states: &[RigidBody], output: &[RigidBody], impacts: &[MeshImpact]) 
     );
     assert_eq!(
         bytemuck::bytes_of(&output[4]),
-        bytemuck::bytes_of(&states[4])
+        bytemuck::bytes_of(&states[4]),
+        "Unaffected body state must remain byte-identical"
     );
     assert!(
         (impacts[3].point_speed[3] - 2.0).abs() < 1e-5,

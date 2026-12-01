@@ -81,7 +81,7 @@ fn wall() -> [StaticTriangle; 2] {
     })
 }
 
-pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> Result<()> {
+pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> Result<()> {
     compound::run(device, queue, terrain)?;
     let shapes = [Collider::sphere([0.0; 3], 0.5)];
     let initial = [
@@ -110,9 +110,22 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainG
         bounced[0].velocity[0] < -6.3 && bounced[0].position[0] < 35.5,
         "{bounced:?}"
     );
-    assert_eq!(bounced[0].completed_tick(), 180);
+    assert_eq!(
+        bounced[0].completed_tick(),
+        180,
+        "Static wall response must complete the requested batch"
+    );
     println!("GPU_MARBLES static wall velocity={:?}", bounced[0].velocity);
 
+    crowd(device, queue, terrain, &shapes)
+}
+
+fn crowd(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    terrain: &TerrainGpu,
+    shapes: &[Collider],
+) -> Result<()> {
     let initial = (0..50_u16)
         .map(|i| {
             body(
@@ -130,7 +143,7 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainG
             )
         })
         .collect::<Vec<_>>();
-    let mut physics = PhysicsGpu::new(device, terrain, 0, config(9.81), &initial, &shapes)?;
+    let mut physics = PhysicsGpu::new(device, terrain, 0, config(9.81), &initial, shapes)?;
     physics.set_static_scene(StaticScene::new(device, &wall())?)?;
     physics.enable_body_pairs(device)?;
     let mut contacts = 0;

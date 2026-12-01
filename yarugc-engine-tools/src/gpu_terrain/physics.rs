@@ -206,7 +206,11 @@ fn check_presentation(
         (poses[2][0].position[0] - 33.0).abs() < 0.0005,
         "Last pose must reproduce the completed state"
     );
-    assert_eq!(final_state[0].completed_tick(), epoch + 240);
+    assert_eq!(
+        final_state[0].completed_tick(),
+        epoch + 240,
+        "High-epoch integration must preserve the absolute tick"
+    );
     println!(
         "GPU_PRESENTATION epoch={epoch} samples=[{:.6},{:.6},{:.6}] physics_ticks=240",
         poses[0][0].position[0], poses[1][0].position[0], poses[2][0].position[0]
@@ -251,11 +255,19 @@ fn check_prediction(
     let predicted = pending
         .try_take()?
         .ok_or_else(|| io::Error::other("prediction unfinished"))?;
-    assert_eq!(predicted[0].metadata[2], 3);
-    assert_eq!(predicted[0].first_contact_tick(), expected);
+    assert_eq!(
+        predicted[0].metadata[2], 3,
+        "Prediction must stop with the first-contact status"
+    );
     assert_eq!(
         predicted[0].first_contact_tick(),
-        Some(predicted[0].completed_tick())
+        expected,
+        "Prediction must match the reference first-contact tick"
+    );
+    assert_eq!(
+        predicted[0].first_contact_tick(),
+        Some(predicted[0].completed_tick()),
+        "Prediction must stop at its recorded contact tick"
     );
     println!(
         "GPU_PHYSICS predicted_first_contact={:?}",
@@ -317,7 +329,11 @@ fn check_compliance(
     )?;
     let state = physics.snapshot(device, &mut commands);
     let (events, state) = yarugc_engine_tools::read_pair(device, queue, commands, events, state)?;
-    assert_eq!(events.len(), 416);
+    assert_eq!(
+        events.len(),
+        416,
+        "Contact history must contain one entry per requested sample"
+    );
     let last = events
         .last()
         .ok_or_else(|| io::Error::other("no final contact"))?;
@@ -326,7 +342,11 @@ fn check_compliance(
         "final state={:?}, event={last:?}",
         state[0]
     );
-    assert_eq!(last.tick(), 1440);
+    assert_eq!(
+        last.tick(),
+        1440,
+        "Last observation must retain the completed tick"
+    );
     let force = last.position_force[3];
     let area = last.slip_area[3];
     let depth = last.normal_depth[3];
@@ -422,7 +442,7 @@ fn check_ellipsoid_compliance(
     Ok(())
 }
 
-pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = slope_region(0.0)?;
     let mut terrain = TerrainGpu::new(device, &region, 65, 1)?;
     let mut commands = encoder(device);
@@ -454,10 +474,19 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let (b, _) = simulate(device, queue, &terrain, &initial, &sphere, 7)?;
     assert_eq!(
         bytemuck::cast_slice::<_, u8>(&a),
-        bytemuck::cast_slice::<_, u8>(&b)
+        bytemuck::cast_slice::<_, u8>(&b),
+        "Batch partitioning must preserve the authoritative state bytes"
     );
-    assert_eq!(a[0].metadata, [0, 1, 0, 1]);
-    assert_eq!(a[0].completed_tick(), 1440);
+    assert_eq!(
+        a[0].metadata,
+        [0, 1, 0, 1],
+        "Single collider metadata must record the active contact"
+    );
+    assert_eq!(
+        a[0].completed_tick(),
+        1440,
+        "Single body must complete the requested integration"
+    );
     assert!(
         (a[0].position[2] - 100.5).abs() < 0.015,
         "sphere settled at {:?}",
@@ -477,8 +506,16 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     lander.rotation = [0.099_833_42, 0.0, 0.0, 0.995_004_2];
     let (compound, _) = simulate(device, queue, &terrain, &[lander], &feet, 64)?;
     println!("GPU_PHYSICS landed={:?}", compound[0]);
-    assert_eq!(compound[0].metadata, [0, 4, 0, 1]);
-    assert_eq!(compound[0].completed_tick(), 1440);
+    assert_eq!(
+        compound[0].metadata,
+        [0, 4, 0, 1],
+        "Compound collider metadata must record all four shapes"
+    );
+    assert_eq!(
+        compound[0].completed_tick(),
+        1440,
+        "Compound body must complete the requested integration"
+    );
     assert!(
         (compound[0].position[2] - 100.65).abs() < 0.04,
         "Compound body must settle at its supported height"
@@ -498,9 +535,19 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         body([32.0, 32.0, 105.0], [200.0, 0.0, 0.0], 1),
     ];
     let (stopped, _) = simulate(device, queue, &terrain, &initial, &sphere, 64)?;
-    assert_eq!(stopped[0].metadata[2], 1);
-    assert_eq!(stopped[1].metadata[2], 2);
-    assert_eq!(stopped[1].completed_tick(), 0);
+    assert_eq!(
+        stopped[0].metadata[2], 1,
+        "Missing terrain coverage must stop the body with its own status"
+    );
+    assert_eq!(
+        stopped[1].metadata[2], 2,
+        "Oversized step must stop the body with its own status"
+    );
+    assert_eq!(
+        stopped[1].completed_tick(),
+        0,
+        "Rejected integration must leave the completed tick unchanged"
+    );
     let many = vec![lander; 128];
     simulate(device, queue, &terrain, &many, &feet, 128)?;
     check_slope(device, queue, &sphere)
@@ -531,8 +578,12 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
     let start = rolling.completed_tick();
     let (result, _) = simulate(device, queue, &sloped, &[rolling], sphere, 128)?;
     let result = result[0];
-    assert_eq!(result.completed_tick(), start + 1440);
-    assert_eq!(result.metadata[2], 0);
+    assert_eq!(
+        result.completed_tick(),
+        start + 1440,
+        "Sliding contact must preserve absolute tick accounting"
+    );
+    assert_eq!(result.metadata[2], 0, "Sliding body must remain active");
     assert!(
         result
             .first_contact_tick()

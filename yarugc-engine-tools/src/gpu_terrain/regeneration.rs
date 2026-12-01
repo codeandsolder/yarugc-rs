@@ -132,7 +132,11 @@ impl Differences {
     }
 
     fn compare(&mut self, expected: &[TerrainSample], actual: &[TerrainSample]) {
-        assert_eq!(expected.len(), actual.len());
+        assert_eq!(
+            expected.len(),
+            actual.len(),
+            "Regenerated page must retain the source sample count"
+        );
         for (a, b) in expected.iter().zip(actual) {
             self.add(a, b);
         }
@@ -175,7 +179,8 @@ fn fresh_pool(
             // Canonical body-fixed vertices and fixed diagonal must match.
             assert_eq!(
                 a.body_vertices(region.chart())?,
-                b.body_vertices(region.chart())?
+                b.body_vertices(region.chart())?,
+                "Regenerated pages must reconstruct identical collision vertices"
             );
             assert!(
                 a.triangles().eq(b.triangles()),
@@ -293,7 +298,7 @@ fn latency(
     Ok(())
 }
 
-pub(crate) fn run(
+pub(super) fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     region: &Region,

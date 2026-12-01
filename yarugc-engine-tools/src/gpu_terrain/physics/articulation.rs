@@ -225,6 +225,11 @@ fn hinges(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> R
         },
     )?;
     let states = read_state(device, queue, &mut physics, terrain, 0, 240)?;
+    validate_hinges(&states);
+    reverse_hinge(device, queue, terrain, &mut physics, drive)
+}
+
+fn validate_hinges(states: &[RigidBody]) {
     let angle = |state: RigidBody| 2.0 * state.rotation[0].atan2(state.rotation[3]);
     let hinge = angle(states[1]) - angle(states[0]);
     println!(
@@ -248,7 +253,6 @@ fn hinges(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> R
         (angle(states[5]) - angle(states[4]) + 2.0).abs() < 0.01,
         "Revolute drive must reach the requested relative angle"
     );
-    reverse_hinge(device, queue, terrain, &mut physics, drive)
 }
 
 fn reverse_hinge(
