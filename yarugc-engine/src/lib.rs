@@ -18,6 +18,8 @@ pub mod buffer;
 
 /// Resident indexed geometry and indirect cluster visibility.
 pub mod geometry;
+/// Selectable engineering inspection geometry.
+pub mod inspection;
 
 /// GPU queue admission and asynchronous completion.
 pub mod gpu_work;

@@ -31,6 +31,7 @@ export async function runBrowserTest({ directory, chromium, script, webgpu = fal
     const completion = new Promise(resolve => { complete = resolve; });
     const types = new Map([
         [".js", "application/javascript"], [".mjs", "application/javascript"], [".wasm", "application/wasm"],
+        [".html", "text/html"], [".css", "text/css"], [".step", "application/octet-stream"],
     ]);
     const server = createServer(async (request, response) => {
         try {
