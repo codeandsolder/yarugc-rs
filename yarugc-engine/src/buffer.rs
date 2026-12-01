@@ -80,16 +80,16 @@ impl Image {
 
     fn record(&mut self, bytes: &[u8], prefix: usize, span: Option<&Range<usize>>) {
         let suffix = &bytes[prefix..];
-        if self.prefix != Some(prefix) {
-            // Promotion releases the old shadow allocation as well as its
-            // logical extent. Never retain a duplicate immutable asset.
-            self.suffix = suffix.to_vec();
-        } else {
+        if self.prefix == Some(prefix) {
             self.suffix.resize(suffix.len(), 0);
             if let Some(range) = span {
                 let range = range.start - prefix..range.end - prefix;
                 self.suffix[range.clone()].copy_from_slice(&suffix[range]);
             }
+        } else {
+            // Promotion releases the old shadow allocation as well as its
+            // logical extent. Never retain a duplicate immutable asset.
+            self.suffix = suffix.to_vec();
         }
         self.prefix = Some(prefix);
     }
@@ -111,7 +111,7 @@ fn allocation_size(required: u64, limit: u64) -> Result<u64> {
 ///
 /// Only the mutable suffix has a host shadow. The caller guarantees that
 /// an unchanged or extended immutable prefix retains all its prior bytes.
-/// Call [Self::invalidate] before replacing that prefix. Reducing the
+/// Call [`Self::invalidate`] before replacing that prefix. Reducing the
 /// prefix also invalidates the old promise and writes the new image.
 ///
 /// Updates are ordered on the supplied queue, without waiting for the
@@ -305,13 +305,15 @@ mod tests {
                     state ^= state << 5;
                     state
                 };
-                let old = (0..old_len).map(|_| next() as u8).collect::<Vec<_>>();
+                let old = (0..old_len)
+                    .map(|_| next().to_le_bytes()[0])
+                    .collect::<Vec<_>>();
                 let mut new = old.clone();
                 new.resize(new_len, 0);
                 if new_len > 0 {
                     for _ in 0..4 {
                         let at = next() as usize % new_len;
-                        new[at] ^= next() as u8;
+                        new[at] ^= next().to_le_bytes()[0];
                     }
                 }
                 let mut simulated = old.clone();
