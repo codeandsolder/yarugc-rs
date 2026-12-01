@@ -120,7 +120,7 @@ impl<K, A: Pod> SlotPlan<K, A> {
     /// visible before the caller's next GPU command submission.
     /// # Errors
     /// Rejects insufficient or non-copy-destination buffers.
-    pub fn write_sources(
+    fn write_sources(
         &self,
         queue: &wgpu::Queue,
         vertices: &wgpu::Buffer,
@@ -284,27 +284,39 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         })
     }
 
-    /// Publish an encoded cut and all derived seam/normal changes.
+    /// Execute an encoded cut's source writes and publish its ownership.
     ///
-    /// Unchanged slots retain their version. Omitted slots release their
-    /// payload immediately. A stale plan cannot publish over a newer cut.
+    /// All stale-plan, dependency and GPU destination checks precede any
+    /// writes. Unchanged slots retain their identities; omitted slots
+    /// release their payload immediately.
     /// # Errors
-    /// Rejects a plan from an obsolete cut or invisible derived changes.
-    pub fn publish(
+    /// Rejects obsolete plans, invisible derived changes and invalid buffers.
+    pub fn upload(
         &mut self,
         plan: SlotPlan<K, A>,
         derived: impl IntoIterator<Item = u32>,
-    ) -> Result<()> {
+        queue: &wgpu::Queue,
+        vertices: &wgpu::Buffer,
+        anchors: &wgpu::Buffer,
+    ) -> Result<UploadStats> {
+        let geometry = self.validate(&plan, derived)?;
+        let stats = plan.write_sources(queue, vertices, anchors)?;
+        self.commit(plan, geometry);
+        Ok(stats)
+    }
+
+    fn validate(
+        &self,
+        plan: &SlotPlan<K, A>,
+        derived: impl IntoIterator<Item = u32>,
+    ) -> Result<HashSet<u32>> {
         ensure!(
             Arc::ptr_eq(&self.revision, &plan.base),
             "stale terrain upload plan"
         );
-        let SlotPlan {
-            uploads,
-            mut geometry,
-            ..
-        } = plan;
-        let visible = uploads
+        let mut geometry = plan.geometry.clone();
+        let visible = plan
+            .uploads
             .iter()
             .map(|entry| entry.slot)
             .collect::<HashSet<_>>();
@@ -315,6 +327,22 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
             );
             geometry.insert(slot);
         }
+        Ok(geometry)
+    }
+
+    #[cfg(test)]
+    fn publish(
+        &mut self,
+        plan: SlotPlan<K, A>,
+        derived: impl IntoIterator<Item = u32>,
+    ) -> Result<()> {
+        let geometry = self.validate(&plan, derived)?;
+        self.commit(plan, geometry);
+        Ok(())
+    }
+
+    fn commit(&mut self, plan: SlotPlan<K, A>, geometry: HashSet<u32>) {
+        let uploads = plan.uploads;
         let version = Arc::new(());
         let mut next = HashMap::with_capacity(uploads.len());
         for upload in uploads {
@@ -334,7 +362,6 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         }
         self.resident = next;
         self.revision = Arc::new(());
-        Ok(())
     }
 
     /// Capture the exact versions of a nonempty local dependency set.
