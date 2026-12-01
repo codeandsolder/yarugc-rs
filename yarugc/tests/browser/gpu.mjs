@@ -5,7 +5,7 @@ import { runBrowserTest } from "../../../.github/scripts/browser-test.mjs";
 
 const [directory, chromium] = process.argv.slice(2);
 await runBrowserTest({
-    directory, chromium, webgpu: true,
+    directory, chromium, webgpu: "swiftshader",
     script: [
         'const {default: init, exercise_gpu} = await import("/browser_gpu.js");',
         'await init();',

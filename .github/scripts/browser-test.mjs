@@ -9,10 +9,16 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 
-export async function runBrowserTest({ directory, chromium, script, webgpu = false, timeoutMs = 120000 }) {
+export async function runBrowserTest({ directory, chromium, script, webgpu = null, timeoutMs = 120000 }) {
     if (!directory || !chromium) {
         throw new Error("Specify the wasm-bindgen output directory and Chromium executable");
     }
+    const gpuArgs = webgpu === "vulkan"
+        ? ["--enable-unsafe-webgpu", "--use-angle=vulkan", "--enable-features=Vulkan", "--use-vulkan=native"]
+        : webgpu === "swiftshader"
+            ? ["--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+            : webgpu === null ? ["--disable-gpu"] : null;
+    if (!gpuArgs) throw new Error("Unknown WebGPU browser backend: " + webgpu);
     const root = resolve(directory);
     const profile = await mkdtemp(join(root, "chromium-"));
     const html = '<!doctype html><html><body><script type="module" src="/test.js"></script></body></html>';
@@ -76,9 +82,7 @@ export async function runBrowserTest({ directory, chromium, script, webgpu = fal
         browser = spawn(chromium, [
             "--headless", "--disable-background-networking", "--no-first-run",
             "--no-default-browser-check", "--disable-sync", "--user-data-dir=" + profile,
-            ...(webgpu
-                ? ["--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
-                : ["--disable-gpu"]),
+            ...gpuArgs,
             "http://127.0.0.1:" + server.address().port + "/",
         ]);
         const collect = chunk => { diagnostics = (diagnostics + chunk).slice(-65536); };
