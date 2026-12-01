@@ -14,15 +14,17 @@ use std::io;
 use wgpu::util::DeviceExt;
 
 /// A resident physical lattice with a stable slot identity and projection.
+///
 /// The caller must retain its ownership throughout every in-flight batch.
 pub trait ContactGrid {
     /// Resident terrain sample storage.
     fn samples(&self) -> &wgpu::Buffer;
     /// Chart-space request occupying the specified slot, if present.
     fn grid_request(&self, slot: u32) -> Option<TerrainRequest>;
+    /// Projection defining the slot's local spherical geometry.
+    ///
     /// # Errors
     /// Rejects a slot without a valid contact projection.
-    /// Projection defining the slot's local spherical geometry.
     fn grid_projection(&self, slot: u32) -> io::Result<GridProjection>;
     /// Number of samples along one edge of a slot.
     fn side(&self) -> u32;

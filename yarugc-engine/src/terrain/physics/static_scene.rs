@@ -81,8 +81,10 @@ struct Node {
     padding: [u32; 3],
 }
 
-/// Preorder traversal with escape links. A leaf references a contiguous
-/// triangle range. No traversal stack, recursion or fixed depth on GPU.
+/// Preorder traversal with escape links.
+///
+/// A leaf references a contiguous triangle range. No traversal stack,
+/// recursion or fixed depth on GPU.
 fn build(nodes: &mut Vec<Node>, triangles: &mut [Triangle], first: u32) -> io::Result<()> {
     let bounds = triangles
         .iter()
@@ -128,8 +130,10 @@ pub struct StaticScene {
 }
 
 impl StaticScene {
-    /// Construct a scene-local BVH for arbitrary triangle soup. The CPU
-    /// builds only immutable acceleration metadata, never contact points.
+    /// Construct a scene-local BVH for arbitrary triangle soup.
+    ///
+    /// The CPU builds only immutable acceleration metadata, never contact
+    /// points.
     ///
     /// # Errors
     /// Rejects invalid coordinates, material IDs or adapter-sized buffers.

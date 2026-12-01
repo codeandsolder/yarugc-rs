@@ -1,8 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Typed asynchronous GPU-to-host snapshots. A recorded copy captures the
-//! source at that point in queue order, not at the later time of mapping.
+//! Typed asynchronous GPU-to-host snapshots.
+//!
+//! A recorded copy captures the source at that point in queue order, not at
+//! the later time of mapping.
 use std::{io, marker::PhantomData, sync::mpsc};
 
 /// An encoded copy awaiting submission and asynchronous mapping.

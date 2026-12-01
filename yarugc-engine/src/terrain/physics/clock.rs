@@ -21,8 +21,10 @@ pub struct StepBatch {
     pub hz: u32,
 }
 
-/// Exact rational target clock. Warp is measured in millionths of real time.
-/// Changing warp preserves accumulated fractions and does not change dt.
+/// Exact rational target clock.
+///
+/// Warp is measured in millionths of real time. Changing warp preserves
+/// accumulated fractions and does not change dt.
 #[derive(Debug)]
 pub struct SimulationClock {
     hz: u32,
@@ -60,6 +62,7 @@ impl SimulationClock {
     }
 
     /// Accrue requested simulation time independently of GPU availability.
+    ///
     /// Zero warp pauses the target clock; outstanding work remains valid.
     ///
     /// # Errors
@@ -86,15 +89,19 @@ impl SimulationClock {
         self.target_tick
     }
 
-    /// Requested timestamp, rounded down to a nanosecond. Fractional
-    /// nanosecond warp credit remains internal and survives rate changes.
+    /// Requested timestamp, rounded down to a nanosecond.
+    ///
+    /// Fractional nanosecond warp credit remains internal and survives rate
+    /// changes.
     #[must_use = "Use independent target time for scheduling and display"]
     pub const fn target_nanoseconds(&self) -> u128 {
         self.target_credit / (self.hz as u128 * RATE_SCALE)
     }
 
     /// Exact tick-to-timestamp conversion, rounded down once, not an
-    /// accumulated floating-point dt. Rendering can sample any timestamp.
+    /// accumulated floating-point dt.
+    ///
+    /// Rendering can sample any timestamp.
     #[must_use = "Timestamp the completed state rather than the render frame"]
     pub const fn tick_nanoseconds(&self, tick: u64) -> u128 {
         tick as u128 * 1_000_000_000 / self.hz as u128
@@ -119,6 +126,7 @@ impl SimulationClock {
     }
 
     /// Bound both per-dispatch work and the entire in-flight backlog.
+    ///
     /// No accrued simulation time is discarded when either bound is hit.
     #[must_use = "Submit or retain the pending batch"]
     pub fn plan(&self, max_steps: u32, max_in_flight: u32) -> Option<StepBatch> {

@@ -139,8 +139,9 @@ pub struct MeshContact {
     pub point_a: [f32; 4],
     /// Corresponding point on B, reserved.
     pub point_b: [f32; 4],
-    /// B-to-A unit separation normal and separation in metres. Zero
-    /// normal means coincident witnesses, not a penetration axis.
+    /// B-to-A unit separation normal and separation in metres.
+    ///
+    /// Zero normal means coincident witnesses, not a penetration axis.
     pub normal: [f32; 4],
     /// Authored triangle IDs on A and B, count of near pairs, status.
     ///
@@ -321,8 +322,10 @@ impl MeshCatalog {
         }
     }
 
-    /// Allocate a reusable query set. Transforms are not copied or mapped:
-    /// pass the authoritative storage buffer of column-major affine matrices.
+    /// Allocate a reusable query set.
+    ///
+    /// Transforms are not copied or mapped: pass the authoritative storage
+    /// buffer of column-major affine matrices.
     ///
     /// # Errors
     /// Rejects invalid indices, margins and dispatch or binding sizes.
@@ -337,8 +340,8 @@ impl MeshCatalog {
     }
 
     /// Unfiltered feature-test reference for differential diagnostics.
-    /// # Errors
-    /// Same input validation as the optimized query.
+    ///
+    /// # Errors Same input validation as the optimized query.
     pub fn reference_queries(
         &self,
         device: &wgpu::Device,
