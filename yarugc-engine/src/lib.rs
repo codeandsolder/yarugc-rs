@@ -22,6 +22,8 @@ pub mod gpu_work;
 pub mod readback;
 /// Scene render attachments and presentation geometry.
 pub mod scene;
+/// Bounded GPU timestamp queries and asynchronous sample collection.
+pub mod timing;
 
 /// Resident regional terrain, mesh contacts and physical simulation.
 pub mod terrain;
