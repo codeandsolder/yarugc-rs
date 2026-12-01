@@ -29,7 +29,7 @@ struct Pending<V> {
 }
 
 fn count_stale(stale: &AtomicU64) {
-    let _ = stale.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+    let _ = stale.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
         Some(n.saturating_add(1))
     });
 }
@@ -369,6 +369,45 @@ mod tests {
                 "both success and failure release ownership"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn consumer_failure_leaves_other_ready_jobs_owned() -> Result<()> {
+        let mut queue = GenerationQueue::with_scheduler(
+            Arc::new(SharedCompute::new()?),
+            WorkClass::Terrain,
+            2,
+        )?;
+        queue.submit(1_u32, 0.0, |_| Ok(Some(1_u32)))?;
+        queue.submit(2, 0.0, |_| Ok(Some(2)))?;
+        let start = Instant::now();
+        loop {
+            queue.scheduler.pump()?;
+            if queue.pending.values().all(|pending| {
+                pending
+                    .mailbox
+                    .lock()
+                    .is_ok_and(|state| matches!(*state, Mailbox::Ready(_)))
+            }) {
+                break;
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "two jobs must become ready"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            queue
+                .collect(|_, _| Err(anyhow::anyhow!("consumer failed")))
+                .is_err(),
+            "consumer error propagated"
+        );
+        assert_eq!(queue.len(), 1, "other ready result must remain available");
+        let (key, value) = receive(&mut queue)?;
+        assert_eq!(key, value?, "remaining result has its original key");
+        assert!(queue.is_empty(), "all results accounted for");
         Ok(())
     }
 
