@@ -66,11 +66,13 @@ pub fn timestamp_millis(ticks: u64, period_ns: f64) -> f64 {
     ticks as f64 * period_ns * 1.0e-6
 }
 
+#[derive(Debug)]
 struct Flight<M> {
     map: PendingMap,
     metadata: M,
 }
 
+#[derive(Debug)]
 struct Slot<M> {
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
@@ -136,6 +138,7 @@ fn decode(bytes: &[u8], pairs: u32, period_ns: f64) -> io::Result<Option<Vec<f64
 ///
 /// Each reservation records the same number of start/end query pairs.
 /// Metadata and GPU resources remain owned until cancellation or collection.
+#[derive(Debug)]
 pub struct TimestampRing<M> {
     queries: wgpu::QuerySet,
     pairs: u32,
