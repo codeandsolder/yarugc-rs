@@ -20,7 +20,7 @@ use std::{collections::HashSet, sync::Arc};
 /// Regional field refinement and seam shader. Specialize SIDE for the grid.
 pub const WGSL: &str = concat!(
     include_str!("../geometry/position.wgsl"),
-    include_str!("patch_anchor.wgsl.inc"),
+    include_str!("patch_anchor.wgsl"),
     include_str!("sample.wgsl"),
     include_str!("regional.wgsl")
 );

@@ -31,7 +31,7 @@ impl MorphKernel {
 
 /// Material-complete endpoints with one common indexed topology.
 /// Layer-major vertex arrays use the same local anchor at both endpoints.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct MorphInput<'a> {
     /// Original displayed endpoint.
     pub visual: &'a [SurfaceVertex],

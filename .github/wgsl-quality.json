@@ -12,7 +12,7 @@
       "name": "regional surface refinement and seams",
       "sources": [
         "yarugc-engine/src/geometry/position.wgsl",
-        "yarugc-engine/src/terrain/patch_anchor.wgsl.inc",
+        "yarugc-engine/src/terrain/patch_anchor.wgsl",
         "yarugc-engine/src/terrain/sample.wgsl",
         "yarugc-engine/src/terrain/regional.wgsl"
       ]
@@ -113,8 +113,8 @@
       "name": "rendered terrain support",
       "sources": [
         "yarugc-engine/src/geometry/position.wgsl",
-        "yarugc-engine/src/terrain/visual_pose.wgsl.inc",
-        "yarugc-engine/src/terrain/support.wgsl.inc"
+        "yarugc-engine/src/terrain/visual_pose.wgsl",
+        "yarugc-engine/src/terrain/support.wgsl"
       ]
     }
   ],

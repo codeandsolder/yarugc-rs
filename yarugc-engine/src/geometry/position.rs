@@ -127,8 +127,8 @@ mod tests {
         use std::mem::offset_of;
         let source = concat!(
             include_str!("position.wgsl"),
-            include_str!("../terrain/patch_anchor.wgsl.inc"),
-            include_str!("../terrain/visual_pose.wgsl.inc"),
+            include_str!("../terrain/patch_anchor.wgsl"),
+            include_str!("../terrain/visual_pose.wgsl"),
         );
         let module = naga::front::wgsl::parse_str(source)
             .map_err(|error| anyhow::anyhow!(error.emit_to_string(source)))?;

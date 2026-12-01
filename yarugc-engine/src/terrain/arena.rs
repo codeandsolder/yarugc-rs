@@ -162,7 +162,7 @@ impl PatchAnchor {
 }
 
 /// Shared patch anchor shader declaration. Compose after `SPLIT_POSITION_WGSL`.
-pub const PATCH_ANCHOR_WGSL: &str = include_str!("patch_anchor.wgsl.inc");
+pub const PATCH_ANCHOR_WGSL: &str = include_str!("patch_anchor.wgsl");
 
 /// One visible patch in the ordered draw cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

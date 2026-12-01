@@ -15,12 +15,12 @@ mod candidates;
 pub use candidates::SupportCandidates;
 
 /// Shared visual pose ABI; compose after `SPLIT_POSITION_WGSL`.
-pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl.inc");
+pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl");
 
 const SOURCE: &str = concat!(
     include_str!("../geometry/position.wgsl"),
-    include_str!("visual_pose.wgsl.inc"),
-    include_str!("support.wgsl.inc")
+    include_str!("visual_pose.wgsl"),
+    include_str!("support.wgsl")
 );
 
 // Keep CPU geometry in f64 until the validated GPU ABI is produced.
