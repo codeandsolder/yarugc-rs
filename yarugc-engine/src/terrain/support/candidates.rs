@@ -2,15 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Conservative directional broad phase for the currently displayed terrain cut.
-use crate::bvh::{self, Bounds, Node};
 use anyhow::{Result, ensure};
 use planetmap::Chunk;
 
 // Three rounded products and two additions in a unit-vector dot product,
-// plus rounding of the computed norm and cosine. The enlarged bounding
-// box additionally accounts for the admissible norm error of both vectors.
+// plus rounding of the computed norm and cosine.
 const DOT_ROUNDING: f64 = 8.0 * f64::EPSILON;
-const CHORD_ROUNDING: f64 = 8.0 * DOT_ROUNDING;
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
@@ -18,56 +15,36 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 #[derive(Clone, Copy, Debug)]
 struct Candidate {
-    index: usize,
     center: [f64; 3],
     cosine: f64,
-    bounds: Bounds,
 }
 
 impl Candidate {
-    fn new(index: usize, chunk: Chunk, margin: f64) -> Self {
+    fn new(chunk: Chunk, margin: f64) -> Self {
         let center = chunk.origin::<f64>();
-        let center = [center.x, center.y, center.z];
-        let cosine = (chunk.angular_radius_bound() + margin)
-            .min(std::f64::consts::PI)
-            .cos();
-        // dot(c,d) >= cos(theta) implies
-        // |c-d|² <= |c|² + |d|² - 2*cos(theta).
-        // Enclose the entire spherical cap, including roundoff in the
-        // terminal dot test and admissible query norm error. Round each
-        // f32 bound outward, not the queried f64 direction.
-        let chord = ((-2.0_f64).mul_add(cosine, dot(center, center) + 1.0) + CHORD_ROUNDING)
-            .max(0.0)
-            .sqrt();
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "unit-sphere bounds are rounded outwards by one f32 ULP"
-        )]
-        let bounds = Bounds {
-            min: center.map(|v| ((v - chord) as f32).next_down()),
-            max: center.map(|v| ((v + chord) as f32).next_up()),
-        };
         Self {
-            index,
-            center,
-            cosine,
-            bounds,
+            center: [center.x, center.y, center.z],
+            cosine: (chunk.angular_radius_bound() + margin)
+                .min(std::f64::consts::PI)
+                .cos()
+                - DOT_ROUNDING,
         }
     }
 
     fn includes(&self, direction: [f64; 3]) -> bool {
-        dot(self.center, direction) >= self.cosine - DOT_ROUNDING
+        dot(self.center, direction) >= self.cosine
     }
 }
 
-/// Directional broad phase over an immutable ordered terrain cut.
+/// Cached directional broad phase over an immutable ordered terrain cut.
 ///
-/// Reuses the engine's stackless BVH. Returned indices refer to the
-/// caller's input order; neighboring candidate caps deliberately overlap.
-/// Triangle support queries remain the authority for actual intersections.
+/// A compact contiguous cap scan avoids recomputing spherical geometry,
+/// tree traversal, and sorting on every query. Adaptive viewpoint cuts
+/// are typically hundreds of patches, not all leaves of a uniform grid.
+/// Returned indices refer to the caller's input order; neighboring caps
+/// deliberately overlap. Triangle queries decide actual intersections.
 #[derive(Debug)]
 pub struct SupportCandidates {
-    nodes: Vec<Node>,
     items: Vec<Candidate>,
 }
 
@@ -76,22 +53,17 @@ impl SupportCandidates {
     /// chosen by the caller for local geometry displacement and roundoff.
     ///
     /// # Errors
-    /// Rejects negative/nonfinite angular margins or overflowing BVH indices.
+    /// Rejects negative or nonfinite angular margins.
     pub fn new(chunks: impl IntoIterator<Item = Chunk>, angular_margin: f64) -> Result<Self> {
         ensure!(
             angular_margin.is_finite() && angular_margin >= 0.0,
             "invalid terrain support angular margin"
         );
-        let mut items = chunks
+        let items = chunks
             .into_iter()
-            .enumerate()
-            .map(|(index, chunk)| Candidate::new(index, chunk, angular_margin))
-            .collect::<Vec<_>>();
-        let mut nodes = Vec::new();
-        if !items.is_empty() {
-            bvh::build(&mut nodes, &mut items, 0, |item| item.bounds)?;
-        }
-        Ok(Self { nodes, items })
+            .map(|chunk| Candidate::new(chunk, angular_margin))
+            .collect();
+        Ok(Self { items })
     }
 
     /// Find every conservative candidate containing a unit world direction.
@@ -105,28 +77,13 @@ impl SupportCandidates {
             "terrain support query direction must be a finite unit vector"
         );
         output.clear();
-        let mut current = 0;
-        while let Some(node) = self.nodes.get(current) {
-            let outside = direction.into_iter().enumerate().any(|(axis, component)| {
-                component < f64::from(node.min[axis]) || component > f64::from(node.max[axis])
-            });
-            if outside {
-                current = node.escape as usize;
-                continue;
-            }
-            if node.count != 0 {
-                let first = node.first as usize;
-                let end = first + node.count as usize;
-                output.extend(
-                    self.items[first..end]
-                        .iter()
-                        .filter(|item| item.includes(direction))
-                        .map(|item| item.index),
-                );
-            }
-            current += 1;
-        }
-        output.sort_unstable();
+        output.extend(
+            self.items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.includes(direction))
+                .map(|(index, _)| index),
+        );
         Ok(())
     }
 }

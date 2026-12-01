@@ -114,7 +114,7 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
     let linear_build = start.elapsed();
     let start = Instant::now();
     let index = SupportCandidates::new(chunks.iter().copied(), ANGULAR_MARGIN)?;
-    let index_build = start.elapsed();
+    let cached_build = start.elapsed();
     let directions = caps.iter().map(|cap| cap.center).collect::<Vec<_>>();
     let extra = verify(&index, &caps, &directions)?;
     let (original, original_count) = measure(&directions, |direction, output| {
@@ -130,23 +130,23 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
         );
         Ok(())
     })?;
-    let (indexed, indexed_count) = measure(&directions, |direction, output| {
+    let (cached, cached_count) = measure(&directions, |direction, output| {
         index.query(direction, output)?;
         Ok(())
     })?;
-    if original_count != linear_count || indexed_count != linear_count + extra * ROUNDS {
+    if original_count != linear_count || cached_count != linear_count + extra * ROUNDS {
         return Err(io::Error::other("benchmark candidate counts differ from reference").into());
     }
     println!(
-        "SUPPORT_CANDIDATES clearance_m={clearance_m} depth={depth} patches={} queries={} original_ms={:.3} linear_build_ms={:.3} linear_ms={:.3} index_build_ms={:.3} indexed_ms={:.3} candidates={} conservative_extra={extra}",
+        "SUPPORT_CANDIDATES clearance_m={clearance_m} depth={depth} patches={} queries={} original_ms={:.3} linear_build_ms={:.3} linear_ms={:.3} cached_build_ms={:.3} cached_ms={:.3} candidates={} conservative_extra={extra}",
         chunks.len(),
         directions.len() * ROUNDS,
         original.as_secs_f64() * 1000.0,
         linear_build.as_secs_f64() * 1000.0,
         linear.as_secs_f64() * 1000.0,
-        index_build.as_secs_f64() * 1000.0,
-        indexed.as_secs_f64() * 1000.0,
-        indexed_count,
+        cached_build.as_secs_f64() * 1000.0,
+        cached.as_secs_f64() * 1000.0,
+        cached_count,
     );
     Ok(())
 }
