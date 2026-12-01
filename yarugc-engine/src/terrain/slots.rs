@@ -3,6 +3,7 @@
 
 //! Shared resident terrain payloads and exact local dependency snapshots.
 
+use crate::buffer::changed_upload_span;
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 use std::{
@@ -10,38 +11,6 @@ use std::{
     ops::Range,
     sync::Arc,
 };
-
-/// Minimal aligned upload span for an existing logical buffer.
-///
-/// A shorter buffer does not require clearing stale trailing storage.
-/// # Errors
-/// Rejects byte extents that are not aligned to GPU copy words.
-pub fn changed_upload_span(previous: &[u8], current: &[u8]) -> Result<Option<Range<usize>>> {
-    ensure!(
-        previous.len().is_multiple_of(4) && current.len().is_multiple_of(4),
-        "unaligned GPU upload extent"
-    );
-    let shared = previous.len().min(current.len());
-    let Some(first) = previous[..shared]
-        .iter()
-        .zip(&current[..shared])
-        .position(|(a, b)| a != b)
-        .or_else(|| (current.len() > shared).then_some(shared))
-    else {
-        return Ok(None);
-    };
-    let last = if current.len() > shared {
-        current.len()
-    } else {
-        previous[..shared]
-            .iter()
-            .zip(&current[..shared])
-            .rposition(|(a, b)| a != b)
-            .context("missing changed upload byte")?
-            + 1
-    };
-    Ok(Some((first & !3)..last.next_multiple_of(4)))
-}
 
 /// Immutable source geometry with its independent GPU anchor record.
 #[derive(Clone, Debug)]

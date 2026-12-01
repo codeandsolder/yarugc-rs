@@ -13,6 +13,9 @@ pub mod compute;
 
 mod kernel;
 
+/// Aligned GPU buffer uploads and resident immutable geometry prefixes.
+pub mod buffer;
+
 /// Resident indexed geometry and indirect cluster visibility.
 pub mod geometry;
 

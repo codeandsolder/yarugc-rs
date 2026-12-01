@@ -150,6 +150,93 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
+    fn resident_buffer_preserves_immutable_and_promoted_bytes_on_growth() -> Result<()> {
+        use yarugc_engine::buffer::{BufferUpdate, ResidentBuffer};
+        let (device, queue) = vulkan_device()?;
+        let mut buffer =
+            ResidentBuffer::new(&device, "resident geometry", wgpu::BufferUsages::VERTEX);
+        let mut bytes = vec![17_u8; 16];
+        bytes.extend([34; 8]);
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 16)?,
+            BufferUpdate {
+                uploaded_bytes: 24,
+                copied_bytes: 0,
+                reallocated: true
+            },
+            "initial image"
+        );
+        bytes.extend([51; 28]);
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 48)?,
+            BufferUpdate {
+                uploaded_bytes: 28,
+                copied_bytes: 24,
+                reallocated: true
+            },
+            "growth preserves immutable and matching mutable bytes"
+        );
+        bytes[48] = 68;
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 48)?.uploaded_bytes,
+            4,
+            "one aligned changed word"
+        );
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 52)?.uploaded_bytes,
+            0,
+            "promotion requires no upload"
+        );
+        bytes.truncate(48);
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 48)?.uploaded_bytes,
+            48,
+            "revoked prefix is rewritten"
+        );
+        assert!(
+            buffer.update(&device, &queue, &bytes, 49).is_err(),
+            "reject invalid update"
+        );
+        assert_eq!(buffer.len(), 48, "rejected update leaves image unchanged");
+        bytes.extend([85; 8]);
+        bytes.extend([102; 4]);
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 56)?.uploaded_bytes,
+            12,
+            "append within capacity"
+        );
+        bytes[56] = 103;
+        assert_eq!(
+            buffer.update(&device, &queue, &bytes, 56)?.uploaded_bytes,
+            4,
+            "replace suffix"
+        );
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("verify resident geometry"),
+            size: u64::try_from(bytes.len())?,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(buffer.buffer(), 0, &read, 0, read.size());
+        queue.submit([encoder.finish()]);
+        let actual = PendingMap::begin(&read, 0..read.size())?.wait(&device, <[u8]>::to_vec)?;
+        assert_eq!(actual, bytes, "final GPU bytes match exact logical image");
+        buffer.invalidate();
+        assert!(buffer.is_empty(), "invalidate revokes logical image");
+        let replacement = [42; 60];
+        assert_eq!(
+            buffer
+                .update(&device, &queue, &replacement, 60)?
+                .uploaded_bytes,
+            60,
+            "replacement cannot reuse revoked prefix"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
     fn staging_maps_release_on_success_error_and_cancellation() -> Result<()> {
         let (device, queue) = vulkan_device()?;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
