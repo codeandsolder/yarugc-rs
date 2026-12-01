@@ -23,14 +23,18 @@ Live mode selects the newest completed snapshot. When GPU work is still in fligh
 
 ## Controls
 
-- Click the frame-duration overview to inspect a frame; Page Up/Down steps through retained frames. F returns to live mode.
+- Click the full-history frame-duration overview to inspect a frame (peak duration per pixel group); Page Up/Down steps through retained frames. F returns to live mode.
 - Wheel over timeline: anchored zoom; wheel over lane headers or Shift+wheel: vertical scroll.
 - Drag: pan; click event: inspect exact duration and freeze viewport; click lane header: collapse nesting.
 - Space: pause/resume capture; Home: reset; /: edit filter, Enter: confirm, Escape: clear; arrows: pan/scroll.
-- [ and ] halve/double memory budget; comma and period halve/double time budget. Hosts can also set exact `HistoryLimits` values via the capture or panel API.
+- B opens an exact MiB/seconds editor; [ and ] halve/double memory budget; comma and period halve/double time budget. Hosts can also set exact `HistoryLimits` values via the capture or panel API.
 
 ## Rendering and retention
 
 The host owns one rolling trace history, independent of window lifetime. The default global budget is 64 MiB of accounted decoded entries and ten seconds of completed frame history, whichever expires first. Whole older frames are evicted; oversized frames can omit individual intervals and report the loss. This is a decoded-history budget, not a hard process RSS cap: Puffin's active frame and metadata, allocation capacity, and GPU query/readback resources are separate. A paused capture keeps its retained frames.
 
-The timeline has sorted nesting rows, viewport clipping, subpixel coalescing, a retained rectangle instance buffer and shared-atlas glyph instances. The native window uses one render pass with two instanced draws (20 and 16 bytes per instance respectively), updating changed GPU ranges. No per-event UI widgets, blocking GPU timer waits, or duplicate CPU capture backend. Long-running worker scopes are delivered when their outermost Puffin scope exits; instrumentation is not OS-wide sampling.
+The timeline has sorted nesting rows, viewport clipping, indexed jumps over subpixel runs, a retained rectangle instance buffer and shared-atlas glyph instances. The native window uses one render pass with two instanced draws (20 and 16 bytes per instance respectively), updating changed GPU ranges. No per-event UI widgets, blocking GPU timer waits, or duplicate CPU capture backend. Long-running worker scopes are delivered when their outermost Puffin scope exits; instrumentation is not OS-wide sampling.
+
+## Validation tools
+
+`cargo run -p yarugc-profiler --example headless` exercises real CPU and GPU scopes, the actual atlas/timeline pipelines and previous-frame self-capture on Vulkan without a window. `cargo run --release -p yarugc-profiler --example overhead` measures disabled versus enabled capture and collector overhead on 1, 4 and 16 threads.

@@ -65,6 +65,7 @@ pub struct ProfilerWindow {
     cursor: Option<[u32; 2]>,
     drag: Option<([u32; 2], bool)>,
     shift: bool,
+    control: bool,
     occluded: bool,
     configure: bool,
 }
@@ -93,6 +94,7 @@ impl ProfilerWindow {
             cursor: None,
             drag: None,
             shift: false,
+            control: false,
             occluded: false,
             configure: true,
         })
@@ -200,9 +202,26 @@ impl ProfilerWindow {
                     }
                 }
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.shift = modifiers.state().shift_key(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.shift = modifiers.state().shift_key();
+                self.control = modifiers.state().control_key();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if self.panel.editing_filter() {
+                if self.panel.editing_budget() {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Escape) => self.panel.finish_budget(false),
+                        Key::Named(NamedKey::Enter) => self.panel.finish_budget(true),
+                        Key::Named(NamedKey::Backspace) => self.panel.budget_backspace(false),
+                        Key::Character(c) if self.control && c.eq_ignore_ascii_case("a") => {
+                            self.panel.budget_backspace(true)
+                        }
+                        _ => {
+                            if let Some(text) = &event.text {
+                                self.panel.budget_input(text);
+                            }
+                        }
+                    }
+                } else if self.panel.editing_filter() {
                     match &event.logical_key {
                         Key::Named(NamedKey::Escape) => self.panel.finish_filter(true),
                         Key::Named(NamedKey::Enter) => self.panel.finish_filter(false),
@@ -227,6 +246,9 @@ impl ProfilerWindow {
                             self.panel.follow_live()
                         }
                         Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
+                        Key::Character(c) if c.eq_ignore_ascii_case("b") => {
+                            self.panel.begin_budget()
+                        }
                         Key::Character(c) if c.as_str() == "[" => {
                             self.panel.adjust_budget(true, false)?
                         }

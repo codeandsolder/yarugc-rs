@@ -134,32 +134,42 @@ impl TimelineView {
         usize::try_from(self.extent[0].saturating_sub(self.label_width) / 5).unwrap_or(0)
     }
 
-    /// Frame bars in the overview strip, oldest to newest.
+    /// One peak-duration representative per overview column. The entire
+    /// retained range is represented, even when it exceeds pixel capacity.
     pub fn overview<'a>(
         &self,
         history: &'a History,
-    ) -> impl Iterator<Item = (u32, FrameSummary)> + 'a {
-        let count = self.overview_capacity().min(history.frames().len());
-        let skip = history.frames().len().saturating_sub(count);
+    ) -> impl Iterator<Item = (u32, FrameSummary, bool)> + 'a {
+        let capacity = self.overview_capacity();
+        let bucket = history.frames().len().div_ceil(capacity.max(1)).max(1);
+        let mut frames = history.frames();
         let left = self.label_width;
-        history
-            .frames()
-            .skip(skip)
-            .enumerate()
-            .filter_map(move |(i, frame)| {
-                Some((
-                    left.checked_add(u32::try_from(i).ok()?.checked_mul(5)?)?,
-                    frame,
-                ))
-            })
+        let selected = self.frame;
+        let mut index = 0_u32;
+        std::iter::from_fn(move || {
+            if capacity == 0 {
+                return None;
+            }
+            let mut peak = frames.next()?;
+            let mut contains_selected = selected == Some(peak.id);
+            for frame in frames.by_ref().take(bucket - 1) {
+                contains_selected |= selected == Some(frame.id);
+                if frame.duration_ns() > peak.duration_ns() {
+                    peak = frame;
+                }
+            }
+            let x = left.checked_add(index.checked_mul(5)?)?;
+            index = index.checked_add(1)?;
+            Some((x, peak, contains_selected))
+        })
     }
 
-    /// Resolve a click in the recent-frame overview.
+    /// Resolve a click to the peak frame in that overview column.
     #[must_use = "Use the selected overview frame."]
     pub fn overview_hit(&self, history: &History, x: u32) -> Option<FrameSummary> {
         self.overview(history)
-            .find(|(left, _)| x >= *left && x - *left < 5)
-            .map(|(_, frame)| frame)
+            .find(|(left, _, _)| x >= *left && x - *left < 5)
+            .map(|(_, frame, _)| frame)
     }
 
     /// Intersect a query with the selected frame when frame-locked.
@@ -258,16 +268,14 @@ impl Geometry {
         let top = bottom - row_height;
         let scale = history
             .frames()
-            .rev()
-            .take(view.overview_capacity())
             .map(FrameSummary::duration_ns)
             .max()
             .unwrap_or(1)
             .max(1);
-        for (x, frame) in view.overview(history) {
+        for (x, frame, selected) in view.overview(history) {
             let ratio = (frame.duration_ns() as f64 / scale as f64) as f32;
             let x = x as f32;
-            let color = if view.frame == Some(frame.id) {
+            let color = if selected {
                 [250, 231, 141, 255]
             } else if frame.gpu == GpuFrame::Pending {
                 [110, 125, 145, 255]

@@ -57,6 +57,8 @@ pub struct ProfilerPanel {
     follow: bool,
     cursor: Option<[u32; 2]>,
     editing_filter: bool,
+    budget_input: Option<String>,
+    budget_error: Option<String>,
 }
 
 impl ProfilerPanel {
@@ -108,6 +110,8 @@ impl ProfilerPanel {
             follow: true,
             cursor: None,
             editing_filter: false,
+            budget_input: None,
+            budget_error: None,
         };
         panel.resize(options.extent);
         Ok(panel)
@@ -176,6 +180,80 @@ impl ProfilerPanel {
         self.view.clips.clear();
         self.view.frame = None;
         self.follow_live();
+    }
+
+    /// Open an exact MiB/seconds budget editor.
+    pub fn begin_budget(&mut self) {
+        let limits = self.history_limits();
+        self.budget_input = Some(format!(
+            "{} {}",
+            limits.bytes.get() / (1024 * 1024),
+            limits.duration.as_secs_f64()
+        ));
+        self.budget_error = None;
+    }
+
+    /// Whether the budget editor owns keyboard focus.
+    #[must_use = "Use the budget editor state."]
+    pub const fn editing_budget(&self) -> bool {
+        self.budget_input.is_some()
+    }
+
+    /// Append numeric budget input.
+    pub fn budget_input(&mut self, text: &str) {
+        if let Some(input) = &mut self.budget_input {
+            input.extend(
+                text.chars()
+                    .filter(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ' ')),
+            );
+            self.budget_error = None;
+        }
+    }
+
+    /// Edit or clear the current budget field.
+    pub fn budget_backspace(&mut self, clear: bool) {
+        if let Some(input) = &mut self.budget_input {
+            if clear {
+                input.clear();
+            } else {
+                input.pop();
+            }
+            self.budget_error = None;
+        }
+    }
+
+    /// Apply a valid exact budget; invalid input remains editable.
+    pub fn finish_budget(&mut self, apply: bool) {
+        if apply {
+            if let Some(input) = &self.budget_input {
+                let mut fields = input.split_whitespace();
+                let parsed = (|| {
+                    let bytes = fields
+                        .next()?
+                        .parse::<usize>()
+                        .ok()?
+                        .checked_mul(1024 * 1024)?;
+                    let seconds = Duration::try_from_secs_f64(fields.next()?.parse().ok()?).ok()?;
+                    if seconds.is_zero() || fields.next().is_some() {
+                        return None;
+                    }
+                    Some(HistoryLimits {
+                        bytes: NonZeroUsize::new(bytes)?,
+                        duration: seconds,
+                    })
+                })();
+                let Some(limits) = parsed else {
+                    self.budget_error = Some("Enter two positive values: MiB seconds".to_owned());
+                    return;
+                };
+                if let Err(error) = self.set_history_limits(limits) {
+                    self.budget_error = Some(error.to_string());
+                    return;
+                }
+            }
+        }
+        self.budget_input = None;
+        self.budget_error = None;
     }
 
     /// Set an event name filter. Empty text displays all intervals.
@@ -491,10 +569,16 @@ impl ProfilerPanel {
             if self.editing_filter { "_" } else { "" }
         );
         let hovered = self.cursor.and_then(|[x, y]| self.view.hit(&history, x, y));
-        let detail = self.view.selected.as_ref().map(|(lane, span)| (*lane, span)).or(hovered).map_or_else(
-            || "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   [ ]: MiB   , .: seconds".to_owned(),
+        let mut detail = self.view.selected.as_ref().map(|(lane, span)| (*lane, span)).or(hovered).map_or_else(
+            || "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds".to_owned(),
             |(lane, span)| Self::describe(&history, lane, span)
         );
+        if let Some(input) = &self.budget_input {
+            detail = format!(
+                "Budget MiB seconds > {input}_   Enter: apply   Esc: cancel   Ctrl+A: clear   {}",
+                self.budget_error.as_deref().unwrap_or("")
+            );
+        }
         TextKey {
             generation: self.timeline.generation(),
             status,
