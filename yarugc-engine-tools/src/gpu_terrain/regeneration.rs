@@ -118,9 +118,9 @@ struct Differences {
 }
 
 impl Differences {
-    fn add(&mut self, expected: &TerrainSample, actual: &TerrainSample) {
+    fn add(&mut self, expected: TerrainSample, actual: TerrainSample) {
         self.samples += 1;
-        self.count += usize::from(bytemuck::bytes_of(expected) != bytemuck::bytes_of(actual));
+        self.count += usize::from(bytemuck::bytes_of(&expected) != bytemuck::bytes_of(&actual));
         self.max_bed = self
             .max_bed
             .max((f64::from(expected.bed_m) - f64::from(actual.bed_m)).abs());
@@ -138,7 +138,7 @@ impl Differences {
             "Regenerated page must retain the source sample count"
         );
         for (a, b) in expected.iter().zip(actual) {
-            self.add(a, b);
+            self.add(*a, *b);
         }
     }
 
@@ -219,7 +219,7 @@ fn retile(
             for (i, sample) in patch.samples.iter().enumerate() {
                 let x = slot % 2 * (side - 1) + i % side;
                 let y = slot / 2 * (side - 1) + i / side;
-                differences.add(&grid.samples[y * usize::from(SIDE) + x], sample);
+                differences.add(grid.samples[y * usize::from(SIDE) + x], *sample);
             }
         }
     }
