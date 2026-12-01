@@ -458,7 +458,7 @@ fn check_ellipsoid_compliance(
     Ok(())
 }
 
-pub fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = slope_region(0.0)?;
     let mut terrain = TerrainGpu::new(device, &region, 65, 1)?;
     let mut commands = encoder(device);
