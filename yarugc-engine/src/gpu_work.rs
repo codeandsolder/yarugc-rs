@@ -99,7 +99,7 @@ impl TimingEstimate {
             now.saturating_duration_since(observed).as_secs()
         });
         let shift = u32::try_from(seconds.min(31)).unwrap_or(31);
-        (self.measured / (1u32 << shift)).max(initial)
+        (self.measured / (1_u32 << shift)).max(initial)
     }
 
     fn observe(&mut self, now: Instant, elapsed: Duration, initial: Duration) {
