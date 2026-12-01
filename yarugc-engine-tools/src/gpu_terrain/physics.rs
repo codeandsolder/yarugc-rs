@@ -180,7 +180,7 @@ fn check_presentation(
     queue.submit([commands.finish()]);
     let mut pending: Vec<_> = snapshots
         .into_iter()
-        .map(yarugc_engine::terrain::RecordedReadback::begin)
+        .map(yarugc_engine::readback::RecordedReadback::begin)
         .collect();
     let mut final_state = final_state.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;

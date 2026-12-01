@@ -7,7 +7,8 @@
 //! mask at each BVH node rejects empty subvolumes conservatively. Independent
 //! resident affine transforms allow animated and articulated parts to move
 //! without rebuilding their collision acceleration.
-use super::{Kernel, RecordedReadback, invalid, storage};
+use super::{Kernel, invalid, storage};
+use crate::readback::RecordedReadback;
 use std::{
     io,
     marker::PhantomData,

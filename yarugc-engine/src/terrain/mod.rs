@@ -12,11 +12,10 @@ use std::io;
 mod kernel;
 mod points;
 mod projection;
+use crate::readback::{PendingReadback, RecordedReadback};
+use kernel::Kernel;
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
-mod readback;
-use kernel::Kernel;
-pub use readback::{PendingReadback, RecordedReadback};
 /// Resident collision meshes, contact queries and sweep prediction.
 pub mod mesh_contacts;
 /// Fixed-step rigid-body integration and presentation snapshots.
