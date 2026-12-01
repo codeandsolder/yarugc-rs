@@ -15,6 +15,8 @@ use crate::kernel::Kernel;
 use crate::readback::{PendingReadback, RecordedReadback};
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
+/// GPU patch buffers, shared index patterns and immutable cut forks.
+pub mod arena;
 /// Shared exact seam topology and dependency-driven cut invalidation.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cut;
