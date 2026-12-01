@@ -29,9 +29,10 @@ pub struct SweepPair {
     pub poses: [RigidPose; 4],
 }
 
-/// Bounds for a normalized forecast interval. Nonrigid or curved
-/// animation paths must supply a certified maximum deviation in metres
-/// from the interpolated poses, summed over both meshes.
+/// Bounds for a normalized forecast interval.
+///
+/// Nonrigid or curved animation paths must supply a certified maximum deviation
+/// in metres from the interpolated poses, summed over both meshes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct SweepSettings {

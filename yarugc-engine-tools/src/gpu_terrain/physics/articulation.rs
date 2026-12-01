@@ -109,16 +109,8 @@ fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
     };
     let contacts = physics.encode_contacts(device, &mut commands, terrain, batch)?;
     let snapshot = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
-    let mut pending = snapshot.begin();
-    let mut events = contacts.begin();
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let states = pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing joint states"))?;
-    let events = events
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing contact forces"))?;
+    let (states, events) =
+        yarugc_engine_tools::read_pair(device, queue, commands, snapshot, contacts)?;
     let compression = 1.0 + states[1].position[2] - states[0].position[2];
     let force = events
         .last()

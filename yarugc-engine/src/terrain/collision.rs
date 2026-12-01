@@ -54,9 +54,10 @@ impl CollisionGrid {
         Ok(vertices)
     }
 
-    /// Indexed triangles with outward-facing winding on the spherical
-    /// chart. This is the fixed southwest-to-northeast diagonal used for
-    /// both fine collision and future chart-grid rendering.
+    /// Indexed triangles with outward-facing winding on the spherical chart.
+    ///
+    /// This is the fixed southwest-to-northeast diagonal used for both fine
+    /// collision and future chart-grid rendering.
     #[must_use = "Use this topology with the reconstructed solid vertices"]
     pub fn triangles(&self) -> impl Iterator<Item = [u32; 3]> + '_ {
         grid_triangles(self.side)

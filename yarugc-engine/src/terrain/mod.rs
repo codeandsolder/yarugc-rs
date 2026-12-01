@@ -204,6 +204,7 @@ impl TerrainGpu {
     }
 
     /// Create a generator and resident pool for one region and grid size.
+    ///
     /// A different collision grid resolution may use the same field in a
     /// separate pool on the same device. Both evaluate the canonical region.
     ///
@@ -417,8 +418,9 @@ impl TerrainGpu {
     }
 
     /// Copy exactly one initialized slot into its own staging buffer.
-    /// The request is captured with the data, so later slot reuse cannot
-    /// change the address attached to this collision mesh snapshot.
+    ///
+    /// The request is captured with the data, so later slot reuse cannot change
+    /// the address attached to this collision mesh snapshot.
     ///
     /// # Errors
     /// Rejects uninitialized or out-of-range slots.

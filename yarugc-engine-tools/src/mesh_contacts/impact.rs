@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Geometry, IDENTITY, Result};
-use std::io;
 use wgpu::util::DeviceExt;
 use yarugc_engine::terrain::{
     mesh_contacts::{
@@ -125,16 +124,8 @@ pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     solver.encode(&mut encoder);
     let output = solver.snapshot_states(device, &mut encoder);
     let impacts = solver.snapshot(device, &mut encoder);
-    queue.submit([encoder.finish()]);
-    let mut output = output.begin();
-    let mut impacts = impacts.begin();
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let output = output
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing mesh body snapshot"))?;
-    let impacts = impacts
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing mesh impulse snapshot"))?;
+    let (output, impacts) =
+        yarugc_engine_tools::read_pair(device, queue, encoder, output, impacts)?;
     validate(&states, &output, &impacts);
     Ok(())
 }

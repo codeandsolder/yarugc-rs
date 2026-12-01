@@ -1,8 +1,7 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Geometry, Result};
-use std::io;
+use super::{Geometry, Result, sample};
 use wgpu::util::DeviceExt;
 use yarugc_engine::terrain::mesh_contacts::{
     MeshCatalog, RigidPose, SweepPair, SweepResult, SweepSettings,
@@ -23,8 +22,8 @@ fn run(
 ) -> Result<Vec<SweepResult>> {
     let sweeps = catalog.sweeps(device, pairs, settings)?;
     let envelope = catalog.envelope_sweeps(device, pairs, settings)?;
-    let expected = read(device, queue, &sweeps)?;
-    let actual = read(device, queue, &envelope)?;
+    let expected = sample(device, queue, &sweeps)?;
+    let actual = sample(device, queue, &envelope)?;
     for (a, b) in expected.iter().zip(&actual) {
         assert_eq!(a.status, b.status, "swept coarse envelope status");
         assert_eq!(a.interval, b.interval, "swept coarse envelope interval");
@@ -48,21 +47,6 @@ fn run(
     Ok(actual)
 }
 
-fn read(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    sweeps: &yarugc_engine::terrain::mesh_contacts::MeshSweeps,
-) -> Result<Vec<SweepResult>> {
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    sweeps.encode(&mut encoder);
-    let snapshot = sweeps.snapshot(device, &mut encoder);
-    queue.submit([encoder.finish()]);
-    let mut pending = snapshot.begin();
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok(pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing mesh sweep results"))?)
-}
 fn translate(mut pair: SweepPair, start: [f32; 3], end: [f32; 3]) -> SweepPair {
     for (i, pose) in pair.poses.iter_mut().enumerate() {
         let delta = if i % 2 == 0 { start } else { end };

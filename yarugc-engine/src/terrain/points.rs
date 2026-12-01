@@ -17,9 +17,11 @@ pub struct TerrainPointRequest<'a> {
 }
 
 impl TerrainGpu {
-    /// Generate resident samples at explicit chart addresses instead of
-    /// an axis-aligned collision grid. Output occupies the same sample
-    /// buffer and order as the request; consumers supply their own topology.
+    /// Generate resident samples at explicit chart addresses instead of an
+    /// axis-aligned collision grid.
+    ///
+    /// Output occupies the same sample buffer and order as the request;
+    /// consumers supply their own topology.
     ///
     /// The grid dimension still determines the fixed slot capacity.
     /// All requests must fill one slot exactly. Collision-grid snapshots

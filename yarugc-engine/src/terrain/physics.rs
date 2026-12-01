@@ -527,6 +527,7 @@ impl PhysicsGpu {
     }
 
     /// Encode a fixed-step batch without synchronizing with the host.
+    ///
     /// The pinned terrain address must still occupy its slot. Submit command
     /// encoders in the order they were recorded; do not reuse the pinned slot
     /// while a physics batch using it is in flight.

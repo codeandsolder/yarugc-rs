@@ -316,16 +316,7 @@ fn check_compliance(
         },
     )?;
     let state = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
-    let mut events = events.begin();
-    let mut state = state.begin();
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let events = events
-        .try_take()?
-        .ok_or_else(|| io::Error::other("contact observations unfinished"))?;
-    let state = state
-        .try_take()?
-        .ok_or_else(|| io::Error::other("compliant state unfinished"))?;
+    let (events, state) = yarugc_engine_tools::read_pair(device, queue, commands, events, state)?;
     assert_eq!(events.len(), 416);
     let last = events
         .last()

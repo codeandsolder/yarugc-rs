@@ -19,9 +19,10 @@ pub struct BodyMeshInstance {
     /// Mesh-local to body-local transform, including animated node pose.
     pub local: [[f32; 4]; 4],
     /// Instantaneous derivative of the local affine matrix (per second).
-    /// Zero for an ordinary rigid-body collider. For a prescribed
-    /// motor or animation this adds the surface velocity relative to
-    /// the owning body's rigid motion.
+    ///
+    /// Zero for an ordinary rigid-body collider. For a prescribed motor or
+    /// animation this adds the surface velocity relative to the owning body's
+    /// rigid motion.
     pub local_rate: [[f32; 4]; 4],
 }
 

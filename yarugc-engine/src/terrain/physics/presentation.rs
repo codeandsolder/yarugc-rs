@@ -105,9 +105,10 @@ impl PresentationHistory {
         })
     }
 
-    /// Capture the current physics buffer in GPU queue order. This copies
-    /// state GPU-to-GPU, not to the CPU. The captured state includes the
-    /// actual per-body completed time, including stopped bodies.
+    /// Capture the current physics buffer in GPU queue order.
+    ///
+    /// This copies state GPU-to-GPU, not to the CPU. The captured state
+    /// includes the actual per-body completed time, including stopped bodies.
     pub fn capture(&mut self, encoder: &mut wgpu::CommandEncoder) {
         let index = self.current.map_or(0, |current| 1 - current);
         encoder.copy_buffer_to_buffer(&self.source, 0, &self.states[index], 0, self.source.size());
@@ -116,8 +117,9 @@ impl PresentationHistory {
     }
 
     /// Compute poses at a requested timestamp, clamped to available states.
-    /// Consecutive renders may choose different timestamps without changing
-    /// the simulation clock or issuing any physics steps.
+    ///
+    /// Consecutive renders may choose different timestamps without changing the
+    /// simulation clock or issuing any physics steps.
     ///
     /// # Errors
     /// Rejects requests before the first capture or invalid fractional ticks.

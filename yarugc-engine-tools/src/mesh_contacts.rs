@@ -25,8 +25,8 @@ mod timing;
 use std::{error::Error, io, time::Instant};
 use wgpu::util::DeviceExt;
 use yarugc_engine::terrain::mesh_contacts::{
-    CandidateDispatch, Domain, MeshCatalog, MeshContact, MeshPair, MeshQueries, MeshSource,
-    Midphase, QuerySettings,
+    CandidateDispatch, Domain, MeshBatch, MeshCatalog, MeshContact, MeshPair, MeshQueries,
+    MeshSource, Midphase, QuerySettings,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -47,11 +47,11 @@ fn pose(angle: f32, x: f32, y: f32, z: f32) -> Matrix {
         [x, y, z, 1.],
     ]
 }
-fn sample(
+fn sample<T: bytemuck::Pod>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    queries: &MeshQueries,
-) -> Result<Vec<MeshContact>> {
+    queries: &MeshBatch<T>,
+) -> Result<Vec<T>> {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     queries.encode(&mut encoder);
     let snapshot = queries.snapshot(device, &mut encoder);
@@ -60,7 +60,7 @@ fn sample(
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(pending
         .try_take()?
-        .ok_or_else(|| io::Error::other("missing mesh contact results"))?)
+        .ok_or_else(|| io::Error::other("missing mesh query results"))?)
 }
 
 struct Geometry {

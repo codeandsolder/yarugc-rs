@@ -143,8 +143,9 @@ pub struct MeshContact {
     /// normal means coincident witnesses, not a penetration axis.
     pub normal: [f32; 4],
     /// Authored triangle IDs on A and B, count of near pairs, status.
-    /// Status flags: 1 invalid transform, 2 traversal overflow,
-    /// 4 closed-shell containment, 8 unresolved containment classification.
+    ///
+    /// Status flags: 1 invalid transform, 2 traversal overflow, 4 closed-shell
+    /// containment, 8 unresolved containment classification.
     pub features: [u32; 4],
     /// BVH visits, triangle tests, mask rejections, reserved.
     pub statistics: [u32; 4],
