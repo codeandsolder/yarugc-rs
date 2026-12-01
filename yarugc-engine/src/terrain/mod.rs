@@ -15,11 +15,11 @@ use crate::kernel::Kernel;
 use crate::readback::{PendingReadback, RecordedReadback};
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
-/// Resident collision meshes, contact queries and sweep prediction.
 /// Native asynchronous cube-sphere terrain residency and cut publication.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod residency;
 
+/// Resident collision meshes, contact queries and sweep prediction.
 pub mod mesh_contacts;
 /// Fixed-step rigid-body integration and presentation snapshots.
 pub mod physics;
