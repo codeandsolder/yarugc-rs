@@ -597,7 +597,10 @@ impl History {
     }
 
     fn set_limits(&mut self, limits: HistoryLimits, now: u64) -> Result<()> {
-        self.limits = limits;
+        if self.limits != limits {
+            self.limits = limits;
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.evict(now)
     }
 }
@@ -674,6 +677,28 @@ mod tests {
             let event = oracle.remove((remove * 13) % oracle.len());
             row.remove(&event)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn budget_change_invalidates_display_without_eviction() -> Result<()> {
+        let limits = HistoryLimits::default();
+        let mut history = History::new(limits);
+        let before = history.revision();
+        history.set_limits(limits, 0)?;
+        assert_eq!(history.revision(), before, "identical limits are a no-op");
+        history.set_limits(
+            HistoryLimits {
+                duration: Duration::from_secs(30),
+                ..limits
+            },
+            0,
+        )?;
+        assert_ne!(
+            history.revision(),
+            before,
+            "budget text needs a fresh presentation"
+        );
         Ok(())
     }
 

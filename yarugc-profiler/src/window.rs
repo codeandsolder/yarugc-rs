@@ -1,7 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use peniko::FontData;
@@ -34,9 +37,20 @@ impl WindowTarget {
         adapter: &wgpu::Adapter,
     ) -> Result<Self> {
         let size = window.inner_size();
-        let config = surface
+        let mut config = surface
             .get_default_config(adapter, size.width.max(1), size.height.max(1))
             .context("profiler surface is incompatible with the application adapter")?;
+        // A secondary diagnostic surface should not add another FIFO/vsync
+        // barrier to the application's render loop. Prefer tear-free mailbox.
+        config.present_mode = if surface
+            .get_capabilities(adapter)
+            .present_modes
+            .contains(&wgpu::PresentMode::Mailbox)
+        {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
         Ok(Self {
             window,
             surface,
@@ -54,6 +68,49 @@ pub enum WindowAction {
     Close,
 }
 
+// A diagnostic window needs at most one frame per monitor refresh, even
+// when the application is uncapped. Input-driven inspection can still
+// redraw immediately. Preserve the cadence phase under normal frame jitter.
+#[derive(Debug)]
+struct FrameCadence {
+    interval: Duration,
+    next: Option<Instant>,
+}
+
+impl FrameCadence {
+    const fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            next: None,
+        }
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.next.is_none_or(|next| now >= next)
+    }
+
+    fn defer(&mut self, now: Instant) {
+        self.next = Some(now + self.interval);
+    }
+
+    fn presented(&mut self, now: Instant, mode: OverlayMode) {
+        let phase = self.next.filter(|next| {
+            mode == OverlayMode::Frame && now >= *next && now.duration_since(*next) < self.interval
+        });
+        self.next = Some(phase.unwrap_or(now) + self.interval);
+    }
+}
+
+fn display_interval(window: &Window) -> Duration {
+    const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
+    let rate = window
+        .current_monitor()
+        .and_then(|monitor| monitor.refresh_rate_millihertz())
+        .filter(|&rate| rate != 0)
+        .unwrap_or(DEFAULT_REFRESH_MILLIHERTZ);
+    Duration::from_nanos(1_000_000_000_000 / u64::from(rate))
+}
+
 /// Native secondary window sharing the application's GPU device and queue.
 /// The host controls the event loop and redraw cadence.
 #[derive(Debug)]
@@ -68,6 +125,8 @@ pub struct ProfilerWindow {
     control: bool,
     occluded: bool,
     configure: bool,
+    cadence: FrameCadence,
+    displayed: Option<(u64, bool)>,
 }
 
 impl ProfilerWindow {
@@ -86,6 +145,7 @@ impl ProfilerWindow {
         let size = target.window.inner_size();
         options.extent = [size.width, size.height];
         let panel = ProfilerPanel::new(gpu, imaging, font, target.config.format, capture, options)?;
+        let cadence = FrameCadence::new(display_interval(&target.window));
         Ok(Self {
             target,
             device: gpu.device.clone(),
@@ -97,6 +157,8 @@ impl ProfilerWindow {
             control: false,
             occluded: false,
             configure: true,
+            cadence,
+            displayed: None,
         })
     }
 
@@ -130,6 +192,39 @@ impl ProfilerWindow {
         }
     }
 
+    /// Request an inspection redraw only if a completed snapshot or recording
+    /// state has changed since the last presentation. Hosts call this when
+    /// idle, rather than submitting a second overlay on every game frame.
+    /// If rate-limited, returns the next deadline for the host's event loop.
+    #[must_use = "Wake the host at the returned inspection deadline."]
+    pub fn request_refresh(&self, now: Instant) -> Option<Instant> {
+        if self.occluded
+            || self.panel.view().extent.contains(&0)
+            || (!self.configure && self.displayed == Some(self.snapshot()))
+        {
+            return None;
+        }
+        if let Some(deadline) = self.cadence.next.filter(|&deadline| deadline > now) {
+            return Some(deadline);
+        }
+        self.request_redraw();
+        None
+    }
+
+    fn snapshot(&self) -> (u64, bool) {
+        (
+            self.panel.history().revision(),
+            self.panel.capture().recording(),
+        )
+    }
+
+    fn refresh_cadence(&mut self) {
+        let interval = display_interval(&self.target.window);
+        if self.cadence.interval != interval {
+            self.cadence = FrameCadence::new(interval);
+        }
+    }
+
     fn resize(&mut self, width: u32, height: u32) {
         self.panel.resize([width, height]);
         if width != 0 && height != 0 {
@@ -151,7 +246,9 @@ impl ProfilerWindow {
                 return Ok(WindowAction::Continue);
             }
             WindowEvent::Resized(size) => self.resize(size.width, size.height),
+            WindowEvent::Moved(_) => self.refresh_cadence(),
             WindowEvent::ScaleFactorChanged { .. } => {
+                self.refresh_cadence();
                 let size = self.target.window.inner_size();
                 self.resize(size.width, size.height);
             }
@@ -278,10 +375,17 @@ impl ProfilerWindow {
     /// # Errors
     /// Reports resource preparation errors or unrecoverable surface loss.
     pub fn redraw(&mut self, mode: OverlayMode) -> Result<()> {
-        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler window");
         if self.occluded || self.panel.view().extent.contains(&0) {
             return Ok(());
         }
+        let now = Instant::now();
+        let snapshot = self.snapshot();
+        if mode == OverlayMode::Frame
+            && (!self.cadence.due(now) || (!self.configure && self.displayed == Some(snapshot)))
+        {
+            return Ok(());
+        }
+        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler window");
         if self.configure {
             self.target
                 .surface
@@ -295,10 +399,13 @@ impl ProfilerWindow {
                 self.configure = true;
                 frame
             }
-            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(()),
+            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
+                self.cadence.defer(Instant::now());
+                return Ok(());
+            }
             CurrentSurfaceTexture::Outdated => {
                 self.configure = true;
-                self.request_redraw();
+                self.cadence.defer(Instant::now());
                 return Ok(());
             }
             other => anyhow::bail!("profiler swapchain failed: {other:?}"),
@@ -333,6 +440,8 @@ impl ProfilerWindow {
         self.queue.submit([encoder.finish()]);
         self.target.window.pre_present_notify();
         self.queue.present(frame);
+        self.displayed = Some(snapshot);
+        self.cadence.presented(now, mode);
         Ok(())
     }
 }
@@ -347,4 +456,31 @@ impl ProfilerWindow {
 )]
 fn pixel(value: f64) -> u32 {
     value.clamp(0.0, f64::from(u32::MAX)) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_cadence_preserves_phase_and_inspection_resets_it() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(10);
+        let mut cadence = FrameCadence::new(interval);
+        assert!(cadence.due(start));
+        cadence.presented(start, OverlayMode::Frame);
+        assert!(!cadence.due(start + Duration::from_millis(9)));
+        cadence.presented(start + Duration::from_millis(11), OverlayMode::Frame);
+        assert!(cadence.due(start + Duration::from_millis(20)));
+        cadence.presented(start + Duration::from_millis(20), OverlayMode::Frame);
+        cadence.presented(start + Duration::from_millis(21), OverlayMode::Inspection);
+        assert!(!cadence.due(start + Duration::from_millis(30)));
+        assert!(cadence.due(start + Duration::from_millis(31)));
+        cadence.presented(start + Duration::from_millis(100), OverlayMode::Frame);
+        assert!(!cadence.due(start + Duration::from_millis(109)));
+        assert!(cadence.due(start + Duration::from_millis(110)));
+        cadence.defer(start + Duration::from_millis(112));
+        assert!(!cadence.due(start + Duration::from_millis(121)));
+        assert!(cadence.due(start + Duration::from_millis(122)));
+    }
 }

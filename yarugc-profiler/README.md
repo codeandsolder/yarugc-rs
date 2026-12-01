@@ -14,10 +14,12 @@ Create one host-owned `Capture` before starting workers, then call `capture.atta
 
 The application owns the frame boundary, including the profiler's own rendering:
 
-1. Poll the device without waiting and call `capture.collect_gpu()` before preparing the next frame.
+1. Poll the device without waiting and call `capture.collect_gpu()` before preparing the next frame. In an idle event loop, poll only while `capture.has_pending_gpu()` and request a viewer refresh when retained history changes.
 2. Use `Capture::encode_gpu(capture.as_ref(), label, &mut encoder, |encoder| ...)` for encoder regions. For individual passes, encode using the shared `capture.gpu_profiler()`, opening and closing upstream queries. Drop the borrow, call `capture.resolve_gpu(&mut encoder)`, then submit.
-3. Draw the profiler window once using the already completed capture. It records its own CPU preparation/encoding and GPU pass into the current frame automatically.
+3. Call `ProfilerWindow::redraw(OverlayMode::Frame)` using the already completed capture. It records its own CPU preparation/encoding and GPU pass into the current frame when a presentation is due; unchanged snapshots and redundant above-monitor-refresh submissions are skipped. The secondary surface prefers mailbox instead of a second FIFO barrier.
 4. After application and overlay submissions, and after the CPU scopes have exited, call `capture.finish_frame()` exactly once. Do not additionally call `profiling::finish_frame!()`. This closes the Puffin frame and starts asynchronous GPU mapping for that same host frame.
+
+Route secondary-window input and redraw events directly to `ProfilerWindow::handle_event`. Its independent inspection mode does not produce new application frame marks or GPU queries. When the application is idle, `request_refresh(now)` schedules a redraw only if the retained history or recording state changed since the last presentation, including CPU-only captures. It returns a deadline when rate-limited, allowing the host to sleep rather than spin after a swapchain timeout. Do not force the game to render merely to inspect a completed snapshot.
 
 Live mode selects the newest completed snapshot. When GPU work is still in flight, it may show the most recent earlier resolved frame; the status shows frame ID and lag. CPU and GPU data are joined by host frame ID, never by the arrival time of an asynchronous map. The GPU clock is independent and shown as GPU*, not a claim of nanosecond CPU/GPU synchronization.
 
