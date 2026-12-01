@@ -280,7 +280,7 @@ mod tests {
                     )
                 })
             })
-            .collect::<std::io::Result<Vec<_>>>()?;
+            .collect::<io::Result<Vec<_>>>()?;
         let region = Region::new(chart, cells, Vec::new())?;
         for cells in [2_u16, 16] {
             verify_regional_grid(gpu, &region, cells)?;
@@ -498,7 +498,7 @@ mod tests {
     }
 
     fn read_words<T: bytemuck::Pod>(
-        gpu: yarugc_engine::gpu_work::GpuContext<'_>,
+        gpu: GpuContext<'_>,
         source: &wgpu::Buffer,
         offset: u64,
         count: usize,
