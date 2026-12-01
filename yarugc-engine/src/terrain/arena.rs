@@ -3,11 +3,11 @@
 
 //! Resident GPU grid geometry with shared indexing and forkable ownership.
 
-use super::slots::{SlotCut, SlotPayload, SlotPlan, UploadMode, UploadStats};
+use super::slots::{CopyStats, SlotCut, SlotPayload, SlotPlan, UploadMode, UploadStats};
 use crate::{buffer::changed_upload_span, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 use wgpu::{
     Buffer, BufferUsages,
     util::{DeviceExt, DrawIndexedIndirectArgs},
@@ -469,8 +469,10 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
     ) -> Result<(Self, UploadStats)> {
         let plan = self.sources.plan(inputs, UploadMode::Packed)?;
-        let mut next = self.fork_plan(gpu.device, encoder, anchor_layout, &plan)?;
-        let stats = next.upload_packed(gpu.queue, plan)?;
+        let (mut next, copies) =
+            self.fork_plan(gpu.device, encoder, anchor_layout, &plan, &HashSet::new())?;
+        let mut stats = next.upload_packed(gpu.queue, plan)?;
+        stats.copies = copies;
         Ok((next, stats))
     }
 
@@ -481,7 +483,8 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         encoder: &mut wgpu::CommandEncoder,
         anchor_layout: &wgpu::BindGroupLayout,
         plan: &SlotPlan<K, A>,
-    ) -> Result<Self> {
+        rewritten: &HashSet<u32>,
+    ) -> Result<(Self, CopyStats)> {
         let mode = plan.mode();
         self.check_mode(mode, plan)?;
         let mut next = Self::allocate(
@@ -495,61 +498,93 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         next.mode = self.mode;
         let stride = u64::try_from(self.layout.stride)?;
         let anchor_stride = u64::try_from(size_of::<A>())?;
+        let mut vertex_ranges = Vec::new();
+        let mut anchor_ranges = Vec::new();
         for entry in plan.uploads() {
             if self.sources.get(entry.slot).is_none() {
                 continue;
             }
-            if entry
-                .vertices
-                .as_ref()
-                .is_none_or(|span| span.len() != self.layout.stride)
-            {
+            // A complete stitch dispatch writes both surface layers. Old
+            // final vertices are useless in that slot, even if raw data
+            // and its allocation identity did not change.
+            if !rewritten.contains(&entry.slot) {
                 let offset = u64::from(entry.slot) * stride;
-                // Packed partial writes cannot be ordered before a whole
-                // old-slot copy. Preserve just the untouched byte ranges.
-                let (prefix, suffix) = match (mode, &entry.vertices) {
+                match (mode, &entry.vertices) {
+                    (_, None) => vertex_ranges.push(offset..offset + stride),
                     (UploadMode::Packed, Some(span)) => {
-                        (u64::try_from(span.start)?, u64::try_from(span.end)?)
+                        if span.start > 0 {
+                            vertex_ranges.push(offset..offset + u64::try_from(span.start)?);
+                        }
+                        if span.end < self.layout.stride {
+                            vertex_ranges.push(offset + u64::try_from(span.end)?..offset + stride);
+                        }
                     }
-                    _ => (stride, stride),
-                };
-                if prefix > 0 {
-                    encoder.copy_buffer_to_buffer(
-                        &self.vertices,
-                        offset,
-                        &next.vertices,
-                        offset,
-                        prefix,
-                    );
-                }
-                if suffix < stride {
-                    encoder.copy_buffer_to_buffer(
-                        &self.vertices,
-                        offset + suffix,
-                        &next.vertices,
-                        offset + suffix,
-                        stride - suffix,
-                    );
+                    (UploadMode::RawSource, Some(_)) => {}
                 }
             }
             if !entry.anchor {
                 let offset = u64::from(entry.slot) * anchor_stride;
-                encoder.copy_buffer_to_buffer(
-                    &self.anchors,
-                    offset,
-                    &next.anchors,
-                    offset,
-                    anchor_stride,
-                );
+                anchor_ranges.push(offset..offset + anchor_stride);
             }
         }
-        Ok(next)
+        let (vertex_bytes, vertex_commands) =
+            record_copies(encoder, &self.vertices, &next.vertices, vertex_ranges)?;
+        let (anchor_bytes, anchor_commands) =
+            record_copies(encoder, &self.anchors, &next.anchors, anchor_ranges)?;
+        Ok((
+            next,
+            CopyStats {
+                vertex_bytes,
+                anchor_bytes,
+                commands: vertex_commands + anchor_commands,
+            },
+        ))
     }
+}
+
+fn coalesce(mut spans: Vec<Range<u64>>) -> Vec<Range<u64>> {
+    spans.sort_unstable_by_key(|span| span.start);
+    let mut result: Vec<Range<u64>> = Vec::with_capacity(spans.len());
+    for span in spans {
+        if let Some(last) = result.last_mut()
+            && span.start <= last.end
+        {
+            last.end = last.end.max(span.end);
+        } else {
+            result.push(span);
+        }
+    }
+    result
+}
+
+fn record_copies(
+    encoder: &mut wgpu::CommandEncoder,
+    old: &Buffer,
+    next: &Buffer,
+    spans: Vec<Range<u64>>,
+) -> Result<(usize, usize)> {
+    let spans = coalesce(spans);
+    let mut bytes = 0;
+    for span in &spans {
+        let size = span.end - span.start;
+        encoder.copy_buffer_to_buffer(old, span.start, next, span.start, size);
+        bytes += usize::try_from(size)?;
+    }
+    Ok((bytes, spans.len()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preservation_ranges_coalesce_without_crossing_changed_bytes() {
+        assert_eq!(
+            coalesce(vec![32..48, 0..16, 24..32, 16..20, 64..68]),
+            vec![0..20, 24..48, 64..68],
+            "adjacent slots merge, changed ranges remain untouched"
+        );
+    }
 
     #[test]
     fn layout_indexes_all_layers_and_both_windings() -> Result<()> {

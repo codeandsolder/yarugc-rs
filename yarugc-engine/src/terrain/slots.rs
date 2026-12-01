@@ -46,7 +46,18 @@ pub struct SlotUpload<K, A> {
     pub anchor: bool,
 }
 
-/// Bytes and independent slots written by a validated source plan.
+/// Device-to-device preservation traffic during an arena fork.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CopyStats {
+    /// Retained final vertex bytes copied from the old arena.
+    pub vertex_bytes: usize,
+    /// Retained anchor bytes copied from the old arena.
+    pub anchor_bytes: usize,
+    /// Number of coalesced GPU copy commands.
+    pub commands: usize,
+}
+
+/// Host uploads and device preservation traffic for a validated cut.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UploadStats {
     /// Slots with changed vertices or anchors.
@@ -55,6 +66,8 @@ pub struct UploadStats {
     pub vertex_bytes: usize,
     /// Anchor bytes written.
     pub anchor_bytes: usize,
+    /// Device preservation traffic, zero for in-place updates.
+    pub copies: CopyStats,
 }
 
 /// An immutable plan based on one published cut revision.

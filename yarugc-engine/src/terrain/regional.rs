@@ -354,8 +354,21 @@ impl RegionalSurface {
         tiles: &[RegionalTile<'_>],
     ) -> Result<(PatchArena<Chunk, PatchAnchor>, RegionalUpdate)> {
         let prepared = self.prepare(arena, tiles)?;
-        let mut next = arena.fork_plan(gpu.device, encoder, anchor_layout, &prepared.sources)?;
-        let stats = self.encode_prepared(gpu, encoder, &mut next, tiles, prepared)?;
+        let rewritten = prepared
+            .dirty
+            .stitch
+            .iter()
+            .map(|&index| tiles[index].slot)
+            .collect::<HashSet<_>>();
+        let (mut next, copies) = arena.fork_plan(
+            gpu.device,
+            encoder,
+            anchor_layout,
+            &prepared.sources,
+            &rewritten,
+        )?;
+        let mut stats = self.encode_prepared(gpu, encoder, &mut next, tiles, prepared)?;
+        stats.uploads.copies = copies;
         Ok((next, stats))
     }
 
