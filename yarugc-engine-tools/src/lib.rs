@@ -282,7 +282,7 @@ mod tests {
         let plan = old.sources().plan(initial, UploadMode::Packed)?;
         old.upload_packed(&queue, plan)?;
         let before = read_words::<u32>(gpu, old.vertices(), 0, 12)?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         // Deliberately unsorted cut order; only the second word of slot 1
         // changes and a new fourth slot is appended.
         let (next, stats) = old.fork_packed(
@@ -392,12 +392,12 @@ mod tests {
             source,
             topology: &topology[0],
         };
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         queue.submit([encoder.finish()]);
         let snapshot = arena.sources().capture([slot])?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
         assert_eq!(
             stats.uploads.vertex_bytes, 0,
@@ -411,7 +411,7 @@ mod tests {
             u64::try_from(layout.slot_bytes())?,
             layout.slot_bytes() / 4,
         )?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let (next, stats) = surface.fork(gpu, &mut encoder, &anchor_layout, &arena, &[tile(&b)])?;
         assert_eq!(
             stats.uploads.vertex_bytes,
@@ -447,17 +447,28 @@ mod tests {
             "old final vertices remain byte-identical across fork"
         );
         verify_regional_samples(gpu, &mut surface, &next, config)?;
-        let mut relocated = tile(&b);
+        verify_regional_restitch(gpu, &mut surface, &anchor_layout, &next, tile(&b))
+    }
+
+    fn verify_regional_restitch(
+        gpu: GpuContext<'_>,
+        surface: &mut RegionalSurface,
+        anchor_layout: &wgpu::BindGroupLayout,
+        arena: &PatchArena<Chunk, PatchAnchor>,
+        mut relocated: RegionalTile<'_>,
+    ) -> Result<()> {
+        let GpuContext { device, queue } = gpu;
+        let layout = arena.layout();
         relocated.anchor.texture_cells[0] = 1;
         let old_final = read_words::<u32>(
             gpu,
-            next.vertices(),
+            arena.vertices(),
             u64::try_from(layout.slot_bytes())?,
             layout.slot_bytes() / 4,
         )?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let (relocated_arena, stats) =
-            surface.fork(gpu, &mut encoder, &anchor_layout, &next, &[relocated])?;
+            surface.fork(gpu, &mut encoder, anchor_layout, arena, &[relocated])?;
         assert_eq!(
             stats.stitched_slots, 1,
             "anchor change restitches the full slot"
@@ -570,7 +581,7 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         assert!(
             surface
                 .regenerate(
@@ -620,7 +631,9 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
         gpu.queue.submit([encoder.finish()]);
         Ok(
