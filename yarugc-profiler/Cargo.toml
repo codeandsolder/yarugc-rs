@@ -21,6 +21,8 @@ winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]
 pollster = "1.0"
+profiling = { version = "1.0.18", features = ["profile-with-tracing"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry"] }
 
 [lints]
 workspace = true

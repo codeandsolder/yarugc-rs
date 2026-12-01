@@ -21,7 +21,9 @@ planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "233d375
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nalgebra = "0.35.0"
-profiling = "1.0.18"
+profiling = { version = "1.0.18", features = ["profile-with-tracing"] }
+tracing = { workspace = true, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry"] }
 rayon = "1.11"
 tokio = { version = "1.48", features = ["rt", "sync", "macros"] }
 

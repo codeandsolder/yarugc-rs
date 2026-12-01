@@ -24,12 +24,10 @@ use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
 use yarugc_engine::{gpu_work::GpuContext, timing::TimestampRing};
 use yarugc_profiler::{
     PanelOptions, ProfilerWindow, WindowAction, WindowTarget,
-    profiler::{Capture, GpuClock, LaneInfo, LaneKind, Producer, global_capture, profile},
+    profiler::{Capture, GpuClock, LaneInfo, LaneKind, Producer, TraceLayer},
 };
 
 const FRAME: Duration = Duration::from_millis(33);
-const BLUE: u32 = u32::from_le_bytes([59, 141, 216, 255]);
-const GREEN: u32 = u32::from_le_bytes([45, 154, 117, 255]);
 const PURPLE: u32 = u32::from_le_bytes([144, 99, 202, 255]);
 
 struct GpuWork {
@@ -244,7 +242,8 @@ impl ApplicationHandler for App {
             self.next_frame = now + FRAME;
             if let Some(gpu) = &mut self.gpu {
                 let recording = self.capture.recording();
-                if let Err(error) = profile("Host frame / submit", BLUE, || gpu.tick(recording)) {
+                profiling::scope!("Host frame / submit");
+                if let Err(error) = gpu.tick(recording) {
                     self.fail(event_loop, error);
                     return;
                 }
@@ -267,7 +266,11 @@ fn cpu_work(iterations: u32) {
 
 fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
-    let capture = global_capture(NonZeroUsize::new(8192).context("capture capacity")?);
+    let capture = Capture::new(NonZeroUsize::new(8192).context("capture capacity")?);
+    use tracing_subscriber::prelude::*;
+    tracing_subscriber::registry()
+        .with(TraceLayer::new(capture.clone()))
+        .try_init()?;
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::new();
     for index in 0..4_u32 {
@@ -277,10 +280,17 @@ fn main() -> Result<()> {
                 .name(format!("Worker {index}"))
                 .spawn(move || {
                     while running.load(Ordering::Relaxed) {
-                        profile("Simulation update", BLUE, || {
-                            profile("Integrate", GREEN, || cpu_work(200_000 + index * 75_000));
-                            profile("Spatial query", PURPLE, || cpu_work(100_000));
-                        });
+                        {
+                            profiling::scope!("Simulation update");
+                            {
+                                profiling::scope!("Integrate");
+                                cpu_work(200_000 + index * 75_000);
+                            }
+                            {
+                                profiling::scope!("Spatial query");
+                                cpu_work(100_000);
+                            }
+                        }
                         thread::sleep(Duration::from_millis(4 + u64::from(index)));
                     }
                 })?,

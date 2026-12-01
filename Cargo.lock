@@ -6907,6 +6907,8 @@ dependencies = [
  "profiling",
  "rayon",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "web-time",
  "wgpu",
 ]
@@ -6942,6 +6944,8 @@ dependencies = [
  "anyhow",
  "peniko",
  "pollster",
+ "profiling",
+ "tracing-subscriber",
  "wgpu",
  "winit",
  "yarugc",

@@ -16,6 +16,7 @@ use yarugc_engine::{gpu_work::GpuContext, profiler::Capture};
 use crate::{PanelOptions, ProfilerPanel};
 
 /// Surface and window created by the application's event loop.
+#[derive(Debug)]
 pub struct WindowTarget {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -55,6 +56,7 @@ pub enum WindowAction {
 
 /// Native secondary window sharing the application's GPU device and queue.
 /// The host controls the event loop and redraw cadence.
+#[derive(Debug)]
 pub struct ProfilerWindow {
     target: WindowTarget,
     device: wgpu::Device,

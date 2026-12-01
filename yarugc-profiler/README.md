@@ -4,7 +4,21 @@ A host-owned native secondary window and reusable GPU-rendered timeline panel fo
 
 ## Integration
 
-Enable the engine's native `global_capture` once, instrument application threads with `profile(name, color, || ...)`, and create a `ProfilerWindow` from the host's window, surface, adapter, device, queue and shared font renderer. Route events by its window ID and call `request_redraw` at the desired update cadence. The host can instead embed `ProfilerPanel` into its own render pass. Each instrumented CPU thread gets a separate lane; engine compute worker scopes are automatically recorded when global capture is active. External sources can register independent lanes with `Capture::lane`.
+Create a shared `Capture`, install its `TraceLayer` in the host tracing subscriber before launching workers, and create a `ProfilerWindow` from the host's window, surface, adapter, device, queue and shared font renderer. Route events by its window ID and call `request_redraw` at the desired update cadence. The host can instead embed `ProfilerPanel` into its own render pass. Each instrumented CPU thread gets a separate lane; existing `profiling::scope!`, `#[profiling::function]`, `profiling::finish_frame!`, and ordinary tracing spans are captured without duplicate instrumentation. External sources can register independent lanes with `Capture::lane`.
+
+```rust
+use std::num::NonZeroUsize;
+use tracing_subscriber::prelude::*;
+use yarugc_profiler::profiler::{Capture, TraceLayer};
+
+let capture = Capture::new(NonZeroUsize::new(8192).unwrap());
+tracing_subscriber::registry()
+    .with(TraceLayer::new(capture.clone()))
+    .try_init()?;
+// Pass capture to the profiler panel/window; existing instrumentation works.
+```
+
+Set the `profiling/profile-with-tracing` Cargo feature in the application, not `profiling/profile-with-tracy`: those backends are mutually exclusive. To also use Tracy, compose a `tracing_tracy::TracyLayer` on the same registry (or enable `masonry_diagnostics/tracy` and compose the native layer onto its default subscriber). A host can add per-layer filters for hot or noisy targets. The native layer records enter/exit execution slices rather than an async span's total lifetime; it does not record ordinary logging events. Frame marks become zero-duration timeline markers.
 
 Use the engine's asynchronous `TimestampRing` to resolve GPU intervals and `GpuClock` to translate raw tick pairs into nanoseconds. Uncalibrated GPU clocks use their own domain (`Capture::new_clock`), marked GPU*; the relative horizontal ruler does not imply CPU/GPU synchronization. A genuinely calibrated GPU clock can use `Clock::CPU`. No blocking GPU wait or per-event widget is required.
 

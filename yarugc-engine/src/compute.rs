@@ -110,14 +110,15 @@ impl Task {
         if token.cancelled() {
             return None;
         }
-        let label = match class {
-            WorkClass::Terrain => "Terrain",
-            WorkClass::Scatter => "Scatter",
-            WorkClass::Prediction => "Prediction",
-            WorkClass::Causal => "Causal simulation",
-            WorkClass::Replay => "Replay",
-        };
-        crate::profiler::profile(label, 0xffc28a4f, || match run {
+        let _scope = match class {
+            WorkClass::Terrain => tracing::info_span!("Terrain"),
+            WorkClass::Scatter => tracing::info_span!("Scatter"),
+            WorkClass::Prediction => tracing::info_span!("Prediction"),
+            WorkClass::Causal => tracing::info_span!("Causal simulation"),
+            WorkClass::Replay => tracing::info_span!("Replay"),
+        }
+        .entered();
+        match run {
             Work::Once(run) => {
                 run(token);
                 None
@@ -135,7 +136,7 @@ impl Task {
                     None
                 }
             }
-        })
+        }
     }
 }
 enum Command {

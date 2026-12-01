@@ -4,14 +4,16 @@
 //! Bounded native trace recording and viewport queries.
 
 mod renderer;
+mod trace;
 pub use renderer::{TimelineLabel, TimelineRenderer, TimelineRow, TimelineView};
+pub use trace::TraceLayer;
 
 use std::{
-    cell::{Cell, OnceCell},
+    cell::Cell,
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -473,33 +475,6 @@ impl Drop for History {
         self.lanes.append(&mut sources);
         *sources = std::mem::take(&mut self.lanes);
     }
-}
-
-static GLOBAL: OnceLock<Capture> = OnceLock::new();
-thread_local! {
-    static CPU_LANE: OnceCell<Producer> = const { OnceCell::new() };
-}
-
-/// Enable the process's native instrumentation once, returning the capture
-/// to attach to the application's sole history consumer.
-#[must_use]
-pub fn global_capture(capacity: NonZeroUsize) -> Capture {
-    GLOBAL.get_or_init(|| Capture::new(capacity)).clone()
-}
-
-/// Record an instrumented scope on the calling thread when the global
-/// capture is enabled. No clock read, allocation or registration when disabled.
-pub fn profile<R>(name: &'static str, color: u32, work: impl FnOnce() -> R) -> R {
-    let Some(capture) = GLOBAL.get() else {
-        return work();
-    };
-    if !capture.0.active.load(Ordering::Relaxed) {
-        return work();
-    }
-    CPU_LANE.with(|lane| {
-        lane.get_or_init(|| capture.thread())
-            .scope(name, color, work)
-    })
 }
 
 /// Explicit tick-to-nanosecond transform. Never infer CPU/GPU synchronization
