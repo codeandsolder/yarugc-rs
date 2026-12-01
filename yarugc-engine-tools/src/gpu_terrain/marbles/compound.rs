@@ -61,11 +61,13 @@ fn separated(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -
     let out = pair(device, queue, terrain, &initial, &shapes, 1)?;
     assert_eq!(
         bytemuck::bytes_of(&out[0].position),
-        bytemuck::bytes_of(&initial[0].position)
+        bytemuck::bytes_of(&initial[0].position),
+        "Impulse must not alter body A position"
     );
     assert_eq!(
         bytemuck::bytes_of(&out[1].position),
-        bytemuck::bytes_of(&initial[1].position)
+        bytemuck::bytes_of(&initial[1].position),
+        "Impulse must not alter body B position"
     );
     println!("GPU_COMPOUND rotated_thin_separation=true");
     Ok(())

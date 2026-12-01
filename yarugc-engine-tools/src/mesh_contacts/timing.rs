@@ -8,7 +8,7 @@ use std::sync::mpsc;
 const ROUNDS: usize = 8;
 const REPEATS: u32 = 1;
 
-pub(crate) fn compare(
+pub(super) fn compare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     entries: &[(String, MeshQueries, Vec<MeshContact>)],

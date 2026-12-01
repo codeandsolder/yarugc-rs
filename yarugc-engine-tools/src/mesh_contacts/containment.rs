@@ -7,7 +7,7 @@ use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, QuerySettings,
 };
 
-pub(crate) fn cube(half: f32) -> Geometry {
+pub(super) fn cube(half: f32) -> Geometry {
     let positions = (0..8_u16)
         .map(|i| {
             [
@@ -123,8 +123,16 @@ fn sparse_closed(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let a = sample(device, queue, &reference)?;
     let b = sample(device, queue, &envelope)?;
     super::envelope::compare(&a, &b);
-    assert_eq!(b[0].features[2..], [0, 0]);
-    assert_eq!(b[1].features[2..], [0, 0]);
+    assert_eq!(
+        b[0].features[2..],
+        [0, 0],
+        "First disjoint surface query must remain separated"
+    );
+    assert_eq!(
+        b[1].features[2..],
+        [0, 0],
+        "Second disjoint surface query must remain separated"
+    );
     for contact in &b[2..6] {
         assert_eq!(contact.features[2..], [0, 4], "nested closed shell");
     }
@@ -135,13 +143,19 @@ fn sparse_closed(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         a[0].statistics[0] > 0,
         "Containment query must traverse the hierarchy"
     );
-    assert_eq!(b[0].statistics, [0; 4]);
-    assert_eq!(b[1].statistics, [0; 4]);
+    assert_eq!(
+        b[0].statistics, [0; 4],
+        "First rejected pair must not enter narrow phase"
+    );
+    assert_eq!(
+        b[1].statistics, [0; 4],
+        "Second rejected pair must not enter narrow phase"
+    );
     println!("MESH_SOLID_ENVELOPE clear_hole=true nested_both_orders=true crossing=true");
     Ok(())
 }
 
-pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let catalog = catalog(device)?;
     let matrices = [
         IDENTITY,

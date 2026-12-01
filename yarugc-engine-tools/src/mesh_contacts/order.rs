@@ -5,7 +5,7 @@ use super::{Geometry, Result, benchmark, cases, direct_settings, sample};
 use wgpu::util::DeviceExt;
 use yarugc_engine::terrain::mesh_contacts::{MeshCatalog, MeshPair, Midphase};
 
-pub(crate) fn check(
+pub(super) fn check(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     geometry: &[Geometry],
@@ -36,12 +36,28 @@ pub(crate) fn check(
     for (a, b) in a.iter().zip(&b) {
         assert_eq!(
             a.features,
-            [b.features[1], b.features[0], b.features[2], b.features[3]]
+            [b.features[1], b.features[0], b.features[2], b.features[3]],
+            "Swapping a pair must exchange the source feature identities"
         );
-        assert_eq!(a.point_a[..3], b.point_b[..3]);
-        assert_eq!(a.point_b[..3], b.point_a[..3]);
-        assert_eq!(a.point_a[3].to_bits(), b.point_a[3].to_bits());
-        assert_eq!(a.statistics, b.statistics);
+        assert_eq!(
+            a.point_a[..3],
+            b.point_b[..3],
+            "Swapping a pair must exchange witness A and B"
+        );
+        assert_eq!(
+            a.point_b[..3],
+            b.point_a[..3],
+            "Swapping a pair must exchange witness B and A"
+        );
+        assert_eq!(
+            a.point_a[3].to_bits(),
+            b.point_a[3].to_bits(),
+            "Pair order must preserve squared distance bits"
+        );
+        assert_eq!(
+            a.statistics, b.statistics,
+            "Pair order must preserve traversal statistics"
+        );
         assert!(
             a.normal[..3]
                 .iter()

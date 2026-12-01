@@ -138,7 +138,10 @@ fn check_linear_crossing(
     let expected = (1.0 - f64::from(settings.margin)) * 0.5;
     let a = &result[0];
     let b = &result[1];
-    assert_eq!(a.status[0], 1);
+    assert_eq!(
+        a.status[0], 1,
+        "Reference sweep must report a candidate impact"
+    );
     assert!(
         f64::from(a.interval[0]) <= expected,
         "Proven-clear interval must not overrun the reference impact"
@@ -147,10 +150,22 @@ fn check_linear_crossing(
         expected - f64::from(a.interval[0]) < 0.001,
         "Impact bracket must remain close to the reference time"
     );
-    assert_eq!(a.interval, b.interval);
-    assert_eq!(a.status, b.status);
-    assert_eq!(a.contact.features, b.contact.features);
-    assert_eq!(a.contact.normal, b.contact.normal);
+    assert_eq!(
+        a.interval, b.interval,
+        "Acceleration must preserve the conservative time interval"
+    );
+    assert_eq!(
+        a.status, b.status,
+        "Acceleration must preserve sweep status"
+    );
+    assert_eq!(
+        a.contact.features, b.contact.features,
+        "Acceleration must preserve impact features"
+    );
+    assert_eq!(
+        a.contact.normal, b.contact.normal,
+        "Acceleration must preserve the witness normal"
+    );
     for (a_point, b_point) in [
         (a.contact.point_a, b.contact.point_a),
         (a.contact.point_b, b.contact.point_b),
@@ -170,7 +185,7 @@ fn check_linear_crossing(
     Ok(())
 }
 
-pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry) -> Result<()> {
+pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry) -> Result<()> {
     let point = Geometry {
         positions: vec![[0.0; 3]],
         indices: vec![0, 0, 0],
@@ -212,7 +227,10 @@ pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry
         result[0].interval[1] - result[0].interval[0] <= settings.time_tolerance,
         "Unresolved interval must meet the configured time tolerance"
     );
-    assert_eq!(result[1].status[0], 0);
+    assert_eq!(
+        result[1].status[0], 0,
+        "Clear moving pair must remain clear"
+    );
     check_comoving(device, queue, &catalog, settings, &pairs, &result)?;
     check_linear_crossing(device, queue, &catalog, settings)?;
     let limited = run(
@@ -225,8 +243,15 @@ pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry
             ..settings
         },
     )?;
-    assert_eq!(limited[0].status[0], 3);
-    assert_eq!(limited[0].interval[..2], [0.0, 1.0]);
+    assert_eq!(
+        limited[0].status[0], 3,
+        "Budget exhaustion must retain its unresolved status"
+    );
+    assert_eq!(
+        limited[0].interval[..2],
+        [0.0, 1.0],
+        "Budget exhaustion must preserve the entire uncertain interval"
+    );
     println!(
         "MESH_SWEEP rotating_panel analytic={expected:.9} interval={:?} queries={} clear_queries={} budget_explicit=true",
         result[0].interval, result[0].status[1], result[1].status[1]

@@ -236,7 +236,10 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         assert_eq!(a.features, b.features, "feature mismatch {i}: {a:?} {b:?}");
         assert_eq!(a.point_a, b.point_a, "point mismatch {i}");
         assert_eq!(a.point_b, b.point_b, "point mismatch {i}");
-        assert_eq!(a.features[3], 0);
+        assert_eq!(
+            a.features[3], 0,
+            "Separated fixture must not report an invalid result"
+        );
     }
     check_fixtures(&a);
     let rotating = &a[rotations];

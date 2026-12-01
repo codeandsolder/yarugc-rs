@@ -149,21 +149,29 @@ fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         .try_into()
         .map_err(|_| io::Error::other("four snapshots expected"))?;
     reference::compare(&region, &a)?;
-    assert_eq!(a.request, coarse);
-    assert_eq!(d.request, reused);
-    assert_ne!(a.samples, d.samples);
+    assert_eq!(
+        a.request, coarse,
+        "Recorded coarse request must survive slot reuse"
+    );
+    assert_eq!(d.request, reused, "Reused slot must carry the new request");
+    assert_ne!(
+        a.samples, d.samples,
+        "Reused slot must not overwrite the recorded samples"
+    );
     for row in 0..33 {
         for col in 0..33 {
             assert_eq!(
                 bytemuck::bytes_of(&a.samples[row * 65 + col]),
-                bytemuck::bytes_of(&b.samples[row * 130 + col * 2])
+                bytemuck::bytes_of(&b.samples[row * 130 + col * 2]),
+                "Nested LODs must agree byte-for-byte at common coordinates"
             );
         }
     }
     for row in 0..65 {
         assert_eq!(
             bytemuck::bytes_of(&a.samples[row * 65 + 64]),
-            bytemuck::bytes_of(&c.samples[row * 65])
+            bytemuck::bytes_of(&c.samples[row * 65]),
+            "Adjacent grid edges must agree byte-for-byte"
         );
     }
     let wet = a
@@ -275,13 +283,25 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     let expected = expected?;
     let ordered = ordered?;
     let mut reversed = reversed?;
-    assert_eq!(expected.len(), addresses.len());
+    assert_eq!(
+        expected.len(),
+        addresses.len(),
+        "Explicit addresses must produce one expected sample each"
+    );
     reversed.reverse();
     let bytes = |samples: &[yarugc_engine::terrain::TerrainSample]| {
         bytemuck::cast_slice::<_, u8>(samples).to_vec()
     };
-    assert_eq!(bytes(&expected), bytes(&ordered));
-    assert_eq!(bytes(&expected), bytes(&reversed));
+    assert_eq!(
+        bytes(&expected),
+        bytes(&ordered),
+        "Ordered explicit samples must match the regular lattice"
+    );
+    assert_eq!(
+        bytes(&expected),
+        bytes(&reversed),
+        "Reordered explicit requests must preserve address identity"
+    );
     println!(
         "GPU_TERRAIN explicit_points={} identical_bytes={} invalid_preserves_grid=true",
         addresses.len() * 2,

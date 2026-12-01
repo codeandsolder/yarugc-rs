@@ -98,7 +98,7 @@ fn baked_cases(poses: &mut Vec<Matrix>, pairs: &mut Vec<MeshPair>) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn check(
+pub(super) fn check(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     geometry: &[Geometry],

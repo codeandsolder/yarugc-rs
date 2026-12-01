@@ -8,7 +8,7 @@ use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, PairWidth, QuerySettings,
 };
 
-pub(crate) fn check(
+pub(super) fn check(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     geometry: &[Geometry],
