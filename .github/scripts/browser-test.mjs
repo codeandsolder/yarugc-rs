@@ -21,7 +21,10 @@ export async function runBrowserTest({ directory, chromium, script, webgpu = fal
         'window.addEventListener("error", event => { void report({error: event.message}); });',
         'window.addEventListener("unhandledrejection", event => { void report({error: String(event.reason)}); });',
         'try {',
+        // Keep script-local declarations separate from the result transport.
+        '  {',
         script,
+        '  }',
         '  await report({passed: true});',
         '} catch (error) {',
         '  await report({error: String(error.stack ?? error)});',
