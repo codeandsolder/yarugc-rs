@@ -25,7 +25,7 @@ pub struct SlotPayload<K, A> {
 
 /// Raw GPU refinement and already-packed CPU geometry have different
 /// invalidation contracts.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadMode {
     /// Refine on source allocation identity changes, even for equal bytes.
     RawSource,
@@ -61,6 +61,7 @@ pub struct UploadStats {
 #[derive(Debug)]
 pub struct SlotPlan<K, A> {
     base: Arc<()>,
+    mode: UploadMode,
     capacity: u32,
     stride: usize,
     uploads: Vec<SlotUpload<K, A>>,
@@ -68,6 +69,10 @@ pub struct SlotPlan<K, A> {
 }
 
 impl<K, A> SlotPlan<K, A> {
+    pub(super) const fn mode(&self) -> UploadMode {
+        self.mode
+    }
+
     /// Ordered, validated source uploads.
     #[must_use = "Encode the planned uploads before publishing"]
     pub fn uploads(&self) -> &[SlotUpload<K, A>] {
@@ -183,6 +188,20 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) const fn revision(&self) -> &Arc<()> {
+        &self.revision
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn is_empty(&self) -> bool {
+        self.resident.is_empty()
+    }
+
+    pub(super) fn owns(&self, plan: &SlotPlan<K, A>) -> bool {
+        Arc::ptr_eq(&self.revision, &plan.base)
+    }
+
     /// Current source payload, if still resident.
     #[must_use = "Use the current physical slot owner"]
     pub fn get(&self, slot: u32) -> Option<&SlotPayload<K, A>> {
@@ -246,6 +265,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         }
         Ok(SlotPlan {
             base: Arc::clone(&self.revision),
+            mode,
             capacity: self.capacity,
             stride: self.stride,
             uploads,

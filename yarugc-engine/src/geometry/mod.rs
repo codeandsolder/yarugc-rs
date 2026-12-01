@@ -27,6 +27,30 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+/// Packed render vertex, shared by indexed geometry and terrain refinement.
+///
+/// Terrain reuses the scalar and secondary UV channels for elevation,
+/// water depth, river coverage and radial components; material policy
+/// determines their interpretation. All fields are tightly packed f32s.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SurfaceVertex {
+    /// Position relative to the geometry anchor.
+    pub position: [f32; 3],
+    /// Unit normal or source radial direction.
+    pub normal: [f32; 3],
+    /// Linear RGB.
+    pub color: [f32; 3],
+    /// Primary texture coordinates.
+    pub uv: [f32; 2],
+    /// Alpha cutoff, or terrain elevation channel.
+    pub alpha_cutoff: f32,
+    /// Secondary texture coordinates, or terrain material parameters.
+    pub uv2: [f32; 2],
+    /// Local horizontal coordinates.
+    pub local_xz: [f32; 2],
+}
+
 /// GPU metadata for an immutable indexed triangle cluster.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
