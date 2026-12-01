@@ -92,6 +92,13 @@
         "yarugc-engine/src/terrain/physics/sphere_pair_math.wgsl",
         "yarugc-engine/src/terrain/mesh_contacts/impulse.wgsl"
       ]
+    },
+    {
+      "name": "resident cluster culling",
+      "sources": [
+        "yarugc-engine/src/geometry/cluster.wgsl",
+        "yarugc-engine/src/geometry/cull.wgsl"
+      ]
     }
   ],
   "negative_tests": []

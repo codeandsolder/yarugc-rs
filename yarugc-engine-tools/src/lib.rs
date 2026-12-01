@@ -38,16 +38,21 @@ mod tests {
     use super::*;
     use yarugc_engine::readback::PendingMap;
 
-    #[test]
-    #[ignore = "requires a Vulkan adapter"]
-    fn staging_maps_release_on_success_error_and_cancellation() -> Result<()> {
+    fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(descriptor);
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        Ok(pollster::block_on(
+            adapter.request_device(&wgpu::DeviceDescriptor::default()),
+        )?)
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn staging_maps_release_on_success_error_and_cancellation() -> Result<()> {
+        let (device, queue) = vulkan_device()?;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback ownership regression"),
             size: 32,
@@ -86,5 +91,94 @@ mod tests {
             "cancelled map must release staging buffer for GPU reuse"
         );
         Ok(())
+    }
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn resident_cluster_culling_preserves_wide_near_cones_and_order() -> Result<()> {
+        use yarugc_engine::geometry::{CullView, GpuCluster, ResidentClusters};
+
+        let (device, queue) = vulkan_device()?;
+        let vertices = [[0.0_f32; 3], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]];
+        let indices = [0, 1, 2, 0, 1, 2, 0, 1, 2];
+        let clusters = [
+            GpuCluster {
+                sphere: [0.0, 0.0, 0.0, 0.866],
+                cone: [0.0, 0.0, 1.0, 0.5],
+                indexed: [0, 3, 0, 0],
+            },
+            GpuCluster {
+                sphere: [0.0, 0.0, 0.0, 0.15],
+                cone: [0.0, 0.0, 1.0, 0.999],
+                indexed: [3, 3, 0, 0],
+            },
+            GpuCluster {
+                sphere: [0.0, 0.0, 0.0, 0.15],
+                cone: [0.0, 0.0, 0.0, -1.0],
+                indexed: [6, 3, 0, 0],
+            },
+        ];
+        let mut mesh = ResidentClusters::new(&device, &vertices, &indices, &clusters)?;
+        let view = CullView {
+            planes: [[0.0, 0.0, 0.0, 1.0]; 6],
+            eye: [0.0, 0.0, -1.0],
+        };
+        let selection = [2, 0, 1];
+        mesh.select(&queue, &selection, view)?;
+        let commands = read_commands(&device, &queue, &mesh)?;
+        assert_eq!(
+            commands,
+            [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [0, 1, 3, 0, 0]],
+            "wide cone intersects the visible hemisphere; only the narrow back-facing cluster may be rejected"
+        );
+        mesh.set_view(
+            &queue,
+            CullView {
+                eye: [0.0, 0.0, 1.0],
+                ..view
+            },
+        )?;
+        let commands = read_commands(&device, &queue, &mesh)?;
+        assert_eq!(
+            commands,
+            [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [3, 1, 3, 0, 0]],
+            "front-facing view must preserve all selected ranges and their ordering"
+        );
+        assert!(
+            mesh.select(&queue, &[3], view).is_err(),
+            "invalid cut must not overwrite the current selection"
+        );
+        assert_eq!(
+            mesh.selected_count(),
+            3,
+            "rejected update must retain the previous cut"
+        );
+        mesh.select(&queue, &[], view)?;
+        assert_eq!(
+            mesh.selected_count(),
+            0,
+            "empty cut must retire old draw slots"
+        );
+        Ok(())
+    }
+
+    fn read_commands(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mesh: &yarugc_engine::geometry::ResidentClusters,
+    ) -> Result<Vec<[u32; 5]>> {
+        let size = u64::from(mesh.selected_count()) * 20;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("resident cluster test commands"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        mesh.encode_cull(&mut encoder);
+        encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
+        queue.submit([encoder.finish()]);
+        Ok(PendingMap::begin(&staging, 0..size)?.wait(device, |bytes| {
+            bytemuck::cast_slice::<u8, [u32; 5]>(bytes).to_vec()
+        })?)
     }
 }

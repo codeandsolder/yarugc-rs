@@ -11,6 +11,11 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod compute;
 
+mod kernel;
+
+/// Resident indexed geometry and indirect cluster visibility.
+pub mod geometry;
+
 /// GPU queue admission and asynchronous completion.
 pub mod gpu_work;
 /// Queue-ordered readback and staging-buffer mapping.

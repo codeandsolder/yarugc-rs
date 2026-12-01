@@ -3,8 +3,7 @@
 
 //! Ordered compute dispatch with sequential buffer bindings.
 //!
-//! Terrain and physics use the same device/encoder scheduling and binding
-//! mechanics.
+//! Terrain, physics and geometry share device/encoder binding mechanics.
 #[derive(Debug)]
 pub(super) struct Kernel {
     pipeline: wgpu::ComputePipeline,
