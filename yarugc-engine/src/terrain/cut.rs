@@ -271,6 +271,12 @@ impl CutCache {
     /// Invalid cuts leave the previously published cache unchanged.
     pub fn update(&mut self, tiles: &[Tile<'_>], geometry: &HashSet<u32>) -> Result<DirtyCut> {
         let dirty = self.plan(tiles, geometry)?;
+        self.commit(tiles);
+        Ok(dirty)
+    }
+
+    // Only called after a successful complete-cut plan.
+    pub(super) fn commit(&mut self, tiles: &[Tile<'_>]) {
         let slots: HashSet<_> = tiles.iter().map(|tile| tile.slot).collect();
         self.previous.retain(|slot, _| slots.contains(slot));
         for tile in tiles {
@@ -285,7 +291,6 @@ impl CutCache {
                 previous.normals.clone_from_slice(&tile.topology.normals);
             }
         }
-        Ok(dirty)
     }
 }
 

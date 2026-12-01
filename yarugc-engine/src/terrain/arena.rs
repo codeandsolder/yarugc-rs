@@ -129,6 +129,23 @@ impl PatchLayout {
     }
 }
 
+/// Split-position patch anchor with stable material texture phase.
+///
+/// The first two four-word vectors are used for translation between
+/// neighboring patch frames. The remaining words are material coordinates.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct PatchAnchor {
+    /// High position words.
+    pub high: [f32; 4],
+    /// Low position words.
+    pub low: [f32; 4],
+    /// Integer texture phase.
+    pub texture_cells: [i32; 2],
+    /// Fractional texture phase.
+    pub texture_fraction: [f32; 2],
+}
+
 /// One visible patch in the ordered draw cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatchDraw {
@@ -320,6 +337,12 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
     #[must_use = "Use the exact logical command count"]
     pub const fn visible_count(&self) -> u32 {
         self.visible
+    }
+
+    /// Number of physical patch slots.
+    #[must_use = "Use the arena slot bound for source generation"]
+    pub const fn capacity(&self) -> u32 {
+        self.capacity
     }
 
     /// Grid/layer layout of the arena.
