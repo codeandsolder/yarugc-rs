@@ -1,9 +1,11 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Canonical contact-grid sources. Regional detail stays on the GPU;
-//! external authored height fields can upload exact immutable lattice
-//! samples without building a second procedural terrain generator.
+//! Canonical contact-grid sources.
+//!
+//! Regional detail stays on the GPU; external authored height fields can upload
+//! exact immutable lattice samples without building a second procedural terrain
+//! generator.
 use super::{TerrainRequest, invalid};
 use crate::terrain::TerrainGpu;
 use crate::terrain::{GridProjection, TerrainSample};

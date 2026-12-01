@@ -19,10 +19,13 @@ extend-ignore-re = [
 [default.extend-identifiers]
 wdth = "wdth" # Variable font parameter
 Tpyo = "Tpyo" # Intentional typo for a strikethrough test
+ba = "ba" # Directed B-to-A edge/triangle witness in collision shader
 
 # Case insensitive
 [default.extend-words]
 seeked = "seeked" # Part of the HTML standard
+LOD = "LOD" # Level of detail
+TOI = "TOI" # Time of impact
 
 [files]
 # Include .github, .cargo, etc.

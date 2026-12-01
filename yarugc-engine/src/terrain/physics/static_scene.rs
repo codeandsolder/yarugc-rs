@@ -1,9 +1,11 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Immutable triangle collision acceleration. Collision geometry is provided
-//! in the same small metric coordinate frame as the resident terrain grid.
-//! The tree is independent of render LOD, and traversal is entirely on GPU.
+//! Immutable triangle collision acceleration.
+//!
+//! Collision geometry is provided in the same small metric coordinate frame as
+//! the resident terrain grid. The tree is independent of render LOD, and
+//! traversal is entirely on GPU.
 use super::{invalid, storage};
 use std::io;
 

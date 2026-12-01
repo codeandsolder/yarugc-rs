@@ -1,9 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Independent target time, submitted physics time, and completed physics
-//! time. A renderer may interpolate available snapshots; it never advances
-//! simulation time or chooses the integration step.
+//! Independent target time, submitted physics time, and completed physics time.
+//!
+//! A renderer may interpolate available snapshots; it never advances simulation
+//! time or chooses the integration step.
 use std::{io, time::Duration};
 
 const RATE_SCALE: u128 = 1_000_000;

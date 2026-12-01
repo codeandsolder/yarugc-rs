@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Irregular addresses for curved planet tiles, scatter and custom meshes.
+//!
 //! The caller owns the topology and projection; the field only returns
 //! canonical samples in the requested order.
 use super::{Kernel, Resident, TerrainGpu, TerrainRequest, WGSL, invalid, storage};

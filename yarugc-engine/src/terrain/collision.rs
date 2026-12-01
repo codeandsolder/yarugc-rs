@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Collision geometry is reconstructed from the GPU's stored elevations.
+//!
 //! The host's double-precision geodetic projection is not a second terrain
 //! algorithm. The triangle order is shared with the intended grid renderer.
 use super::{CollisionGrid, TICKS_PER_METRE, invalid};
