@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 
-export async function runBrowserTest({ directory, chromium, script, webgpu = false }) {
+export async function runBrowserTest({ directory, chromium, script, webgpu = false, timeoutMs = 120000 }) {
     if (!directory || !chromium) {
         throw new Error("Specify the wasm-bindgen output directory and Chromium executable");
     }
@@ -21,7 +21,10 @@ export async function runBrowserTest({ directory, chromium, script, webgpu = fal
         'window.addEventListener("error", event => { void report({error: event.message}); });',
         'window.addEventListener("unhandledrejection", event => { void report({error: String(event.reason)}); });',
         'try {',
+        // Keep script-local declarations separate from the result transport.
+        '  {',
         script,
+        '  }',
         '  await report({passed: true});',
         '} catch (error) {',
         '  await report({error: String(error.stack ?? error)});',
@@ -31,6 +34,8 @@ export async function runBrowserTest({ directory, chromium, script, webgpu = fal
     const completion = new Promise(resolve => { complete = resolve; });
     const types = new Map([
         [".js", "application/javascript"], [".mjs", "application/javascript"], [".wasm", "application/wasm"],
+        [".html", "text/html"], [".css", "text/css"], [".step", "application/octet-stream"],
+        [".json", "application/json"],
     ]);
     const server = createServer(async (request, response) => {
         try {
@@ -84,7 +89,7 @@ export async function runBrowserTest({ directory, chromium, script, webgpu = fal
             browser.once("close", (code, signal) => resolve({error: "Browser exited: " + (code ?? signal)}));
         });
         const deadline = new Promise(resolve => {
-            timeout = setTimeout(() => resolve({error: "Browser test timed out"}), 120000);
+            timeout = setTimeout(() => resolve({error: "Browser test timed out"}), timeoutMs);
         });
         const result = await Promise.race([completion, exited, deadline]);
         assert.equal(result.passed, true, (result.error ?? "Browser test did not pass") + "\n" + diagnostics);
