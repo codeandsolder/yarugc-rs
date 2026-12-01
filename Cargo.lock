@@ -6729,6 +6729,8 @@ dependencies = [
  "profiling",
  "rayon",
  "tokio",
+ "web-time",
+ "wgpu",
 ]
 
 [[package]]

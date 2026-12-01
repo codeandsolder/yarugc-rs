@@ -8,3 +8,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod compute;
+
+/// GPU queue admission and asynchronous completion.
+pub mod gpu_work;
+/// Scene render attachments and presentation geometry.
+pub mod scene;

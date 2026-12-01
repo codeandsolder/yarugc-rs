@@ -1,0 +1,333 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Non-preemptible GPU work is admitted only after foreground completion.
+//!
+//! Different optional workloads have independent timing estimates. The
+//! owner chooses the most useful ready work; this lane decides whether
+//! another bounded submission fits the current presentation deadline.
+use anyhow::Result;
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use web_time::Instant;
+
+/// Independent cost estimates for optional GPU work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum GpuWorkClass {
+    /// Speculative physics or event prediction.
+    Prediction,
+    /// Ahead-of-demand terrain generation.
+    TerrainPrefetch,
+    /// Replay scene preparation.
+    ReplayPrepare,
+    /// Replay camera rendering.
+    ReplayFrame,
+}
+const CLASSES: usize = 4;
+
+/// Borrowed device and its submission queue.
+#[derive(Clone, Copy, Debug)]
+pub struct GpuContext<'a> {
+    /// Device used to encode work.
+    pub device: &'a wgpu::Device,
+    /// Queue belonging to the device.
+    pub queue: &'a wgpu::Queue,
+}
+
+/// Class and deadline used for admission of optional work.
+#[derive(Clone, Copy, Debug)]
+pub struct WorkBudget {
+    /// Timing estimate category.
+    pub class: GpuWorkClass,
+    /// None when the application is idle and has no presentation deadline.
+    pub deadline: Option<Instant>,
+}
+
+/// Completion of an ordered GPU submission, without a host-side wait.
+#[derive(Clone, Debug)]
+pub struct GpuReceipt {
+    complete: Arc<OnceLock<Instant>>,
+    started: Instant,
+}
+impl GpuReceipt {
+    fn after(queue: &wgpu::Queue, started: Instant, keep: impl Send + 'static) -> Self {
+        let complete = Arc::new(OnceLock::new());
+        let signal = Arc::clone(&complete);
+        queue.on_submitted_work_done(move || {
+            drop(keep);
+            let _ = signal.set(Instant::now());
+        });
+        Self { complete, started }
+    }
+
+    /// Whether completion has been observed.
+    #[must_use = "Do not consume GPU work until its ordered submission completed"]
+    pub fn ready(&self) -> bool {
+        self.complete.get().is_some()
+    }
+
+    /// Elapsed time including encoding and callback latency, if complete.
+    #[must_use = "Measure completion including encoding and observed callback latency"]
+    pub fn elapsed(&self) -> Option<Duration> {
+        self.complete
+            .get()
+            .map(|finished| finished.saturating_duration_since(self.started))
+    }
+}
+#[derive(Clone, Copy, Debug)]
+struct TimingEstimate {
+    measured: Duration,
+    observed: Option<Instant>,
+}
+impl TimingEstimate {
+    const fn new(initial: Duration) -> Self {
+        Self {
+            measured: initial,
+            observed: None,
+        }
+    }
+
+    fn at(self, now: Instant, initial: Duration) -> Duration {
+        // A single expensive frame (or delayed host callback) must not
+        // permanently poison admission when all later frames have less
+        // slack. A stale conservative estimate halves each second down
+        // to the initial probe cost. New observations restore the bound.
+        let seconds = self.observed.map_or(0, |observed| {
+            now.saturating_duration_since(observed).as_secs()
+        });
+        let shift = u32::try_from(seconds.min(31)).unwrap_or(31);
+        (self.measured / (1_u32 << shift)).max(initial)
+    }
+
+    fn observe(&mut self, now: Instant, elapsed: Duration, initial: Duration) {
+        let prior = self.at(now, initial);
+        self.measured = elapsed.max(prior.saturating_sub(prior / 10));
+        self.observed = Some(now);
+    }
+}
+
+#[derive(Debug)]
+struct Flight {
+    class: GpuWorkClass,
+    receipt: GpuReceipt,
+}
+
+/// One render-thread optional submission lane.
+///
+/// Foreground work is always admitted by its owner. Optional work cannot
+/// preempt it or accumulate an unbounded command-buffer backlog.
+#[derive(Debug)]
+pub struct GpuWorkLane {
+    foreground: Option<GpuReceipt>,
+    optional: Option<Flight>,
+    estimates: [TimingEstimate; CLASSES],
+    initial_estimate: Duration,
+    guard: Duration,
+}
+impl GpuWorkLane {
+    /// Construct a lane with a probe estimate and presentation safety margin.
+    #[must_use = "Use one optional GPU admission lane per device"]
+    pub const fn new(initial_estimate: Duration, guard: Duration) -> Self {
+        Self {
+            foreground: None,
+            optional: None,
+            estimates: [TimingEstimate::new(initial_estimate); CLASSES],
+            initial_estimate,
+            guard,
+        }
+    }
+
+    /// Mark the most recent submitted foreground or causal work.
+    #[must_use = "Use the receipt to monitor foreground frame deadlines"]
+    pub fn foreground_submitted(&mut self, queue: &wgpu::Queue, started: Instant) -> GpuReceipt {
+        let receipt = GpuReceipt::after(queue, started, ());
+        self.foreground = Some(receipt.clone());
+        receipt
+    }
+
+    /// Conservative estimated cost of a bounded unit of this class.
+    #[must_use = "Use this class-specific estimate to choose a bounded work unit"]
+    pub fn estimate(&self, class: GpuWorkClass) -> Duration {
+        self.estimate_at(class, Instant::now())
+    }
+
+    fn estimate_at(&self, class: GpuWorkClass, now: Instant) -> Duration {
+        self.estimates[class as usize].at(now, self.initial_estimate)
+    }
+
+    /// Poll callbacks without blocking. Include encode/submission time
+    /// and observed completion latency in the conservative estimate.
+    ///
+    /// # Errors
+    /// Reports device polling failure.
+    pub fn poll(&mut self, device: &wgpu::Device) -> Result<()> {
+        device.poll(wgpu::PollType::Poll)?;
+        self.collect(Instant::now());
+        Ok(())
+    }
+
+    fn collect(&mut self, now: Instant) {
+        if let Some(flight) = &self.optional
+            && let Some(elapsed) = flight.receipt.elapsed()
+        {
+            let estimate = &mut self.estimates[flight.class as usize];
+            estimate.observe(now, elapsed, self.initial_estimate);
+            self.optional = None;
+        }
+        if self.foreground.as_ref().is_some_and(GpuReceipt::ready) {
+            self.foreground = None;
+        }
+    }
+
+    fn allows(&self, budget: WorkBudget, now: Instant) -> bool {
+        self.foreground.is_none()
+            && self.optional.is_none()
+            && budget.deadline.is_none_or(|deadline| {
+                deadline.saturating_duration_since(now)
+                    >= self
+                        .estimate_at(budget.class, now)
+                        .saturating_add(self.guard)
+            })
+    }
+
+    /// Encode and submit one bounded optional unit if admitted.
+    ///
+    /// Call `poll()` first. The closure may issue queue writes for this unit
+    /// but must not submit or wait independently. A keepalive value is
+    /// retained until completion, including when the receipt is dropped.
+    ///
+    /// # Errors
+    /// Reports encoder/scene errors. No work is submitted on such an error.
+    pub fn submit<T>(
+        &mut self,
+        gpu: GpuContext<'_>,
+        budget: WorkBudget,
+        keep: impl Send + 'static,
+        encode: impl FnOnce(&mut wgpu::CommandEncoder) -> Result<T>,
+    ) -> Result<Option<(T, GpuReceipt)>> {
+        let started = Instant::now();
+        if !self.allows(budget, started) {
+            return Ok(None);
+        }
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bounded optional GPU work"),
+            });
+        let value = encode(&mut encoder)?;
+        gpu.queue.submit([encoder.finish()]);
+        let receipt = GpuReceipt::after(gpu.queue, started, keep);
+        self.optional = Some(Flight {
+            class: budget.class,
+            receipt: receipt.clone(),
+        });
+        Ok(Some((value, receipt)))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn stale_completion_outlier_does_not_permanently_block_optional_work() {
+        let initial = Duration::from_millis(2);
+        let mut lane = GpuWorkLane::new(initial, Duration::from_millis(1));
+        let now = Instant::now();
+        let class = GpuWorkClass::ReplayFrame;
+        let estimate = &mut lane.estimates[class as usize];
+        estimate.observe(now, Duration::from_millis(64), initial);
+        let budget = |time: Instant| WorkBudget {
+            class,
+            deadline: Some(time + Duration::from_millis(12)),
+        };
+        assert!(!lane.allows(budget(now), now));
+        let later = now + Duration::from_secs(3);
+        assert!(lane.allows(budget(later), later));
+        assert_eq!(lane.estimate_at(class, later), Duration::from_millis(8));
+        let much_later = now + Duration::from_secs(30);
+        assert_eq!(lane.estimate_at(class, much_later), initial);
+        lane.estimates[class as usize].observe(later, Duration::from_millis(40), initial);
+        assert!(!lane.allows(budget(later), later));
+    }
+
+    #[test]
+    fn optional_submission_blocks_admission_until_collected() {
+        let now = Instant::now();
+        let mut lane = GpuWorkLane::new(Duration::from_millis(1), Duration::ZERO);
+        let receipt = GpuReceipt {
+            complete: Arc::new(OnceLock::new()),
+            started: now,
+        };
+        lane.optional = Some(Flight {
+            class: GpuWorkClass::TerrainPrefetch,
+            receipt: receipt.clone(),
+        });
+        let budget = WorkBudget {
+            class: GpuWorkClass::Prediction,
+            deadline: None,
+        };
+        assert!(!receipt.ready(), "new receipt is not complete");
+        assert!(
+            !lane.allows(budget, now),
+            "a second optional job must not be admitted"
+        );
+        receipt
+            .complete
+            .set(now + Duration::from_millis(7))
+            .expect("first completion");
+        assert_eq!(receipt.elapsed(), Some(Duration::from_millis(7)));
+        assert!(
+            !lane.allows(budget, now),
+            "completion must be collected before admission"
+        );
+        lane.collect(now + Duration::from_millis(7));
+        assert!(
+            lane.allows(budget, now + Duration::from_millis(7)),
+            "completed work must release the optional lane"
+        );
+        assert_eq!(
+            lane.estimate_at(
+                GpuWorkClass::TerrainPrefetch,
+                now + Duration::from_millis(7)
+            ),
+            Duration::from_millis(7)
+        );
+        assert_eq!(
+            lane.estimate_at(GpuWorkClass::Prediction, now + Duration::from_millis(7)),
+            Duration::from_millis(1)
+        );
+    }
+
+    #[test]
+    fn admission_respects_foreground_and_class_specific_guard() {
+        let mut lane = GpuWorkLane::new(Duration::from_millis(3), Duration::from_millis(1));
+        let now = Instant::now();
+        let budget = |class, ms| WorkBudget {
+            class,
+            deadline: Some(now + Duration::from_millis(ms)),
+        };
+        assert!(!lane.allows(budget(GpuWorkClass::ReplayFrame, 3), now));
+        assert!(lane.allows(budget(GpuWorkClass::ReplayFrame, 4), now));
+        lane.estimates[GpuWorkClass::Prediction as usize].observe(
+            now,
+            Duration::from_millis(9),
+            lane.initial_estimate,
+        );
+        assert!(!lane.allows(budget(GpuWorkClass::Prediction, 4), now));
+        assert!(lane.allows(budget(GpuWorkClass::ReplayFrame, 4), now));
+        lane.foreground = Some(GpuReceipt {
+            started: now,
+            complete: Arc::new(OnceLock::new()),
+        });
+        assert!(!lane.allows(
+            WorkBudget {
+                class: GpuWorkClass::ReplayFrame,
+                deadline: None
+            },
+            now
+        ));
+    }
+}

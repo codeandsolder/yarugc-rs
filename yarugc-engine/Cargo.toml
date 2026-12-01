@@ -10,11 +10,18 @@ keywords = ["game", "simulation", "gpu"]
 categories = ["game-development", "simulation"]
 readme = "README.md"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[dependencies]
 anyhow = "1"
+wgpu.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 profiling = "1.0.18"
 rayon = "1.11"
 tokio = { version = "1.48", features = ["rt", "sync", "macros"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgpu"] }
 
 [lints]
 workspace = true
