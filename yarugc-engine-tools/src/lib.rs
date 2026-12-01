@@ -703,7 +703,23 @@ mod tests {
             [Some(-2.0), Some(3.0), None, None],
             "signed support and out-of-range vertex handling"
         );
-        let actual = read_words::<VisualPose>(gpu, &result, 0, 4)?;
+        verify_resolved_support(gpu, &result, origin)?;
+        let no_hit = read_words::<VisualPose>(gpu, &empty, 0, 1)?;
+        assert_eq!(
+            no_hit[0].correction.map(f32::to_bits),
+            [0; 4],
+            "no geometry has no correction"
+        );
+        Ok(())
+    }
+
+    fn verify_resolved_support(
+        gpu: GpuContext<'_>,
+        result: &wgpu::Buffer,
+        origin: [f64; 3],
+    ) -> Result<()> {
+        use yarugc_engine::terrain::support::VisualPose;
+        let actual = read_words::<VisualPose>(gpu, result, 0, 4)?;
         for (pose, correction) in actual.iter().zip([
             [0.0, 3.0, 0.0, 1.0],
             [0.0, -2.0, 0.0, 1.0],
@@ -722,12 +738,6 @@ mod tests {
                 );
             }
         }
-        let no_hit = read_words::<VisualPose>(gpu, &empty, 0, 1)?;
-        assert_eq!(
-            no_hit[0].correction.map(f32::to_bits),
-            [0; 4],
-            "no geometry has no correction"
-        );
         Ok(())
     }
 

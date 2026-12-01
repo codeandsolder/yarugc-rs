@@ -270,7 +270,7 @@ mod tests {
             for (i, value) in [base, -base].into_iter().enumerate() {
                 let actual = f64::from(phase.cells[i]) + f64::from(phase.fraction[i]);
                 assert!(
-                    (actual - value * f64::from(frequency)).abs() < 2e-7,
+                    value.mul_add(-f64::from(frequency), actual).abs() < 2e-7,
                     "large lattice remains precise"
                 );
             }
