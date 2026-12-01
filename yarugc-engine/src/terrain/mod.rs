@@ -9,11 +9,10 @@
 use i_love_proland::terrain::TERRAIN_TICKS_PER_METRE as TICKS_PER_METRE;
 use i_love_proland::terrain::{REFINEMENT_AMPLITUDES, Region, RegionChart};
 use std::io;
-mod kernel;
 mod points;
 mod projection;
+use crate::kernel::Kernel;
 use crate::readback::{PendingReadback, RecordedReadback};
-use kernel::Kernel;
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 /// Resident collision meshes, contact queries and sweep prediction.
