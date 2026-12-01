@@ -4,6 +4,10 @@
 //! Ordered compute dispatch with sequential buffer bindings.
 //!
 //! Terrain, physics and geometry share device/encoder binding mechanics.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "Shared compute internals are crate-visible; unreachable_pub rejects a public type in this private module."
+)]
 #[derive(Debug)]
 pub(super) struct Kernel {
     pipeline: wgpu::ComputePipeline,
