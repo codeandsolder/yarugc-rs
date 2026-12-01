@@ -149,7 +149,9 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
+#[test]
+#[ignore = "CPU broad-phase benchmark"]
+fn adaptive_support_candidate_benchmark() -> Result<()> {
     for clearance in [2.0, 100.0, 1000.0] {
         benchmark(clearance, 15)?;
     }
