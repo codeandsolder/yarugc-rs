@@ -301,7 +301,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
     ) -> Result<UploadStats> {
         let geometry = self.validate(&plan, derived)?;
         let stats = plan.write_sources(queue, vertices, anchors)?;
-        self.commit(plan, geometry);
+        self.commit(plan, &geometry);
         Ok(stats)
     }
 
@@ -337,11 +337,11 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         derived: impl IntoIterator<Item = u32>,
     ) -> Result<()> {
         let geometry = self.validate(&plan, derived)?;
-        self.commit(plan, geometry);
+        self.commit(plan, &geometry);
         Ok(())
     }
 
-    fn commit(&mut self, plan: SlotPlan<K, A>, geometry: HashSet<u32>) {
+    fn commit(&mut self, plan: SlotPlan<K, A>, geometry: &HashSet<u32>) {
         let uploads = plan.uploads;
         let version = Arc::new(());
         let mut next = HashMap::with_capacity(uploads.len());
