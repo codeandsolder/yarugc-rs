@@ -1,43 +1,43 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Bounded native trace recording and viewport queries.
+//! Frame-oriented native trace history and viewport queries.
 
+mod capture;
 mod renderer;
-mod trace;
+pub use capture::Capture;
 pub use renderer::{TimelineLabel, TimelineRenderer, TimelineRow, TimelineView};
-pub use trace::TraceLayer;
+pub use wgpu_profiler;
 
 use anyhow::{Context, Result};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        Arc,
+        atomic::{AtomicU64, Ordering},
     },
-    time::Instant,
+    time::Duration,
 };
 
-/// Identifies a time domain. Only calibrated clocks may share a domain.
+/// Independent timestamp domains. GPU time is not assumed to be CPU time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Clock(pub u64);
 
 impl Clock {
-    /// Monotonic host clock relative to capture creation.
+    /// Puffin's monotonic host clock.
     pub const CPU: Self = Self(0);
+    /// The device timestamp clock.
+    pub const GPU: Self = Self(1);
 }
 
-/// Lane type, extensible to counters and other producers.
+/// Lane type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaneKind {
-    /// One instrumented host thread.
+    /// A profiled host thread.
     Cpu,
-    /// One GPU queue or execution stream.
+    /// A GPU execution stream.
     Gpu,
-    /// An external interval producer.
-    External,
 }
 
 /// Metadata attached to a lane.
@@ -52,160 +52,80 @@ pub struct LaneInfo {
 }
 
 /// A completed interval in nanoseconds within its lane's clock domain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     /// Start timestamp.
     pub start: u64,
-    /// End timestamp, inclusive of zero-duration markers.
+    /// End timestamp.
     pub end: u64,
-    /// Static label; no allocation on the producer hot path.
-    pub name: &'static str,
+    /// Shared label; no allocation on the capture hot path.
+    pub name: Arc<str>,
     /// Nested row index.
     pub depth: u16,
     /// Stable category color, packed as little-endian RGBA.
     pub color: u32,
 }
 
-#[derive(Debug)]
-struct Source {
-    info: LaneInfo,
-    receiver: Receiver<Span>,
-    dropped: Arc<AtomicU64>,
+/// Retained decoded-history budget, excluding backend working memory and GPU buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryLimits {
+    /// Maximum accounted retained bytes across all lanes.
+    pub bytes: NonZeroUsize,
+    /// Maximum elapsed history, measured at application frame boundaries.
+    pub duration: Duration,
 }
 
-#[derive(Debug)]
-struct Shared {
-    epoch: Instant,
-    active: AtomicBool,
-    sources: Mutex<Vec<Lane>>,
-    capacity: NonZeroUsize,
-    next_clock: AtomicU64,
-}
-
-/// Shared registration and recording control. Cloning does not allocate.
-#[derive(Clone, Debug)]
-pub struct Capture(Arc<Shared>);
-
-impl Capture {
-    /// Start a capture with a bounded per-producer pending queue.
-    #[must_use = "Use the new result."]
-    pub fn new(capacity: NonZeroUsize) -> Self {
-        Self(Arc::new(Shared {
-            epoch: Instant::now(),
-            active: AtomicBool::new(true),
-            sources: Mutex::new(Vec::new()),
-            capacity,
-            next_clock: AtomicU64::new(1),
-        }))
-    }
-
-    /// Pause or resume admission of new scopes and external events.
-    pub fn set_recording(&self, active: bool) {
-        self.0.active.store(active, Ordering::Relaxed);
-    }
-
-    /// Allocate an independent timestamp domain for a new GPU or external clock.
-    #[must_use = "Use the new clock result."]
-    pub fn new_clock(&self) -> Clock {
-        Clock(self.0.next_clock.fetch_add(1, Ordering::Relaxed))
-    }
-
-    /// Whether new scopes and external events are being admitted.
-    #[must_use = "Use the recording result."]
-    pub fn recording(&self) -> bool {
-        self.0.active.load(Ordering::Relaxed)
-    }
-
-    /// Host-relative monotonic nanoseconds.
-    #[must_use = "Use the now result."]
-    pub fn now(&self) -> u64 {
-        u64::try_from(self.0.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
-    }
-
-    /// Register the calling thread under its Rust name and thread identity.
-    #[must_use = "Use the thread result."]
-    pub fn thread(&self) -> Producer {
-        let thread = std::thread::current();
-        self.lane(LaneInfo {
-            name: Arc::from(format!(
-                "{} ({:?})",
-                thread.name().unwrap_or("CPU thread"),
-                thread.id()
-            )),
-            kind: LaneKind::Cpu,
-            clock: Clock::CPU,
-        })
-    }
-
-    /// Register an independent source. Keep its producer for its lifetime.
-    #[must_use = "Use the lane result."]
-    pub fn lane(&self, info: LaneInfo) -> Producer {
-        let (sender, receiver) = mpsc::sync_channel(self.0.capacity.get());
-        let dropped = Arc::new(AtomicU64::new(0));
-        self.0
-            .sources
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(Lane {
-                source: Source {
-                    info,
-                    receiver,
-                    dropped: Arc::clone(&dropped),
-                },
-                history: VecDeque::new(),
-                rows: BTreeMap::new(),
-                evicted: 0,
-            });
-        Producer {
-            capture: self.clone(),
-            sender,
-            dropped,
-        }
-    }
-
-    /// Move newly registered producers to the sole history owner.
-    fn take_sources(&self) -> Vec<Lane> {
-        std::mem::take(
-            &mut *self
-                .0
-                .sources
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-}
-
-/// Single-thread producer. Recording never locks the registration
-/// mutex, allocates labels or waits for the consumer.
-#[derive(Debug)]
-pub struct Producer {
-    capture: Capture,
-    sender: SyncSender<Span>,
-    dropped: Arc<AtomicU64>,
-}
-
-impl Producer {
-    /// Record a completed interval from an external clock or subsystem.
-    pub fn record(&self, span: Span) {
-        if self.capture.0.active.load(Ordering::Relaxed) {
-            self.send(span);
-        }
-    }
-
-    /// Count samples lost upstream, e.g. when a GPU timestamp ring fills.
-    pub fn report_dropped(&self, count: u64) {
-        self.dropped.fetch_add(count, Ordering::Relaxed);
-    }
-
-    fn send(&self, span: Span) {
-        if span.end < span.start || self.sender.try_send(span).is_err() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+impl Default for HistoryLimits {
+    fn default() -> Self {
+        Self {
+            bytes: NonZeroUsize::new(64 * 1024 * 1024).unwrap_or(NonZeroUsize::MIN),
+            duration: Duration::from_secs(10),
         }
     }
 }
 
-// A time-ordered deque and prefix maximum index. In the common case of
-// sequential, non-overlapping scopes, insertion and FIFO eviction are O(1).
+/// GPU availability for a particular CPU frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuFrame {
+    /// The asynchronous result has not arrived.
+    Pending,
+    /// Resolved device clock interval; not calibrated against the CPU.
+    Ready([u64; 2]),
+    /// No timestamps were available, or the backend discarded this frame.
+    Unavailable,
+}
+
+/// Host frame interval and the result of its GPU work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameSummary {
+    /// Monotonic host frame number.
+    pub id: u64,
+    /// Host frame start and end.
+    pub cpu: [u64; 2],
+    /// GPU completion state.
+    pub gpu: GpuFrame,
+    /// Intervals omitted because the decoded history budget was exhausted.
+    pub lost_spans: u64,
+}
+
+impl FrameSummary {
+    /// Host frame duration.
+    #[must_use = "Use the frame duration."]
+    pub const fn duration_ns(self) -> u64 {
+        self.cpu[1].saturating_sub(self.cpu[0])
+    }
+}
+
+#[derive(Debug)]
+struct Frame {
+    summary: FrameSummary,
+    // These are consumer-side references for eviction, never producer queues.
+    spans: Vec<(usize, Span)>,
+    bytes: usize,
+}
+
+// A time-ordered deque and prefix maximum index. Sequential insertion
+// and FIFO eviction are constant-time; delayed scopes can arrive out of order.
 #[derive(Debug, Default)]
 struct Row {
     spans: VecDeque<Span>,
@@ -228,14 +148,14 @@ impl Row {
         self.reindex_from(index);
     }
 
-    fn remove(&mut self, span: Span) -> Result<()> {
+    fn remove(&mut self, span: &Span) -> Result<()> {
         let start = self.spans.partition_point(|s| s.start < span.start);
         let index = self
             .spans
             .iter()
             .skip(start)
             .take_while(|s| s.start == span.start)
-            .position(|s| *s == span)
+            .position(|s| s == span)
             .map(|offset| start + offset)
             .context("history and row index disagree")?;
         self.spans.remove(index);
@@ -263,41 +183,27 @@ impl Row {
     }
 }
 
-/// History of one producer, indexed by nesting depth.
+/// Indexed history of a single source.
 #[derive(Debug)]
 pub struct Lane {
-    source: Source,
-    history: VecDeque<Span>,
+    info: LaneInfo,
     rows: BTreeMap<u16, Row>,
-    evicted: u64,
 }
 
 impl Lane {
     /// Lane identity and clock.
-    #[must_use = "Use the info result."]
+    #[must_use = "Use lane metadata."]
     pub const fn info(&self) -> &LaneInfo {
-        &self.source.info
+        &self.info
     }
 
-    /// Producer-side loss, including queue overflow.
-    #[must_use = "Use the dropped result."]
-    pub fn dropped(&self) -> u64 {
-        self.source.dropped.load(Ordering::Relaxed)
-    }
-
-    /// History loss due to the configured capacity.
-    #[must_use = "Use the evicted result."]
-    pub const fn evicted(&self) -> u64 {
-        self.evicted
-    }
-
-    /// Observed nesting rows, in depth order. Empty rows are retained to avoid reflow.
+    /// Observed nesting rows, in depth order.
     pub fn depths(&self) -> impl Iterator<Item = u16> + '_ {
         self.rows.keys().copied()
     }
 
     /// Latest retained interval end in this lane.
-    #[must_use = "Use the latest result."]
+    #[must_use = "Use the latest timestamp."]
     pub fn latest(&self) -> Option<u64> {
         self.rows
             .values()
@@ -305,108 +211,117 @@ impl Lane {
             .max()
     }
 
-    /// Query only intervals intersecting a time range, including long spans
-    /// beginning before the viewport and asynchronously delivered spans.
+    /// Query intervals intersecting a time range.
     pub fn visible(&self, depth: u16, start: u64, end: u64) -> impl Iterator<Item = &Span> {
         self.rows
             .get(&depth)
             .into_iter()
             .flat_map(move |row| row.visible(start, end))
     }
-
-    fn evict_oldest(&mut self) -> Result<()> {
-        if let Some(old) = self.history.front().copied() {
-            self.rows
-                .get_mut(&old.depth)
-                .context("retained span has no row")?
-                .remove(old)?;
-            self.history.pop_front();
-            self.evicted = self.evicted.saturating_add(1);
-        }
-        Ok(())
-    }
-
-    fn drain(&mut self, capacity: usize) -> Result<bool> {
-        let mut changed = false;
-        while self.history.len() > capacity {
-            self.evict_oldest()?;
-            changed = true;
-        }
-        // Bound consumer work even if producers continuously refill.
-        for _ in 0..capacity {
-            let Ok(span) = self.source.receiver.try_recv() else {
-                break;
-            };
-            if self.history.len() == capacity {
-                self.evict_oldest()?;
-            }
-            self.rows.entry(span.depth).or_default().insert(span);
-            self.history.push_back(span);
-            changed = true;
-        }
-        Ok(changed)
-    }
 }
 
-/// Sole consumer of a capture. History is bounded independently per lane.
+/// Consumer-side, globally bounded index of completed frame snapshots.
+/// The upstream profilers own recording and asynchronous readback.
 #[derive(Debug)]
 pub struct History {
-    capture: Capture,
     lanes: Vec<Lane>,
-    capacity: NonZeroUsize,
+    frames: VecDeque<Frame>,
+    limits: HistoryLimits,
+    bytes: usize,
+    expired: u64,
+    gpu_dropped: u64,
+    lost_spans: u64,
     revision: u64,
     identity: u64,
 }
 
 impl History {
-    /// Attach the sole history consumer.
-    #[must_use = "Use the new result."]
-    pub fn new(capture: Capture, capacity: NonZeroUsize) -> Self {
+    fn new(limits: HistoryLimits) -> Self {
         static IDENTITIES: AtomicU64 = AtomicU64::new(0);
         Self {
-            capture,
             lanes: Vec::new(),
-            capacity,
+            frames: VecDeque::new(),
+            limits,
+            bytes: 0,
+            expired: 0,
+            gpu_dropped: 0,
+            lost_spans: 0,
             revision: 0,
             identity: IDENTITIES.fetch_add(1, Ordering::Relaxed),
         }
     }
 
-    /// Drain pending producers and report whether retained content changed.
-    ///
-    /// # Errors
-    /// Reports an inconsistent retained row index.
-    pub fn collect(&mut self) -> Result<bool> {
-        let sources = self.capture.take_sources();
-        let mut changed = !sources.is_empty();
-        self.lanes.extend(sources);
-        for lane in &mut self.lanes {
-            changed |= lane.drain(self.capacity.get())?;
-        }
-        if changed {
-            self.revision = self.revision.wrapping_add(1);
-        }
-        Ok(changed)
+    /// Current history limits.
+    #[must_use = "Use the current limits."]
+    pub const fn limits(&self) -> HistoryLimits {
+        self.limits
     }
 
-    /// Stable registration-ordered lanes.
-    #[must_use = "Use the lanes result."]
+    /// Accounted retained bytes (not a process RSS measurement).
+    #[must_use = "Use the retained byte count."]
+    pub const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Number of evicted frames.
+    #[must_use = "Use the expired frame count."]
+    pub const fn expired(&self) -> u64 {
+        self.expired
+    }
+
+    /// Number of backend GPU frames discarded before completion.
+    #[must_use = "Use the dropped GPU count."]
+    pub const fn gpu_dropped(&self) -> u64 {
+        self.gpu_dropped
+    }
+
+    /// Number of individual spans omitted by the history budget.
+    #[must_use = "Use the omitted span count."]
+    pub const fn lost_spans(&self) -> u64 {
+        self.lost_spans
+    }
+
+    /// Stable lane indices.
+    #[must_use = "Use the lanes."]
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
     }
 
+    /// Retained frame summaries, oldest first.
+    pub fn frames(&self) -> impl DoubleEndedIterator<Item = FrameSummary> + ExactSizeIterator + '_ {
+        self.frames.iter().map(|frame| frame.summary)
+    }
+
+    /// Find a retained frame by its host identity.
+    #[must_use = "Use the selected frame."]
+    pub fn frame(&self, id: u64) -> Option<FrameSummary> {
+        self.frames
+            .iter()
+            .find(|frame| frame.summary.id == id)
+            .map(|frame| frame.summary)
+    }
+
+    /// Prefer the newest resolved frame, without pairing unrelated CPU/GPU data.
+    #[must_use = "Use the live frame."]
+    pub fn live_frame(&self) -> Option<FrameSummary> {
+        self.frames()
+            .rev()
+            .find(|frame| frame.gpu != GpuFrame::Pending)
+            .or_else(|| self.frames().next_back())
+    }
+
     /// Latest retained end in a single clock domain.
-    #[must_use = "Use the latest result."]
+    #[must_use = "Use the latest timestamp."]
     pub fn latest(&self, clock: Clock) -> Option<u64> {
         self.lanes
             .iter()
-            .filter(|lane| lane.info().clock == clock)
+            .filter(|lane| lane.info.clock == clock)
             .filter_map(Lane::latest)
             .max()
     }
 
     /// Content revision for retained rendering.
-    #[must_use = "Use the revision result."]
+    #[must_use = "Use the content revision."]
     pub const fn revision(&self) -> u64 {
         self.revision
     }
@@ -414,197 +329,195 @@ impl History {
     const fn identity(&self) -> u64 {
         self.identity
     }
-}
 
-impl Drop for History {
-    fn drop(&mut self) {
-        // Closing the window must not disconnect already-instrumented threads.
-        let mut sources = self
-            .capture
-            .0
-            .sources
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.lanes.append(&mut sources);
-        *sources = std::mem::take(&mut self.lanes);
-    }
-}
-
-/// Explicit tick-to-nanosecond transform. Never infer CPU/GPU synchronization
-/// from submission or asynchronous completion times.
-#[derive(Clone, Copy, Debug)]
-pub struct GpuClock {
-    /// Device timestamp anchor.
-    pub tick_origin: u64,
-    /// Corresponding nanosecond value in the lane's declared clock domain.
-    pub ns_origin: u64,
-    /// GPU tick period in nanoseconds.
-    pub period_ns: f64,
-}
-
-impl GpuClock {
-    /// Convert a GPU timestamp relative to the anchor without first rounding
-    /// the potentially very large absolute tick value.
-    #[must_use]
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Subtract integer ticks before converting a finite, checked, nonnegative duration."
-    )]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "Subtract integer ticks before converting a finite, checked, nonnegative duration."
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "Subtract integer ticks before converting a finite, checked, nonnegative duration."
-    )]
-    pub fn nanoseconds(self, tick: u64) -> Option<u64> {
-        if !self.period_ns.is_finite() || self.period_ns <= 0.0 {
-            return None;
-        }
-        let offset = (tick.abs_diff(self.tick_origin) as f64 * self.period_ns).round();
-        if !offset.is_finite() || offset >= u64::MAX as f64 {
-            return None;
-        }
-        let offset = offset as u64;
-        if tick >= self.tick_origin {
-            self.ns_origin.checked_add(offset)
-        } else {
-            self.ns_origin.checked_sub(offset)
-        }
-    }
-
-    /// Convert and record one raw GPU timestamp pair.
-    /// Returns false for an invalid clock, wrap or out-of-domain pair.
-    pub fn record(
-        self,
-        producer: &Producer,
-        ticks: [u64; 2],
-        name: &'static str,
-        depth: u16,
-        color: u32,
-    ) -> bool {
-        let Some(start) = self.nanoseconds(ticks[0]) else {
-            return false;
-        };
-        let Some(end) = self.nanoseconds(ticks[1]) else {
-            return false;
-        };
-        if ticks[1] < ticks[0] || end < start {
-            return false;
-        }
-        producer.record(Span {
-            start,
-            end,
-            name,
-            depth,
-            color,
+    fn register_lane(&mut self, info: LaneInfo) -> usize {
+        let index = self.lanes.len();
+        self.lanes.push(Lane {
+            info,
+            rows: BTreeMap::new(),
         });
-        true
+        self.revision = self.revision.wrapping_add(1);
+        index
+    }
+
+    fn begin_frame(&mut self, summary: FrameSummary) -> Result<()> {
+        let bytes = size_of::<Frame>();
+        while self.bytes.saturating_add(bytes) > self.limits.bytes.get() && !self.frames.is_empty()
+        {
+            self.evict_oldest()?;
+        }
+        if bytes > self.limits.bytes.get() {
+            self.expired = self.expired.saturating_add(1);
+            return Ok(());
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.frames.push_back(Frame {
+            summary,
+            spans: Vec::new(),
+            bytes,
+        });
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    fn add_span(&mut self, frame_id: u64, lane: usize, span: Span) -> Result<()> {
+        // Account for both index entries, eviction key and label storage.
+        // Count shared labels per span conservatively.
+        let bytes =
+            size_of::<(usize, Span)>() + size_of::<Span>() + size_of::<u64>() + span.name.len();
+        // Never evict the destination frame or newer frames just to append a
+        // delayed result. Oversized frames are explicitly marked incomplete.
+        while self.bytes.saturating_add(bytes) > self.limits.bytes.get()
+            && self
+                .frames
+                .front()
+                .is_some_and(|frame| frame.summary.id < frame_id)
+        {
+            self.evict_oldest()?;
+        }
+        let Some(frame) = self
+            .frames
+            .iter_mut()
+            .rev()
+            .find(|frame| frame.summary.id == frame_id)
+        else {
+            return Ok(());
+        };
+        if self.bytes.saturating_add(bytes) > self.limits.bytes.get() {
+            frame.summary.lost_spans = frame.summary.lost_spans.saturating_add(1);
+            self.lost_spans = self.lost_spans.saturating_add(1);
+            return Ok(());
+        }
+        let lane_data = self.lanes.get_mut(lane).context("missing indexed lane")?;
+        frame.bytes = frame.bytes.saturating_add(bytes);
+        self.bytes = self.bytes.saturating_add(bytes);
+        lane_data
+            .rows
+            .entry(span.depth)
+            .or_default()
+            .insert(span.clone());
+        frame.spans.push((lane, span));
+        Ok(())
+    }
+
+    fn finish_gpu(&mut self, id: u64, state: GpuFrame) {
+        if let Some(frame) = self.frames.iter_mut().find(|frame| frame.summary.id == id) {
+            frame.summary.gpu = state;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn discard_gpu(&mut self, id: u64) {
+        self.gpu_dropped = self.gpu_dropped.saturating_add(1);
+        self.finish_gpu(id, GpuFrame::Unavailable);
+    }
+
+    fn evict_oldest(&mut self) -> Result<()> {
+        let Some(frame) = self.frames.pop_front() else {
+            return Ok(());
+        };
+        for (lane, span) in &frame.spans {
+            let rows = &mut self
+                .lanes
+                .get_mut(*lane)
+                .context("missing indexed lane")?
+                .rows;
+            let row = rows.get_mut(&span.depth).context("missing indexed row")?;
+            row.remove(span)?;
+            // Release high-water allocations after a budget reduction.
+            if row.spans.capacity() > row.spans.len().saturating_mul(2).max(64) {
+                row.spans.shrink_to_fit();
+                row.max_end.shrink_to_fit();
+            }
+        }
+        self.bytes = self.bytes.saturating_sub(frame.bytes);
+        self.expired = self.expired.saturating_add(1);
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    fn evict(&mut self, now: u64) -> Result<()> {
+        let age_limit = u64::try_from(self.limits.duration.as_nanos()).unwrap_or(u64::MAX);
+        while self.frames.front().is_some_and(|frame| {
+            self.bytes > self.limits.bytes.get()
+                || now.saturating_sub(frame.summary.cpu[1]) > age_limit
+        }) {
+            self.evict_oldest()?;
+        }
+        Ok(())
+    }
+
+    fn set_limits(&mut self, limits: HistoryLimits, now: u64) -> Result<()> {
+        self.limits = limits;
+        self.evict(now)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn bounded_out_of_order_history_and_clock_domains() {
-        let capture = Capture::new(NonZeroUsize::new(3).unwrap());
-        let mut history = History::new(capture.clone(), NonZeroUsize::new(2).unwrap());
-        let gpu = capture.lane(LaneInfo {
-            name: Arc::from("GPU"),
-            kind: LaneKind::Gpu,
-            clock: Clock(1),
-        });
-        let span = |start, end| Span {
+
+    fn span(start: u64, end: u64) -> Span {
+        Span {
             start,
             end,
-            name: "test",
+            name: "test".into(),
             depth: 0,
             color: 0,
-        };
-        gpu.record(span(40, 50));
-        gpu.record(span(20, 100));
-        gpu.record(span(30, 35));
-        gpu.record(span(0, 5));
-        assert!(
-            history.collect().unwrap(),
-            "initial registration and events"
-        );
-        assert!(history.collect().unwrap(), "bounded drain leaves one event");
-        let lane = &history.lanes()[0];
-        assert_eq!(lane.dropped(), 1, "overflow reported");
-        assert_eq!(lane.evicted(), 1, "history capped");
-        assert_eq!(
-            lane.visible(0, 45, 46).copied().collect::<Vec<_>>(),
-            [span(20, 100)],
-            "long interval remains visible"
-        );
-        assert_eq!(lane.info().clock, Clock(1), "GPU clock not fabricated");
-    }
-
-    #[test]
-    fn reopen_preserves_producers_and_history() {
-        let capture = Capture::new(NonZeroUsize::new(8).unwrap());
-        let cpu = capture.thread();
-        {
-            let mut first = History::new(capture.clone(), NonZeroUsize::new(8).unwrap());
-            cpu.record(Span {
-                start: 0,
-                end: 1,
-                name: "before",
-                depth: 0,
-                color: 0,
-            });
-            assert!(first.collect().unwrap());
         }
-        cpu.record(Span {
-            start: 2,
-            end: 3,
-            name: "after",
-            depth: 0,
-            color: 0,
-        });
-        let mut second = History::new(capture, NonZeroUsize::new(8).unwrap());
-        assert!(second.collect().unwrap());
-        assert_eq!(second.lanes()[0].visible(0, 0, u64::MAX).count(), 2);
     }
 
     #[test]
-    fn gpu_tick_precision() {
-        let clock = GpuClock {
-            tick_origin: u64::MAX - 100,
-            ns_origin: 1000,
-            period_ns: 2.5,
-        };
-        assert_eq!(clock.nanoseconds(u64::MAX - 98), Some(1005));
-        assert_eq!(clock.nanoseconds(u64::MAX - 102), Some(995));
-    }
-
-    #[test]
-    fn external_events_respect_pause() {
-        let capture = Capture::new(NonZeroUsize::new(8).unwrap());
-        let mut history = History::new(capture.clone(), NonZeroUsize::new(8).unwrap());
-        let cpu = capture.thread();
-        let event = Span {
-            start: 0,
-            end: 10,
-            name: "external interval",
-            depth: 0,
-            color: 0,
-        };
-        cpu.record(event);
-        capture.set_recording(false);
-        cpu.record(Span {
-            start: 20,
-            end: 30,
-            ..event
+    fn global_budget_and_late_gpu_result() -> Result<()> {
+        let mut h = History::new(HistoryLimits {
+            bytes: NonZeroUsize::new(4096).context("budget")?,
+            duration: Duration::from_nanos(10),
         });
-        assert!(history.collect().unwrap(), "one event collected");
+        let lane = h.register_lane(LaneInfo {
+            name: "CPU".into(),
+            kind: LaneKind::Cpu,
+            clock: Clock::CPU,
+        });
+        h.begin_frame(FrameSummary {
+            id: 1,
+            cpu: [0, 10],
+            gpu: GpuFrame::Pending,
+            lost_spans: 0,
+        })?;
+        h.add_span(1, lane, span(0, 8))?;
+        h.begin_frame(FrameSummary {
+            id: 2,
+            cpu: [10, 20],
+            gpu: GpuFrame::Pending,
+            lost_spans: 0,
+        })?;
+        h.add_span(2, lane, span(5, 15))?;
+        h.finish_gpu(1, GpuFrame::Ready([100, 110]));
         assert_eq!(
-            history.lanes()[0].visible(0, 0, u64::MAX).count(),
-            1,
-            "paused event omitted"
+            h.live_frame().map(|f| f.id),
+            Some(1),
+            "live chooses complete frame"
         );
+        h.evict(21)?;
+        assert_eq!(h.frames().count(), 1, "old frame removed");
+        assert_eq!(
+            h.lanes()[lane].visible(0, 0, 20).count(),
+            1,
+            "late interval retained"
+        );
+        h.finish_gpu(1, GpuFrame::Ready([100, 110]));
+        assert!(
+            h.frame(1).is_none(),
+            "late result cannot recreate an expired frame"
+        );
+        h.set_limits(
+            HistoryLimits {
+                bytes: NonZeroUsize::MIN,
+                duration: Duration::MAX,
+            },
+            21,
+        )?;
+        assert_eq!(h.bytes(), 0, "global byte cap");
+        Ok(())
     }
 }

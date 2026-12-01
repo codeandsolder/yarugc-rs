@@ -227,6 +227,20 @@ impl ProfilerWindow {
                             self.panel.follow_live()
                         }
                         Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
+                        Key::Character(c) if c.as_str() == "[" => {
+                            self.panel.adjust_budget(true, false)?
+                        }
+                        Key::Character(c) if c.as_str() == "]" => {
+                            self.panel.adjust_budget(true, true)?
+                        }
+                        Key::Character(c) if c.as_str() == "," => {
+                            self.panel.adjust_budget(false, false)?
+                        }
+                        Key::Character(c) if c.as_str() == "." => {
+                            self.panel.adjust_budget(false, true)?
+                        }
+                        Key::Named(NamedKey::PageUp) => self.panel.step_frame(false),
+                        Key::Named(NamedKey::PageDown) => self.panel.step_frame(true),
                         _ => {}
                     }
                 }
@@ -242,6 +256,7 @@ impl ProfilerWindow {
     /// # Errors
     /// Reports resource preparation errors or unrecoverable surface loss.
     pub fn redraw(&mut self) -> Result<()> {
+        profiling::scope!("Profiler window");
         if self.occluded || self.panel.view().extent.contains(&0) {
             return Ok(());
         }
@@ -279,7 +294,13 @@ impl ProfilerWindow {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("profiler frame"),
             });
+        let capture = self.panel.capture().clone();
+        let profiler = capture.gpu_profiler();
+        let query = profiler
+            .as_ref()
+            .map(|profiler| profiler.begin_pass_query("Profiler window", &mut encoder));
         {
+            profiling::scope!("Profiler encode");
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("profiler timeline and labels"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -296,10 +317,18 @@ impl ProfilerWindow {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: query
+                    .as_ref()
+                    .and_then(|query| query.render_pass_timestamp_writes()),
                 ..Default::default()
             });
             self.panel.draw(&mut pass);
         }
+        if let Some((profiler, query)) = profiler.as_ref().zip(query) {
+            profiler.end_query(&mut encoder, query);
+        }
+        drop(profiler);
+        capture.resolve_gpu(&mut encoder);
         self.queue.submit([encoder.finish()]);
         self.target.window.pre_present_notify();
         self.queue.present(frame);

@@ -1,7 +1,7 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Clock, History, Span};
+use super::{Clock, FrameSummary, GpuFrame, History, Span};
 use crate::buffer::{BufferUpdate, ResidentBuffer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct TimelineView {
     /// Start timestamp per clock domain, in nanoseconds.
     pub origins: BTreeMap<Clock, u64>,
+    /// Optional per-clock clipping to the selected host frame.
+    pub clips: BTreeMap<Clock, [u64; 2]>,
+    /// Host frame selected in the overview strip.
+    pub frame: Option<u64>,
     /// Visible duration in nanoseconds (zero renders no events).
     pub duration: u64,
     /// Physical output dimensions.
@@ -124,6 +128,47 @@ impl TimelineView {
             .saturating_add(u32::try_from(delta).unwrap_or(u32::MAX))
     }
 
+    /// Number of recent frame columns that fit the overview strip.
+    #[must_use = "Use the overview capacity."]
+    pub fn overview_capacity(&self) -> usize {
+        usize::try_from(self.extent[0].saturating_sub(self.label_width) / 5).unwrap_or(0)
+    }
+
+    /// Frame bars in the overview strip, oldest to newest.
+    pub fn overview<'a>(
+        &self,
+        history: &'a History,
+    ) -> impl Iterator<Item = (u32, FrameSummary)> + 'a {
+        let count = self.overview_capacity().min(history.frames().len());
+        let skip = history.frames().len().saturating_sub(count);
+        let left = self.label_width;
+        history
+            .frames()
+            .skip(skip)
+            .enumerate()
+            .filter_map(move |(i, frame)| {
+                Some((
+                    left.checked_add(u32::try_from(i).ok()?.checked_mul(5)?)?,
+                    frame,
+                ))
+            })
+    }
+
+    /// Resolve a click in the recent-frame overview.
+    #[must_use = "Use the selected overview frame."]
+    pub fn overview_hit(&self, history: &History, x: u32) -> Option<FrameSummary> {
+        self.overview(history)
+            .find(|(left, _)| x >= *left && x - *left < 5)
+            .map(|(_, frame)| frame)
+    }
+
+    /// Intersect a query with the selected frame when frame-locked.
+    fn bounds(&self, clock: Clock, start: u64, end: u64) -> Option<[u64; 2]> {
+        let [lo, hi] = self.clips.get(&clock).copied().unwrap_or([0, u64::MAX]);
+        let bounds = [start.max(lo), end.min(hi)];
+        (bounds[0] <= bounds[1]).then_some(bounds)
+    }
+
     /// Exact retained interval under a pixel, independent of display LOD.
     #[must_use = "Use the hit result."]
     pub fn hit<'a>(&self, history: &'a History, x: u32, y: u32) -> Option<(usize, &'a Span)> {
@@ -143,6 +188,7 @@ impl TimelineView {
         };
         let start = origin.saturating_add(offset(x - self.label_width));
         let end = origin.saturating_add(offset(x - self.label_width + 1));
+        let [start, end] = self.bounds(lane.info().clock, start, end)?;
         lane.visible(row.depth, start, end)
             .filter(|span| span.name.contains(&self.filter))
             .min_by_key(|span| span.end - span.start)
@@ -158,7 +204,7 @@ struct Rect {
 }
 
 /// Visible label placement in physical pixels.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct TimelineLabel {
     /// The original trace interval, not an aggregated overview value.
     pub span: Span,
@@ -200,6 +246,51 @@ impl Geometry {
 
     #[expect(
         clippy::cast_precision_loss,
+        reason = "Overview bars use bounded pixel coordinates and frame duration ratios."
+    )]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Normalized overview ratios are converted to render coordinates."
+    )]
+    fn overview(&mut self, history: &History, view: &TimelineView) {
+        let bottom = view.header_height.saturating_sub(view.row_height) as f32;
+        let row_height = view.row_height as f32;
+        let top = bottom - row_height;
+        let scale = history
+            .frames()
+            .rev()
+            .take(view.overview_capacity())
+            .map(FrameSummary::duration_ns)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        for (x, frame) in view.overview(history) {
+            let ratio = (frame.duration_ns() as f64 / scale as f64) as f32;
+            let x = x as f32;
+            let color = if view.frame == Some(frame.id) {
+                [250, 231, 141, 255]
+            } else if frame.gpu == GpuFrame::Pending {
+                [110, 125, 145, 255]
+            } else if frame.duration_ns() > 33_333_333 {
+                [219, 111, 92, 255]
+            } else {
+                [72, 179, 155, 255]
+            };
+            self.rect(
+                view.extent,
+                [
+                    x,
+                    (bottom - 2.0 - ratio * (row_height - 4.0)).max(top),
+                    x + 4.0,
+                    bottom - 2.0,
+                ],
+                color,
+            );
+        }
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
         reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
     )]
     #[expect(
@@ -229,6 +320,7 @@ impl Geometry {
             ],
             [18, 24, 34, 255],
         );
+        self.overview(history, view);
         for row in view.rows(history) {
             let y = row.y as f32;
             let bottom = row.y.saturating_add(view.row_height.max(1)).min(height) as f32;
@@ -261,18 +353,24 @@ impl Geometry {
             let Some(&origin) = view.origins.get(&lane.info().clock) else {
                 continue;
             };
-            let end = origin.saturating_add(view.duration);
+            let Some([start, end]) = view.bounds(
+                lane.info().clock,
+                origin,
+                origin.saturating_add(view.duration),
+            ) else {
+                continue;
+            };
             let pixel = |ns: u64| {
                 (ns.saturating_sub(origin).min(view.duration) as f64 / view.duration as f64
                     * f64::from(timeline_width)) as f32
             };
             let mut last_tiny = None;
             for span in lane
-                .visible(row.depth, origin, end)
+                .visible(row.depth, start, end)
                 .filter(|span| span.name.contains(&view.filter))
             {
-                let x0 = pixel(span.start);
-                let x1 = pixel(span.end);
+                let x0 = pixel(span.start.max(start));
+                let x1 = pixel(span.end.min(end));
                 if x0 >= timeline_width as f32 {
                     continue;
                 }
@@ -280,7 +378,10 @@ impl Geometry {
                 // for subpixel intervals; picking still uses the original spans.
                 let tiny = x1 - x0 < 1.0;
                 let bucket = x0.floor() as u32;
-                let selected = view.selected == Some((row.lane, *span));
+                let selected = view
+                    .selected
+                    .as_ref()
+                    .is_some_and(|(lane, selected)| *lane == row.lane && selected == span);
                 if tiny && last_tiny == Some(bucket) && !selected {
                     continue;
                 }
@@ -310,7 +411,7 @@ impl Geometry {
                 }
                 if bounds[2] - bounds[0] >= 16.0 {
                     self.labels.push(TimelineLabel {
-                        span: *span,
+                        span: span.clone(),
                         bounds,
                     });
                 }

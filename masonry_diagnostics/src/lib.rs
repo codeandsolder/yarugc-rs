@@ -23,12 +23,12 @@ use std::time::UNIX_EPOCH;
 #[cfg(not(target_arch = "wasm32"))]
 use time::macros::format_description;
 use tracing::Subscriber;
+#[cfg(not(target_arch = "wasm32"))]
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing_subscriber::fmt::time::UtcTime;
 use tracing_subscriber::prelude::*;
-#[cfg(not(target_arch = "wasm32"))]
-use tracing_subscriber::{EnvFilter, registry::LookupSpan};
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Get the tracing subscriber we wish to set-up for a non-web platform with the given `default_level`.
@@ -36,10 +36,7 @@ use tracing_subscriber::{EnvFilter, registry::LookupSpan};
 /// Returns the subscriber and any recoverable configuration errors.
 fn default_tracing_subscriber_native(
     default_level: LevelFilter,
-) -> (
-    impl Subscriber + for<'lookup> LookupSpan<'lookup>,
-    Vec<Box<dyn Error>>,
-) {
+) -> (impl Subscriber, Vec<Box<dyn Error>>) {
     // Use EnvFilter to allow the user to override the log level without recompiling.
     let env_filter_builder = EnvFilter::builder()
         .with_default_directive(default_level.into())
@@ -147,31 +144,22 @@ fn default_tracing_subscriber_wasm(
     )
 }
 
-/// Constructs the default native tracing subscriber, including the optional
-/// Tracy layer. The span registry remains exposed to compose additional
-/// host-owned layers (for example the native YARUGC timeline).
+/// Constructs a default tracing subscriber with a given `max_level` filter.
 ///
 /// Recoverable configuration errors are returned alongside the subscriber.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use = "Install or inspect the constructed tracing subscriber."]
-pub fn default_tracing_subscriber(
-    max_level: LevelFilter,
-) -> (
-    impl Subscriber + for<'lookup> LookupSpan<'lookup>,
-    Vec<Box<dyn Error>>,
-) {
-    default_tracing_subscriber_native(max_level)
-}
-
-/// Constructs the default browser tracing subscriber.
-///
-/// Recoverable configuration errors are returned alongside the subscriber.
-#[cfg(target_arch = "wasm32")]
 #[must_use = "Install or inspect the constructed tracing subscriber."]
 pub fn default_tracing_subscriber(
     max_level: LevelFilter,
 ) -> (impl Subscriber, Vec<Box<dyn Error>>) {
-    default_tracing_subscriber_wasm(max_level)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        default_tracing_subscriber_native(max_level)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        default_tracing_subscriber_wasm(max_level)
+    }
 }
 
 /// An Error indicating that a tracing subscriber has been set before.

@@ -1,33 +1,36 @@
 # Native profiler
 
-A host-owned native secondary window and reusable GPU-rendered timeline panel for YARUGC. Run the live CPU/GPU example with `cargo run --release -p yarugc-profiler --example live`.
+An embedded native secondary window and reusable GPU-rendered timeline panel. CPU capture uses Puffin; GPU capture uses wgpu-profiler. Both are upstream libraries, not parallel YARUGC recording implementations.
+
+```sh
+cargo run --release -p yarugc-profiler --example live -- --history-mib 64 --history-seconds 10
+```
 
 ## Integration
 
-Create a shared `Capture`, install its `TraceLayer` in the host tracing subscriber before launching workers, and create a `ProfilerWindow` from the host's window, surface, adapter, device, queue and shared font renderer. Route events by its window ID and call `request_redraw` at the desired update cadence. The host can instead embed `ProfilerPanel` into its own render pass. Each instrumented CPU thread gets a separate lane; existing `profiling::scope!`, `#[profiling::function]`, `profiling::finish_frame!`, and ordinary tracing spans are captured without duplicate instrumentation. External sources can register independent lanes with `Capture::lane`.
+Use the `profiling/profile-with-puffin` feature for the host's existing `profiling::scope!` and `#[profiling::function]` instrumentation. Do not select another mutually exclusive `profiling` backend in the same binary. Ordinary tracing remains available for logging, but is no longer captured as profiling scopes.
 
-```rust
-use std::num::NonZeroUsize;
-use tracing_subscriber::prelude::*;
-use yarugc_profiler::profiler::{Capture, TraceLayer};
+Create one host-owned `Capture` before starting workers, then call `capture.attach_gpu(GpuContext { device, queue })` once if GPU timestamps are supported. Request the adapter's supported intersection with `GpuProfiler::ALL_WGPU_TIMER_FEATURES` when creating the device. Share the capture with `ProfilerWindow` or `ProfilerPanel`.
 
-let capture = Capture::new(NonZeroUsize::new(8192).unwrap());
-tracing_subscriber::registry()
-    .with(TraceLayer::new(capture.clone()))
-    .try_init()?;
-// Pass capture to the profiler panel/window; existing instrumentation works.
-```
+The application owns the frame boundary, including the profiler's own rendering:
 
-Set the `profiling/profile-with-tracing` Cargo feature in the application, not `profiling/profile-with-tracy`: those backends are mutually exclusive. To also use Tracy, compose a `tracing_tracy::TracyLayer` on the same registry (or enable `masonry_diagnostics/tracy` and compose the native layer onto its default subscriber). A host can add per-layer filters for hot or noisy targets. The native layer records enter/exit execution slices rather than an async span's total lifetime; it does not record ordinary logging events. Frame marks become zero-duration timeline markers.
+1. Poll the device without waiting and call `capture.collect_gpu()` before preparing the next frame.
+2. Encode application passes using the shared `capture.gpu_profiler()`, opening and closing upstream queries. Drop the borrow, call `capture.resolve_gpu(&mut encoder)`, then submit.
+3. Draw the profiler window once using the already completed capture. It records its own CPU preparation/encoding and GPU pass into the current frame automatically.
+4. After application and overlay submissions, and after the CPU scopes have exited, call `capture.finish_frame()` exactly once. Do not additionally call `profiling::finish_frame!()`. This closes the Puffin frame and starts asynchronous GPU mapping for that same host frame.
 
-Use the engine's asynchronous `TimestampRing` to resolve GPU intervals and `GpuClock` to translate raw tick pairs into nanoseconds. Uncalibrated GPU clocks use their own domain (`Capture::new_clock`), marked GPU*; the relative horizontal ruler does not imply CPU/GPU synchronization. A genuinely calibrated GPU clock can use `Clock::CPU`. No blocking GPU wait or per-event widget is required.
+Live mode selects the newest completed snapshot. When GPU work is still in flight, it may show the most recent earlier resolved frame; the status shows frame ID and lag. CPU and GPU data are joined by host frame ID, never by the arrival time of an asynchronous map. The GPU clock is independent and shown as GPU*, not a claim of nanosecond CPU/GPU synchronization.
 
 ## Controls
 
-- Mouse wheel over timeline: anchored zoom; wheel over lane headers or Shift+wheel: vertical scroll.
+- Click the frame-duration overview to inspect a frame; Page Up/Down steps through retained frames. F returns to live mode.
+- Wheel over timeline: anchored zoom; wheel over lane headers or Shift+wheel: vertical scroll.
 - Drag: pan; click event: inspect exact duration and freeze viewport; click lane header: collapse nesting.
-- Space: pause/resume capture; F: follow live; Home: reset; /: edit filter, Enter: confirm, Escape: clear; arrows: pan/scroll.
+- Space: pause/resume capture; Home: reset; /: edit filter, Enter: confirm, Escape: clear; arrows: pan/scroll.
+- [ and ] halve/double memory budget; comma and period halve/double time budget. Hosts can also set exact `HistoryLimits` values via the capture or panel API.
 
 ## Rendering and retention
 
-Bounded per-producer queues and bounded per-lane history report dropped and expired intervals. Sorted depth rows permit viewport queries, including overlapping long intervals. The renderer clips to the visible time range, coalesces subpixel intervals, and uses one instanced rectangle draw plus one shared-atlas glyph draw (20 and 16 bytes per instance respectively). GPU buffers are retained and only changed ranges are uploaded. Neither OS-wide sampling nor automatic CPU/GPU clock calibration is provided by this panel.
+The host owns one rolling trace history, independent of window lifetime. The default global budget is 64 MiB of accounted decoded entries and ten seconds of completed frame history, whichever expires first. Whole older frames are evicted; oversized frames can omit individual intervals and report the loss. This is a decoded-history budget, not a hard process RSS cap: Puffin's active frame and metadata, allocation capacity, and GPU query/readback resources are separate. A paused capture keeps its retained frames.
+
+The timeline has sorted nesting rows, viewport clipping, subpixel coalescing, a retained rectangle instance buffer and shared-atlas glyph instances. The native window uses one render pass with two instanced draws (20 and 16 bytes per instance respectively), updating changed GPU ranges. No per-event UI widgets, blocking GPU timer waits, or duplicate CPU capture backend. Long-running worker scopes are delivered when their outermost Puffin scope exits; instrumentation is not OS-wide sampling.

@@ -21,27 +21,23 @@ use winit::{
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
-use yarugc_engine::{gpu_work::GpuContext, timing::TimestampRing};
+use yarugc_engine::gpu_work::GpuContext;
 use yarugc_profiler::{
     PanelOptions, ProfilerWindow, WindowAction, WindowTarget,
-    profiler::{Capture, GpuClock, LaneInfo, LaneKind, Producer, TraceLayer},
+    profiler::{Capture, HistoryLimits, wgpu_profiler::GpuProfiler},
 };
 
 const FRAME: Duration = Duration::from_millis(33);
-const PURPLE: u32 = u32::from_le_bytes([144, 99, 202, 255]);
 
 struct GpuWork {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     binding: wgpu::BindGroup,
-    ring: Option<TimestampRing<()>>,
-    clock: Option<GpuClock>,
-    lane: Producer,
 }
 
 impl GpuWork {
-    fn new(gpu: GpuContext<'_>, capture: &Capture) -> Result<Self> {
+    fn new(gpu: GpuContext<'_>) -> Self {
         let device = gpu.device;
         let queue = gpu.queue;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -70,92 +66,40 @@ impl GpuWork {
                 resource: output.as_entire_binding(),
             }],
         });
-        let ring = if device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-            Some(TimestampRing::new(
-                device,
-                queue,
-                8,
-                1,
-                "profiler example timestamps",
-            )?)
-        } else {
-            None
-        };
-        let lane = capture.lane(LaneInfo {
-            name: if ring.is_some() {
-                "Compute queue".into()
-            } else {
-                "Timestamps unavailable".into()
-            },
-            kind: LaneKind::Gpu,
-            clock: capture.new_clock(),
-        });
-        Ok(Self {
+        Self {
             device: device.clone(),
             queue: queue.clone(),
             pipeline,
             binding,
-            ring,
-            clock: None,
-            lane,
-        })
+        }
     }
 
-    fn tick(&mut self, recording: bool) -> Result<()> {
-        self.device.poll(wgpu::PollType::Poll)?;
-        if let Some(ring) = &mut self.ring {
-            let period_ns = ring.period_ns();
-            let wrapped = ring.wrapped();
-            ring.collect(|sample| {
-                for ticks in sample.ticks {
-                    let clock = *self.clock.get_or_insert(GpuClock {
-                        tick_origin: ticks[0],
-                        ns_origin: 1 << 50,
-                        period_ns,
-                    });
-                    if !clock.record(&self.lane, ticks, "Compute dispatch", 0, PURPLE) {
-                        self.lane.report_dropped(1);
-                    }
-                }
-            })?;
-            self.lane
-                .report_dropped(ring.wrapped().saturating_sub(wrapped));
-        }
-        let mut token = if recording {
-            self.ring.as_mut().and_then(|ring| ring.reserve(()))
-        } else {
-            None
-        };
-        if recording && self.ring.is_some() && token.is_none() {
-            self.lane.report_dropped(1);
-        }
+    fn tick(&self, capture: &Capture) {
+        profiling::scope!("Host compute dispatch");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let profiler = capture.gpu_profiler();
+        let query = profiler
+            .as_ref()
+            .map(|profiler| profiler.begin_pass_query("Compute dispatch", &mut encoder));
         {
-            let timestamp_writes = self.ring.as_ref().zip(token.as_ref()).map(|(ring, token)| {
-                wgpu::ComputePassTimestampWrites {
-                    query_set: ring.query_set(),
-                    beginning_of_pass_write_index: Some(token.query_base()),
-                    end_of_pass_write_index: Some(token.query_base() + 1),
-                }
-            });
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("example workload"),
-                timestamp_writes,
+                timestamp_writes: query
+                    .as_ref()
+                    .and_then(|query| query.compute_pass_timestamp_writes()),
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.binding, &[]);
             pass.dispatch_workgroups(256, 1, 1);
         }
-        if let Some((ring, token)) = self.ring.as_ref().zip(token.as_mut()) {
-            ring.resolve(&mut encoder, token)?;
+        if let Some((profiler, query)) = profiler.as_ref().zip(query) {
+            profiler.end_query(&mut encoder, query);
         }
+        drop(profiler);
+        capture.resolve_gpu(&mut encoder);
         self.queue.submit([encoder.finish()]);
-        if let Some((ring, token)) = self.ring.as_mut().zip(token) {
-            ring.submitted(token)?;
-        }
-        Ok(())
     }
 }
 
@@ -184,7 +128,7 @@ impl App {
         }))?;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+                required_features: adapter.features() & GpuProfiler::ALL_WGPU_TIMER_FEATURES,
                 ..Default::default()
             }))?;
         let gpu = GpuContext {
@@ -199,7 +143,8 @@ impl App {
             ))),
             0,
         );
-        self.gpu = Some(GpuWork::new(gpu, &self.capture)?);
+        self.capture.attach_gpu(gpu)?;
+        self.gpu = Some(GpuWork::new(gpu));
         self.window = Some(ProfilerWindow::new(
             target,
             gpu,
@@ -208,6 +153,19 @@ impl App {
             self.capture.clone(),
             PanelOptions::default(),
         )?);
+        Ok(())
+    }
+
+    fn frame(&mut self) -> Result<()> {
+        if let Some(gpu) = &self.gpu {
+            gpu.device.poll(wgpu::PollType::Poll)?;
+            self.capture.collect_gpu()?;
+            gpu.tick(&self.capture);
+        }
+        if let Some(window) = &mut self.window {
+            window.redraw()?;
+        }
+        self.capture.finish_frame()?;
         Ok(())
     }
 
@@ -227,6 +185,14 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::RedrawRequested)
+            && self.window.as_ref().is_some_and(|window| window.id() == id)
+        {
+            if let Err(error) = self.frame() {
+                self.fail(event_loop, error);
+            }
+            return;
+        }
         if let Some(window) = self.window.as_mut().filter(|window| window.id() == id) {
             match window.handle_event(&event) {
                 Ok(WindowAction::Continue) => {}
@@ -240,15 +206,6 @@ impl ApplicationHandler for App {
         let now = Instant::now();
         if now >= self.next_frame {
             self.next_frame = now + FRAME;
-            if let Some(gpu) = &mut self.gpu {
-                let recording = self.capture.recording();
-                profiling::scope!("Host frame / submit");
-                if let Err(error) = gpu.tick(recording) {
-                    self.fail(event_loop, error);
-                    return;
-                }
-                profiling::finish_frame!();
-            }
             if let Some(window) = &self.window {
                 window.request_redraw();
             }
@@ -265,13 +222,36 @@ fn cpu_work(iterations: u32) {
     std::hint::black_box(value);
 }
 
+fn history_limits() -> Result<HistoryLimits> {
+    let mut limits = HistoryLimits::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let value = args.next().context("missing profiler option value")?;
+        match flag.as_str() {
+            "--history-mib" => {
+                let bytes = value
+                    .parse::<usize>()?
+                    .checked_mul(1024 * 1024)
+                    .context("history byte budget overflow")?;
+                limits.bytes =
+                    NonZeroUsize::new(bytes).context("history memory budget must be positive")?;
+            }
+            "--history-seconds" => {
+                limits.duration = Duration::try_from_secs_f64(value.parse()?)?;
+                anyhow::ensure!(
+                    !limits.duration.is_zero(),
+                    "history duration must be positive"
+                );
+            }
+            _ => anyhow::bail!("unknown profiler option: {flag}"),
+        }
+    }
+    Ok(limits)
+}
+
 fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
-    let capture = Capture::new(NonZeroUsize::new(8192).context("capture capacity")?);
-    use tracing_subscriber::prelude::*;
-    tracing_subscriber::registry()
-        .with(TraceLayer::new(capture.clone()))
-        .try_init()?;
+    let capture = Capture::new(history_limits()?)?;
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::new();
     for index in 0..4_u32 {

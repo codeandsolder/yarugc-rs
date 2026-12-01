@@ -110,14 +110,14 @@ impl Task {
         if token.cancelled() {
             return None;
         }
-        let _scope = match class {
-            WorkClass::Terrain => tracing::info_span!("Terrain"),
-            WorkClass::Scatter => tracing::info_span!("Scatter"),
-            WorkClass::Prediction => tracing::info_span!("Prediction"),
-            WorkClass::Causal => tracing::info_span!("Causal simulation"),
-            WorkClass::Replay => tracing::info_span!("Replay"),
-        }
-        .entered();
+        let class_name = match class {
+            WorkClass::Terrain => "Terrain",
+            WorkClass::Scatter => "Scatter",
+            WorkClass::Prediction => "Prediction",
+            WorkClass::Causal => "Causal simulation",
+            WorkClass::Replay => "Replay",
+        };
+        profiling::scope!("Engine task", class_name);
         match run {
             Work::Once(run) => {
                 run(token);
