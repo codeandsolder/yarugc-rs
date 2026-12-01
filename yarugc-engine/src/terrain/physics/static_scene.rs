@@ -7,9 +7,8 @@
 //! the resident terrain grid. The tree is independent of render LOD, and
 //! traversal is entirely on GPU.
 use super::{invalid, storage};
+use crate::bvh::{Bounds, Node, build};
 use std::io;
-
-const LEAF_TRIANGLES: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
 /// Authored static collision triangle in the local metric frame.
@@ -41,84 +40,12 @@ impl Triangle {
     }
 
     fn bounds(self) -> Bounds {
-        Bounds {
-            min: std::array::from_fn(|i| self.a[i].min(self.b[i]).min(self.c[i])),
-            max: std::array::from_fn(|i| self.a[i].max(self.b[i]).max(self.c[i])),
-        }
+        Bounds::triangle([
+            self.a,
+            [self.b[0], self.b[1], self.b[2]],
+            [self.c[0], self.c[1], self.c[2]],
+        ])
     }
-}
-
-#[derive(Clone, Copy)]
-struct Bounds {
-    min: [f32; 3],
-    max: [f32; 3],
-}
-
-impl Bounds {
-    fn union(self, other: Self) -> Self {
-        Self {
-            min: std::array::from_fn(|i| self.min[i].min(other.min[i])),
-            max: std::array::from_fn(|i| self.max[i].max(other.max[i])),
-        }
-    }
-
-    fn widest_axis(self) -> usize {
-        let span: [f32; 3] = std::array::from_fn(|i| self.max[i] - self.min[i]);
-        (0..3)
-            .max_by(|&a, &b| span[a].total_cmp(&span[b]))
-            .unwrap_or(0)
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Node {
-    min: [f32; 3],
-    first: u32,
-    max: [f32; 3],
-    count: u32,
-    escape: u32,
-    padding: [u32; 3],
-}
-
-/// Preorder traversal with escape links.
-///
-/// A leaf references a contiguous triangle range. No traversal stack,
-/// recursion or fixed depth on GPU.
-fn build(nodes: &mut Vec<Node>, triangles: &mut [Triangle], first: u32) -> io::Result<()> {
-    let bounds = triangles
-        .iter()
-        .map(|t| t.bounds())
-        .reduce(Bounds::union)
-        .ok_or_else(|| invalid("empty static collision node"))?;
-    let index = nodes.len();
-    nodes.push(Node {
-        min: bounds.min,
-        max: bounds.max,
-        first,
-        count: 0,
-        escape: 0,
-        padding: [0; 3],
-    });
-    if triangles.len() <= LEAF_TRIANGLES {
-        nodes[index].count = u32::try_from(triangles.len()).map_err(io::Error::other)?;
-    } else {
-        let axis = bounds.widest_axis();
-        let mid = triangles.len() / 2;
-        let key = |t: &Triangle| {
-            let b = t.bounds();
-            b.min[axis].mul_add(0.5, b.max[axis] * 0.5)
-        };
-        triangles.select_nth_unstable_by(mid, |a, b| key(a).total_cmp(&key(b)));
-        let (left, right) = triangles.split_at_mut(mid);
-        build(nodes, left, first)?;
-        let offset = first
-            .checked_add(u32::try_from(mid).map_err(io::Error::other)?)
-            .ok_or_else(|| invalid("static collision index overflow"))?;
-        build(nodes, right, offset)?;
-    }
-    nodes[index].escape = u32::try_from(nodes.len()).map_err(io::Error::other)?;
-    Ok(())
 }
 
 /// Immutable resident BVH and full-resolution collision triangles.
@@ -164,7 +91,7 @@ impl StaticScene {
             });
             triangles.push(bytemuck::Zeroable::zeroed());
         } else {
-            build(&mut nodes, &mut triangles, 0)?;
+            build(&mut nodes, &mut triangles, 0, |triangle| triangle.bounds())?;
         }
         Ok(Self {
             nodes: storage(device, "static collision BVH", bytemuck::cast_slice(&nodes))?,
@@ -194,7 +121,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut nodes = Vec::new();
-        build(&mut nodes, &mut triangles, 0)?;
+        build(&mut nodes, &mut triangles, 0, |triangle| triangle.bounds())?;
         let mut counts = vec![0; triangles.len()];
         for (i, n) in nodes.iter().enumerate() {
             assert!(

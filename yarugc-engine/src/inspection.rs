@@ -7,7 +7,10 @@ use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::scene::{SceneConfig, Viewport};
+use crate::{
+    bvh::{self, Bounds, Node},
+    scene::{SceneConfig, Viewport},
+};
 
 type Vec3 = [f32; 3];
 
@@ -129,14 +132,123 @@ fn intersection(
     let transverse = cross(offset, edge1);
     let bary_v = dot(direction, transverse) / det;
     let distance = dot(edge2, transverse) / det;
-    (bary_u >= 0. && bary_v >= 0. && bary_u + bary_v <= 1. && (0. ..=4.).contains(&distance))
+    (bary_u >= 0. && bary_v >= 0. && bary_u + bary_v <= 1. && (0. ..4.).contains(&distance))
         .then_some(distance)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PickTriangle {
+    positions: [Vec3; 3],
+    group: u32,
+    ordinal: usize,
+}
+
+impl PickTriangle {
+    fn bounds(&self) -> Bounds {
+        Bounds::triangle(self.positions)
+    }
+
+    fn distance(&self, origin: Vec3, direction: Vec3) -> Option<f32> {
+        let [first, second, third] = self.positions;
+        intersection(origin, direction, first, second, third)
+    }
+}
+
+/// CPU picking reuses the same immutable escape-link tree as static physics.
+/// Keep positions only, rather than a second copy of the GPU vertex stream.
+#[derive(Debug)]
+struct Picking {
+    triangles: Vec<PickTriangle>,
+    nodes: Vec<Node>,
+}
+
+impl Picking {
+    fn new(vertices: &[Vertex]) -> Result<Self> {
+        let mut triangles = vertices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(ordinal, triangle)| PickTriangle {
+                positions: triangle.map(|vertex| vertex.position),
+                group: triangle[0].group,
+                ordinal,
+            })
+            .collect::<Vec<_>>();
+        let mut nodes = Vec::new();
+        if !triangles.is_empty() {
+            bvh::build(&mut nodes, &mut triangles, 0, PickTriangle::bounds)?;
+        }
+        Ok(Self { triangles, nodes })
+    }
+
+    fn pick(&self, origin: Vec3, direction: Vec3) -> u32 {
+        if origin.iter().chain(&direction).any(|x| !x.is_finite()) {
+            return 0;
+        }
+        let mut best: Option<(f32, usize, u32)> = None;
+        let mut index = 0;
+        while let Some(node) = self.nodes.get(index) {
+            // Do not prune at the current best f32 distance: the triangle
+            // intersection rounds differently from the f64 slab calculation.
+            if !ray_intersects_bounds(node, origin, direction) {
+                index = node.escape as usize;
+                continue;
+            }
+            if node.count != 0 {
+                for triangle in
+                    &self.triangles[node.first as usize..(node.first + node.count) as usize]
+                {
+                    if let Some(distance) = triangle.distance(origin, direction)
+                        && best.is_none_or(|(previous, ordinal, _)| {
+                            distance
+                                .total_cmp(&previous)
+                                .then(triangle.ordinal.cmp(&ordinal))
+                                .is_lt()
+                        })
+                    {
+                        best = Some((distance, triangle.ordinal, triangle.group));
+                    }
+                }
+            }
+            index += 1;
+        }
+        best.map_or(0, |(_, _, group)| group)
+    }
+}
+
+fn ray_intersects_bounds(node: &Node, origin: Vec3, direction: Vec3) -> bool {
+    let mut near = 0.0_f64;
+    let mut far = 4.0_f64;
+    for axis in 0..3 {
+        // Expand by a small floating-point roundoff allowance in normalized
+        // render space. This only broadens traversal; triangle tests still
+        // decide the actual intersection.
+        let min = f64::from(node.min[axis].next_down());
+        let max = f64::from(node.max[axis].next_up());
+        let start = f64::from(origin[axis]);
+        let delta = f64::from(direction[axis]);
+        if delta == 0.0 {
+            if start < min || start > max {
+                return false;
+            }
+        } else {
+            let first = (min - start) / delta;
+            let second = (max - start) / delta;
+            near = near.max(first.min(second));
+            far = far.min(first.max(second));
+            if near > far {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// GPU-resident geometry. Group identities remain independent of the camera.
 #[derive(Debug)]
 pub struct InspectionMesh {
-    vertices: Vec<Vertex>,
+    picking: Picking,
     buffer: wgpu::Buffer,
     uniform: wgpu::Buffer,
     selection: wgpu::Buffer,
@@ -164,22 +276,7 @@ impl InspectionMesh {
         let Some((origin, direction)) = camera.ray(aspect, point) else {
             return 0;
         };
-        self.vertices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .filter_map(|t| {
-                intersection(
-                    origin,
-                    direction,
-                    t[0].position,
-                    t[1].position,
-                    t[2].position,
-                )
-                .map(|distance| (distance, t[0].group))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(0, |(_, group)| group)
+        self.picking.pick(origin, direction)
     }
 }
 
@@ -335,8 +432,9 @@ impl InspectionRenderer {
                 },
             ],
         });
+        let picking = Picking::new(&vertices)?;
         Ok(InspectionMesh {
-            vertices,
+            picking,
             buffer,
             uniform,
             selection,
@@ -407,6 +505,48 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn spatial_picking_matches_original_triangle_order() -> Result<()> {
+        let mut vertices = Vec::new();
+        for row in 0..16_u16 {
+            for column in 0..16_u16 {
+                let x = f32::from(column) * 0.25;
+                let y = f32::from(row) * 0.25;
+                for layer in [0.5, 0.0, 0.0] {
+                    let group = u32::try_from(vertices.len() / 3 + 1)?;
+                    for position in [[x, y, layer], [x + 0.2, y, layer], [x, y + 0.2, layer]] {
+                        vertices.push(Vertex {
+                            position,
+                            normal: [0., 0., 1.],
+                            group,
+                        });
+                    }
+                }
+            }
+        }
+        let picking = Picking::new(&vertices)?;
+        assert!(picking.nodes.len() > 1);
+        for row in 0..33_u16 {
+            for column in 0..33_u16 {
+                let origin = [f32::from(column) * 0.125, f32::from(row) * 0.125, -2.];
+                let direction = [0., 0., 1.];
+                let expected = vertices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter_map(|triangle| {
+                        let [first, second, third] = triangle.map(|vertex| vertex.position);
+                        intersection(origin, direction, first, second, third)
+                            .map(|distance| (distance, triangle[0].group))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map_or(0, |(_, group)| group);
+                assert_eq!(picking.pick(origin, direction), expected, "{origin:?}");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn ray_hits_only_visible_depth_range() {
         let a = [-1., -1., 0.];
