@@ -151,6 +151,7 @@ pub struct RegionalSurface {
     stitch: Kernel,
     weld: Kernel,
     cut: CutCache,
+    revision: Option<Arc<()>>,
     layout: PatchLayout,
     config: RegionalConfig,
 }
@@ -238,6 +239,7 @@ impl RegionalSurface {
                 &grid,
             ),
             cut: CutCache::new(config.grid),
+            revision: None,
         })
     }
 
@@ -262,7 +264,14 @@ impl RegionalSurface {
                 .all(|tile| tile.source.points.len() == self.config.grid.points()),
             "regional source does not match patch grid"
         );
-        arena.sources().plan(
+        ensure!(
+            self.revision.as_ref().map_or_else(
+                || arena.sources().is_empty(),
+                |revision| Arc::ptr_eq(revision, arena.sources().revision())
+            ),
+            "regional evaluator does not own this arena revision"
+        );
+        let plan = arena.sources().plan(
             tiles.iter().map(|tile| {
                 (
                     tile.slot,
@@ -274,7 +283,9 @@ impl RegionalSurface {
                 )
             }),
             UploadMode::RawSource,
-        )
+        )?;
+        arena.check_mode(UploadMode::RawSource, &plan)?;
+        Ok(plan)
     }
 
     fn topology<'a>(tiles: &[RegionalTile<'a>]) -> Vec<Tile<'a>> {
@@ -318,6 +329,39 @@ impl RegionalSurface {
         tiles: &[RegionalTile<'_>],
     ) -> Result<RegionalUpdate> {
         let plan = self.plan(arena, tiles)?;
+        self.encode_plan(gpu, encoder, arena, tiles, plan)
+    }
+
+    /// Fork a published regional cut with the same plan used for all
+    /// copies, field refinement and seam updates. The previous arena stays
+    /// immutable and the evaluator advances to the new producer revision.
+    /// # Errors
+    /// Rejects incompatible sources, layouts, ownership or dependencies.
+    pub fn fork(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        anchor_layout: &wgpu::BindGroupLayout,
+        arena: &PatchArena<Chunk, PatchAnchor>,
+        tiles: &[RegionalTile<'_>],
+    ) -> Result<(PatchArena<Chunk, PatchAnchor>, RegionalUpdate)> {
+        let plan = self.plan(arena, tiles)?;
+        // Preflight dependencies before recording copies. All subsequent
+        // work is against the same immutable tile slice and source plan.
+        self.cut.plan(&Self::topology(tiles), plan.geometry())?;
+        let mut next = arena.fork_plan(gpu.device, encoder, anchor_layout, &plan)?;
+        let stats = self.encode_plan(gpu, encoder, &mut next, tiles, plan)?;
+        Ok((next, stats))
+    }
+
+    fn encode_plan(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        arena: &mut PatchArena<Chunk, PatchAnchor>,
+        tiles: &[RegionalTile<'_>],
+        plan: SlotPlan<Chunk, PatchAnchor>,
+    ) -> Result<RegionalUpdate> {
         let topology = Self::topology(tiles);
         let dirty = self.cut.plan(&topology, plan.geometry())?;
         let mut changed = tiles
@@ -337,6 +381,7 @@ impl RegionalSurface {
             dirty.weld.iter().map(|&index| tiles[index].slot),
         )?;
         self.cut.commit(&topology);
+        self.revision = Some(Arc::clone(arena.sources().revision()));
         Ok(RegionalUpdate {
             uploads,
             stitched_slots: dirty.stitch.len(),

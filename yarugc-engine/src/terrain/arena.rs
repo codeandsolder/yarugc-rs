@@ -4,7 +4,7 @@
 //! Resident GPU grid geometry with shared indexing and forkable ownership.
 
 use super::slots::{SlotCut, SlotPayload, SlotPlan, UploadMode, UploadStats};
-use crate::buffer::changed_upload_span;
+use crate::{buffer::changed_upload_span, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 use std::collections::HashSet;
@@ -164,6 +164,7 @@ pub struct PatchArena<K, A> {
     layout: PatchLayout,
     capacity: u32,
     sources: SlotCut<K, A>,
+    mode: Option<UploadMode>,
     vertices: Buffer,
     anchors: Buffer,
     anchor_bind: wgpu::BindGroup,
@@ -287,6 +288,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
             layout,
             capacity,
             sources,
+            mode: None,
             vertices,
             anchors,
             anchor_bind,
@@ -354,6 +356,9 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
     /// Reset source ownership on a change of authoritative source.
     pub fn clear_sources(&mut self) {
         self.sources.clear();
+        self.mode = None;
+        self.visible = 0;
+        self.commands.clear();
     }
 
     /// Publish packed source writes into the final draw buffer.
@@ -365,23 +370,41 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         queue: &wgpu::Queue,
         plan: SlotPlan<K, A>,
     ) -> Result<UploadStats> {
-        self.sources
-            .upload(plan, [], queue, &self.vertices, &self.anchors)
+        self.check_mode(UploadMode::Packed, &plan)?;
+        let stats = self
+            .sources
+            .upload(plan, [], queue, &self.vertices, &self.anchors)?;
+        self.mode = Some(UploadMode::Packed);
+        Ok(stats)
     }
 
     /// Publish raw source writes after encoding derived geometry updates.
     ///
     /// # Errors
     /// Rejects an obsolete plan, invalid derived slot or GPU destination.
-    pub fn upload_raw(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn upload_raw(
         &mut self,
         queue: &wgpu::Queue,
         plan: SlotPlan<K, A>,
         raw: &Buffer,
         derived: impl IntoIterator<Item = u32>,
     ) -> Result<UploadStats> {
-        self.sources
-            .upload(plan, derived, queue, raw, &self.anchors)
+        self.check_mode(UploadMode::RawSource, &plan)?;
+        let stats = self
+            .sources
+            .upload(plan, derived, queue, raw, &self.anchors)?;
+        self.mode = Some(UploadMode::RawSource);
+        Ok(stats)
+    }
+
+    pub(super) fn check_mode(&self, mode: UploadMode, plan: &SlotPlan<K, A>) -> Result<()> {
+        ensure!(
+            self.mode.is_none_or(|old| old == mode) && plan.mode() == mode,
+            "terrain source representation changed without clearing ownership"
+        );
+        ensure!(self.sources.owns(plan), "stale terrain arena plan");
+        Ok(())
     }
 
     /// Build and publish the layer-major indirect draw cut, excluding
@@ -432,24 +455,36 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
             * u64::try_from(size_of::<DrawIndexedIndirectArgs>())?)
     }
 
-    /// Fork final geometry while preserving the previous displayed cut.
+    /// Fork packed geometry and publish the exact same validated source plan.
     ///
-    /// Copies only retained slots needing their old final vertex bytes,
-    /// and only unchanged anchors. New full source writes are never
-    /// overwritten by an old copy, even though queue writes execute before
-    /// the submitted command encoder. The caller must encode the planned
-    /// raw-source refinement/weld for dirty slots when using `RawSource`.
+    /// The caller submits the encoder before drawing the returned cut.
+    /// Only unchanged ranges are copied from the old arena; host writes
+    /// cannot be overwritten by a queued old-slot copy.
     /// # Errors
-    /// Rejects invalid destination layout or prospective source cut.
-    pub fn fork(
+    /// Rejects invalid destination layout, source mode or prospective cut.
+    pub fn fork_packed(
+        &self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        anchor_layout: &wgpu::BindGroupLayout,
+        inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
+    ) -> Result<(Self, UploadStats)> {
+        let plan = self.sources.plan(inputs, UploadMode::Packed)?;
+        let mut next = self.fork_plan(gpu.device, encoder, anchor_layout, &plan)?;
+        let stats = next.upload_packed(gpu.queue, plan)?;
+        Ok((next, stats))
+    }
+
+    // Only the engine may expose a fork after publishing its exact plan.
+    pub(super) fn fork_plan(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         anchor_layout: &wgpu::BindGroupLayout,
-        inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
-        mode: UploadMode,
+        plan: &SlotPlan<K, A>,
     ) -> Result<Self> {
-        let plan = self.sources.plan(inputs, mode)?;
+        let mode = plan.mode();
+        self.check_mode(mode, plan)?;
         let mut next = Self::allocate(
             device,
             anchor_layout,
@@ -458,6 +493,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
             Some(self.indices.clone()),
         )?;
         next.sources.clone_from(&self.sources);
+        next.mode = self.mode;
         let stride = u64::try_from(self.layout.stride)?;
         let anchor_stride = u64::try_from(size_of::<A>())?;
         for entry in plan.uploads() {
