@@ -125,9 +125,9 @@ mod tests {
                     for bed in [-3000.0, 0.0, 3000.0] {
                         let r = chart.radius_m + bed;
                         let expected = [
-                            half + r * dot(direction, west),
-                            half + r * dot(direction, north),
-                            r * dot(direction, up) - chart.radius_m,
+                            r.mul_add(dot(direction, west), half),
+                            r.mul_add(dot(direction, north), half),
+                            r.mul_add(dot(direction, up), -chart.radius_m),
                         ];
                         // Check both horizontal broadphase margins against
                         // independent body-fixed double precision geometry.
@@ -142,13 +142,13 @@ mod tests {
                         // to verify the basis and the sagitta's sign.
                         let dlat = (xy[1] - half) / chart.radius_m;
                         let dlon = (xy[0] - half) / (chart.radius_m * chart.latitude_rad.cos());
-                        let coslat = lat.cos() * dlat.cos() - lat.sin() * dlat.sin();
+                        let coslat = lat.sin().mul_add(-dlat.sin(), lat.cos() * dlat.cos());
                         let sag_lon = 2.0 * (dlon * 0.5).sin().powi(2);
                         let sag_lat = 2.0 * (dlat * 0.5).sin().powi(2);
                         let actual = [
-                            half + r * coslat * dlon.sin(),
-                            half + r * (dlat.sin() + lat.sin() * coslat * sag_lon),
-                            bed - r * (sag_lat + lat.cos() * coslat * sag_lon),
+                            (r * coslat).mul_add(dlon.sin(), half),
+                            r.mul_add((lat.sin() * coslat).mul_add(sag_lon, dlat.sin()), half),
+                            r.mul_add(-(lat.cos() * coslat).mul_add(sag_lon, sag_lat), bed),
                         ];
                         for (a, b) in actual.into_iter().zip(expected) {
                             assert!(

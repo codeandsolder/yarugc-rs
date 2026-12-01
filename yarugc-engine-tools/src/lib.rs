@@ -88,7 +88,7 @@ mod tests {
         drop(cancelled);
         let other = ring.reserve(13).expect("cancelled slot recovered");
         assert!(ring.submitted(other).is_err(), "unresolved token rejected");
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         assert!(
             foreign.resolve(&mut encoder, &mut token).is_err(),
             "foreign ring cannot resolve"
@@ -113,7 +113,8 @@ mod tests {
             let mut token = ring
                 .reserve(frame)
                 .expect("available slot after collection");
-            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             for index in token.query_base()..token.query_base() + 4 {
                 encoder.write_timestamp(ring.query_set(), index);
             }
@@ -271,7 +272,7 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         mesh.encode_cull(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
         queue.submit([encoder.finish()]);
