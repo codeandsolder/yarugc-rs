@@ -92,5 +92,5 @@ fn resolve_poses(@builtin(global_invocation_id) id:vec3<u32>,
     }
     let valid=best>MISS;
     resolved[index]=VisualPose(p.origin,
-        vec4<f32>(p.up.xyz*select(0.0,best,valid),select(0.0,1.0,valid)));
+        select(vec4<f32>(0.0),vec4<f32>(p.up.xyz*best,1.0),valid));
 }

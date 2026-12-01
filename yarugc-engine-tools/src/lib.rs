@@ -690,7 +690,7 @@ mod tests {
                 &device,
                 &mut encoder,
                 None,
-                &[PoseQuery::new(origin, up, 0..0)?],
+                &[PoseQuery::new(origin, [-1.0, 0.0, 0.0], 0..0)?],
             )?
             .ok_or_else(|| io::Error::other("missing empty pose output"))?;
         queue.submit([encoder.finish()]);
@@ -724,7 +724,8 @@ mod tests {
         }
         let no_hit = read_words::<VisualPose>(gpu, &empty, 0, 1)?;
         assert_eq!(
-            no_hit[0].correction, [0.0; 4],
+            no_hit[0].correction.map(f32::to_bits),
+            [0; 4],
             "no geometry has no correction"
         );
         Ok(())
