@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 mod candidates;
 pub use candidates::SupportCandidates;
 
-/// Shared visual pose ABI; compose after SPLIT_POSITION_WGSL.
+/// Shared visual pose ABI; compose after `SPLIT_POSITION_WGSL`.
 pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl.inc");
 
 const SOURCE: &str = concat!(

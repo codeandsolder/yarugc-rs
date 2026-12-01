@@ -148,7 +148,7 @@ pub struct PatchAnchor {
 
 impl PatchAnchor {
     /// Build a terrain anchor for material coordinates projected onto the
-    /// local XZ plane. Other projections can supply their own TexturePhase.
+    /// local XZ plane. Other projections can supply their own `TexturePhase`.
     ///
     /// # Errors
     /// Rejects invalid repeat frequencies or projected lattice overflow.
@@ -161,7 +161,7 @@ impl PatchAnchor {
     }
 }
 
-/// Shared patch anchor shader declaration. Compose after SPLIT_POSITION_WGSL.
+/// Shared patch anchor shader declaration. Compose after `SPLIT_POSITION_WGSL`.
 pub const PATCH_ANCHOR_WGSL: &str = include_str!("patch_anchor.wgsl.inc");
 
 /// One visible patch in the ordered draw cut.

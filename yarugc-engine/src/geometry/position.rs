@@ -122,6 +122,72 @@ fn cell_fraction(cycles: f64) -> Result<(i32, f32)> {
 mod tests {
     use super::*;
     #[test]
+    fn shared_origin_shader_records_match_host_layout() -> Result<()> {
+        use crate::terrain::{arena::PatchAnchor, support::VisualPose};
+        use std::mem::offset_of;
+        let source = concat!(
+            include_str!("position.wgsl"),
+            include_str!("../terrain/patch_anchor.wgsl.inc"),
+            include_str!("../terrain/visual_pose.wgsl.inc"),
+        );
+        let module = naga::front::wgsl::parse_str(source)
+            .map_err(|error| anyhow::anyhow!(error.emit_to_string(source)))?;
+        for (name, size, offsets) in [
+            (
+                "SplitPosition",
+                size_of::<SplitPosition>(),
+                [
+                    offset_of!(SplitPosition, high),
+                    offset_of!(SplitPosition, low),
+                ],
+            ),
+            (
+                "TexturePhase",
+                size_of::<TexturePhase>(),
+                [
+                    offset_of!(TexturePhase, cells),
+                    offset_of!(TexturePhase, fraction),
+                ],
+            ),
+            (
+                "PatchAnchor",
+                size_of::<PatchAnchor>(),
+                [
+                    offset_of!(PatchAnchor, position),
+                    offset_of!(PatchAnchor, phase),
+                ],
+            ),
+            (
+                "VisualPose",
+                size_of::<VisualPose>(),
+                [
+                    offset_of!(VisualPose, origin),
+                    offset_of!(VisualPose, correction),
+                ],
+            ),
+        ] {
+            let ty = module
+                .types
+                .iter()
+                .find_map(|(_, ty)| (ty.name.as_deref() == Some(name)).then_some(ty))
+                .ok_or_else(|| anyhow::anyhow!("missing shader record {name}"))?;
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                anyhow::bail!("shader record {name} is not a struct");
+            };
+            assert_eq!(*span, u32::try_from(size)?, "record extent {name}");
+            assert_eq!(members.len(), offsets.len(), "member count {name}");
+            for (member, offset) in members.iter().zip(offsets) {
+                assert_eq!(
+                    member.offset,
+                    u32::try_from(offset)?,
+                    "member offset {name}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn split_positions_preserve_local_relief_at_large_origins() -> Result<()> {
         for origin in [
             [200.0, 140.0, 400.0],
