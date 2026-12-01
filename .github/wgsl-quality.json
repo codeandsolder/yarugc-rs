@@ -1,0 +1,98 @@
+{
+  "format": 1,
+  "modules": [
+    {
+      "name": "regional field generation",
+      "sources": [
+        "yarugc-engine/src/terrain/sample.wgsl",
+        "yarugc-engine/src/terrain/field.wgsl"
+      ]
+    },
+    {
+      "name": "spherical terrain physics",
+      "sources": [
+        "yarugc-engine/src/terrain/sample.wgsl",
+        "yarugc-engine/src/terrain/projection.wgsl",
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/body_math.wgsl",
+        "yarugc-engine/src/terrain/physics/collider.wgsl",
+        "yarugc-engine/src/terrain/physics/step.wgsl",
+        "yarugc-engine/src/terrain/physics/static_scene.wgsl",
+        "yarugc-engine/src/terrain/physics/articulation.wgsl"
+      ]
+    },
+    {
+      "name": "physics presentation",
+      "sources": [
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/pose.wgsl",
+        "yarugc-engine/src/terrain/physics/presentation.wgsl"
+      ]
+    },
+    {
+      "name": "parallel sphere contacts",
+      "sources": [
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/collider.wgsl",
+        "yarugc-engine/src/terrain/physics/body_math.wgsl",
+        "yarugc-engine/src/terrain/physics/sphere_pair_math.wgsl",
+        "yarugc-engine/src/terrain/physics/sphere_pairs.wgsl"
+      ]
+    },
+    {
+      "name": "local sphere contacts",
+      "sources": [
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/collider.wgsl",
+        "yarugc-engine/src/terrain/physics/body_math.wgsl",
+        "yarugc-engine/src/terrain/physics/sphere_pair_math.wgsl",
+        "yarugc-engine/src/terrain/physics/sphere_pairs_local.wgsl"
+      ]
+    },
+    {
+      "name": "compound ellipsoid contacts",
+      "sources": [
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/collider.wgsl",
+        "yarugc-engine/src/terrain/physics/body_math.wgsl",
+        "yarugc-engine/src/terrain/physics/sphere_pair_math.wgsl",
+        "yarugc-engine/src/terrain/physics/ellipsoid_pair_math.wgsl",
+        "yarugc-engine/src/terrain/physics/compound_pairs.wgsl"
+      ]
+    },
+    {
+      "name": "mesh contact hierarchy",
+      "sources": [
+        "yarugc-engine/src/terrain/mesh_contacts/common.wgsl",
+        "yarugc-engine/src/terrain/mesh_contacts/containment.wgsl",
+        "yarugc-engine/src/terrain/mesh_contacts/query.wgsl"
+      ]
+    },
+    {
+      "name": "mesh continuous contact search",
+      "sources": [
+        "yarugc-engine/src/terrain/mesh_contacts/common.wgsl",
+        "yarugc-engine/src/terrain/mesh_contacts/containment.wgsl",
+        "yarugc-engine/src/terrain/mesh_contacts/sweep.wgsl"
+      ]
+    },
+    {
+      "name": "mesh body pose composition",
+      "sources": [
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/body_math.wgsl",
+        "yarugc-engine/src/terrain/mesh_contacts/body_poses.wgsl"
+      ]
+    },
+    {
+      "name": "mesh impact impulses",
+      "sources": [
+        "yarugc-engine/src/terrain/physics/body.wgsl",
+        "yarugc-engine/src/terrain/physics/body_math.wgsl",
+        "yarugc-engine/src/terrain/physics/sphere_pair_math.wgsl",
+        "yarugc-engine/src/terrain/mesh_contacts/impulse.wgsl"
+      ]
+    }
+  ],
+  "negative_tests": []
+}

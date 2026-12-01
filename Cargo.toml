@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "yarugc",
     "yarugc-engine",
+    "yarugc-engine-tools",
     "benchmarks/renderer-comparisons",
     "xilem",
     "xilem_core",
