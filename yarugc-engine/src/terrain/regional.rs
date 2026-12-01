@@ -132,7 +132,7 @@ pub struct RegionalConfig {
 pub struct RegionalUpdate {
     /// Host source uploads.
     pub uploads: UploadStats,
-    /// Refined/stiched slot count.
+    /// Stitched slot count.
     pub stitched_slots: usize,
     /// Slots whose published normals were welded.
     pub welded_slots: usize,
@@ -165,6 +165,7 @@ impl RegionalSurface {
             .cells()
             .checked_add(1)
             .context("regional grid side overflow")?;
+        ensure!((2..=257).contains(&side), "invalid regional grid side");
         let layout = PatchLayout::new(
             u32::from(config.grid.cells()),
             2,

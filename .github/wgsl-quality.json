@@ -9,6 +9,13 @@
       ]
     },
     {
+      "name": "regional surface refinement and seams",
+      "sources": [
+        "yarugc-engine/src/terrain/sample.wgsl",
+        "yarugc-engine/src/terrain/regional.wgsl"
+      ]
+    },
+    {
       "name": "spherical terrain physics",
       "sources": [
         "yarugc-engine/src/terrain/sample.wgsl",
