@@ -77,10 +77,23 @@ pub struct SlotUpload<K, A> {
     pub anchor: bool,
 }
 
+/// Bytes and independent slots written by a validated source plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UploadStats {
+    /// Slots with changed vertices or anchors.
+    pub slots: usize,
+    /// Vertex bytes written, including alignment padding.
+    pub vertex_bytes: usize,
+    /// Anchor bytes written.
+    pub anchor_bytes: usize,
+}
+
 /// An immutable plan based on one published cut revision.
 #[derive(Debug)]
 pub struct SlotPlan<K, A> {
     base: Arc<()>,
+    capacity: u32,
+    stride: usize,
     uploads: Vec<SlotUpload<K, A>>,
     geometry: HashSet<u32>,
 }
@@ -96,6 +109,62 @@ impl<K, A> SlotPlan<K, A> {
     #[must_use = "Use source changes as inputs to derived geometry invalidation"]
     pub const fn geometry(&self) -> &HashSet<u32> {
         &self.geometry
+    }
+}
+
+impl<K, A: Pod> SlotPlan<K, A> {
+    /// Execute all planned GPU source writes with the shared layout.
+    ///
+    /// The caller chooses raw or packed destination vertices. All buffer
+    /// size and usage checks precede any writes. Queue writes become
+    /// visible before the caller's next GPU command submission.
+    /// # Errors
+    /// Rejects insufficient or non-copy-destination buffers.
+    fn write_sources(
+        &self,
+        queue: &wgpu::Queue,
+        vertices: &wgpu::Buffer,
+        anchors: &wgpu::Buffer,
+    ) -> Result<UploadStats> {
+        let stride = u64::try_from(self.stride)?;
+        let anchor_stride = u64::try_from(size_of::<A>())?;
+        let capacity = u64::from(self.capacity);
+        let vertex_extent = capacity
+            .checked_mul(stride)
+            .context("terrain vertex buffer extent overflow")?;
+        let anchor_extent = capacity
+            .checked_mul(anchor_stride)
+            .context("terrain anchor buffer extent overflow")?;
+        ensure!(
+            vertices.size() >= vertex_extent && anchors.size() >= anchor_extent,
+            "terrain upload buffer too small"
+        );
+        ensure!(
+            vertices.usage().contains(wgpu::BufferUsages::COPY_DST)
+                && anchors.usage().contains(wgpu::BufferUsages::COPY_DST),
+            "terrain upload target lacks COPY_DST"
+        );
+        let mut stats = UploadStats::default();
+        for entry in &self.uploads {
+            if let Some(span) = &entry.vertices {
+                queue.write_buffer(
+                    vertices,
+                    u64::from(entry.slot) * stride + u64::try_from(span.start)?,
+                    &entry.payload.bytes[span.clone()],
+                );
+                stats.vertex_bytes += span.len();
+            }
+            if entry.anchor {
+                queue.write_buffer(
+                    anchors,
+                    u64::from(entry.slot) * anchor_stride,
+                    bytemuck::bytes_of(&entry.payload.anchor),
+                );
+                stats.anchor_bytes += size_of::<A>();
+            }
+            stats.slots += usize::from(entry.vertices.is_some() || entry.anchor);
+        }
+        Ok(stats)
     }
 }
 
@@ -131,6 +200,11 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         ensure!(
             size_of::<A>() > 0 && size_of::<A>().is_multiple_of(4),
             "invalid GPU anchor layout"
+        );
+        let count = usize::try_from(capacity)?;
+        ensure!(
+            count.checked_mul(stride).is_some() && count.checked_mul(size_of::<A>()).is_some(),
+            "terrain source extent exceeds host address space"
         );
         Ok(Self {
             capacity,
@@ -203,32 +277,46 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         }
         Ok(SlotPlan {
             base: Arc::clone(&self.revision),
+            capacity: self.capacity,
+            stride: self.stride,
             uploads,
             geometry,
         })
     }
 
-    /// Publish an encoded cut and all derived seam/normal changes.
+    /// Execute an encoded cut's source writes and publish its ownership.
     ///
-    /// Unchanged slots retain their version. Omitted slots release their
-    /// payload immediately. A stale plan cannot publish over a newer cut.
+    /// All stale-plan, dependency and GPU destination checks precede any
+    /// writes. Unchanged slots retain their identities; omitted slots
+    /// release their payload immediately.
     /// # Errors
-    /// Rejects a plan from an obsolete cut or invisible derived changes.
-    pub fn publish(
+    /// Rejects obsolete plans, invisible derived changes and invalid buffers.
+    pub fn upload(
         &mut self,
         plan: SlotPlan<K, A>,
         derived: impl IntoIterator<Item = u32>,
-    ) -> Result<()> {
+        queue: &wgpu::Queue,
+        vertices: &wgpu::Buffer,
+        anchors: &wgpu::Buffer,
+    ) -> Result<UploadStats> {
+        let geometry = self.validate(&plan, derived)?;
+        let stats = plan.write_sources(queue, vertices, anchors)?;
+        self.commit(plan, &geometry);
+        Ok(stats)
+    }
+
+    fn validate(
+        &self,
+        plan: &SlotPlan<K, A>,
+        derived: impl IntoIterator<Item = u32>,
+    ) -> Result<HashSet<u32>> {
         ensure!(
             Arc::ptr_eq(&self.revision, &plan.base),
             "stale terrain upload plan"
         );
-        let SlotPlan {
-            uploads,
-            mut geometry,
-            ..
-        } = plan;
-        let visible = uploads
+        let mut geometry = plan.geometry.clone();
+        let visible = plan
+            .uploads
             .iter()
             .map(|entry| entry.slot)
             .collect::<HashSet<_>>();
@@ -239,6 +327,22 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
             );
             geometry.insert(slot);
         }
+        Ok(geometry)
+    }
+
+    #[cfg(test)]
+    fn publish(
+        &mut self,
+        plan: SlotPlan<K, A>,
+        derived: impl IntoIterator<Item = u32>,
+    ) -> Result<()> {
+        let geometry = self.validate(&plan, derived)?;
+        self.commit(plan, &geometry);
+        Ok(())
+    }
+
+    fn commit(&mut self, plan: SlotPlan<K, A>, geometry: &HashSet<u32>) {
+        let uploads = plan.uploads;
         let version = Arc::new(());
         let mut next = HashMap::with_capacity(uploads.len());
         for upload in uploads {
@@ -258,7 +362,6 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         }
         self.resident = next;
         self.revision = Arc::new(());
-        Ok(())
     }
 
     /// Capture the exact versions of a nonempty local dependency set.

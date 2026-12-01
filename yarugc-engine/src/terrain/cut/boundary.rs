@@ -130,12 +130,7 @@ impl<M> BoundaryCache<M> {
         cut: &[RenderableChunk],
         replacements: Vec<(Chunk, PackedPatch<M>)>,
     ) -> Result<usize> {
-        let next: HashMap<_, _> = cut
-            .iter()
-            .enumerate()
-            .map(|(index, item)| (item.chunk, index))
-            .collect();
-        ensure!(next.len() == cut.len(), "duplicate chunk in boundary cut");
+        let next = super::validate_cut(cut)?;
         let mut incoming = HashSet::with_capacity(replacements.len());
         let mut prepared = Vec::with_capacity(replacements.len());
         for (chunk, patch) in replacements {
