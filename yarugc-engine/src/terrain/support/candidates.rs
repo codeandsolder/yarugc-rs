@@ -171,9 +171,10 @@ mod tests {
         let directions = references.iter().map(|(center, _)| *center).chain(
             [-1.0, 0.0, 1.0].into_iter().flat_map(|x| {
                 [-1.0, 0.0, 1.0].into_iter().flat_map(move |y| {
-                    [-1.0, 0.0, 1.0].into_iter().filter_map(move |z| {
-                        (x != 0.0 || y != 0.0 || z != 0.0).then(|| unit([x, y, z]))
-                    })
+                    [-1.0, 0.0, 1.0]
+                        .into_iter()
+                        .filter(move |&z| x != 0.0 || y != 0.0 || z != 0.0)
+                        .map(move |z| unit([x, y, z]))
                 })
             }),
         );
@@ -196,6 +197,42 @@ mod tests {
     }
 
     #[test]
+    fn cap_boundary_rounding_is_conservative_at_all_depths() -> Result<()> {
+        for depth in 0..=Chunk::MAX_DEPTH {
+            let chunk = Chunk::try_new(depth, Face::Px, (1 << depth) - 1, 0)?;
+            let center = chunk.origin::<f64>();
+            let axis = [center.x, center.y, center.z];
+            let tangent = unit([-axis[1], axis[0], 0.0]);
+            let angle = chunk.angular_radius_bound();
+            let index = SupportCandidates::new([chunk], 0.0)?;
+            let mut candidates = Vec::new();
+            for offset in [-1e-8, -f64::EPSILON, 0.0, f64::EPSILON, 1e-8] {
+                let (sine, cosine) = (angle + offset).sin_cos();
+                let direction = unit(std::array::from_fn(|i| {
+                    axis[i].mul_add(cosine, tangent[i] * sine)
+                }));
+                index.query(direction, &mut candidates)?;
+                let reference = dot(axis, direction);
+                if reference >= angle.cos() {
+                    assert_eq!(candidates, [0], "cap boundary lost at depth {depth}");
+                } else if reference < angle.cos() - DOT_ROUNDING {
+                    assert_eq!(candidates.len(), 0, "outside cap at depth {depth}");
+                }
+            }
+        }
+        let roots = Face::iter().map(Chunk::root).collect::<Vec<_>>();
+        let index = SupportCandidates::new(roots, f64::MAX)?;
+        let mut candidates = Vec::new();
+        index.query(unit([1.0, -2.0, 3.0]), &mut candidates)?;
+        assert_eq!(
+            candidates,
+            [0, 1, 2, 3, 4, 5],
+            "full-sphere cap retains every cut entry"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn empty_and_invalid_queries_are_distinct() -> Result<()> {
         assert!(SupportCandidates::new([], f64::NAN).is_err());
         let index = SupportCandidates::new([], 0.0)?;
@@ -204,7 +241,7 @@ mod tests {
         assert_eq!(output, [3]);
         assert!(index.query([f64::NAN, 0.0, 1.0], &mut output).is_err());
         index.query([1.0, 0.0, 0.0], &mut output)?;
-        assert!(output.is_empty());
+        assert_eq!(output.len(), 0, "empty cut has no candidates");
         Ok(())
     }
 }
