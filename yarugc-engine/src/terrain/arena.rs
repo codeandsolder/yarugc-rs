@@ -141,6 +141,7 @@ pub struct PatchDraw {
 ///
 /// Source payloads, local dependency identities, immutable grid indices,
 /// final vertices, anchors, and the draw cut are owned together.
+#[derive(Debug)]
 pub struct PatchArena<K, A> {
     layout: PatchLayout,
     capacity: u32,
@@ -413,7 +414,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
     /// and only unchanged anchors. New full source writes are never
     /// overwritten by an old copy, even though queue writes execute before
     /// the submitted command encoder. The caller must encode the planned
-    /// raw-source refinement/weld for dirty slots when using RawSource.
+    /// raw-source refinement/weld for dirty slots when using `RawSource`.
     /// # Errors
     /// Rejects invalid destination layout or prospective source cut.
     pub fn fork(
