@@ -194,12 +194,13 @@ impl RegionalSurface {
             .capacity
             .checked_add(config.scratch_slots)
             .context("regional sample slot overflow")?;
-        let size = u64::from(config.capacity) * u64::try_from(layout.slot_bytes())?;
-        let normal_size = u64::from(config.capacity) * u64::try_from(config.grid.points())? * 16;
+        let raw_bytes = u64::from(config.capacity) * u64::try_from(layout.slot_bytes())?;
+        let normal_bytes = u64::from(config.capacity) * u64::try_from(config.grid.points())? * 16;
         ensure!(
-            size <= limits
-                .max_buffer_size
-                .min(limits.max_storage_buffer_binding_size),
+            raw_bytes
+                <= limits
+                    .max_buffer_size
+                    .min(limits.max_storage_buffer_binding_size),
             "regional mesh exceeds GPU storage limit"
         );
         let storage = |label, size| {
@@ -221,8 +222,8 @@ impl RegionalSurface {
             terrain,
             layout,
             config,
-            raw: storage("unstitched refined terrain vertices", size),
-            normals: storage("regional displaced vertex normals", normal_size),
+            raw: storage("unstitched refined terrain vertices", raw_bytes),
+            normals: storage("regional displaced vertex normals", normal_bytes),
             refine: Kernel::specialized(
                 device,
                 "regional refinement",
