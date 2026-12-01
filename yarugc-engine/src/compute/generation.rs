@@ -10,23 +10,52 @@ use std::{
     fmt::Debug,
     hash::Hash,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
 #[derive(Debug)]
-struct Pending {
-    ticket: Ticket,
-    generation: Arc<()>,
+enum Mailbox<V> {
+    Waiting,
+    Ready(Result<V>),
+    Revoked,
 }
 
 #[derive(Debug)]
-struct Completion<K, V> {
-    key: K,
-    generation: Arc<()>,
-    result: Result<V>,
+struct Pending<V> {
+    ticket: Ticket,
+    mailbox: Arc<Mutex<Mailbox<V>>>,
+}
+
+fn count_stale(stale: &AtomicU64) {
+    let _ = stale.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        Some(n.saturating_add(1))
+    });
+}
+
+fn publish<V>(mailbox: &Mutex<Mailbox<V>>, result: Result<V>, stale: &AtomicU64) {
+    // No application code runs under this lock. The only possible writers
+    // are this one-shot producer and the resource-owning thread.
+    if let Ok(mut state) = mailbox.lock()
+        && matches!(*state, Mailbox::Waiting)
+    {
+        *state = Mailbox::Ready(result);
+        return;
+    }
+    count_stale(stale);
+}
+
+fn revoke<V>(mailbox: &Mutex<Mailbox<V>>, stale: &AtomicU64) {
+    if let Ok(mut state) = mailbox.lock() {
+        let old = std::mem::replace(&mut *state, Mailbox::Revoked);
+        drop(state);
+        if matches!(old, Mailbox::Ready(_)) {
+            count_stale(stale);
+        }
+        // Drop the generated payload outside the lock.
+        drop(old);
+    }
 }
 
 /// Owns a bounded set of one-shot resource generation jobs.
@@ -41,10 +70,8 @@ pub struct GenerationQueue<K, V> {
     class: WorkClass,
     owner: Arc<AtomicBool>,
     capacity: usize,
-    pending: HashMap<K, Pending>,
-    sender: mpsc::Sender<Completion<K, V>>,
-    receiver: mpsc::Receiver<Completion<K, V>>,
-    stale: u64,
+    pending: HashMap<K, Pending<V>>,
+    stale: Arc<AtomicU64>,
     cancelled: u64,
 }
 
@@ -67,16 +94,13 @@ where
         capacity: usize,
     ) -> Result<Self> {
         ensure!(capacity > 0, "generation queue capacity must be positive");
-        let (sender, receiver) = mpsc::channel();
         Ok(Self {
             scheduler,
             class,
             owner: Arc::new(AtomicBool::new(false)),
             capacity,
             pending: HashMap::new(),
-            sender,
-            receiver,
-            stale: 0,
+            stale: Arc::new(AtomicU64::new(0)),
             cancelled: 0,
         })
     }
@@ -101,9 +125,9 @@ where
             self.pending.len() < self.capacity,
             "generation queue capacity exhausted"
         );
-        let generation = Arc::new(());
-        let identity = Arc::clone(&generation);
-        let sender = self.sender.clone();
+        let mailbox = Arc::new(Mutex::new(Mailbox::Waiting));
+        let output = Arc::clone(&mailbox);
+        let stale = Arc::clone(&self.stale);
         let ticket = self
             .scheduler
             .submit(&self.owner, self.class, priority, move |cancel| {
@@ -117,14 +141,10 @@ where
                     let result = result.and_then(|payload| {
                         payload.context("generation stopped without cancellation")
                     });
-                    let _ = sender.send(Completion {
-                        key,
-                        generation: identity,
-                        result,
-                    });
+                    publish(&output, result, &stale);
                 }
             })?;
-        self.pending.insert(key, Pending { ticket, generation });
+        self.pending.insert(key, Pending { ticket, mailbox });
         Ok(())
     }
 
@@ -153,7 +173,9 @@ where
             priorities,
         )?;
         for key in &obsolete {
-            self.pending.remove(key);
+            if let Some(pending) = self.pending.remove(key) {
+                revoke(&pending.mailbox, &self.stale);
+            }
         }
         self.cancelled = self
             .cancelled
@@ -161,42 +183,42 @@ where
         Ok(obsolete)
     }
 
-    fn accept(&mut self, completion: Completion<K, V>) -> Option<(K, Result<V>)> {
-        if self
-            .pending
-            .get(&completion.key)
-            .is_some_and(|pending| Arc::ptr_eq(&pending.generation, &completion.generation))
-        {
-            self.pending.remove(&completion.key);
-            Some((completion.key, completion.result))
-        } else {
-            self.stale = self.stale.saturating_add(1);
-            None
-        }
-    }
-
-    /// Poll the shared executor and collect one current completed payload.
+    /// Pump the shared executor once, then consume every ready owned payload.
     ///
-    /// Stale results, including errors, are discarded internally. A
-    /// current error still returns its key so the owner can release
-    /// the corresponding pending resource reservation.
+    /// A current error still returns its key so the owner can release its
+    /// reservation. Returning an error from the consumer stops collection
+    /// without removing other completed jobs. Cancelled jobs cannot store
+    /// a result in the new key's mailbox or accumulate a stale payload queue.
     /// # Errors
-    /// Reports executor coordination or channel failures.
-    pub fn try_collect(&mut self) -> Result<Option<(K, Result<V>)>> {
+    /// Reports executor coordination, mailbox or consumer failures.
+    pub fn collect(
+        &mut self,
+        mut consume: impl FnMut(K, Result<V>) -> Result<()>,
+    ) -> Result<usize> {
         self.scheduler.pump()?;
+        let mut count = 0;
         loop {
-            match self.receiver.try_recv() {
-                Ok(completion) => {
-                    if let Some(result) = self.accept(completion) {
-                        return Ok(Some(result));
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => return Ok(None),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    anyhow::bail!("generation completion channel disconnected")
+            let mut ready = None;
+            for (&key, pending) in &self.pending {
+                let mut state = pending
+                    .mailbox
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("generation mailbox poisoned"))?;
+                if matches!(*state, Mailbox::Ready(_))
+                    && let Mailbox::Ready(result) = std::mem::replace(&mut *state, Mailbox::Revoked)
+                {
+                    ready = Some((key, result));
+                    break;
                 }
             }
+            let Some((key, result)) = ready else {
+                break;
+            };
+            self.pending.remove(&key);
+            consume(key, result)?;
+            count += 1;
         }
+        Ok(count)
     }
 
     /// Number of currently owned, uncollected jobs.
@@ -219,14 +241,17 @@ where
 
     /// Number of discarded late completions.
     #[must_use = "Report stale generation activity"]
-    pub const fn stale(&self) -> u64 {
-        self.stale
+    pub fn stale(&self) -> u64 {
+        self.stale.load(Ordering::Relaxed)
     }
 }
 
 impl<K, V> Drop for GenerationQueue<K, V> {
     fn drop(&mut self) {
         self.owner.store(true, Ordering::Relaxed);
+        for pending in self.pending.values() {
+            revoke(&pending.mailbox, &self.stale);
+        }
         let _ = self
             .scheduler
             .retarget(self.pending.values().map(|p| &p.ticket), Vec::new());
@@ -245,8 +270,14 @@ mod tests {
     #[test]
     fn cancelled_generation_cannot_publish_into_reused_key() -> Result<()> {
         let mut queue = queue()?;
-        queue.submit(7, 0.0, |_| Ok(Some(1)))?;
-        let old = Arc::clone(&queue.pending[&7].generation);
+        let wait_for_cancellation = |cancel: Cancellation| {
+            while !cancel.cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(None)
+        };
+        queue.submit(7, 0.0, wait_for_cancellation)?;
+        let old = Arc::clone(&queue.pending[&7].mailbox);
         assert!(
             queue.submit(7, 0.0, |_| Ok(Some(2))).is_err(),
             "duplicate live key"
@@ -261,30 +292,59 @@ mod tests {
             "cancelled owner key returned"
         );
         queue.submit(7, 0.0, |_| Ok(Some(3)))?;
-        assert!(
-            queue
-                .accept(Completion {
-                    key: 7,
-                    generation: old,
-                    result: Err(anyhow::anyhow!("old failure"))
-                })
-                .is_none(),
-            "old error cannot complete new request"
-        );
+        publish(&old, Err(anyhow::anyhow!("old failure")), &queue.stale);
         assert_eq!(queue.len(), 1, "replacement reservation remains live");
-        let new = Arc::clone(&queue.pending[&7].generation);
-        let (key, value) = queue
-            .accept(Completion {
-                key: 7,
-                generation: new,
-                result: Ok(3),
-            })
-            .context("current result")?;
+        let (key, value) = receive(&mut queue)?;
         assert_eq!((key, value?), (7, 3), "current generation accepted");
         assert!(queue.is_empty(), "completed slot released");
         assert_eq!(queue.cancelled(), 1, "one cancellation");
         assert_eq!(queue.stale(), 1, "one stale completion");
         Ok(())
+    }
+
+    fn receive(queue: &mut GenerationQueue<u32, u32>) -> Result<(u32, Result<u32>)> {
+        let start = Instant::now();
+        loop {
+            let mut received = None;
+            queue.collect(|key, result| {
+                received = Some((key, result));
+                Ok(())
+            })?;
+            if let Some(result) = received {
+                return Ok(result);
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "generation test timed out"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn revoking_ready_payload_releases_storage_and_rejects_late_results() {
+        let stale = AtomicU64::new(0);
+        let mailbox = Mutex::new(Mailbox::Waiting);
+        let value = Arc::new(42);
+        publish(&mailbox, Ok(Arc::clone(&value)), &stale);
+        assert_eq!(
+            Arc::strong_count(&value),
+            2,
+            "completed payload owned by mailbox"
+        );
+        revoke(&mailbox, &stale);
+        assert_eq!(
+            Arc::strong_count(&value),
+            1,
+            "revocation immediately drops completed payload"
+        );
+        publish(&mailbox, Ok(Arc::clone(&value)), &stale);
+        assert_eq!(Arc::strong_count(&value), 1, "late payload not retained");
+        assert_eq!(
+            stale.load(Ordering::Relaxed),
+            2,
+            "both discarded completions counted"
+        );
     }
 
     #[test]
@@ -297,17 +357,7 @@ mod tests {
                 }
                 Ok(Some(42))
             })?;
-            let start = Instant::now();
-            let (key, value) = loop {
-                if let Some(result) = queue.try_collect()? {
-                    break result;
-                }
-                ensure!(
-                    start.elapsed() < Duration::from_secs(5),
-                    "generation test timed out"
-                );
-                std::thread::sleep(Duration::from_millis(1));
-            };
+            let (key, value) = receive(&mut queue)?;
             assert_eq!(key, 1, "completion carries original resource key");
             assert_eq!(value.is_err(), failure, "preserve generator result");
             assert!(
