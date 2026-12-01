@@ -15,8 +15,8 @@ use std::{
 use yarugc_engine::terrain::{
     TerrainGpu, TerrainRequest,
     physics::{
-        Collider, ContactMaterial, ContactMaterialField, PhysicsConfig, PhysicsGpu, RigidBody,
-        SimulationClock, StepBatch,
+        Collider, ContactEvent, ContactMaterial, ContactMaterialField, PhysicsConfig, PhysicsGpu,
+        RigidBody, SimulationClock, StepBatch,
     },
 };
 
@@ -347,24 +347,40 @@ fn check_compliance(
         1440,
         "Last observation must retain the completed tick"
     );
+    Ok(verify_compliance(
+        &rigid[0],
+        &state[0],
+        last,
+        material,
+        axes,
+        expected_height,
+    ))
+}
+
+fn verify_compliance(
+    rigid: &RigidBody,
+    state: &RigidBody,
+    last: &ContactEvent,
+    material: ContactMaterial,
+    axes: [f32; 3],
+    expected_height: f32,
+) -> (f32, f32) {
     let force = last.position_force[3];
     let area = last.slip_area[3];
     let depth = last.normal_depth[3];
     let expected = CONFIG.contact_slop_m
         + material.max_sinkage_m * force / material.half_sinkage_pressure_pa.mul_add(area, force);
-    let actual = rigid[0].position[2] - state[0].position[2];
+    let actual = rigid.position[2] - state.position[2];
     println!(
-        "GPU_COMPLIANT_CONTACT rigid_z={:.6} compliant_z={:.6} delta={actual:.6} force_n={force:.3} area_m2={area:.6} depth_m={depth:.6} predicted_m={expected:.6} events={}",
-        rigid[0].position[2],
-        state[0].position[2],
-        events.len()
+        "GPU_COMPLIANT_CONTACT rigid_z={:.6} compliant_z={:.6} delta={actual:.6} force_n={force:.3} area_m2={area:.6} depth_m={depth:.6} predicted_m={expected:.6}",
+        rigid.position[2], state.position[2],
     );
     assert!(
         actual > 0.0 && actual < material.max_sinkage_m + 0.005,
         "Compliant contact sinkage must remain within its physical bound"
     );
     assert!(
-        (rigid[0].position[2] - (100.0 + expected_height)).abs() < 0.004,
+        (rigid.position[2] - (100.0 + expected_height)).abs() < 0.004,
         "Rigid contact must settle at the expected support height"
     );
     // Independent ellipsoid section formula for axis-aligned resting
@@ -385,10 +401,10 @@ fn check_compliance(
         "Measured sinkage must match the analytic material response"
     );
     assert!(
-        state[0].velocity[..3].iter().all(|v| v.abs() < 0.1),
+        state.velocity[..3].iter().all(|v| v.abs() < 0.1),
         "Compliant body must settle without residual motion"
     );
-    Ok((actual, area))
+    (actual, area)
 }
 
 fn check_ellipsoid_compliance(
@@ -442,7 +458,7 @@ fn check_ellipsoid_compliance(
     Ok(())
 }
 
-pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = slope_region(0.0)?;
     let mut terrain = TerrainGpu::new(device, &region, 65, 1)?;
     let mut commands = encoder(device);
@@ -496,6 +512,15 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         a[0].velocity[..3].iter().all(|v| v.abs() < 0.1),
         "Resting body must settle without residual motion"
     );
+    check_compound_and_stops(device, queue, &terrain, &sphere)
+}
+
+fn check_compound_and_stops(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    terrain: &TerrainGpu,
+    sphere: &[Collider],
+) -> Result<()> {
     let feet = [
         Collider::sphere([-0.6, -0.6, -0.4], 0.25),
         Collider::sphere([0.6, -0.6, -0.4], 0.25),
@@ -504,7 +529,7 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     ];
     let mut lander = body([32.0, 32.0, 103.0], [1.0, 0.0, 0.0], 4);
     lander.rotation = [0.099_833_42, 0.0, 0.0, 0.995_004_2];
-    let (compound, _) = simulate(device, queue, &terrain, &[lander], &feet, 64)?;
+    let (compound, _) = simulate(device, queue, terrain, &[lander], &feet, 64)?;
     println!("GPU_PHYSICS landed={:?}", compound[0]);
     assert_eq!(
         compound[0].metadata,
@@ -534,7 +559,7 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         body([0.55, 32.0, 102.0], [-3.0, 0.0, 0.0], 1),
         body([32.0, 32.0, 105.0], [200.0, 0.0, 0.0], 1),
     ];
-    let (stopped, _) = simulate(device, queue, &terrain, &initial, &sphere, 64)?;
+    let (stopped, _) = simulate(device, queue, terrain, &initial, sphere, 64)?;
     assert_eq!(
         stopped[0].metadata[2], 1,
         "Missing terrain coverage must stop the body with its own status"
@@ -549,8 +574,8 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         "Rejected integration must leave the completed tick unchanged"
     );
     let many = vec![lander; 128];
-    simulate(device, queue, &terrain, &many, &feet, 128)?;
-    check_slope(device, queue, &sphere)
+    simulate(device, queue, terrain, &many, &feet, 128)?;
+    check_slope(device, queue, sphere)
 }
 
 fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) -> Result<()> {
