@@ -94,7 +94,7 @@ impl<K, A> SlotPlan<K, A> {
 
     /// All changed raw geometry or anchor slots.
     #[must_use = "Use source changes as inputs to derived geometry invalidation"]
-    pub fn geometry(&self) -> &HashSet<u32> {
+    pub const fn geometry(&self) -> &HashSet<u32> {
         &self.geometry
     }
 }
@@ -129,7 +129,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
             "invalid terrain slot dimensions"
         );
         ensure!(
-            std::mem::size_of::<A>() > 0 && std::mem::size_of::<A>().is_multiple_of(4),
+            size_of::<A>() > 0 && size_of::<A>().is_multiple_of(4),
             "invalid GPU anchor layout"
         );
         Ok(Self {
