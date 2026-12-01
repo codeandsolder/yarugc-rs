@@ -71,7 +71,7 @@ pub enum GenerationStep<V> {
 
 fn run_slice<K: Debug, V>(
     key: K,
-    cancel: Cancellation,
+    cancel: &Cancellation,
     output: &Mutex<Mailbox<V>>,
     stale: &AtomicU64,
     generate: impl FnOnce(Cancellation) -> Result<GenerationStep<V>>,
@@ -166,7 +166,7 @@ where
             queue
                 .scheduler
                 .submit(&queue.owner, queue.class, priority, move |cancel| {
-                    run_slice(key, cancel, &output, &stale, |cancel| {
+                    run_slice(key, &cancel, &output, &stale, |cancel| {
                         Ok(generate(cancel)?
                             .map_or(GenerationStep::Cancelled, GenerationStep::Complete))
                     });
@@ -191,7 +191,7 @@ where
             queue
                 .scheduler
                 .submit_resumable(&queue.owner, queue.class, priority, move |cancel| {
-                    run_slice(key, cancel, &output, &stale, &mut generate)
+                    run_slice(key, &cancel, &output, &stale, &mut generate)
                 })
         })
     }
