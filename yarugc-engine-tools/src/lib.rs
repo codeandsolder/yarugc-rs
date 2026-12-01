@@ -36,7 +36,27 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytemuck::Zeroable;
+    use i_love_proland::terrain::{Region, RegionCell, RegionChart};
+    use planetmap::{
+        Chunk,
+        cache::{Neighborhood, RenderableChunk},
+        cubemap::Face,
+        grid::PatchGrid,
+    };
     use yarugc_engine::readback::PendingMap;
+    use yarugc_engine::{
+        geometry::SurfaceVertex,
+        gpu_work::GpuContext,
+        terrain::{
+            TerrainSample,
+            arena::{PatchAnchor, PatchArena, PatchLayout},
+            cut,
+            regional::{
+                RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile,
+            },
+        },
+    };
 
     fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -235,27 +255,6 @@ mod tests {
         Ok(())
     }
 
-    use bytemuck::Zeroable;
-    use i_love_proland::terrain::{Region, RegionCell, RegionChart};
-    use planetmap::{
-        Chunk,
-        cache::{Neighborhood, RenderableChunk},
-        cubemap::Face,
-        grid::PatchGrid,
-    };
-    use yarugc_engine::{
-        geometry::SurfaceVertex,
-        gpu_work::GpuContext,
-        terrain::{
-            TerrainSample,
-            arena::{PatchAnchor, PatchArena, PatchLayout},
-            cut,
-            regional::{
-                RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile,
-            },
-        },
-    };
-
     #[test]
     #[ignore = "requires a Vulkan adapter"]
     fn regional_surface_specializes_grid_and_preserves_scratch_independence() -> Result<()> {
@@ -396,25 +395,21 @@ mod tests {
                 }
             }
         }
-        let source = |origin: u32| {
-            RegionalInput::new(
-                bytemuck::cast_slice(&vertices).to_vec(),
-                (0..side)
-                    .flat_map(|row| {
-                        (0..side).map(move |col| {
-                            [origin + u32::from(col) * 16, 160 + u32::from(row) * 16]
-                        })
-                    })
-                    .collect(),
-                vec![
-                    RegionalPoint {
-                        radial_weight: [0., 0., 1., 1.]
-                    };
-                    grid.points()
-                ],
-            )
-        };
-        source(origin)
+        Ok(RegionalInput::new(
+            bytemuck::cast_slice(&vertices).to_vec(),
+            (0..side)
+                .flat_map(|row| {
+                    (0..side)
+                        .map(move |col| [origin + u32::from(col) * 16, 160 + u32::from(row) * 16])
+                })
+                .collect(),
+            vec![
+                RegionalPoint {
+                    radial_weight: [0., 0., 1., 1.]
+                };
+                grid.points()
+            ],
+        )?)
     }
 
     fn verify_regional_samples(
