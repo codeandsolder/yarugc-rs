@@ -237,6 +237,249 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
+    fn regional_surface_specializes_grid_and_preserves_scratch_independence() -> Result<()> {
+        use bytemuck::Zeroable;
+        use i_love_proland::terrain::{Region, RegionCell, RegionChart};
+        use planetmap::{
+            Chunk,
+            cache::{Neighborhood, RenderableChunk},
+            cubemap::Face,
+            grid::PatchGrid,
+        };
+        use yarugc_engine::{
+            geometry::SurfaceVertex,
+            gpu_work::GpuContext,
+            terrain::{
+                TerrainSample,
+                arena::{PatchAnchor, PatchArena, PatchLayout},
+                cut,
+                regional::{
+                    RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile,
+                },
+            },
+        };
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let chart = RegionChart {
+            radius_m: 600_000.,
+            latitude_rad: 0.,
+            longitude_rad: 0.,
+            spacing_m: 100.,
+            cells: 4,
+        };
+        let cells = (0..=chart.cells)
+            .flat_map(|y| {
+                (0..=chart.cells).map(move |x| {
+                    RegionCell::new(
+                        f64::from(x).mul_add(20., f64::from(y) * 4.),
+                        None,
+                        [0.3, 0.5, 0.2],
+                    )
+                })
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let region = Region::new(chart, cells, Vec::new())?;
+        for cells in [2_u16, 16] {
+            let grid = PatchGrid::new(cells).ok_or_else(|| io::Error::other("fixture grid"))?;
+            let config = RegionalConfig {
+                grid,
+                capacity: 2,
+                scratch_slots: 2,
+                sea_level: 7.,
+                dry_depth: 1.25,
+            };
+            let mut surface = RegionalSurface::new(&device, &region, config)?;
+            let layout = PatchLayout::new(u32::from(cells), 2, size_of::<SurfaceVertex>())?;
+            let mut arena = PatchArena::new(
+                &device,
+                &PatchArena::<Chunk, PatchAnchor>::anchor_layout(&device),
+                layout,
+                config.capacity,
+            )?;
+            let chunk = Chunk::root(Face::Px);
+            let slot = 1;
+            let topology = cut::build(
+                grid,
+                &[RenderableChunk {
+                    chunk,
+                    slot,
+                    neighborhood: Neighborhood::default(),
+                }],
+            )?;
+            let side = cells + 1;
+            let mut vertices = Vec::new();
+            for z in [0., config.sea_level] {
+                for row in 0..side {
+                    for col in 0..side {
+                        vertices.push(SurfaceVertex {
+                            position: [f32::from(col), f32::from(row), z],
+                            normal: [0., 0., 1.],
+                            ..SurfaceVertex::zeroed()
+                        });
+                    }
+                }
+            }
+            let source = |origin: u32| {
+                RegionalInput::new(
+                    bytemuck::cast_slice(&vertices).to_vec(),
+                    (0..side)
+                        .flat_map(|row| {
+                            (0..side).map(move |col| {
+                                [origin + u32::from(col) * 16, 160 + u32::from(row) * 16]
+                            })
+                        })
+                        .collect(),
+                    vec![
+                        RegionalPoint {
+                            radial_weight: [0., 0., 1., 1.]
+                        };
+                        grid.points()
+                    ],
+                )
+            };
+            let a = source(160)?;
+            let b = source(1600)?;
+            let tile = |source| RegionalTile {
+                slot,
+                chunk,
+                anchor: PatchAnchor::zeroed(),
+                source,
+                topology: &topology[0],
+            };
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
+            assert_eq!(stats.stitched_slots, 1, "initial full surface");
+            queue.submit([encoder.finish()]);
+            let snapshot = arena.sources().capture([slot])?;
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
+            assert_eq!(
+                stats.uploads.vertex_bytes, 0,
+                "same source is already resident"
+            );
+            assert_eq!(stats.welded_slots, 0, "unchanged cut has no derived work");
+            queue.submit([encoder.finish()]);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&b)])?;
+            assert_eq!(
+                stats.uploads.vertex_bytes,
+                layout.slot_bytes(),
+                "new sample coordinates require raw source refresh"
+            );
+            assert!(
+                !snapshot.matches(arena.sources()),
+                "new sampling identity invalidates physical consumers"
+            );
+            queue.submit([encoder.finish()]);
+            let point_count = grid.points();
+            let samples = read_words::<TerrainSample>(
+                gpu,
+                surface.terrain().samples(),
+                u64::try_from(point_count * size_of::<TerrainSample>())?,
+                point_count,
+            )?;
+            let mesh = read_words::<SurfaceVertex>(
+                gpu,
+                arena.vertices(),
+                u64::try_from(layout.slot_bytes())?,
+                point_count * 2,
+            )?;
+            for (index, sample) in samples.iter().enumerate() {
+                let land = mesh[index];
+                let water = mesh[index + point_count];
+                assert!(
+                    (land.position[2] - sample.bed_m).abs() < 0.0001,
+                    "refined land uses canonical samples"
+                );
+                let stage = if sample.water_kind == 0 {
+                    sample.bed_m - config.dry_depth
+                } else {
+                    sample.water_m
+                };
+                assert!(
+                    (water.position[2] - stage).abs() < 0.0001,
+                    "specialized dry-depth water convention"
+                );
+                assert!(
+                    land.normal.iter().all(|v| v.is_finite()),
+                    "finite welded normal"
+                );
+            }
+            let bytes = u64::try_from(point_count * size_of::<TerrainSample>())?;
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scratch page result"),
+                size: bytes * 3,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            assert!(
+                surface
+                    .regenerate(
+                        &device,
+                        &mut encoder,
+                        &[[160, 160], [u32::MAX, 0]],
+                        16,
+                        &staging,
+                        0
+                    )
+                    .is_err(),
+                "invalid second page rejected before any batch"
+            );
+            surface.regenerate(
+                &device,
+                &mut encoder,
+                &[[160, 160], [320, 160], [1600, 160]],
+                16,
+                &staging,
+                0,
+            )?;
+            queue.submit([encoder.finish()]);
+            let after =
+                read_words::<TerrainSample>(gpu, surface.terrain().samples(), bytes, point_count)?;
+            assert_eq!(
+                after, samples,
+                "scratch generation cannot overwrite visual sample slots"
+            );
+            let generated = read_words::<TerrainSample>(gpu, &staging, bytes * 2, point_count)?;
+            assert_eq!(
+                generated, samples,
+                "canonical final scratch page equals visible samples"
+            );
+        }
+        Ok(())
+    }
+
+    fn read_words<T: bytemuck::Pod>(
+        gpu: yarugc_engine::gpu_work::GpuContext<'_>,
+        source: &wgpu::Buffer,
+        offset: u64,
+        count: usize,
+    ) -> Result<Vec<T>> {
+        let size = u64::try_from(count * size_of::<T>())?;
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("regional surface regression readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
+        gpu.queue.submit([encoder.finish()]);
+        Ok(
+            PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
+                bytemuck::try_cast_slice::<_, T>(bytes)
+                    .map(<[T]>::to_vec)
+                    .map_err(|error| io::Error::other(error.to_string()))
+            })??,
+        )
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
     fn staging_maps_release_on_success_error_and_cancellation() -> Result<()> {
         let (device, queue) = vulkan_device()?;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
