@@ -25,7 +25,6 @@ pub enum JointKind {
 
 /// Local joint pivot and right-handed orientation; X is the free axis.
 #[derive(Clone, Copy, Debug)]
-/// Constraint between two rigid bodies.
 pub struct JointFrame {
     /// Body-local joint pivot in metres.
     pub anchor: [f32; 3],
@@ -91,6 +90,7 @@ impl JointDrive {
     }
 }
 
+/// Constraint between two rigid bodies.
 #[derive(Clone, Copy, Debug)]
 pub struct Joint {
     /// Indices of the connected bodies.

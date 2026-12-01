@@ -180,7 +180,7 @@ fn check_linear_crossing(
     Ok(())
 }
 
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry) -> Result<()> {
+pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry) -> Result<()> {
     let point = Geometry {
         positions: vec![[0.0; 3]],
         indices: vec![0, 0, 0],

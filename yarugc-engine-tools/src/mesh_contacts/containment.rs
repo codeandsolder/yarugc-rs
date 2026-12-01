@@ -7,7 +7,7 @@ use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, QuerySettings,
 };
 
-pub fn cube(half: f32) -> Geometry {
+pub(crate) fn cube(half: f32) -> Geometry {
     let positions = (0..8_u16)
         .map(|i| {
             [
@@ -138,7 +138,7 @@ fn sparse_closed(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     Ok(())
 }
 
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let catalog = catalog(device)?;
     let matrices = [
         IDENTITY,

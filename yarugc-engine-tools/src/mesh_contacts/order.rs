@@ -5,7 +5,11 @@ use super::{Geometry, Result, benchmark, cases, direct_settings, sample};
 use wgpu::util::DeviceExt;
 use yarugc_engine::terrain::mesh_contacts::{MeshCatalog, MeshPair, Midphase};
 
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue, geometry: &[Geometry]) -> Result<()> {
+pub(crate) fn check(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    geometry: &[Geometry],
+) -> Result<()> {
     let catalog = MeshCatalog::new(
         device,
         &geometry.iter().map(Geometry::source).collect::<Vec<_>>(),

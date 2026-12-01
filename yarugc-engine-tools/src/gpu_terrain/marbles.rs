@@ -81,7 +81,7 @@ fn wall() -> [StaticTriangle; 2] {
     })
 }
 
-pub fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> Result<()> {
+pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> Result<()> {
     compound::run(device, queue, terrain)?;
     let shapes = [Collider::sphere([0.0; 3], 0.5)];
     let initial = [

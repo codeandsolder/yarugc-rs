@@ -7,7 +7,11 @@ use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, QuerySettings,
 };
 
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue, geometry: &[Geometry]) -> Result<()> {
+pub(crate) fn check(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    geometry: &[Geometry],
+) -> Result<()> {
     let catalog = MeshCatalog::new(
         device,
         &geometry.iter().map(Geometry::source).collect::<Vec<_>>(),

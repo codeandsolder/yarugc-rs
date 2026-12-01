@@ -102,7 +102,7 @@ fn clusters(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     Ok(())
 }
 
-pub fn compare(expected: &[super::MeshContact], actual: &[super::MeshContact]) {
+pub(crate) fn compare(expected: &[super::MeshContact], actual: &[super::MeshContact]) {
     for (i, (a, b)) in expected.iter().zip(actual).enumerate() {
         assert_eq!(a.features, b.features, "envelope features {i}");
         assert_eq!(a.point_a, b.point_a, "envelope point A {i}");
@@ -110,7 +110,11 @@ pub fn compare(expected: &[super::MeshContact], actual: &[super::MeshContact]) {
         assert_eq!(a.normal, b.normal, "envelope normal {i}");
     }
 }
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue, geometry: &[Geometry]) -> Result<()> {
+pub(crate) fn check(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    geometry: &[Geometry],
+) -> Result<()> {
     let catalog = MeshCatalog::new(
         device,
         &geometry.iter().map(Geometry::source).collect::<Vec<_>>(),

@@ -3,8 +3,8 @@
 Build and run on the actual graphics adapter:
 
 ```sh
-cargo run --release --features gpu --example gpu_terrain -- /path/to/mountains.plterrain
-cargo run --release --features gpu --example gpu_terrain -- --physics
+cargo run --release -p yarugc-engine-tools --bin gpu_terrain -- /path/to/mountains.plterrain
+cargo run --release -p yarugc-engine-tools --bin gpu_terrain -- --physics
 ```
 
 The first probe generates integer-addressed chart grids in GPU storage and

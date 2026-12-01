@@ -8,7 +8,11 @@ use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, PairWidth, QuerySettings,
 };
 
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue, geometry: &[Geometry]) -> Result<()> {
+pub(crate) fn check(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    geometry: &[Geometry],
+) -> Result<()> {
     let cube = super::containment::cube(0.5);
     let mut sources = geometry.iter().map(Geometry::source).collect::<Vec<_>>();
     sources.push(cube.source());

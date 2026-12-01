@@ -1,6 +1,8 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+//! Regional terrain and fixed-step contact regression executable.
+
 #[path = "gpu_terrain/physics.rs"]
 mod physics;
 #[path = "gpu_terrain/reference.rs"]

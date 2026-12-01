@@ -47,7 +47,7 @@ fn catalog(device: &wgpu::Device) -> Result<MeshCatalog> {
     )?)
 }
 
-pub fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let catalog = catalog(device)?;
     let states = [
         body([0.; 3], [0., 0., 1.], [0.; 3]),

@@ -290,7 +290,7 @@ fn latency(
     Ok(())
 }
 
-pub fn run(
+pub(crate) fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     region: &Region,
