@@ -13,3 +13,6 @@ pub mod compute;
 pub mod gpu_work;
 /// Scene render attachments and presentation geometry.
 pub mod scene;
+
+/// Resident regional terrain, mesh contacts and physical simulation.
+pub mod terrain;

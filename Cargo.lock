@@ -1961,6 +1961,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "i-love-proland"
+version = "0.1.0"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=b6e0458994f474d935f09306c6ad651078f59bb7#b6e0458994f474d935f09306c6ad651078f59bb7"
+dependencies = [
+ "lorax-rs",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2677,6 +2685,11 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "lorax-rs"
+version = "0.1.0"
+source = "git+https://github.com/codeandsolder/lorax-rs?rev=035791727209fff2a08f452340392722f5c5af97#035791727209fff2a08f452340392722f5c5af97"
 
 [[package]]
 name = "lru"
@@ -6726,11 +6739,24 @@ name = "yarugc-engine"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
+ "i-love-proland",
  "profiling",
  "rayon",
  "tokio",
  "web-time",
  "wgpu",
+]
+
+[[package]]
+name = "yarugc-engine-tools"
+version = "0.4.0"
+dependencies = [
+ "bytemuck",
+ "i-love-proland",
+ "pollster",
+ "wgpu",
+ "yarugc-engine",
 ]
 
 [[package]]

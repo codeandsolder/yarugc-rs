@@ -1,0 +1,30 @@
+[package]
+name = "yarugc-engine-tools"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.100"
+license.workspace = true
+repository = "https://github.com/codeandsolder/yarugc-rs"
+description = "Native diagnostic programs for Yarugc terrain and mesh physics"
+keywords = ["game", "simulation", "gpu"]
+categories = ["game-development", "simulation"]
+readme = "README.md"
+publish = false
+
+[dependencies]
+yarugc-engine = { path = "../yarugc-engine" }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "b6e0458994f474d935f09306c6ad651078f59bb7", default-features = false }
+bytemuck = "1.23"
+wgpu = { workspace = true, features = ["vulkan", "parking_lot"] }
+pollster = "0.4"
+
+[[bin]]
+name = "gpu_terrain"
+path = "src/gpu_terrain.rs"
+
+[[bin]]
+name = "mesh_contacts"
+path = "src/mesh_contacts.rs"
+
+[lints]
+workspace = true
