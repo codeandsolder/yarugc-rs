@@ -618,6 +618,118 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn terrain_support_uses_displayed_triangles_and_preserves_physical_origins() -> Result<()> {
+        use wgpu::util::DeviceExt;
+        use yarugc_engine::terrain::support::{
+            PoseQuery, SupportHit, SupportQuery, TerrainSupport, VisualPose,
+        };
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let support = TerrainSupport::new(&device);
+        // Deliberately use strided vertices, a nonzero base and reverse winding.
+        // Lower plane y=-2, upper plane y=3, local query at y=0.
+        let vertices = [
+            [0.0_f32; 4],
+            [-1.0, -2.0, -1.0, 99.0],
+            [1.0, -2.0, -1.0, 99.0],
+            [0.0, -2.0, 1.0, 99.0],
+            [-1.0, 3.0, -1.0, 99.0],
+            [1.0, 3.0, -1.0, 99.0],
+            [0.0, 3.0, 1.0, 99.0],
+        ];
+        let indices = [0_u32, 1, 2, 0, 2, 1, 0, 1, u32::MAX];
+        let buffer = |label, bytes: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let vb = buffer("strided terrain vertices", bytemuck::cast_slice(&vertices));
+        let ib = buffer("relative terrain indices", bytemuck::cast_slice(&indices));
+        let hits = TerrainSupport::allocate_hits(&device, 4)?
+            .ok_or_else(|| io::Error::other("missing hit buffer"))?;
+        let up = [0.0, 1.0, 0.0];
+        let lower = SupportQuery::new([0.0; 3], up, 1, 0..3, 4, 0)?;
+        let upper = SupportQuery::new([0.0; 3], up, 4, 3..6, 4, 1)?;
+        let miss = SupportQuery::new([10.0, 0.0, 0.0], up, 4, 3..6, 4, 2)?;
+        let invalid_index = SupportQuery::new([0.0; 3], up, 4, 6..9, 4, 3)?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        assert!(
+            support
+                .encode(&device, &mut encoder, &vb, &ib, &[lower, lower], &hits)
+                .is_err(),
+            "repeated output destinations must be rejected"
+        );
+        support.encode(
+            &device,
+            &mut encoder,
+            &vb,
+            &ib,
+            &[upper, invalid_index],
+            &hits,
+        )?;
+        support.encode(&device, &mut encoder, &vb, &ib, &[miss, lower], &hits)?;
+        let origin = [6_000_000.012_3, -400_000.045_6, 500_000.078_9];
+        let poses = [
+            PoseQuery::new(origin, up, 0..2)?,
+            PoseQuery::new(origin, up, 0..1)?,
+            PoseQuery::new(origin, up, 2..4)?,
+            PoseQuery::new(origin, up, 4..4)?,
+        ];
+        let result = support
+            .resolve_poses(&device, &mut encoder, Some(&hits), &poses)?
+            .ok_or_else(|| io::Error::other("missing pose output"))?;
+        let empty = support
+            .resolve_poses(
+                &device,
+                &mut encoder,
+                None,
+                &[PoseQuery::new(origin, up, 0..0)?],
+            )?
+            .ok_or_else(|| io::Error::other("missing empty pose output"))?;
+        queue.submit([encoder.finish()]);
+        let offsets = read_words::<SupportHit>(gpu, &hits, 0, 4)?
+            .into_iter()
+            .map(SupportHit::offset_m)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            offsets,
+            [Some(-2.0), Some(3.0), None, None],
+            "signed support and out-of-range vertex handling"
+        );
+        let actual = read_words::<VisualPose>(gpu, &result, 0, 4)?;
+        for (pose, correction) in actual.iter().zip([
+            [0.0, 3.0, 0.0, 1.0],
+            [0.0, -2.0, 0.0, 1.0],
+            [0.0; 4],
+            [0.0; 4],
+        ]) {
+            assert_eq!(
+                pose.correction, correction,
+                "outermost valid triangle wins, no hit is explicit"
+            );
+            for (i, expected) in origin.into_iter().enumerate() {
+                let reconstructed = f64::from(pose.high[i]) + f64::from(pose.low[i]);
+                assert!(
+                    (reconstructed - expected).abs() < 1e-7,
+                    "canonical origin must retain sub-metre precision"
+                );
+            }
+        }
+        let no_hit = read_words::<VisualPose>(gpu, &empty, 0, 1)?;
+        assert_eq!(
+            no_hit[0].correction, [0.0; 4],
+            "no geometry has no correction"
+        );
+        Ok(())
+    }
+
     fn read_words<T: bytemuck::Pod>(
         gpu: GpuContext<'_>,
         source: &wgpu::Buffer,

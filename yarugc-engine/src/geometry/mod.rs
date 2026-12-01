@@ -9,7 +9,7 @@
 
 /// View-dependent error projection and ordered level-of-detail selection.
 pub mod lod;
-use crate::kernel::Kernel;
+use crate::kernel::{Kernel, dispatch_shape};
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
 use wgpu::util::DeviceExt;
@@ -89,24 +89,6 @@ fn storage_size<T>(len: usize, limit: u64) -> io::Result<u64> {
     Ok(bytes)
 }
 
-fn dispatch_shape(count: u32, limit: u32) -> io::Result<[u32; 3]> {
-    if count == 0 {
-        return Ok([0, 1, 1]);
-    }
-    if limit == 0 {
-        return Err(invalid("device has no compute workgroup capacity"));
-    }
-    let groups = count.div_ceil(WORKGROUP_SIZE);
-    let columns = groups.min(limit);
-    let rows = groups.div_ceil(columns);
-    if rows > limit {
-        return Err(invalid(
-            "cluster count exceeds two-dimensional dispatch capacity",
-        ));
-    }
-    Ok([columns, rows, 1])
-}
-
 fn validate_geometry<V>(
     vertices: &[V],
     indices: &[u32],
@@ -138,7 +120,7 @@ fn validate_geometry<V>(
             || cluster.sphere[3] < 0.0
             || cluster.cone[3] > 1.0
             || (cluster.cone[3] > 0.0
-                && !unit_normal([cluster.cone[0], cluster.cone[1], cluster.cone[2]]))
+                && !unit_direction([cluster.cone[0], cluster.cone[1], cluster.cone[2]]))
         {
             return Err(invalid("invalid resident cluster bounds"));
         }
@@ -213,7 +195,10 @@ impl ResidentClusters {
         let command_bytes =
             storage_size::<wgpu::util::DrawIndexedIndirectArgs>(clusters.len(), limit)?;
         let capacity = u32::try_from(clusters.len()).map_err(io::Error::other)?;
-        dispatch_shape(capacity, limits.max_compute_workgroups_per_dimension)?;
+        dispatch_shape(
+            capacity.div_ceil(WORKGROUP_SIZE),
+            limits.max_compute_workgroups_per_dimension,
+        )?;
         let vertex = upload(
             device,
             "resident cluster vertices",
@@ -318,7 +303,7 @@ impl ResidentClusters {
         if count > self.capacity || selected.iter().any(|&id| id >= self.capacity) {
             return Err(invalid("selected cluster IDs exceed resident capacity"));
         }
-        let dispatch = dispatch_shape(count, self.dispatch_limit)?;
+        let dispatch = dispatch_shape(count.div_ceil(WORKGROUP_SIZE), self.dispatch_limit)?;
         validate_view(view)?;
         if count > 0 {
             queue.write_buffer(&self.selected, 0, bytemuck::cast_slice(selected));
@@ -383,7 +368,7 @@ impl ResidentClusters {
     }
 }
 
-fn unit_normal(normal: [f32; 3]) -> bool {
+pub(super) fn unit_direction(normal: [f32; 3]) -> bool {
     let squared = normal
         .into_iter()
         .map(|x| f64::from(x).powi(2))
@@ -405,7 +390,7 @@ fn validate_view(view: CullView) -> io::Result<()> {
         if normal.into_iter().all(|x| x == 0.0) {
             plane[3] < 0.0
         } else {
-            !unit_normal(normal)
+            !unit_direction(normal)
         }
     }) {
         return Err(invalid(
@@ -469,13 +454,16 @@ mod tests {
     #[test]
     fn dispatch_covers_large_cuts_without_overflow() -> io::Result<()> {
         assert_eq!(dispatch_shape(0, 2)?, [0, 1, 1]);
-        assert_eq!(dispatch_shape(64, 2)?, [1, 1, 1]);
-        assert_eq!(dispatch_shape(129, 2)?, [2, 2, 1]);
+        assert_eq!(dispatch_shape(1, 2)?, [1, 1, 1]);
+        assert_eq!(dispatch_shape(3, 2)?, [2, 2, 1]);
         assert!(
-            dispatch_shape(257, 2).is_err(),
+            dispatch_shape(5, 2).is_err(),
             "device workgroup capacity must be enforced"
         );
-        assert_eq!(dispatch_shape(u32::MAX, 65_535)?, [65_535, 1_025, 1]);
+        assert_eq!(
+            dispatch_shape(u32::MAX.div_ceil(WORKGROUP_SIZE), 65_535)?,
+            [65_535, 1_025, 1]
+        );
         Ok(())
     }
 

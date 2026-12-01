@@ -4,6 +4,28 @@
 //! Ordered compute dispatch with sequential buffer bindings.
 //!
 //! Terrain, physics and geometry share device/encoder binding mechanics.
+/// Pack a nonempty logical workgroup count into the device's 2D limits.
+pub(super) fn dispatch_shape(groups: u32, limit: u32) -> std::io::Result<[u32; 3]> {
+    if groups == 0 {
+        return Ok([0, 1, 1]);
+    }
+    if limit == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "device has no compute workgroup capacity",
+        ));
+    }
+    let columns = groups.min(limit);
+    let rows = groups.div_ceil(columns);
+    if rows > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "workgroup count exceeds two-dimensional dispatch capacity",
+        ));
+    }
+    Ok([columns, rows, 1])
+}
+
 #[expect(
     clippy::redundant_pub_crate,
     reason = "Shared compute internals are crate-visible; unreachable_pub rejects a public type in this private module."
@@ -29,10 +51,20 @@ impl Kernel {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
+        Self::from_module(device, label, &shader, entry, constants)
+    }
+
+    pub(super) fn from_module(
+        device: &wgpu::Device,
+        label: &str,
+        shader: &wgpu::ShaderModule,
+        entry: &str,
+        constants: &[(&str, f64)],
+    ) -> Self {
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(label),
             layout: None,
-            module: &shader,
+            module: shader,
             entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions {
                 constants,

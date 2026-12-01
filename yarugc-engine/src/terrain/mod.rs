@@ -23,6 +23,8 @@ pub mod cut;
 pub mod regional;
 /// Resident terrain payload ownership and exact local dependency versions.
 pub mod slots;
+/// GPU visual support queries against the displayed terrain triangles.
+pub mod support;
 
 /// Native asynchronous cube-sphere terrain residency and cut publication.
 #[cfg(not(target_arch = "wasm32"))]
