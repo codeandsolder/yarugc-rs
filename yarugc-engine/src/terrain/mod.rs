@@ -15,6 +15,9 @@ use crate::kernel::Kernel;
 use crate::readback::{PendingReadback, RecordedReadback};
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
+/// Shared exact seam topology and dependency-driven cut invalidation.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cut;
 /// Native asynchronous cube-sphere terrain residency and cut publication.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod residency;

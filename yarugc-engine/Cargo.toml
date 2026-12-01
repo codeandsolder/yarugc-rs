@@ -20,7 +20,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nalgebra = "0.35.0"
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "b94da053b5edf693c97670449340eb3f8fb404e5" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "233d375f8e00db7316eb8cab557d577f7bc87185" }
 profiling = "1.0.18"
 rayon = "1.11"
 tokio = { version = "1.48", features = ["rt", "sync", "macros"] }
