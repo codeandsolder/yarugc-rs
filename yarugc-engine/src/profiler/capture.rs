@@ -455,3 +455,98 @@ fn color(name: &str) -> u32 {
         .fold(0_u8, |hash, byte| hash.rotate_left(5) ^ byte);
     u32::from_le_bytes(PALETTE[usize::from(hash) % PALETTE.len()])
 }
+
+// Only this test installs a global Puffin capture; the index tests are pure.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroUsize;
+
+    #[test]
+    fn captures_completed_cpu_frames_and_distinct_workers() -> Result<()> {
+        let capture = Capture::new(HistoryLimits::default())?;
+        let workers = (0..2)
+            .map(|i| {
+                std::thread::Builder::new()
+                    .name(format!("capture worker {i}"))
+                    .spawn(|| {
+                        profiling::scope!("worker");
+                        {
+                            profiling::scope!("nested worker");
+                            std::hint::black_box(123);
+                        }
+                    })
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("capture worker panicked"))?;
+        }
+        {
+            profiling::scope!("frame zero");
+            std::hint::black_box(456);
+        }
+        capture.finish_frame()?;
+        {
+            let history = capture.history();
+            let frame = history.live_frame().context("missing initial frame")?;
+            assert_eq!(frame.id, 0, "first host frame");
+            let workers = history
+                .lanes()
+                .iter()
+                .filter(|lane| lane.info().name.starts_with("capture worker"))
+                .collect::<Vec<_>>();
+            assert_eq!(workers.len(), 2, "distinct lanes for worker threads");
+            for lane in workers {
+                assert!(
+                    lane.visible(0, frame.cpu[0], frame.cpu[1])
+                        .any(|span| span.name.as_ref() == "worker"),
+                    "outer worker scope"
+                );
+                assert!(
+                    lane.visible(1, frame.cpu[0], frame.cpu[1])
+                        .any(|span| span.name.as_ref() == "nested worker"),
+                    "inner worker scope"
+                );
+            }
+        }
+        {
+            profiling::scope!("frame one");
+            std::hint::black_box(789);
+        }
+        capture.finish_frame()?;
+        {
+            let history = capture.history();
+            let frame = history.live_frame().context("missing second frame")?;
+            assert_eq!(frame.id, 1, "second host frame");
+            assert!(
+                history
+                    .lanes()
+                    .iter()
+                    .flat_map(|lane| lane.visible(0, frame.cpu[0], frame.cpu[1]))
+                    .any(|span| span.name.as_ref() == "frame one"),
+                "latest frame contains new work"
+            );
+        }
+        capture.set_recording(false);
+        capture.finish_frame()?;
+        let before = capture.history().frames().len();
+        {
+            profiling::scope!("paused");
+            std::hint::black_box(42);
+        }
+        capture.finish_frame()?;
+        assert_eq!(
+            capture.history().frames().len(),
+            before,
+            "paused capture is stable"
+        );
+        capture.set_limits(HistoryLimits {
+            bytes: NonZeroUsize::new(1024).context("history budget")?,
+            duration: Duration::from_secs(10),
+        })?;
+        assert!(capture.history().bytes() <= 1024, "global budget enforced");
+        Ok(())
+    }
+}

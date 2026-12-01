@@ -1,7 +1,7 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Clock, FrameSummary, GpuFrame, History, Span};
+use super::{Clock, DisplayRange, FrameSummary, GpuFrame, History, Span};
 use crate::buffer::{BufferUpdate, ResidentBuffer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -366,7 +366,16 @@ impl Geometry {
             };
             let mut last_tiny = None;
             for span in lane
-                .visible(row.depth, start, end)
+                .display(
+                    row.depth,
+                    DisplayRange {
+                        bounds: [start, end],
+                        origin,
+                        duration: view.duration,
+                        pixels: timeline_width,
+                        coalesce: view.filter.is_empty() && view.selected.is_none(),
+                    },
+                )
                 .filter(|span| span.name.contains(&view.filter))
             {
                 let x0 = pixel(span.start.max(start));

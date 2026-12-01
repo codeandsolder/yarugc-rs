@@ -183,6 +183,60 @@ impl Row {
     }
 }
 
+// Viewport-specific query parameters. Exact picking continues to use visible().
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DisplayRange {
+    pub(super) bounds: [u64; 2],
+    pub(super) origin: u64,
+    pub(super) duration: u64,
+    pub(super) pixels: u32,
+    pub(super) coalesce: bool,
+}
+
+impl Row {
+    fn display(&self, range: DisplayRange) -> impl Iterator<Item = &Span> {
+        let [start, end] = range.bounds;
+        let hi = self.spans.partition_point(|span| span.start <= end);
+        let mut i = self
+            .max_end
+            .partition_point(|&maximum| maximum < start)
+            .min(hi);
+        std::iter::from_fn(move || {
+            while i < hi {
+                let span = &self.spans[i];
+                i += 1;
+                if span.end < start {
+                    continue;
+                }
+                if range.coalesce && range.pixels > 0 && range.duration > 0 {
+                    let relative = span.start.max(start).saturating_sub(range.origin);
+                    let bucket = u128::from(relative) * u128::from(range.pixels)
+                        / u128::from(range.duration);
+                    let next = (bucket + 1) * u128::from(range.duration);
+                    let cutoff = range.origin.saturating_add(
+                        u64::try_from(next.div_ceil(u128::from(range.pixels))).unwrap_or(u64::MAX),
+                    );
+                    // Skip only intervals wholly in this pixel. The prefix
+                    // maximum prevents skipping a long interval starting here.
+                    if span.end < cutoff
+                        && i < hi
+                        && self.spans[i].start < cutoff
+                        && self.max_end[i] < cutoff
+                    {
+                        let after_starts = self
+                            .spans
+                            .partition_point(|candidate| candidate.start < cutoff);
+                        let after_ends = self.max_end.partition_point(|&maximum| maximum < cutoff);
+                        i = i.max(after_starts.min(after_ends).min(hi));
+                    }
+                }
+                return Some(span);
+            }
+            None
+        })
+    }
+}
+
 /// Indexed history of a single source.
 #[derive(Debug)]
 pub struct Lane {
@@ -217,6 +271,13 @@ impl Lane {
             .get(&depth)
             .into_iter()
             .flat_map(move |row| row.visible(start, end))
+    }
+
+    pub(super) fn display(&self, depth: u16, range: DisplayRange) -> impl Iterator<Item = &Span> {
+        self.rows
+            .get(&depth)
+            .into_iter()
+            .flat_map(move |row| row.display(range))
     }
 }
 
@@ -465,6 +526,38 @@ mod tests {
             depth: 0,
             color: 0,
         }
+    }
+
+    #[test]
+    fn overview_skips_subpixel_runs_without_losing_long_intervals() {
+        let mut row = Row::default();
+        for start in 0..10_000 {
+            row.insert(span(start * 10, start * 10 + 1));
+        }
+        let long = span(505, 50_000);
+        row.insert(long.clone());
+        let range = DisplayRange {
+            bounds: [0, 100_000],
+            origin: 0,
+            duration: 100_000,
+            pixels: 100,
+            coalesce: true,
+        };
+        let displayed: Vec<_> = row.display(range).collect();
+        assert!(
+            displayed.len() < 5200,
+            "subpixel runs skipped even with overlapping intervals"
+        );
+        assert!(displayed.contains(&&long), "long interval preserved");
+        assert_eq!(
+            row.display(DisplayRange {
+                coalesce: false,
+                ..range
+            })
+            .count(),
+            10_001,
+            "exact filtered/selected rendering"
+        );
     }
 
     #[test]

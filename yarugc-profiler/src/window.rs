@@ -285,7 +285,6 @@ impl ProfilerWindow {
             device: &self.device,
             queue: &self.queue,
         };
-        self.panel.prepare(gpu)?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -294,41 +293,18 @@ impl ProfilerWindow {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("profiler frame"),
             });
-        let capture = self.panel.capture().clone();
-        let profiler = capture.gpu_profiler();
-        let query = profiler
-            .as_ref()
-            .map(|profiler| profiler.begin_pass_query("Profiler window", &mut encoder));
-        {
-            profiling::scope!("Profiler encode");
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("profiler timeline and labels"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.025,
-                            g: 0.033,
-                            b: 0.05,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                timestamp_writes: query
-                    .as_ref()
-                    .and_then(|query| query.render_pass_timestamp_writes()),
-                ..Default::default()
-            });
-            self.panel.draw(&mut pass);
-        }
-        if let Some((profiler, query)) = profiler.as_ref().zip(query) {
-            profiler.end_query(&mut encoder, query);
-        }
-        drop(profiler);
-        capture.resolve_gpu(&mut encoder);
+        self.panel.encode(
+            gpu,
+            &mut encoder,
+            &view,
+            wgpu::LoadOp::Clear(wgpu::Color {
+                r: 0.025,
+                g: 0.033,
+                b: 0.05,
+                a: 1.0,
+            }),
+        )?;
+        self.panel.capture().resolve_gpu(&mut encoder);
         self.queue.submit([encoder.finish()]);
         self.target.window.pre_present_notify();
         self.queue.present(frame);

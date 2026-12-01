@@ -605,6 +605,51 @@ impl ProfilerPanel {
         Ok(())
     }
 
+    /// Encode the profiler into one render pass, including its own GPU timing.
+    /// The caller resolves the shared GPU queries before submitting the encoder.
+    ///
+    /// # Errors
+    /// Reports resource preparation errors.
+    pub fn encode(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+    ) -> Result<()> {
+        profiling::scope!("Profiler panel");
+        self.prepare(gpu)?;
+        let capture = self.capture.clone();
+        let profiler = capture.gpu_profiler();
+        let query = profiler
+            .as_ref()
+            .map(|profiler| profiler.begin_pass_query("Profiler overlay", encoder));
+        {
+            profiling::scope!("Profiler encode");
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("profiler timeline and labels"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                timestamp_writes: query
+                    .as_ref()
+                    .and_then(|query| query.render_pass_timestamp_writes()),
+                ..Default::default()
+            });
+            self.draw(&mut pass);
+        }
+        if let Some((profiler, query)) = profiler.as_ref().zip(query) {
+            profiler.end_query(encoder, query);
+        }
+        Ok(())
+    }
+
     /// Draw both timeline and labels directly into the same host render pass.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.timeline.draw(pass);
