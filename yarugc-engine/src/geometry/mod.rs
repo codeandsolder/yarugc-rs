@@ -7,6 +7,8 @@
 //! geometry stays resident and only the selected cluster IDs and camera
 //! change between views.
 
+/// View-dependent error projection and ordered level-of-detail selection.
+pub mod lod;
 use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
