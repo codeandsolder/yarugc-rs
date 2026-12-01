@@ -298,7 +298,7 @@ fn latency(
     Ok(())
 }
 
-pub(super) fn run(
+pub fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     region: &Region,
