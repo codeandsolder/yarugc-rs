@@ -17,25 +17,26 @@ pub fn changed_upload_span(previous: &[u8], current: &[u8]) -> Result<Option<Ran
         "unaligned GPU upload extent"
     );
     let shared = previous.len().min(current.len());
-    let Some(first) = previous[..shared]
-        .iter()
-        .zip(&current[..shared])
+    let (old, new) = (&previous[..shared], &current[..shared]);
+    // Identical frames use the standard library's bulk equality path.
+    if old == new {
+        return Ok((current.len() > shared).then_some(shared..current.len()));
+    }
+    let words = || old.as_chunks::<4>().0.iter().zip(new.as_chunks::<4>().0);
+    let first = words()
         .position(|(a, b)| a != b)
-        .or_else(|| (current.len() > shared).then_some(shared))
-    else {
-        return Ok(None);
-    };
+        .context("missing changed GPU word")?
+        * 4;
     let last = if current.len() > shared {
         current.len()
     } else {
-        previous[..shared]
-            .iter()
-            .zip(&current[..shared])
+        (words()
             .rposition(|(a, b)| a != b)
-            .context("missing changed upload byte")?
-            + 1
+            .context("missing changed GPU word")?
+            + 1)
+            * 4
     };
-    Ok(Some((first & !3)..last.next_multiple_of(4)))
+    Ok(Some(first..last))
 }
 
 /// Traffic emitted by one successful logical buffer update.
@@ -77,11 +78,18 @@ impl Image {
             .map(|span| old + span.start..old + span.end))
     }
 
-    fn record(&mut self, bytes: &[u8], prefix: usize, changed: bool) {
+    fn record(&mut self, bytes: &[u8], prefix: usize, span: Option<&Range<usize>>) {
         let suffix = &bytes[prefix..];
-        if changed || self.prefix != Some(prefix) || self.suffix.len() != suffix.len() {
-            self.suffix.clear();
-            self.suffix.extend_from_slice(suffix);
+        if self.prefix != Some(prefix) {
+            // Promotion releases the old shadow allocation as well as its
+            // logical extent. Never retain a duplicate immutable asset.
+            self.suffix = suffix.to_vec();
+        } else {
+            self.suffix.resize(suffix.len(), 0);
+            if let Some(range) = span {
+                let range = range.start - prefix..range.end - prefix;
+                self.suffix[range.clone()].copy_from_slice(&suffix[range]);
+            }
         }
         self.prefix = Some(prefix);
     }
@@ -169,9 +177,9 @@ impl ResidentBuffer {
         self.image = Image::default();
     }
 
-    /// Update the logical image, preserving every known unchanged byte.
+    /// Update the logical image with the minimal aligned changed span.
     ///
-    /// Reallocation copies the unchanged portions of the old image on
+    /// Reallocation copies the unchanged prefix of the old image on
     /// the device, then queues only the changed aligned span. Unchanged
     /// bytes are never uploaded merely because capacity grew. Shrinking
     /// changes the logical extent without clearing unused storage.
@@ -193,41 +201,34 @@ impl ResidentBuffer {
         if reallocated {
             let capacity = allocation_size(needed, device.limits().max_buffer_size)?;
             let replacement = Self::allocate(device, self.label, self.usage, capacity);
-            let overlap = self.image.len().min(bytes.len());
-            // A whole-image write has an empty unchanged prefix/suffix.
-            // Copy at most two nonoverlapping ranges outside the write.
-            let (before, after) = span.as_ref().map_or((overlap, overlap), |range| {
-                (range.start.min(overlap), range.end.min(overlap))
-            });
-            copied_bytes = before + overlap - after;
+            // Growth necessarily appends bytes beyond the old logical
+            // extent. The changed span ends at the new extent, so all
+            // reusable bytes precede it.
+            copied_bytes = span
+                .as_ref()
+                .map_or(self.image.len(), |range| range.start.min(self.image.len()));
             if copied_bytes > 0 {
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("preserve resident buffer ranges"),
+                    label: Some("preserve resident buffer prefix"),
                 });
-                for range in [0..before, after..overlap] {
-                    if !range.is_empty() {
-                        let offset = u64::try_from(range.start)?;
-                        encoder.copy_buffer_to_buffer(
-                            &self.buffer,
-                            offset,
-                            &replacement,
-                            offset,
-                            u64::try_from(range.len())?,
-                        );
-                    }
-                }
+                encoder.copy_buffer_to_buffer(
+                    &self.buffer,
+                    0,
+                    &replacement,
+                    0,
+                    u64::try_from(copied_bytes)?,
+                );
                 // Submission flushes any preceding queued writes to the
                 // old allocation. New writes occur after this copy.
                 queue.submit([encoder.finish()]);
             }
             self.buffer = replacement;
         }
-        let uploaded_bytes = span.map_or(0, |range| {
+        let uploaded_bytes = span.as_ref().map_or(0, |range| {
             queue.write_buffer(&self.buffer, range.start as u64, &bytes[range.clone()]);
             range.len()
         });
-        self.image
-            .record(bytes, immutable_prefix, uploaded_bytes > 0);
+        self.image.record(bytes, immutable_prefix, span.as_ref());
         Ok(BufferUpdate {
             uploaded_bytes,
             copied_bytes,
@@ -265,7 +266,7 @@ mod tests {
         let mut image = Image::default();
         let mut bytes = vec![7; 32];
         assert_eq!(image.write_span(&bytes, 16)?, Some(0..32), "initial upload");
-        image.record(&bytes, 16, true);
+        image.record(&bytes, 16, Some(&(0..32)));
         assert_eq!(image.suffix.len(), 16, "shadow only mutable bytes");
         bytes.extend([8; 12]);
         assert_eq!(
@@ -273,8 +274,13 @@ mod tests {
             Some(32..44),
             "reuse previously mutable matching bytes"
         );
-        image.record(&bytes, 36, true);
+        image.record(&bytes, 36, Some(&(32..44)));
         assert_eq!(image.suffix.len(), 8, "promoted bytes no longer shadowed");
+        assert_eq!(
+            image.suffix.capacity(),
+            8,
+            "promoted immutable allocation released"
+        );
         assert_eq!(
             image.write_span(&bytes, 8)?,
             Some(0..44),
