@@ -4,7 +4,7 @@
 //! Bounded ownership of asynchronous generated resource payloads.
 
 use super::{Cancellation, SharedCompute, Ticket, WorkClass};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{
     collections::HashMap,
     fmt::Debug,
@@ -58,7 +58,52 @@ fn revoke<V>(mailbox: &Mutex<Mailbox<V>>, stale: &AtomicU64) {
     }
 }
 
-/// Owns a bounded set of one-shot resource generation jobs.
+/// The outcome of a cooperative resource generation slice.
+#[derive(Debug)]
+pub enum GenerationStep<V> {
+    /// Preserve the closure's continuation and yield the CPU slot.
+    Yield,
+    /// Publish the complete resource payload.
+    Complete(V),
+    /// Stop because the reservation has been cancelled.
+    Cancelled,
+}
+
+fn run_slice<K: Debug, V>(
+    key: K,
+    cancel: &Cancellation,
+    output: &Mutex<Mailbox<V>>,
+    stale: &AtomicU64,
+    generate: impl FnOnce(Cancellation) -> Result<GenerationStep<V>>,
+) -> bool {
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| generate(cancel.clone())))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("resource generation panicked for {key:?}")));
+    if cancel.cancelled() {
+        return false;
+    }
+    match result {
+        Ok(GenerationStep::Yield) => true,
+        Ok(GenerationStep::Complete(value)) => {
+            publish(output, Ok(value), stale);
+            false
+        }
+        Ok(GenerationStep::Cancelled) => {
+            publish(
+                output,
+                Err(anyhow::anyhow!("generation stopped without cancellation")),
+                stale,
+            );
+            false
+        }
+        Err(error) => {
+            publish(output, Err(error), stale);
+            false
+        }
+    }
+}
+
+/// Owns a bounded set of one-shot or resumable resource generation jobs.
 ///
 /// The engine's shared executor performs all work. Workers return owned
 /// payloads instead of writing to reusable resource slots. Cancellation
@@ -117,6 +162,45 @@ where
         priority: f64,
         generate: impl FnOnce(Cancellation) -> Result<Option<V>> + Send + 'static,
     ) -> Result<()> {
+        self.admit(key, |queue, output, stale| {
+            queue
+                .scheduler
+                .submit(&queue.owner, queue.class, priority, move |cancel| {
+                    run_slice(key, &cancel, &output, &stale, |cancel| {
+                        Ok(generate(cancel)?
+                            .map_or(GenerationStep::Cancelled, GenerationStep::Complete))
+                    });
+                })
+        })
+    }
+
+    /// Submit a cooperative job that preserves its reservation across slices.
+    ///
+    /// The generator's closure owns its continuation. Yielded work returns
+    /// to the same fair scheduler, retaining its original ticket and current
+    /// priority. Only a terminal step can publish a resource.
+    /// # Errors
+    /// Rejects duplicate keys, exhausted capacity and scheduler errors.
+    pub fn submit_resumable(
+        &mut self,
+        key: K,
+        priority: f64,
+        mut generate: impl FnMut(Cancellation) -> Result<GenerationStep<V>> + Send + 'static,
+    ) -> Result<()> {
+        self.admit(key, |queue, output, stale| {
+            queue
+                .scheduler
+                .submit_resumable(&queue.owner, queue.class, priority, move |cancel| {
+                    run_slice(key, &cancel, &output, &stale, &mut generate)
+                })
+        })
+    }
+
+    fn admit(
+        &mut self,
+        key: K,
+        enqueue: impl FnOnce(&Self, Arc<Mutex<Mailbox<V>>>, Arc<AtomicU64>) -> Result<Ticket>,
+    ) -> Result<()> {
         ensure!(
             !self.pending.contains_key(&key),
             "duplicate pending generation key {key:?}"
@@ -126,24 +210,7 @@ where
             "generation queue capacity exhausted"
         );
         let mailbox = Arc::new(Mutex::new(Mailbox::Waiting));
-        let output = Arc::clone(&mailbox);
-        let stale = Arc::clone(&self.stale);
-        let ticket = self
-            .scheduler
-            .submit(&self.owner, self.class, priority, move |cancel| {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    generate(cancel.clone())
-                }))
-                .unwrap_or_else(|_| {
-                    Err(anyhow::anyhow!("resource generation panicked for {key:?}"))
-                });
-                if !cancel.cancelled() {
-                    let result = result.and_then(|payload| {
-                        payload.context("generation stopped without cancellation")
-                    });
-                    publish(&output, result, &stale);
-                }
-            })?;
+        let ticket = enqueue(self, Arc::clone(&mailbox), Arc::clone(&self.stale))?;
         self.pending.insert(key, Pending { ticket, mailbox });
         Ok(())
     }
@@ -223,6 +290,12 @@ where
     #[must_use = "Avoid duplicate admission of an already pending resource"]
     pub fn contains(&self, key: &K) -> bool {
         self.pending.contains_key(key)
+    }
+
+    /// Iterate over resource keys whose reservations remain owned.
+    #[must_use = "Use current reservations to coalesce resource requests"]
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.pending.keys()
     }
 
     /// Number of currently owned, uncollected jobs.
@@ -408,6 +481,89 @@ mod tests {
         let (key, value) = receive(&mut queue)?;
         assert_eq!(key, value?, "remaining result has its original key");
         assert!(queue.is_empty(), "all results accounted for");
+        Ok(())
+    }
+
+    #[test]
+    fn resumable_job_publishes_only_terminal_payload() -> Result<()> {
+        let mut queue = queue()?;
+        let mut steps = 0;
+        queue.submit_resumable(9, 0.0, move |_| {
+            steps += 1;
+            Ok(if steps < 4 {
+                GenerationStep::Yield
+            } else {
+                GenerationStep::Complete(steps)
+            })
+        })?;
+        let (key, value) = receive(&mut queue)?;
+        assert_eq!(
+            (key, value?),
+            (9, 4),
+            "continuation state survives all slices"
+        );
+        assert!(queue.is_empty(), "terminal completion releases ownership");
+        Ok(())
+    }
+
+    #[test]
+    fn resumable_cancellation_revokes_continuation_and_allows_same_key() -> Result<()> {
+        let mut queue = queue()?;
+        let steps = Arc::new(AtomicU64::new(0));
+        let count = Arc::clone(&steps);
+        queue.submit_resumable(9, 0.0, move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(GenerationStep::Yield)
+        })?;
+        let start = Instant::now();
+        while steps.load(Ordering::Relaxed) == 0 {
+            queue.scheduler.pump()?;
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "first slice must run"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            queue.retarget(|_| None)?,
+            vec![9],
+            "revoked resumable owner"
+        );
+        queue.submit(9, 0.0, |_| Ok(Some(42)))?;
+        let (key, value) = receive(&mut queue)?;
+        assert_eq!(
+            (key, value?),
+            (9, 42),
+            "replacement owns the only published result"
+        );
+        let before = steps.load(Ordering::Relaxed);
+        for _ in 0..10 {
+            queue.scheduler.pump()?;
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            steps.load(Ordering::Relaxed),
+            before,
+            "revoked continuation cannot resume"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unexpected_cancel_and_panics_are_keyed_terminal_errors() -> Result<()> {
+        let mut queue = queue()?;
+        queue.submit_resumable(3, 0.0, |_| Ok(GenerationStep::Cancelled))?;
+        let (key, value) = receive(&mut queue)?;
+        assert_eq!(key, 3, "cancelled result retains key");
+        assert!(
+            value.is_err(),
+            "uncancelled reservation cannot silently disappear"
+        );
+        queue.submit_resumable(4, 0.0, |_| panic!("test generator panic"))?;
+        let (key, value) = receive(&mut queue)?;
+        assert_eq!(key, 4, "panic retains key");
+        assert!(value.is_err(), "panic converted to terminal error");
+        assert!(queue.is_empty(), "errors release reservation");
         Ok(())
     }
 
