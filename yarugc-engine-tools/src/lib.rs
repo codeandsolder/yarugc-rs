@@ -459,7 +459,7 @@ mod tests {
     ) -> Result<()> {
         let GpuContext { device, queue } = gpu;
         let layout = arena.layout();
-        relocated.anchor.texture_cells[0] = 1;
+        relocated.anchor.phase.cells[0] = 1;
         let old_final = read_words::<u32>(
             gpu,
             arena.vertices(),
@@ -715,7 +715,7 @@ mod tests {
                 "outermost valid triangle wins, no hit is explicit"
             );
             for (i, expected) in origin.into_iter().enumerate() {
-                let reconstructed = f64::from(pose.high[i]) + f64::from(pose.low[i]);
+                let reconstructed = pose.origin.reconstruct()[i];
                 assert!(
                     (reconstructed - expected).abs() < 1e-7,
                     "canonical origin must retain sub-metre precision"

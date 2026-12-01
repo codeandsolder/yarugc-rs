@@ -9,6 +9,8 @@
 
 /// View-dependent error projection and ordered level-of-detail selection.
 pub mod lod;
+/// Precise floating-origin positions and projected material phases.
+pub mod position;
 use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};

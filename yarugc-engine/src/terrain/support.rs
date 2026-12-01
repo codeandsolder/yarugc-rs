@@ -5,7 +5,7 @@
 //!
 //! The resulting buffer can be consumed by object/meshlet instance
 //! transforms without any readback or change to the physical object pose.
-use crate::geometry::unit_direction;
+use crate::geometry::{position::SplitPosition, unit_direction};
 use crate::kernel::Kernel;
 use anyhow::{Result, ensure};
 use std::ops::Range;
@@ -14,11 +14,12 @@ use wgpu::util::DeviceExt;
 mod candidates;
 pub use candidates::SupportCandidates;
 
-/// Shared visual pose storage-buffer ABI for render shader composition.
-pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl");
+/// Shared visual pose ABI; compose after SPLIT_POSITION_WGSL.
+pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl.inc");
 
 const SOURCE: &str = concat!(
-    include_str!("visual_pose.wgsl"),
+    include_str!("../geometry/position.wgsl"),
+    include_str!("visual_pose.wgsl.inc"),
     include_str!("support.wgsl.inc")
 );
 
@@ -130,8 +131,7 @@ impl SupportHit {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PoseQuery {
-    high: [f32; 4],
-    low: [f32; 4],
+    origin: SplitPosition,
     up: [f32; 4],
     range: [u32; 4],
 }
@@ -140,13 +140,11 @@ impl PoseQuery {
     /// # Errors
     /// Rejects nonfinite origins, invalid directions or reversed ranges.
     pub fn new(origin: [f64; 3], up: [f64; 3], hits: Range<u32>) -> Result<Self> {
-        let high = narrow(origin)?;
-        let low = narrow(std::array::from_fn(|i| origin[i] - f64::from(high[i])))?;
+        let origin = SplitPosition::new(origin)?;
         let up = normalized(up)?;
         ensure!(hits.start <= hits.end, "invalid support pose range");
         Ok(Self {
-            high,
-            low,
+            origin,
             up,
             range: [hits.start, hits.end, 0, 0],
         })
@@ -158,10 +156,8 @@ impl PoseQuery {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VisualPose {
-    /// Rounded high Cartesian origin.
-    pub high: [f32; 4],
-    /// Residual Cartesian origin.
-    pub low: [f32; 4],
+    /// Canonical split world origin, unchanged by support resolution.
+    pub origin: SplitPosition,
     /// Visual displacement and valid-hit flag.
     pub correction: [f32; 4],
 }
@@ -349,7 +345,11 @@ impl TerrainSupport {
         ensure!(
             poses.iter().all(|p| p.range[0] <= p.range[1]
                 && u64::from(p.range[1]) <= count
-                && p.high.into_iter().chain(p.low).all(f32::is_finite)
+                && p.origin
+                    .high
+                    .into_iter()
+                    .chain(p.origin.low)
+                    .all(f32::is_finite)
                 && valid_direction(p.up)),
             "pose hit range outside buffer"
         );

@@ -72,8 +72,7 @@ fn support(@builtin(workgroup_id) group:vec3<u32>,
 // Resolve the outermost valid candidate without transferring the hit list
 // to the CPU. The canonical model origin stays independent of the cut.
 struct PoseQuery {
-    high:vec4<f32>,
-    low:vec4<f32>,
+    origin:SplitPosition,
     up:vec4<f32>,
     range:vec4<u32>,
 }
@@ -92,6 +91,6 @@ fn resolve_poses(@builtin(global_invocation_id) id:vec3<u32>,
         if hit.valid==1u {best=max(best,hit.offset);}
     }
     let valid=best>MISS;
-    resolved[index]=VisualPose(p.high,p.low,
+    resolved[index]=VisualPose(p.origin,
         vec4<f32>(p.up.xyz*select(0.0,best,valid),select(0.0,1.0,valid)));
 }
