@@ -188,12 +188,10 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) const fn revision(&self) -> &Arc<()> {
         &self.revision
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn is_empty(&self) -> bool {
         self.resident.is_empty()
     }

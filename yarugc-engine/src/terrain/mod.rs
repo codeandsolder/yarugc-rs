@@ -18,10 +18,8 @@ pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 /// GPU patch buffers, shared index patterns and immutable cut forks.
 pub mod arena;
 /// Shared exact seam topology and dependency-driven cut invalidation.
-#[cfg(not(target_arch = "wasm32"))]
 pub mod cut;
 /// Regional field refinement, seam welding and scratch recipe generation.
-#[cfg(not(target_arch = "wasm32"))]
 pub mod regional;
 /// Resident terrain payload ownership and exact local dependency versions.
 pub mod slots;

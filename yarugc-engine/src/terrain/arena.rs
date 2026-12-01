@@ -382,7 +382,6 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
     ///
     /// # Errors
     /// Rejects an obsolete plan, invalid derived slot or GPU destination.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn upload_raw(
         &mut self,
         queue: &wgpu::Queue,
