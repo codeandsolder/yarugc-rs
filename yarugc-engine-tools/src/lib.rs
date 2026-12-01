@@ -257,6 +257,77 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
+    fn packed_fork_coalesces_retained_ranges_without_overwriting_updates() -> Result<()> {
+        use std::sync::Arc;
+        use yarugc_engine::terrain::slots::{CopyStats, SlotPayload, UploadMode};
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let layout = PatchLayout::new(1, 1, 4)?;
+        let anchor_layout = PatchArena::<u32, u32>::anchor_layout(&device);
+        let mut old = PatchArena::new(&device, &anchor_layout, layout, 4)?;
+        let payload = |slot: u32, words: [u32; 4]| {
+            (
+                slot,
+                SlotPayload {
+                    identity: slot,
+                    anchor: slot + 10,
+                    bytes: Arc::from(bytemuck::cast_slice(&words)),
+                },
+            )
+        };
+        let initial = [payload(0, [1; 4]), payload(1, [2; 4]), payload(2, [3; 4])];
+        let plan = old.sources().plan(initial, UploadMode::Packed)?;
+        old.upload_packed(&queue, plan)?;
+        let before = read_words::<u32>(gpu, old.vertices(), 0, 12)?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // Deliberately unsorted cut order; only the second word of slot 1
+        // changes and a new fourth slot is appended.
+        let (next, stats) = old.fork_packed(
+            gpu,
+            &mut encoder,
+            &anchor_layout,
+            [
+                payload(3, [4; 4]),
+                payload(2, [3; 4]),
+                payload(0, [1; 4]),
+                payload(1, [2, 42, 2, 2]),
+            ],
+        )?;
+        assert_eq!(stats.vertex_bytes, 20, "one changed word plus the new slot");
+        assert_eq!(stats.anchor_bytes, 4, "only the new anchor");
+        assert_eq!(
+            stats.copies,
+            CopyStats {
+                vertex_bytes: 44,
+                anchor_bytes: 12,
+                commands: 3
+            },
+            "two vertex ranges and one adjacent anchor range"
+        );
+        queue.submit([encoder.finish()]);
+        assert_eq!(
+            read_words::<u32>(gpu, old.vertices(), 0, 12)?,
+            before,
+            "old arena preserved"
+        );
+        assert_eq!(
+            read_words::<u32>(gpu, next.vertices(), 0, 16)?,
+            [1, 1, 1, 1, 2, 42, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4],
+            "partial host writes are not overwritten by copies"
+        );
+        assert_eq!(
+            read_words::<u32>(gpu, next.anchors(), 0, 4)?,
+            [10, 11, 12, 13],
+            "coalesced anchors retain exact identity"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
     fn regional_surface_specializes_grid_and_preserves_scratch_independence() -> Result<()> {
         let (device, queue) = vulkan_device()?;
         let gpu = GpuContext {
@@ -321,12 +392,12 @@ mod tests {
             source,
             topology: &topology[0],
         };
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         queue.submit([encoder.finish()]);
         let snapshot = arena.sources().capture([slot])?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
         assert_eq!(
             stats.uploads.vertex_bytes, 0,
@@ -340,7 +411,7 @@ mod tests {
             u64::try_from(layout.slot_bytes())?,
             layout.slot_bytes() / 4,
         )?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let (next, stats) = surface.fork(gpu, &mut encoder, &anchor_layout, &arena, &[tile(&b)])?;
         assert_eq!(
             stats.uploads.vertex_bytes,
@@ -376,6 +447,56 @@ mod tests {
             "old final vertices remain byte-identical across fork"
         );
         verify_regional_samples(gpu, &mut surface, &next, config)?;
+        verify_regional_restitch(gpu, &mut surface, &anchor_layout, &next, tile(&b))
+    }
+
+    fn verify_regional_restitch(
+        gpu: GpuContext<'_>,
+        surface: &mut RegionalSurface,
+        anchor_layout: &wgpu::BindGroupLayout,
+        arena: &PatchArena<Chunk, PatchAnchor>,
+        mut relocated: RegionalTile<'_>,
+    ) -> Result<()> {
+        let GpuContext { device, queue } = gpu;
+        let layout = arena.layout();
+        relocated.anchor.texture_cells[0] = 1;
+        let old_final = read_words::<u32>(
+            gpu,
+            arena.vertices(),
+            u64::try_from(layout.slot_bytes())?,
+            layout.slot_bytes() / 4,
+        )?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let (relocated_arena, stats) =
+            surface.fork(gpu, &mut encoder, anchor_layout, arena, &[relocated])?;
+        assert_eq!(
+            stats.stitched_slots, 1,
+            "anchor change restitches the full slot"
+        );
+        assert_eq!(
+            stats.uploads.vertex_bytes, 0,
+            "immutable raw geometry remains resident"
+        );
+        assert_eq!(
+            stats.uploads.copies.vertex_bytes, 0,
+            "full stitch output needs no old final vertex copy"
+        );
+        assert_eq!(
+            stats.uploads.copies.commands, 0,
+            "changed anchor is uploaded, not copied"
+        );
+        queue.submit([encoder.finish()]);
+        assert_eq!(
+            read_words::<u32>(
+                gpu,
+                relocated_arena.vertices(),
+                u64::try_from(layout.slot_bytes())?,
+                layout.slot_bytes() / 4
+            )?,
+            old_final,
+            "texture phase change regenerates identical final geometry"
+        );
+
         Ok(())
     }
 
@@ -460,7 +581,7 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         assert!(
             surface
                 .regenerate(
@@ -510,7 +631,9 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
         gpu.queue.submit([encoder.finish()]);
         Ok(
