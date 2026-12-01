@@ -131,15 +131,26 @@ fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
     assert!(
         states
             .iter()
-            .all(|state| state.completed_tick() == 1440 && state.metadata[2] == 0)
+            .all(|state| state.completed_tick() == 1440 && state.metadata[2] == 0),
+        "Every articulated body must reach the requested tick"
     );
-    assert!((compression - 0.15).abs() < 0.012);
-    assert!((force - 10202.4).abs() < 100.0);
-    assert!((states[1].position[2] - 100.2).abs() < 0.004);
+    assert!(
+        (compression - 0.15).abs() < 0.012,
+        "Spring compression must match the static equilibrium"
+    );
+    assert!(
+        (force - 10202.4).abs() < 100.0,
+        "Joint reaction force must balance the supported weight"
+    );
+    assert!(
+        (states[1].position[2] - 100.2).abs() < 0.004,
+        "Supported body must settle at the expected height"
+    );
     assert!(
         states
             .iter()
-            .all(|state| state.velocity[..3].iter().all(|v| v.abs() < 0.1))
+            .all(|state| state.velocity[..3].iter().all(|v| v.abs() < 0.1)),
+        "Articulated bodies must settle without residual motion"
     );
     Ok(())
 }
@@ -229,10 +240,22 @@ fn hinges(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> R
         [states[0].angular[0], states[1].angular[0]],
         angle(states[5]) - angle(states[4])
     );
-    assert!((hinge - 0.4).abs() < 0.01);
-    assert!((states[0].angular[0] + states[1].angular[0]).abs() < 1e-4);
-    assert!((angle(states[3]) - angle(states[2])).abs() < 1e-4);
-    assert!((angle(states[5]) - angle(states[4]) + 2.0).abs() < 0.01);
+    assert!(
+        (hinge - 0.4).abs() < 0.01,
+        "Hinge must reach its driven angular target"
+    );
+    assert!(
+        (states[0].angular[0] + states[1].angular[0]).abs() < 1e-4,
+        "Internal joint torque must conserve angular momentum"
+    );
+    assert!(
+        (angle(states[3]) - angle(states[2])).abs() < 1e-4,
+        "Fixed joint must preserve relative orientation"
+    );
+    assert!(
+        (angle(states[5]) - angle(states[4]) + 2.0).abs() < 0.01,
+        "Revolute drive must reach the requested relative angle"
+    );
     reverse_hinge(device, queue, terrain, &mut physics, drive)
 }
 
@@ -273,7 +296,10 @@ fn reverse_hinge(
         .ok_or_else(|| io::Error::other("missing reversed hinge"))?;
     let reversed = angle(states[1]) - angle(states[0]);
     println!("GPU_JOINT reversed_rad={reversed:.6}");
-    assert!((reversed + 0.4).abs() < 0.01);
+    assert!(
+        (reversed + 0.4).abs() < 0.01,
+        "Reversed hinge drive must reach its negative target"
+    );
     Ok(())
 }
 
@@ -339,8 +365,14 @@ fn external_contact(
     )?;
     physics.enable_body_pairs(device)?;
     let before = read_state(device, queue, &mut physics, terrain, 0, 24)?;
-    assert!((before[1].position[0] - before[0].position[0] - 0.7).abs() < 0.001);
-    assert!(before[0].velocity[0].abs() < 0.001 && before[1].velocity[0].abs() < 0.001);
+    assert!(
+        (before[1].position[0] - before[0].position[0] - 0.7).abs() < 0.001,
+        "Initial joint spacing must match its authored rest distance"
+    );
+    assert!(
+        before[0].velocity[0].abs() < 0.001 && before[1].velocity[0].abs() < 0.001,
+        "Bodies must start at rest"
+    );
     let after = read_state(device, queue, &mut physics, terrain, 24, 216)?;
     let momentum = after.iter().map(|b| b.velocity[0]).sum::<f32>();
     assert!((momentum + 2.0).abs() < 0.001, "{after:?}");
@@ -348,8 +380,14 @@ fn external_contact(
         after[0].velocity[0] < -0.2 && after[1].velocity[0] < -0.2,
         "{after:?}"
     );
-    assert!((after[1].position[0] - after[0].position[0] - 0.7).abs() < 0.01);
-    assert!((after[1].velocity[0] - after[0].velocity[0]).abs() < 0.01);
+    assert!(
+        (after[1].position[0] - after[0].position[0] - 0.7).abs() < 0.01,
+        "Joint must preserve spacing after impact"
+    );
+    assert!(
+        (after[1].velocity[0] - after[0].velocity[0]).abs() < 0.01,
+        "Connected bodies must share the expected post-impact velocity"
+    );
     println!(
         "GPU_ARTICULATED_PAIR velocities={:?} momentum={momentum:.6} spacing={:.6}",
         after.iter().map(|b| b.velocity[0]).collect::<Vec<_>>(),

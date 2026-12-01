@@ -1,6 +1,8 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+#![recursion_limit = "256"]
+
 //! Actual GPU benchmark for arbitrary relative mesh poses.
 #[path = "mesh_contacts/compact.rs"]
 mod compact;
@@ -240,11 +242,17 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let rotating = &a[rotations];
     check_rotations(rotating)?;
     let hits = rotating.iter().filter(|c| c.features[2] > 0).count();
-    assert!(hits > 0 && hits < rotating.len());
+    assert!(
+        hits > 0 && hits < rotating.len(),
+        "Rotating fixture must include both hit and miss cases"
+    );
     // Modify only the resident pose, not the mesh or bind group.
     queue.write_buffer(&matrices, 5 * 64, bytemuck::bytes_of(&pose(0., 3., 0., 0.)));
     let updated = sample(device, queue, &voxels)?;
-    assert!(updated[7].features[2] > 0);
+    assert!(
+        updated[7].features[2] > 0,
+        "Updated transform must produce a contact"
+    );
     queue.write_buffer(&matrices, 5 * 64, bytemuck::bytes_of(&IDENTITY));
     println!(
         "MESH_ROTATION cases={} hits={hits} resident_bytes={} exact_mode_agreement=true",
@@ -293,9 +301,18 @@ fn check_fixtures(a: &[MeshContact]) {
     {
         assert_eq!(a[i].features[2] > 0, expected, "fixture {i}: {:?}", a[i]);
     }
-    assert!((a[0].point_a[3] - 0.0025).abs() < 1e-6);
-    assert!(a[4].point_a[3] < 1e-10);
-    assert!(a[5].point_a[3] < 0.000_401);
+    assert!(
+        (a[0].point_a[3] - 0.0025).abs() < 1e-6,
+        "Separated witnesses must retain their squared separation"
+    );
+    assert!(
+        a[4].point_a[3] < 1e-10,
+        "Crossing surfaces must have zero separation"
+    );
+    assert!(
+        a[5].point_a[3] < 0.000_401,
+        "Near-contact pair must remain within the distance threshold"
+    );
 }
 
 fn check_rotations(rotating: &[MeshContact]) -> Result<()> {

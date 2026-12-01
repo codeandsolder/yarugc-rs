@@ -131,7 +131,10 @@ fn sparse_closed(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     for contact in &b[6..] {
         assert!(contact.features[2] > 0, "surface crossing");
     }
-    assert!(a[0].statistics[0] > 0);
+    assert!(
+        a[0].statistics[0] > 0,
+        "Containment query must traverse the hierarchy"
+    );
     assert_eq!(b[0].statistics, [0; 4]);
     assert_eq!(b[1].statistics, [0; 4]);
     println!("MESH_SOLID_ENVELOPE clear_hole=true nested_both_orders=true crossing=true");
@@ -191,7 +194,8 @@ pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     assert!(
         result
             .iter()
-            .all(|r| r.features[2] == 0 && r.features[3] == 0)
+            .all(|r| r.features[2] == 0 && r.features[3] == 0),
+        "Disjoint shells must not report contact or error"
     );
     for dispatch in [
         CandidateDispatch::Direct,

@@ -93,7 +93,10 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainG
     let bounced = sample(device, queue, terrain, &mut physics, 0, 100)?;
     assert!((bounced[0].velocity[0] + 2.0).abs() < 0.01, "{bounced:?}");
     assert!((bounced[1].velocity[0] - 2.0).abs() < 0.01, "{bounced:?}");
-    assert!((bounced[0].position[0] + bounced[1].position[0] - 62.0).abs() < 0.001);
+    assert!(
+        (bounced[0].position[0] + bounced[1].position[0] - 62.0).abs() < 0.001,
+        "Pair contact must preserve the center of mass"
+    );
     println!(
         "GPU_MARBLES elastic pair velocities={:?}",
         bounced.iter().map(|b| b.velocity[0]).collect::<Vec<_>>()
@@ -139,15 +142,19 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainG
         assert!(
             result
                 .iter()
-                .all(|b| b.metadata[2] == 0 && b.completed_tick() == (frame + 1) * 4)
+                .all(|b| b.metadata[2] == 0 && b.completed_tick() == (frame + 1) * 4),
+            "Every active body must complete the requested steps"
         );
-        assert!(result.iter().all(|b| {
-            b.position
-                .iter()
-                .chain(&b.velocity)
-                .chain(&b.angular)
-                .all(|x| x.is_finite())
-        }));
+        assert!(
+            result.iter().all(|b| {
+                b.position
+                    .iter()
+                    .chain(&b.velocity)
+                    .chain(&b.angular)
+                    .all(|x| x.is_finite())
+            }),
+            "Body state must remain finite after contacts"
+        );
         contacts = result
             .iter()
             .filter(|b| b.first_contact_tick().is_some())

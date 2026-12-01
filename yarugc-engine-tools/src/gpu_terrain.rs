@@ -1,6 +1,8 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+#![recursion_limit = "256"]
+
 //! Regional terrain and fixed-step contact regression executable.
 
 #[path = "gpu_terrain/physics.rs"]
@@ -118,8 +120,14 @@ fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         slot: 2,
     };
     let mut commands = encoder(device);
-    assert!(gpu.snapshot(device, &mut commands, 0).is_err());
-    assert!(gpu.encode(device, &mut commands, &[fine, coarse]).is_err());
+    assert!(
+        gpu.snapshot(device, &mut commands, 0).is_err(),
+        "Uninitialized grid cannot be snapshotted"
+    );
+    assert!(
+        gpu.encode(device, &mut commands, &[fine, coarse]).is_err(),
+        "Conflicting requests must be rejected"
+    );
     gpu.encode(device, &mut commands, &[coarse, fine, adjacent])?;
     let first = gpu.snapshot(device, &mut commands, 0)?;
     let second = gpu.snapshot(device, &mut commands, 1)?;
@@ -163,10 +171,13 @@ fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         .iter()
         .filter(|sample| sample.water_kind == 2)
         .count();
-    assert!(wet > 0);
-    assert!(a.samples.iter().all(|sample| sample.bed_m.is_finite()
-        && sample.water_m.is_finite()
-        && sample.water_m >= sample.bed_m));
+    assert!(wet > 0, "River fixture must contain wet samples");
+    assert!(
+        a.samples.iter().all(|sample| sample.bed_m.is_finite()
+            && sample.water_m.is_finite()
+            && sample.water_m >= sample.bed_m),
+        "Every sampled height must be finite and water cannot lie below the bed"
+    );
     println!(
         "GPU_TERRAIN overlap={} shared_edges=65 wet_samples={wet} immutable_snapshot=true",
         33 * 33
@@ -202,7 +213,8 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     };
     assert!(
         gpu.encode_points(device, &mut commands, &[malformed])
-            .is_err()
+            .is_err(),
+        "Malformed explicit request must be rejected"
     );
     let outside = vec![[u32::MAX, 0]; addresses.len()];
     assert!(
@@ -214,10 +226,14 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
                 addresses: &outside,
             }]
         )
-        .is_err()
+        .is_err(),
+        "Out-of-region point addresses must be rejected"
     );
     // Neither rejected batch may mutate an existing grid.
-    assert!(gpu.snapshot(device, &mut commands, 0).is_ok());
+    assert!(
+        gpu.snapshot(device, &mut commands, 0).is_ok(),
+        "Invalid requests must preserve the previous regular grid"
+    );
     gpu.encode_points(
         device,
         &mut commands,
@@ -232,13 +248,22 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
             },
         ],
     )?;
-    assert!(gpu.snapshot(device, &mut commands, 0).is_err());
-    assert!(gpu.snapshot_samples(device, &mut commands, 1).is_err());
+    assert!(
+        gpu.snapshot(device, &mut commands, 0).is_err(),
+        "Irregular point slot must reject collision grid snapshots"
+    );
+    assert!(
+        gpu.snapshot_samples(device, &mut commands, 1).is_err(),
+        "Uninitialized sample slot must reject snapshots"
+    );
     let ordered = gpu.snapshot_samples(device, &mut commands, 0)?;
     let unordered = gpu.snapshot_samples(device, &mut commands, 2)?;
     // Reuse an explicit slot again with an aligned grid.
     gpu.encode(device, &mut commands, &[TerrainRequest { slot: 2, ..grid }])?;
-    assert!(gpu.snapshot(device, &mut commands, 2).is_ok());
+    assert!(
+        gpu.snapshot(device, &mut commands, 2).is_ok(),
+        "Regular grid remains available after point dispatch"
+    );
     queue.submit([commands.finish()]);
     let mut pending = [expected.begin(), ordered.begin(), unordered.begin()];
     device.poll(wgpu::PollType::wait_indefinitely())?;

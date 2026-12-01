@@ -155,7 +155,10 @@ fn compare(
         assert_eq!(a.point_a, b.point_a, "plane rejection point A {i}");
         assert_eq!(a.point_b, b.point_b, "plane rejection point B {i}");
         assert_eq!(a.normal, b.normal, "plane rejection normal {i}");
-        assert!(b.statistics[1] <= a.statistics[1]);
+        assert!(
+            b.statistics[1] <= a.statistics[1],
+            "Acceleration must not increase triangle narrow-phase tests"
+        );
     }
     benchmark(
         device,

@@ -181,13 +181,22 @@ mod tests {
             .plan(64, 128)
             .ok_or_else(|| io::Error::other("missing batch"))?;
         clock.submitted(batch)?;
-        assert!(clock.submitted(batch).is_err());
+        assert!(
+            clock.submitted(batch).is_err(),
+            "A batch cannot be submitted twice"
+        );
         let next = clock
             .plan(1000, 128)
             .ok_or_else(|| io::Error::other("missing second batch"))?;
         clock.submitted(next)?;
-        assert!(clock.plan(1000, 128).is_none());
-        assert!(clock.completed(129).is_err());
+        assert!(
+            clock.plan(1000, 128).is_none(),
+            "The in-flight limit must prevent further submissions"
+        );
+        assert!(
+            clock.completed(129).is_err(),
+            "Completion cannot exceed the submitted tick"
+        );
         clock.completed(128)?;
         assert_eq!(clock.plan(1000, 128).map(|b| b.start_tick), Some(128));
         clock.advance(Duration::from_secs(1), 0)?;
@@ -225,7 +234,10 @@ mod tests {
         assert_eq!(clock.target_tick(), 2);
         clock.advance(Duration::from_millis(1), 10_000_000)?;
         assert_eq!(clock.target_tick(), 4);
-        assert!(clock.plan(0, 10).is_none());
+        assert!(
+            clock.plan(0, 10).is_none(),
+            "A zero-step budget must not create a batch"
+        );
         assert_eq!(clock.submitted_tick(), 0);
         Ok(())
     }

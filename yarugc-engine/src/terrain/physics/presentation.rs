@@ -182,4 +182,7 @@ impl PresentationHistory {
 }
 
 // The WGSL layout is mirrored as a buffer of seven vec4 fields.
-const _: () = assert!(size_of::<RigidBody>() == 112);
+const _: () = assert!(
+    size_of::<RigidBody>() == 112,
+    "Rigid-body storage must match the WGSL ABI"
+);

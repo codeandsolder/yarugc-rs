@@ -134,7 +134,8 @@ mod tests {
                         for axis in 0..2 {
                             assert!(
                                 (expected[axis] - xy[axis]).abs()
-                                    <= f64::from(projection.grid[axis + 2])
+                                    <= f64::from(projection.grid[axis + 2]),
+                                "Projected vertex must remain inside conservative grid bounds"
                             );
                         }
                         // Mirror the small-offset shader expression in f64
@@ -150,7 +151,10 @@ mod tests {
                             bed - r * (sag_lat + lat.cos() * coslat * sag_lon),
                         ];
                         for (a, b) in actual.into_iter().zip(expected) {
-                            assert!((a - b).abs() < 1e-8);
+                            assert!(
+                                (a - b).abs() < 1e-8,
+                                "Projection must match the reference spherical position"
+                            );
                         }
                     }
                 }

@@ -117,20 +117,26 @@ mod tests {
             positions: &positions,
             indices: &indices,
         })?;
-        assert!(shell.closed);
+        assert!(shell.closed, "Welded shell must be classified as closed");
         assert_eq!(shell.closed_faces, [true; 4]);
         assert_eq!(shell.representatives.iter().filter(|&&v| v).count(), 1);
         let open = classify(&MeshSource {
             positions: &positions,
             indices: &[0, 2, 1, 5, 5, 5],
         })?;
-        assert!(!open.closed);
+        assert!(
+            !open.closed,
+            "Open surface must not be classified as closed"
+        );
         assert_eq!(open.representatives.iter().filter(|&&v| v).count(), 2);
         let mixed = classify(&MeshSource {
             positions: &positions,
             indices: &[0, 2, 1, 4, 1, 3, 0, 3, 2, 1, 2, 3, 5, 5, 5],
         })?;
-        assert!(mixed.closed);
+        assert!(
+            mixed.closed,
+            "Closed component must remain recognized in a mixed mesh"
+        );
         assert_eq!(mixed.closed_faces, [true, true, true, true, false]);
         assert_eq!(mixed.representatives.iter().filter(|&&v| v).count(), 2);
         Ok(())

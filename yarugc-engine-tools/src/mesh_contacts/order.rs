@@ -46,7 +46,8 @@ pub(crate) fn check(
             a.normal[..3]
                 .iter()
                 .zip(&b.normal[..3])
-                .all(|(x, y)| (*x + *y).abs() < 1e-7)
+                .all(|(x, y)| (*x + *y).abs() < 1e-7),
+            "Swapping the mesh pair must reverse the separation normal"
         );
     }
     benchmark(device, queue, "asymmetric_forward", &forward, &a)?;

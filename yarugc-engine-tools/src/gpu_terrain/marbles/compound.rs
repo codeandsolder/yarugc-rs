@@ -21,7 +21,8 @@ fn pair(
     assert!(
         result
             .iter()
-            .all(|b| b.metadata[2] == 0 && b.completed_tick() == u64::from(steps))
+            .all(|b| b.metadata[2] == 0 && b.completed_tick() == u64::from(steps)),
+        "Every compound body must complete the integration batch"
     );
     Ok(result)
 }
@@ -91,9 +92,18 @@ fn off_center(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
         (out[0].velocity[0] - (1.0 - expected)).abs() < 0.001,
         "{out:?}"
     );
-    assert!((out[1].velocity[0] - (-1.0 + expected)).abs() < 0.001);
-    assert!(0.5_f32.mul_add(-expected, out[0].angular[2]).abs() < 0.001);
-    assert!(out[1].angular[2].abs() < 0.001);
+    assert!(
+        (out[1].velocity[0] - (-1.0 + expected)).abs() < 0.001,
+        "Second body must receive the expected opposite impulse"
+    );
+    assert!(
+        0.5_f32.mul_add(-expected, out[0].angular[2]).abs() < 0.001,
+        "First body must receive the expected angular impulse"
+    );
+    assert!(
+        out[1].angular[2].abs() < 0.001,
+        "Centered second body must have no spurious angular impulse"
+    );
     println!(
         "GPU_COMPOUND off_center impulse={:.6} spin={:.6}",
         1.0 - out[0].velocity[0],

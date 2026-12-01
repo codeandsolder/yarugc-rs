@@ -191,17 +191,29 @@ mod tests {
         build(&mut nodes, &mut triangles, 0)?;
         let mut counts = vec![0; triangles.len()];
         for (i, n) in nodes.iter().enumerate() {
-            assert!(usize::try_from(n.escape).map_err(io::Error::other)? > i);
-            assert!(usize::try_from(n.escape).map_err(io::Error::other)? <= nodes.len());
+            assert!(
+                usize::try_from(n.escape).map_err(io::Error::other)? > i,
+                "Escape links must point forward"
+            );
+            assert!(
+                usize::try_from(n.escape).map_err(io::Error::other)? <= nodes.len(),
+                "Escape links must stay within the node array"
+            );
             if n.count > 0 {
                 for j in n.first..n.first + n.count {
                     counts[usize::try_from(j).map_err(io::Error::other)?] += 1;
                     let b = triangles[usize::try_from(j).map_err(io::Error::other)?].bounds();
-                    assert!((0..3).all(|i| n.min[i] <= b.min[i] && n.max[i] >= b.max[i]));
+                    assert!(
+                        (0..3).all(|i| n.min[i] <= b.min[i] && n.max[i] >= b.max[i]),
+                        "Parent bounds must contain child bounds"
+                    );
                 }
             }
         }
-        assert!(counts.iter().all(|&n| n == 1));
+        assert!(
+            counts.iter().all(|&n| n == 1),
+            "Every triangle must belong to exactly one leaf"
+        );
         assert_eq!(
             usize::try_from(nodes[0].escape).map_err(io::Error::other)?,
             nodes.len()

@@ -146,7 +146,8 @@ fn check_presentation(
     assert!(
         history
             .interpolate(device, &mut commands, midpoint)
-            .is_err()
+            .is_err(),
+        "Interpolation outside the available history must be rejected"
     );
     history.capture(&mut commands);
     physics.encode(
@@ -193,9 +194,18 @@ fn check_presentation(
     let final_state = final_state
         .try_take()?
         .ok_or_else(|| io::Error::other("missing final physics state"))?;
-    assert!((poses[0][0].position[0] - 32.0).abs() < 1e-5);
-    assert!((poses[1][0].position[0] - (32.0 + 120.5 / 240.0)).abs() < 0.0005);
-    assert!((poses[2][0].position[0] - 33.0).abs() < 0.0005);
+    assert!(
+        (poses[0][0].position[0] - 32.0).abs() < 1e-5,
+        "First pose must reproduce the initial state"
+    );
+    assert!(
+        (poses[1][0].position[0] - (32.0 + 120.5 / 240.0)).abs() < 0.0005,
+        "Intermediate pose must interpolate at the requested fractional tick"
+    );
+    assert!(
+        (poses[2][0].position[0] - 33.0).abs() < 0.0005,
+        "Last pose must reproduce the completed state"
+    );
     assert_eq!(final_state[0].completed_tick(), epoch + 240);
     println!(
         "GPU_PRESENTATION epoch={epoch} samples=[{:.6},{:.6},{:.6}] physics_ticks=240",
@@ -338,8 +348,14 @@ fn check_compliance(
         state[0].position[2],
         events.len()
     );
-    assert!(actual > 0.0 && actual < material.max_sinkage_m + 0.005);
-    assert!((rigid[0].position[2] - (100.0 + expected_height)).abs() < 0.004);
+    assert!(
+        actual > 0.0 && actual < material.max_sinkage_m + 0.005,
+        "Compliant contact sinkage must remain within its physical bound"
+    );
+    assert!(
+        (rigid[0].position[2] - (100.0 + expected_height)).abs() < 0.004,
+        "Rigid contact must settle at the expected support height"
+    );
     // Independent ellipsoid section formula for axis-aligned resting
     // plane (the fixture rotates a principal axis exactly onto world Z).
     let normalized = (1.0 - depth.min(expected_height) / expected_height).powi(2);
@@ -349,9 +365,18 @@ fn check_compliance(
         (area - predicted_area).abs() < 0.001,
         "area {area} predicted {predicted_area}"
     );
-    assert!((force - 9810.0).abs() < 100.0);
-    assert!((depth - expected).abs() < 0.002);
-    assert!(state[0].velocity[..3].iter().all(|v| v.abs() < 0.1));
+    assert!(
+        (force - 9810.0).abs() < 100.0,
+        "Integrated normal force must match the body weight"
+    );
+    assert!(
+        (depth - expected).abs() < 0.002,
+        "Measured sinkage must match the analytic material response"
+    );
+    assert!(
+        state[0].velocity[..3].iter().all(|v| v.abs() < 0.1),
+        "Compliant body must settle without residual motion"
+    );
     Ok((actual, area))
 }
 
@@ -392,8 +417,14 @@ fn check_ellipsoid_compliance(
         axes,
         0.5,
     )?;
-    assert!(wide_sinkage < sphere_sinkage && sphere_sinkage < wheel_sinkage);
-    assert!(wide_area > wheel_area);
+    assert!(
+        wide_sinkage < sphere_sinkage && sphere_sinkage < wheel_sinkage,
+        "Broader contact must reduce sinkage"
+    );
+    assert!(
+        wide_area > wheel_area,
+        "Broader contact must increase the loaded area"
+    );
     println!(
         "GPU_ELLIPSOID_COMPLIANCE wide_sinkage_m={wide_sinkage:.6} wheel_sinkage_m={wheel_sinkage:.6} wide_area_m2={wide_area:.6} wheel_area_m2={wheel_area:.6}"
     );
@@ -441,7 +472,10 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         "sphere settled at {:?}",
         a[0]
     );
-    assert!(a[0].velocity[..3].iter().all(|v| v.abs() < 0.1));
+    assert!(
+        a[0].velocity[..3].iter().all(|v| v.abs() < 0.1),
+        "Resting body must settle without residual motion"
+    );
     let feet = [
         Collider::sphere([-0.6, -0.6, -0.4], 0.25),
         Collider::sphere([0.6, -0.6, -0.4], 0.25),
@@ -454,9 +488,18 @@ pub(crate) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     println!("GPU_PHYSICS landed={:?}", compound[0]);
     assert_eq!(compound[0].metadata, [0, 4, 0, 1]);
     assert_eq!(compound[0].completed_tick(), 1440);
-    assert!((compound[0].position[2] - 100.65).abs() < 0.04);
-    assert!(compound[0].rotation[0].abs() < 0.06);
-    assert!(compound[0].velocity[..3].iter().all(|v| v.abs() < 0.1));
+    assert!(
+        (compound[0].position[2] - 100.65).abs() < 0.04,
+        "Compound body must settle at its supported height"
+    );
+    assert!(
+        compound[0].rotation[0].abs() < 0.06,
+        "Compound body must settle without excessive roll"
+    );
+    assert!(
+        compound[0].velocity[..3].iter().all(|v| v.abs() < 0.1),
+        "Compound body must settle without residual motion"
+    );
     // A batch cannot move an unsupported collider off the resident grid
     // or hide that its integration step exceeded the prototype's bound.
     let initial = [
@@ -502,14 +545,18 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
     assert!(
         result
             .first_contact_tick()
-            .is_some_and(|tick| tick > start && tick <= result.completed_tick())
+            .is_some_and(|tick| tick > start && tick <= result.completed_tick()),
+        "First contact tick must lie in the completed integration interval"
     );
     let distance = geometry::sphere_clearance(&grid, region.chart(), result.position)?;
     assert!(
         (distance - 0.5).abs() < 0.035,
         "slope contact distance {distance}"
     );
-    assert!(result.position[0] < 32.0);
+    assert!(
+        result.position[0] < 32.0,
+        "Body must advance toward the expected downslope direction"
+    );
     println!("GPU_PHYSICS slope={result:?} contact_distance_m={distance:.6} tick_rollover=true");
     Ok(())
 }

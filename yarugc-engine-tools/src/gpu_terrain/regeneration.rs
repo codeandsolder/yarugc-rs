@@ -177,7 +177,10 @@ fn fresh_pool(
                 a.body_vertices(region.chart())?,
                 b.body_vertices(region.chart())?
             );
-            assert!(a.triangles().eq(b.triangles()));
+            assert!(
+                a.triangles().eq(b.triangles()),
+                "Regeneration must preserve canonical triangle topology"
+            );
         }
         let _ = capture(device, queue, &mut gpu, &shuffled)?;
     }

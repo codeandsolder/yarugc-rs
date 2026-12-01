@@ -112,7 +112,8 @@ mod tests {
         assert!(
             vertices
                 .iter()
-                .all(|v| (v.iter().map(|c| c * c).sum::<f64>().sqrt() - 600_100.0).abs() < 1e-8)
+                .all(|v| (v.iter().map(|c| c * c).sum::<f64>().sqrt() - 600_100.0).abs() < 1e-8),
+            "Solid vertices must lie on the bed radius"
         );
         let triangles: Vec<_> = grid.triangles().collect();
         assert_eq!(triangles, [[0, 1, 3], [0, 3, 2]]);
@@ -124,7 +125,10 @@ mod tests {
             edge_a[2].mul_add(edge_b[0], -edge_a[0] * edge_b[2]),
             edge_a[0].mul_add(edge_b[1], -edge_a[1] * edge_b[0]),
         ];
-        assert!(normal.iter().zip(origin).map(|(n, r)| n * r).sum::<f64>() > 0.0);
+        assert!(
+            normal.iter().zip(origin).map(|(n, r)| n * r).sum::<f64>() > 0.0,
+            "Collision faces must have outward winding"
+        );
         Ok(())
     }
 }

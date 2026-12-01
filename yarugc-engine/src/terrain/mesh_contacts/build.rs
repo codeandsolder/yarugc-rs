@@ -428,12 +428,18 @@ mod tests {
         };
         let m = mask(&[t], [0.; 3], [1.; 3]);
         assert_ne!(m, [u32::MAX; 2]);
-        assert!(m[0] & 1 != 0);
-        assert!(m[1] & (1 << 31) != 0);
-        assert!(intersects(
-            [[0., 0., 0.], [1., 1., 0.], [1., 1., 1.]],
-            [0., 0., 0.],
-            [0.25; 3]
-        ));
+        assert!(m[0] & 1 != 0, "First occupied brick must be retained");
+        assert!(
+            m[1] & (1 << 31) != 0,
+            "Last occupied brick must be retained"
+        );
+        assert!(
+            intersects(
+                [[0., 0., 0.], [1., 1., 0.], [1., 1., 1.]],
+                [0., 0., 0.],
+                [0.25; 3]
+            ),
+            "Intersecting triangle must survive the occupancy test"
+        );
     }
 }

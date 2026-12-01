@@ -145,21 +145,51 @@ fn validate(states: &[RigidBody], output: &[RigidBody], impacts: &[MeshImpact]) 
         [1, 1, 3, 1],
         "{impacts:?}"
     );
-    assert!((output[0].velocity[2] + 1.0).abs() < 1e-5);
-    assert!((output[1].velocity[2] - 1.0).abs() < 1e-5);
+    assert!(
+        (output[0].velocity[2] + 1.0).abs() < 1e-5,
+        "Separating body A must retain its velocity"
+    );
+    assert!(
+        (output[1].velocity[2] - 1.0).abs() < 1e-5,
+        "Separating body B must retain its velocity"
+    );
     let expected = 2.0 / 3.0;
-    assert!((impacts[1].point_speed[3] - 2.0).abs() < 1e-5);
-    assert!((impacts[1].impulse_normal[3] - expected).abs() < 1e-5);
-    assert!((output[2].velocity[1] + expected).abs() < 1e-5);
-    assert!((output[3].velocity[1] - expected).abs() < 1e-5);
-    assert!((output[2].angular[2] + 1.0 / 3.0).abs() < 1e-5);
+    assert!(
+        (impacts[1].point_speed[3] - 2.0).abs() < 1e-5,
+        "Closing speed must match the relative motion"
+    );
+    assert!(
+        (impacts[1].impulse_normal[3] - expected).abs() < 1e-5,
+        "Normal impulse must match the analytic solution"
+    );
+    assert!(
+        (output[2].velocity[1] + expected).abs() < 1e-5,
+        "Body A must receive the predicted impulse"
+    );
+    assert!(
+        (output[3].velocity[1] - expected).abs() < 1e-5,
+        "Body B must receive the opposite impulse"
+    );
+    assert!(
+        (output[2].angular[2] + 1.0 / 3.0).abs() < 1e-5,
+        "Off-center impact must produce the expected angular response"
+    );
     assert_eq!(
         bytemuck::bytes_of(&output[4]),
         bytemuck::bytes_of(&states[4])
     );
-    assert!((impacts[3].point_speed[3] - 2.0).abs() < 1e-5);
-    assert!((impacts[3].impulse_normal[3] - expected).abs() < 1e-5);
-    assert!((output[6].angular[2] + 4.0 / 3.0).abs() < 1e-5);
+    assert!(
+        (impacts[3].point_speed[3] - 2.0).abs() < 1e-5,
+        "Animated contact must include relative closing speed"
+    );
+    assert!(
+        (impacts[3].impulse_normal[3] - expected).abs() < 1e-5,
+        "Animated contact must produce the predicted normal impulse"
+    );
+    assert!(
+        (output[6].angular[2] + 4.0 / 3.0).abs() < 1e-5,
+        "Animated off-center impact must produce the expected angular response"
+    );
     println!(
         "MESH_MOTOR_IMPACT stationary_owner=true local_panel_speed={:.6} impulse={:.6} owner_spin={:.6}",
         impacts[3].point_speed[3], impacts[3].impulse_normal[3], output[6].angular[2]

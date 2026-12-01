@@ -155,8 +155,14 @@ fn check_linear_crossing(
     let a = &result[0];
     let b = &result[1];
     assert_eq!(a.status[0], 1);
-    assert!(f64::from(a.interval[0]) <= expected);
-    assert!(expected - f64::from(a.interval[0]) < 0.001);
+    assert!(
+        f64::from(a.interval[0]) <= expected,
+        "Proven-clear interval must not overrun the reference impact"
+    );
+    assert!(
+        expected - f64::from(a.interval[0]) < 0.001,
+        "Impact bracket must remain close to the reference time"
+    );
     assert_eq!(a.interval, b.interval);
     assert_eq!(a.status, b.status);
     assert_eq!(a.contact.features, b.contact.features);
@@ -218,7 +224,10 @@ pub(crate) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry
         expected - f64::from(result[0].interval[0]) < 0.001,
         "excessive forecast conservatism"
     );
-    assert!(result[0].interval[1] - result[0].interval[0] <= settings.time_tolerance);
+    assert!(
+        result[0].interval[1] - result[0].interval[0] <= settings.time_tolerance,
+        "Unresolved interval must meet the configured time tolerance"
+    );
     assert_eq!(result[1].status[0], 0);
     check_comoving(device, queue, &catalog, settings, &pairs, &result)?;
     check_linear_crossing(device, queue, &catalog, settings)?;

@@ -90,7 +90,8 @@ fn clusters(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     compare(&a, &b);
     assert!(
         b.iter().map(|r| r.statistics[0]).sum::<u32>()
-            < a.iter().map(|r| r.statistics[0]).sum::<u32>()
+            < a.iter().map(|r| r.statistics[0]).sum::<u32>(),
+        "Occupied-brick envelope must reduce hierarchy traversal"
     );
     benchmark(device, queue, "triangle_source", &plain, &a)?;
     benchmark(device, queue, "cluster_source", &clustered, &b)?;
