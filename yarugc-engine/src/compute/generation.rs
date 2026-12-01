@@ -198,21 +198,21 @@ where
         self.scheduler.pump()?;
         let mut count = 0;
         let completed = self.pending.extract_if(|_, pending| {
-            match pending.mailbox.lock() {
-                Ok(state) => matches!(*state, Mailbox::Ready(_)),
-                // A poisoned mailbox is a failed generation, not a
-                // permanently pending reservation.
-                Err(_) => true,
-            }
+            // A poisoned mailbox is a failed generation, not a
+            // permanently pending reservation.
+            pending
+                .mailbox
+                .lock()
+                .map_or(true, |state| matches!(*state, Mailbox::Ready(_)))
         });
         for (key, pending) in completed {
-            let result = match pending.mailbox.lock() {
-                Ok(mut state) => match std::mem::replace(&mut *state, Mailbox::Revoked) {
+            let result = pending.mailbox.lock().map_or_else(
+                |_| Err(anyhow::anyhow!("generation mailbox poisoned")),
+                |mut state| match std::mem::replace(&mut *state, Mailbox::Revoked) {
                     Mailbox::Ready(result) => result,
                     _ => Err(anyhow::anyhow!("generation mailbox lost its ready payload")),
                 },
-                Err(_) => Err(anyhow::anyhow!("generation mailbox poisoned")),
-            };
+            );
             consume(key, result)?;
             count += 1;
         }
