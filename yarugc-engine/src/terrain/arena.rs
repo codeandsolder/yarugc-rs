@@ -3,7 +3,8 @@
 
 //! Resident GPU grid geometry with shared indexing and forkable ownership.
 
-use super::slots::{SlotCut, SlotPayload, SlotPlan, UploadMode, UploadStats, changed_upload_span};
+use super::slots::{SlotCut, SlotPayload, SlotPlan, UploadMode, UploadStats};
+use crate::buffer::changed_upload_span;
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 use std::collections::HashSet;
