@@ -137,6 +137,7 @@ pub struct PlanetmapResidency<P> {
     wanted: HashSet<Chunk>,
     cut: Vec<RenderableChunk>,
     needs_work: bool,
+    unreported_cut_change: bool,
 }
 
 impl<P> fmt::Debug for PlanetmapResidency<P> {
@@ -186,6 +187,7 @@ impl<P: Send + 'static> PlanetmapResidency<P> {
             wanted: HashSet::new(),
             cut: Vec::new(),
             needs_work: true,
+            unreported_cut_change: false,
         })
     }
 
@@ -198,7 +200,7 @@ impl<P: Send + 'static> PlanetmapResidency<P> {
         let cache = &mut self.cache;
         let slots = &mut self.slots;
         let roots = &mut self.ready_roots;
-        self.jobs.collect(|(allocation, chunk), result| {
+        let result = self.jobs.collect(|(allocation, chunk), result| {
             let payload = match result {
                 Ok(payload) => payload,
                 Err(error) => {
@@ -217,7 +219,11 @@ impl<P: Send + 'static> PlanetmapResidency<P> {
             slots.insert(allocation.slot(), (chunk, payload));
             *roots += usize::from(chunk.depth() == 0);
             Ok(())
-        })
+        });
+        if result.is_err() {
+            self.needs_work = true;
+        }
+        result
     }
 
     fn select(&mut self, refine: &impl Fn(&Chunk) -> bool) -> Result<()> {
@@ -320,12 +326,19 @@ impl<P: Send + 'static> PlanetmapResidency<P> {
             eye.coords.iter().all(|value| value.is_finite()),
             "nonfinite terrain viewpoint"
         );
+        self.needs_work = true;
         let started = Instant::now();
         self.collect()?;
         let collected = started.elapsed();
         self.select(&refine)?;
         let selected = started.elapsed();
-        if self.retarget(eye)? {
+        let retarget = self.retarget(eye);
+        if retarget.is_err() {
+            // Selection may already have evicted previous cut payloads.
+            // Preserve a coherent cut even on an admission/retarget error.
+            self.unreported_cut_change |= self.publish();
+        }
+        if retarget? {
             // Cancellation can make new slots available within this update.
             self.select(&refine)?;
         }
@@ -335,9 +348,11 @@ impl<P: Send + 'static> PlanetmapResidency<P> {
             .min(self.max_pending.saturating_sub(self.jobs.len()));
         let ranked = rank_admissions(&self.requests, eye, limit);
         let ranked_at = started.elapsed();
-        let admitted = self.admit(ranked)?;
+        let admitted = self.admit(ranked);
         let admitted_at = started.elapsed();
-        let changed = self.publish();
+        self.unreported_cut_change |= self.publish();
+        let admitted = admitted?;
+        let changed = std::mem::take(&mut self.unreported_cut_change);
         self.needs_work = self.requests.len() > admitted;
         let total = started.elapsed();
         Ok(AdvanceReport {
@@ -511,15 +526,15 @@ mod tests {
         let fail = Arc::new(AtomicBool::new(true));
         let flag = Arc::clone(&fail);
         let mut stream = PlanetmapResidency::new(config(6, 1, 0)?, move |chunk, _| {
-            if flag.swap(false, Ordering::Relaxed) {
+            if chunk.coords().face() == Face::Nx && flag.swap(false, Ordering::Relaxed) {
                 anyhow::bail!("first generation fails");
             }
             Ok(Some(chunk))
         })?;
-        stream.advance(|_| false, &Point3::new(1.0, 0.0, 0.0))?;
         let start = Instant::now();
         loop {
-            if stream.collect().is_err() {
+            let result = stream.advance(|_| false, &Point3::new(1.0, 0.0, 0.0));
+            if result.is_err() {
                 break;
             }
             ensure!(
@@ -529,9 +544,66 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(stream.pending_count(), 0, "failed job releases reservation");
-        assert_eq!(stream.resident_count(), 0, "failed payload is not resident");
+        assert!(
+            stream.resident_count() < 6,
+            "failed root cannot become resident"
+        );
+        assert!(
+            stream.pending_or_unloaded(),
+            "failure must leave residency retryable"
+        );
+        assert!(
+            stream.needs_admission(),
+            "failed final reservation may be readmitted"
+        );
         settle(&mut stream, |_| false)?;
         assert_eq!(stream.cut().len(), 6, "same cache can recover all roots");
+        Ok(())
+    }
+
+    #[test]
+    fn teleport_cancels_pending_child_before_reusing_slot() -> Result<()> {
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        let mut stream = PlanetmapResidency::new(config(10, 1, 1)?, move |chunk, cancel| {
+            if chunk.depth() == 1 && chunk.coords().face() == Face::Px {
+                flag.store(true, Ordering::Release);
+                while !cancel.cancelled() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                return Ok(None);
+            }
+            Ok(Some(chunk))
+        })?;
+        settle(&mut stream, |_| false)?;
+        let refine =
+            |face| move |chunk: &Chunk| chunk.depth() == 0 && chunk.coords().face() == face;
+        stream.advance(refine(Face::Px), &Point3::new(1.0, 0.0, 0.0))?;
+        let start = Instant::now();
+        while !started.load(Ordering::Acquire) {
+            stream.collect()?;
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "old child must begin"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stream.advance(refine(Face::Nx), &Point3::new(-1.0, 0.0, 0.0))?;
+        assert_eq!(stream.cancelled_count(), 1, "departed child revoked");
+        assert_eq!(stream.cut().len(), 6, "complete root fallback persists");
+        settle(&mut stream, refine(Face::Nx))?;
+        assert_eq!(
+            stream.resident_count(),
+            10,
+            "replacement children use released slots"
+        );
+        for entry in stream.cut() {
+            assert_eq!(
+                *stream.payload(entry.slot, entry.chunk)?,
+                entry.chunk,
+                "late old generation cannot corrupt new payload"
+            );
+        }
         Ok(())
     }
 
