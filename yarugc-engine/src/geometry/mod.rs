@@ -433,10 +433,10 @@ mod tests {
 
     #[test]
     fn composed_visibility_shader_is_valid() -> Result<(), Box<dyn std::error::Error>> {
-        let module = wgpu::naga::front::wgsl::parse_str(CULL_WGSL)?;
-        wgpu::naga::valid::Validator::new(
-            wgpu::naga::valid::ValidationFlags::all(),
-            wgpu::naga::valid::Capabilities::all(),
+        let module = naga::front::wgsl::parse_str(CULL_WGSL)?;
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
         )
         .validate(&module)?;
         Ok(())

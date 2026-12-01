@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! View-dependent geometry error projection and ordered LOD selection.
+//!
 //! Material, object identity, and threshold policy remain with the caller.
 
 /// Pixel thresholds for moving to a coarser tier or retaining a current tier.

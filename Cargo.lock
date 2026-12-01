@@ -6741,6 +6741,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "i-love-proland",
+ "naga",
  "profiling",
  "rayon",
  "tokio",
