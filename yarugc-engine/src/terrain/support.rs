@@ -6,7 +6,7 @@
 //! The resulting buffer can be consumed by object/meshlet instance
 //! transforms without any readback or change to the physical object pose.
 use crate::geometry::unit_direction;
-use crate::kernel::{Kernel, dispatch_shape};
+use crate::kernel::Kernel;
 use anyhow::{Result, ensure};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
@@ -295,7 +295,7 @@ impl TerrainSupport {
                 .all(|size| size <= storage_limit),
             "terrain support storage limit"
         );
-        let groups = dispatch_shape(count, limits.max_compute_workgroups_per_dimension)?;
+        let groups = Kernel::dispatch_shape(count, limits.max_compute_workgroups_per_dimension)?;
         let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("visible terrain support queries"),
             contents: bytemuck::cast_slice(queries),
@@ -363,7 +363,8 @@ impl TerrainSupport {
                 .all(|b| b <= limit),
             "visual pose storage limit"
         );
-        let groups = dispatch_shape(n.div_ceil(64), limits.max_compute_workgroups_per_dimension)?;
+        let groups =
+            Kernel::dispatch_shape(n.div_ceil(64), limits.max_compute_workgroups_per_dimension)?;
         let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("visual pose queries"),
             contents: bytemuck::cast_slice(poses),

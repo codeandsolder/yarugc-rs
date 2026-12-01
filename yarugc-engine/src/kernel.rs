@@ -4,27 +4,6 @@
 //! Ordered compute dispatch with sequential buffer bindings.
 //!
 //! Terrain, physics and geometry share device/encoder binding mechanics.
-/// Pack a nonempty logical workgroup count into the device's 2D limits.
-pub(super) fn dispatch_shape(groups: u32, limit: u32) -> std::io::Result<[u32; 3]> {
-    if groups == 0 {
-        return Ok([0, 1, 1]);
-    }
-    if limit == 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "device has no compute workgroup capacity",
-        ));
-    }
-    let columns = groups.min(limit);
-    let rows = groups.div_ceil(columns);
-    if rows > limit {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "workgroup count exceeds two-dimensional dispatch capacity",
-        ));
-    }
-    Ok([columns, rows, 1])
-}
 
 #[expect(
     clippy::redundant_pub_crate,
@@ -36,6 +15,28 @@ pub(super) struct Kernel {
     layout: wgpu::BindGroupLayout,
 }
 impl Kernel {
+    /// Pack a nonempty logical workgroup count into the device's 2D limits.
+    pub(super) fn dispatch_shape(groups: u32, limit: u32) -> std::io::Result<[u32; 3]> {
+        if groups == 0 {
+            return Ok([0, 1, 1]);
+        }
+        if limit == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "device has no compute workgroup capacity",
+            ));
+        }
+        let columns = groups.min(limit);
+        let rows = groups.div_ceil(columns);
+        if rows > limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "workgroup count exceeds two-dimensional dispatch capacity",
+            ));
+        }
+        Ok([columns, rows, 1])
+    }
+
     pub(super) fn new(device: &wgpu::Device, label: &str, source: &str, entry: &str) -> Self {
         Self::specialized(device, label, source, entry, &[])
     }

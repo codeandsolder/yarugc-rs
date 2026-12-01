@@ -9,7 +9,7 @@
 
 /// View-dependent error projection and ordered level-of-detail selection.
 pub mod lod;
-use crate::kernel::{Kernel, dispatch_shape};
+use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
 use wgpu::util::DeviceExt;
@@ -195,7 +195,7 @@ impl ResidentClusters {
         let command_bytes =
             storage_size::<wgpu::util::DrawIndexedIndirectArgs>(clusters.len(), limit)?;
         let capacity = u32::try_from(clusters.len()).map_err(io::Error::other)?;
-        dispatch_shape(
+        Kernel::dispatch_shape(
             capacity.div_ceil(WORKGROUP_SIZE),
             limits.max_compute_workgroups_per_dimension,
         )?;
@@ -303,7 +303,7 @@ impl ResidentClusters {
         if count > self.capacity || selected.iter().any(|&id| id >= self.capacity) {
             return Err(invalid("selected cluster IDs exceed resident capacity"));
         }
-        let dispatch = dispatch_shape(count.div_ceil(WORKGROUP_SIZE), self.dispatch_limit)?;
+        let dispatch = Kernel::dispatch_shape(count.div_ceil(WORKGROUP_SIZE), self.dispatch_limit)?;
         validate_view(view)?;
         if count > 0 {
             queue.write_buffer(&self.selected, 0, bytemuck::cast_slice(selected));
@@ -453,15 +453,15 @@ mod tests {
 
     #[test]
     fn dispatch_covers_large_cuts_without_overflow() -> io::Result<()> {
-        assert_eq!(dispatch_shape(0, 2)?, [0, 1, 1]);
-        assert_eq!(dispatch_shape(1, 2)?, [1, 1, 1]);
-        assert_eq!(dispatch_shape(3, 2)?, [2, 2, 1]);
+        assert_eq!(Kernel::dispatch_shape(0, 2)?, [0, 1, 1]);
+        assert_eq!(Kernel::dispatch_shape(1, 2)?, [1, 1, 1]);
+        assert_eq!(Kernel::dispatch_shape(3, 2)?, [2, 2, 1]);
         assert!(
-            dispatch_shape(5, 2).is_err(),
+            Kernel::dispatch_shape(5, 2).is_err(),
             "device workgroup capacity must be enforced"
         );
         assert_eq!(
-            dispatch_shape(u32::MAX.div_ceil(WORKGROUP_SIZE), 65_535)?,
+            Kernel::dispatch_shape(u32::MAX.div_ceil(WORKGROUP_SIZE), 65_535)?,
             [65_535, 1_025, 1]
         );
         Ok(())
