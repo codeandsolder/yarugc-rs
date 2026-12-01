@@ -90,12 +90,14 @@ impl Camera {
     }
 
     fn ray(self, aspect: f32, point: [f32; 2]) -> Option<(Vec3, Vec3)> {
-        let (r, u, f, [sx, sy]) = self.basis(aspect)?;
-        let x = (point[0] - self.pan[0]) / sx;
-        let y = (point[1] - self.pan[1]) / sy;
+        let (right, up, forward, [sx, sy]) = self.basis(aspect)?;
+        let horizontal = (point[0] - self.pan[0]) / sx;
+        let vertical = (point[1] - self.pan[1]) / sy;
         Some((
-            std::array::from_fn(|i| r[i].mul_add(x, u[i].mul_add(y, -2. * f[i]))),
-            f,
+            std::array::from_fn(|i| {
+                right[i].mul_add(horizontal, up[i].mul_add(vertical, -2. * forward[i]))
+            }),
+            forward,
         ))
     }
 }
@@ -108,20 +110,27 @@ struct Vertex {
     group: u32,
 }
 
-fn intersection(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
-    let edge1 = sub(b, a);
-    let edge2 = sub(c, a);
-    let p = cross(direction, edge2);
-    let det = dot(edge1, p);
+fn intersection(
+    origin: Vec3,
+    direction: Vec3,
+    first: Vec3,
+    second: Vec3,
+    third: Vec3,
+) -> Option<f32> {
+    let edge1 = sub(second, first);
+    let edge2 = sub(third, first);
+    let perpendicular = cross(direction, edge2);
+    let det = dot(edge1, perpendicular);
     if det.abs() <= f32::EPSILON * dot(edge1, edge1).sqrt() * dot(edge2, edge2).sqrt() {
         return None;
     }
-    let s = sub(origin, a);
-    let u = dot(s, p) / det;
-    let q = cross(s, edge1);
-    let v = dot(direction, q) / det;
-    let t = dot(edge2, q) / det;
-    (u >= 0. && v >= 0. && u + v <= 1. && (0. ..=4.).contains(&t)).then_some(t)
+    let offset = sub(origin, first);
+    let bary_u = dot(offset, perpendicular) / det;
+    let transverse = cross(offset, edge1);
+    let bary_v = dot(direction, transverse) / det;
+    let distance = dot(edge2, transverse) / det;
+    (bary_u >= 0. && bary_v >= 0. && bary_u + bary_v <= 1. && (0. ..=4.).contains(&distance))
+        .then_some(distance)
 }
 
 /// GPU-resident geometry. Group identities remain independent of the camera.
@@ -150,7 +159,7 @@ impl InspectionMesh {
 
     /// Pick the frontmost group in normalized viewport coordinates (x right, y up).
     /// Returns zero when the ray misses. Uses the same projection as the shader.
-    #[must_use]
+    #[must_use = "The picked group is the result of the ray query."]
     pub fn pick(&self, camera: Camera, aspect: f32, point: [f32; 2]) -> u32 {
         let Some((origin, direction)) = camera.ray(aspect, point) else {
             return 0;
@@ -183,7 +192,7 @@ pub struct InspectionRenderer {
 
 impl InspectionRenderer {
     /// Create a renderer matching the supplied scene attachments.
-    #[must_use]
+    #[must_use = "The renderer owns the shared GPU pipeline."]
     pub fn new(device: &wgpu::Device, config: SceneConfig) -> Self {
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -338,8 +347,10 @@ impl InspectionRenderer {
     }
 
     /// Write only view state before recording the draw.
+    ///
+    /// # Errors
+    /// Rejects invalid camera state or aspect ratio.
     pub fn prepare(
-        &self,
         queue: &wgpu::Queue,
         mesh: &InspectionMesh,
         camera: Camera,

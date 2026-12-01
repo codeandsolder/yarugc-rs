@@ -1,3 +1,6 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
 use wasm_bindgen::prelude::*;
 use yarugc_engine::{
     inspection::{Camera, InspectionMesh, InspectionRenderer},
@@ -32,6 +35,9 @@ fn camera(yaw: f32, pitch: f32, zoom: f32, x: f32, y: f32) -> Camera {
 }
 
 /// Create a WebGPU-backed comparison viewport.
+///
+/// # Errors
+/// Returns invalid panel count, adapter, device or surface setup errors.
 #[wasm_bindgen]
 pub async fn create_viewport(
     canvas: web_sys::HtmlCanvasElement,
@@ -93,6 +99,9 @@ pub async fn create_viewport(
 #[wasm_bindgen]
 impl InspectionViewport {
     /// Replace one panel's resident mesh.
+    ///
+    /// # Errors
+    /// Rejects invalid panel indices or geometry streams.
     pub fn set_mesh(
         &mut self,
         panel: usize,
@@ -129,7 +138,7 @@ impl InspectionViewport {
     }
 
     /// Return the frontmost group at normalized device coordinates.
-    #[must_use]
+    #[must_use = "The returned group identifies the visible selection."]
     pub fn pick(
         &self,
         panel: usize,
@@ -151,6 +160,9 @@ impl InspectionViewport {
     }
 
     /// Present all panels side-by-side, or one panel when active is nonnegative.
+    ///
+    /// # Errors
+    /// Rejects invalid dimensions, camera, panel or surface acquisition.
     pub fn render(
         &mut self,
         width: u32,
@@ -199,16 +211,15 @@ impl InspectionViewport {
                     width: (right - left) as f32,
                     height: height as f32,
                 };
-                self.renderer
-                    .prepare(
-                        &self.queue,
-                        mesh,
-                        camera,
-                        viewport.width / viewport.height,
-                        palette[index % palette.len()],
-                        wireframe,
-                    )
-                    .map_err(error)?;
+                InspectionRenderer::prepare(
+                    &self.queue,
+                    mesh,
+                    camera,
+                    viewport.width / viewport.height,
+                    palette[index % palette.len()],
+                    wireframe,
+                )
+                .map_err(error)?;
                 draws.push((mesh, viewport));
             }
         }
