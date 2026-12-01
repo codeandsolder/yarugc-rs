@@ -156,7 +156,9 @@ impl InspectionMesh {
             return 0;
         };
         self.vertices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter_map(|t| {
                 intersection(
                     origin,
@@ -283,7 +285,9 @@ impl InspectionRenderer {
             "geometry exceeds device limits"
         );
         let vertices: Vec<Vertex> = stream
-            .chunks_exact(6)
+            .as_chunks::<6>()
+            .0
+            .iter()
             .zip(ids.iter().flat_map(|&id| [id; 3]))
             .map(|(v, group)| Vertex {
                 position: [v[0], v[1], v[2]],
