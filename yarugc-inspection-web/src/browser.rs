@@ -25,13 +25,16 @@ pub struct InspectionViewport {
     meshes: Vec<Option<InspectionMesh>>,
 }
 
-fn camera(yaw: f32, pitch: f32, zoom: f32, x: f32, y: f32) -> Camera {
-    Camera {
+fn camera(state: &[f32]) -> Result<Camera, JsValue> {
+    let &[yaw, pitch, zoom, x, y] = state else {
+        return Err(error("expected five camera values"));
+    };
+    Ok(Camera {
         yaw,
         pitch,
         zoom,
         pan: [x, y],
-    }
+    })
 }
 
 /// Create a WebGPU-backed comparison viewport.
@@ -39,6 +42,10 @@ fn camera(yaw: f32, pitch: f32, zoom: f32, x: f32, y: f32) -> Camera {
 /// # Errors
 /// Returns invalid panel count, adapter, device or surface setup errors.
 #[wasm_bindgen]
+#[expect(
+    clippy::future_not_send,
+    reason = "Browser WebGPU surfaces are confined to the JavaScript thread."
+)]
 pub async fn create_viewport(
     canvas: web_sys::HtmlCanvasElement,
     panels: u32,
@@ -60,7 +67,7 @@ pub async fn create_viewport(
         .await
         .map_err(error)?;
     let (device, queue) = adapter
-        .request_device(&Default::default())
+        .request_device(&wgpu::DeviceDescriptor::default())
         .await
         .map_err(error)?;
     let config = surface
@@ -138,6 +145,8 @@ impl InspectionViewport {
     }
 
     /// Return the frontmost group at normalized device coordinates.
+    /// # Errors
+    /// Rejects malformed camera state.
     #[must_use = "The returned group identifies the visible selection."]
     pub fn pick(
         &self,
@@ -145,38 +154,38 @@ impl InspectionViewport {
         aspect: f32,
         px: f32,
         py: f32,
-        yaw: f32,
-        pitch: f32,
-        zoom: f32,
-        x: f32,
-        y: f32,
-    ) -> u32 {
-        self.meshes
+        state: &[f32],
+    ) -> Result<u32, JsValue> {
+        let camera = camera(state)?;
+        Ok(self
+            .meshes
             .get(panel)
             .and_then(Option::as_ref)
-            .map_or(0, |mesh| {
-                mesh.pick(camera(yaw, pitch, zoom, x, y), aspect, [px, py])
-            })
+            .map_or(0, |mesh| mesh.pick(camera, aspect, [px, py])))
     }
 
     /// Present all panels side-by-side, or one panel when active is nonnegative.
     ///
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Viewport dimensions and offsets are checked to be exactly representable in f32."
+    )]
     pub fn render(
         &mut self,
         width: u32,
         height: u32,
-        yaw: f32,
-        pitch: f32,
-        zoom: f32,
-        x: f32,
-        y: f32,
+        state: &[f32],
         wireframe: bool,
         active: i32,
     ) -> Result<(), JsValue> {
         if width == 0 || height == 0 {
             return Ok(());
+        }
+        let limit = self.device.limits().max_texture_dimension_2d.min(1 << 24);
+        if width > limit || height > limit {
+            return Err(error("viewport exceeds device dimensions"));
         }
         if width != self.config.width || height != self.config.height {
             self.attachments =
@@ -197,7 +206,7 @@ impl InspectionViewport {
         if width < count {
             return Ok(());
         }
-        let camera = camera(yaw, pitch, zoom, x, y);
+        let camera = camera(state)?;
         let palette = [[0.56, 0.70, 0.89], [0.33, 0.82, 0.72], [0.72, 0.59, 0.92]];
         let mut draws = Vec::new();
         for (i, &index) in indices.iter().enumerate() {
@@ -228,8 +237,12 @@ impl InspectionViewport {
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             other => return Err(error(format!("surface acquisition: {other:?}"))),
         };
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = self.attachments.begin(&mut encoder, &view, None);
             for (mesh, viewport) in draws {
