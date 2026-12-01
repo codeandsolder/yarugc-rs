@@ -338,7 +338,6 @@ impl<K, V> Drop for GenerationQueue<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::Context;
     use std::time::{Duration, Instant};
 
     fn queue() -> Result<GenerationQueue<u32, u32>> {
