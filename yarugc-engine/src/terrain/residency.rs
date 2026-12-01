@@ -527,19 +527,28 @@ mod tests {
         let flag = Arc::clone(&fail);
         let mut stream = PlanetmapResidency::new(config(6, 1, 0)?, move |chunk, _| {
             if chunk.coords().face() == Face::Nx && flag.swap(false, Ordering::Relaxed) {
-                anyhow::bail!("first generation fails");
+                anyhow::bail!("final root generation fails");
             }
             Ok(Some(chunk))
         })?;
         let start = Instant::now();
+        while stream.resident_count() < 5 {
+            stream.advance(|_| false, &Point3::new(1.0, 0.0, 0.0))?;
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "five roots must settle"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(stream.pending_count(), 1, "last root admitted");
+        assert!(!stream.needs_work, "all requested slots were admitted");
         loop {
-            let result = stream.advance(|_| false, &Point3::new(1.0, 0.0, 0.0));
-            if result.is_err() {
+            if stream.collect().is_err() {
                 break;
             }
             ensure!(
                 start.elapsed() < Duration::from_secs(5),
-                "failure must be delivered"
+                "final root failure must be delivered"
             );
             std::thread::sleep(Duration::from_millis(1));
         }
