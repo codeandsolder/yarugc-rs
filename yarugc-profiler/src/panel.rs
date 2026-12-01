@@ -16,7 +16,7 @@ use yarugc_engine::{
     gpu_work::GpuContext,
     profiler::{
         Capture, Clock, ClockView, ClockViews, FrameSummary, GpuFrame, History, HistoryLimits,
-        LaneKind, Span, TimelineRenderer, TimelineView,
+        LaneKind, TimelineRenderer, TimelineView,
     },
 };
 
