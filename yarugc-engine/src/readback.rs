@@ -207,7 +207,8 @@ mod tests {
             validate_range(32, &(0..32)).is_ok(),
             "whole buffer must be accepted"
         );
-        for range in [0..0, 8..4, 4..8, 8..13, 24..36] {
+        for (start, end) in [(0, 0), (8, 4), (4, 8), (8, 13), (24, 36)] {
+            let range = start..end;
             assert!(
                 validate_range(32, &range).is_err(),
                 "invalid range {range:?} accepted"
