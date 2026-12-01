@@ -7,13 +7,13 @@ use std::io;
 const LEAF_ITEMS: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Bounds {
-    pub min: [f32; 3],
-    pub max: [f32; 3],
+pub(crate) struct Bounds {
+    pub(crate) min: [f32; 3],
+    pub(crate) max: [f32; 3],
 }
 
 impl Bounds {
-    pub fn triangle([first, second, third]: [[f32; 3]; 3]) -> Self {
+    pub(crate) fn triangle([first, second, third]: [[f32; 3]; 3]) -> Self {
         Self {
             min: std::array::from_fn(|i| first[i].min(second[i]).min(third[i])),
             max: std::array::from_fn(|i| first[i].max(second[i]).max(third[i])),
@@ -37,20 +37,20 @@ impl Bounds {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Node {
-    pub min: [f32; 3],
-    pub first: u32,
-    pub max: [f32; 3],
-    pub count: u32,
-    pub escape: u32,
-    pub padding: [u32; 3],
+pub(crate) struct Node {
+    pub(crate) min: [f32; 3],
+    pub(crate) first: u32,
+    pub(crate) max: [f32; 3],
+    pub(crate) count: u32,
+    pub(crate) escape: u32,
+    pub(crate) padding: [u32; 3],
 }
 
 /// Preorder traversal with escape links.
 ///
 /// A leaf references a contiguous item range. No traversal stack,
 /// recursion or fixed depth on GPU.
-pub fn build<T>(
+pub(crate) fn build<T>(
     nodes: &mut Vec<Node>,
     items: &mut [T],
     first: u32,

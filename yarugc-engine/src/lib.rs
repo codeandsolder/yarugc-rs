@@ -16,7 +16,7 @@ mod kernel;
 /// Aligned GPU buffer uploads and resident immutable geometry prefixes.
 pub mod buffer;
 
-mod bvh;
+pub(crate) mod bvh;
 /// Resident indexed geometry and indirect cluster visibility.
 pub mod geometry;
 /// Selectable engineering inspection geometry.
