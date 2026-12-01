@@ -11,6 +11,9 @@
 //! Only admitted tasks occupy Rayon threads. Pending work remains in the
 //! re-prioritizable Tokio scheduling queue, so a large batch of obsolete
 //! terrain requests cannot fill an opaque Rayon work queue.
+/// Bounded resource generation ownership and cancellation.
+pub mod generation;
+
 use anyhow::{Context, Result, ensure};
 use rayon::ThreadPool;
 use std::{
