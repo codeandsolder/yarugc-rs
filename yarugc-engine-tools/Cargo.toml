@@ -13,7 +13,7 @@ publish = false
 
 [dependencies]
 yarugc-engine = { path = "../yarugc-engine" }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "b85faaaa19bb9e978f127c6e3800f26c1446a457", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "95267eeb936a78d0dca94457a6374709f7dc363e", default-features = false }
 bytemuck = "1.23"
 wgpu = { workspace = true, features = ["vulkan", "parking_lot"] }
 pollster = "1.0"
