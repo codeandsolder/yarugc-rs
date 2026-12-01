@@ -96,9 +96,9 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Install Taplo
-        uses: uncenter/setup-taplo@09968a8ae38d66ddd3d23802c44bf6122d7aa991 # v1
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
         with:
-          version: "0.9.3"
+          tool: taplo@0.9.3
 
       - name: Run taplo fmt
         run: taplo fmt --check --diff
