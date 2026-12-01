@@ -11,7 +11,13 @@ use anyhow::{Result, ensure};
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
-const SOURCE: &str = include_str!("support.wgsl");
+/// Shared visual pose storage-buffer ABI for render shader composition.
+pub const VISUAL_POSE_WGSL: &str = include_str!("visual_pose.wgsl");
+
+const SOURCE: &str = concat!(
+    include_str!("visual_pose.wgsl"),
+    include_str!("support.wgsl")
+);
 
 // Keep CPU geometry in f64 until the validated GPU ABI is produced.
 fn narrow(point: [f64; 3]) -> Result<[f32; 4]> {

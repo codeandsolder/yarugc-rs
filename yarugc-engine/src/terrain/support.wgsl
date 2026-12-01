@@ -77,11 +77,6 @@ struct PoseQuery {
     up:vec4<f32>,
     range:vec4<u32>,
 }
-struct VisualPose {
-    high:vec4<f32>,
-    low:vec4<f32>,
-    correction:vec4<f32>,
-}
 @group(0) @binding(4) var<storage,read> poses:array<PoseQuery>;
 @group(0) @binding(5) var<storage,read_write> resolved:array<VisualPose>;
 
