@@ -71,78 +71,104 @@ fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
     })
 }
 
-/// Upper bound on screen-space pixel displacement per source geometry unit.
+/// Projection data shared by every geometry error query in one camera view.
 ///
-/// The sphere encloses the world-space geometry; `source_scale` bounds the
-/// world-space displacement of one unit of source-space error (including
-/// nonuniform scaling and shear). Matrix columns follow WebGPU conventions.
-/// Orthographic and perspective projections use the same Jacobian bound.
-/// A sphere reaching the eye plane, invalid input, or unrepresentable result
-/// returns infinity so the caller retains full resolution.
-///
-/// Uses double precision for intermediate products so finite f32 geometry
-/// and projection matrices do not overflow or underflow squared norms.
-#[must_use = "Use the projected scale to select a geometry tier"]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "The outward-rounded pixel scale is returned in the renderer's f32 ABI."
-)]
-pub fn projected_pixel_scale(
-    columns: [[f32; 4]; 4],
-    center: [f32; 3],
-    radius: f32,
-    source_scale: f32,
-    viewport: [u32; 2],
-) -> f32 {
-    if !columns
-        .iter()
-        .flatten()
-        .copied()
-        .chain(center)
-        .chain([radius, source_scale])
-        .all(f32::is_finite)
-        || radius < 0.0
-        || source_scale < 0.0
-        || viewport.contains(&0)
-    {
-        return f32::INFINITY;
+/// Matrix-dependent norms and cross products are prepared once, not per
+/// object. Uses f64 intermediates to accommodate the full finite f32 input
+/// range and avoid overflow or underflow in squared norms.
+#[derive(Clone, Debug)]
+pub struct ScreenProjection {
+    rows: [[f64; 3]; 3],
+    abs_rows: [[f64; 3]; 3],
+    offsets: [f64; 3],
+    norms: [f64; 3],
+    cross_norms: [f64; 2],
+    half_viewport: [f64; 2],
+}
+
+impl ScreenProjection {
+    /// Prepare a column-major WebGPU view-projection matrix and viewport.
+    ///
+    /// Nonfinite matrices or empty viewports cannot be used to reduce geometry.
+    #[must_use = "Use the prepared camera for all geometry error queries"]
+    pub fn new(columns: [[f32; 4]; 4], viewport: [u32; 2]) -> Option<Self> {
+        if viewport.contains(&0) || !columns.iter().flatten().copied().all(f32::is_finite) {
+            return None;
+        }
+        let rows = [0, 1, 3].map(|index| std::array::from_fn(|i| f64::from(columns[i][index])));
+        let offsets = [0, 1, 3].map(|index| f64::from(columns[3][index]));
+        let norms = rows.map(norm);
+        let cross_norms = [0, 1].map(|axis| norm(cross(rows[axis], rows[2])));
+        Some(Self {
+            rows,
+            abs_rows: rows.map(|row| row.map(f64::abs)),
+            offsets,
+            norms,
+            cross_norms,
+            half_viewport: viewport.map(|extent| f64::from(extent) * 0.5),
+        })
     }
-    let center = center.map(f64::from);
-    let radius = f64::from(radius);
-    let row = |index: usize| std::array::from_fn(|i| f64::from(columns[i][index]));
-    let row_w = row(3);
-    let clip_w = dot(row_w, center) + f64::from(columns[3][3]);
-    // Account for cancellation in the homogeneous coordinate when the
-    // camera and sphere center are far from the coordinate origin.
-    let magnitude = dot(row_w.map(f64::abs), center.map(f64::abs)) + f64::from(columns[3][3]).abs();
-    let depth_extent = radius * norm(row_w);
-    let near_w = clip_w - depth_extent - (magnitude + depth_extent) * (8.0 * f64::EPSILON);
-    if near_w <= 0.0 {
-        return f32::INFINITY;
+
+    /// Upper bound on projected pixel displacement per source geometry unit.
+    ///
+    /// The sphere encloses world-space geometry; source scale bounds the
+    /// displacement of one unit of source-space error after transformation.
+    /// A sphere reaching the eye plane, invalid input or unrepresentable
+    /// result returns infinity so the caller retains full resolution.
+    #[must_use = "Use the projected scale to select a geometry tier"]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The outward-rounded scale uses the renderer's f32 ABI."
+    )]
+    pub fn pixels_per_unit(&self, center: [f32; 3], radius: f32, source_scale: f32) -> f32 {
+        if !center
+            .into_iter()
+            .chain([radius, source_scale])
+            .all(f32::is_finite)
+            || radius < 0.0
+            || source_scale < 0.0
+        {
+            return f32::INFINITY;
+        }
+        let center = center.map(f64::from);
+        let abs_center = center.map(f64::abs);
+        let radius = f64::from(radius);
+        let row_w = self.rows[2];
+        let clip_w = dot(row_w, center) + self.offsets[2];
+        // Expand the depth bound by the rounding error of the homogeneous
+        // coordinate, including cancellation far from the origin.
+        let magnitude = dot(self.abs_rows[2], abs_center) + self.offsets[2].abs();
+        let depth_extent = radius * self.norms[2];
+        let near_w = (magnitude + depth_extent).mul_add(-8.0 * f64::EPSILON, clip_w - depth_extent);
+        if near_w <= 0.0 {
+            return f32::INFINITY;
+        }
+        let inverse_depth_squared = near_w.recip().powi(2);
+        let row_bound = |axis: usize| {
+            let projected = self.rows[axis];
+            let coordinate = dot(projected, center) + self.offsets[axis];
+            let numerator =
+                std::array::from_fn(|i| projected[i].mul_add(clip_w, -row_w[i] * coordinate));
+            let variation = radius * self.cross_norms[axis];
+            let coordinate_magnitude =
+                dot(self.abs_rows[axis], abs_center) + self.offsets[axis].abs();
+            let rounding = self.norms[axis].mul_add(
+                magnitude,
+                self.norms[2].mul_add(coordinate_magnitude, variation),
+            ) * (16.0 * f64::EPSILON);
+            (norm(numerator) + variation + rounding)
+                * self.half_viewport[axis]
+                * inverse_depth_squared
+        };
+        let scale = row_bound(0).hypot(row_bound(1)) * f64::from(source_scale);
+        if scale > f64::from(f32::MAX) || !scale.is_finite() {
+            return f32::INFINITY;
+        }
+        if scale == 0.0 {
+            return 0.0;
+        }
+        (scale as f32).next_up()
     }
-    let row_bound = |axis: usize| {
-        let projected = row(axis);
-        let coordinate = dot(projected, center) + f64::from(columns[3][axis]);
-        let numerator =
-            std::array::from_fn(|i| projected[i].mul_add(clip_w, -row_w[i] * coordinate));
-        let variation = radius * norm(cross(projected, row_w));
-        // Upper bound the rounding error of the cancellation-prone numerator.
-        let coordinate_magnitude =
-            dot(projected.map(f64::abs), center.map(f64::abs)) + f64::from(columns[3][axis]).abs();
-        let rounding =
-            (norm(projected) * magnitude + norm(row_w) * coordinate_magnitude + variation)
-                * (16.0 * f64::EPSILON);
-        (norm(numerator) + variation + rounding) * (f64::from(viewport[axis]) * 0.5)
-            / near_w.powi(2)
-    };
-    let scale = row_bound(0).hypot(row_bound(1)) * f64::from(source_scale);
-    if scale > f64::from(f32::MAX) || !scale.is_finite() {
-        return f32::INFINITY;
-    }
-    if scale == 0.0 {
-        return 0.0;
-    }
-    (scale as f32).next_up()
 }
 
 #[cfg(test)]
@@ -154,6 +180,18 @@ mod tests {
         [0., 0., 1., 0.],
         [0., 0., 0., 1.],
     ];
+
+    fn projected_pixel_scale(
+        columns: [[f32; 4]; 4],
+        center: [f32; 3],
+        radius: f32,
+        source_scale: f32,
+        viewport: [u32; 2],
+    ) -> f32 {
+        ScreenProjection::new(columns, viewport).map_or(f32::INFINITY, |projection| {
+            projection.pixels_per_unit(center, radius, source_scale)
+        })
+    }
 
     #[test]
     fn orthographic_scale_and_invalid_input() {
