@@ -114,9 +114,11 @@ pub struct TimestampSample<M> {
     pub metadata: M,
     /// Durations of consecutive start/end query pairs in milliseconds.
     pub milliseconds: Vec<f64>,
+    /// Raw start/end ticks in the device clock; use a calibrated mapping for a CPU timeline.
+    pub ticks: Vec<[u64; 2]>,
 }
 
-fn decode(bytes: &[u8], pairs: u32, period_ns: f64) -> io::Result<Option<Vec<f64>>> {
+fn decode(bytes: &[u8], pairs: u32) -> io::Result<Option<Vec<[u64; 2]>>> {
     if u64::try_from(bytes.len()).ok() != Some(u64::from(pairs) * 16) {
         return Err(invalid("invalid timestamp readback length"));
     }
@@ -124,12 +126,12 @@ fn decode(bytes: &[u8], pairs: u32, period_ns: f64) -> io::Result<Option<Vec<f64
     for pair in bytes.as_chunks::<16>().0 {
         let start = u64::from_le_bytes(pair[..8].try_into().map_err(io::Error::other)?);
         let end = u64::from_le_bytes(pair[8..].try_into().map_err(io::Error::other)?);
-        let Some(ticks) = end.checked_sub(start) else {
+        if end < start {
             // Backend timestamp width is not portable. Drop wrapped samples
             // rather than assume a counter modulus.
             return Ok(None);
-        };
-        result.push(timestamp_millis(ticks, period_ns));
+        }
+        result.push([start, end]);
     }
     Ok(Some(result))
 }
@@ -292,9 +294,7 @@ impl<M> TimestampRing<M> {
             let Some(flight) = slot.flight.as_mut() else {
                 continue;
             };
-            let result = flight
-                .map
-                .try_read(|bytes| decode(bytes, self.pairs, self.period_ns));
+            let result = flight.map.try_read(|bytes| decode(bytes, self.pairs));
             match result {
                 Ok(None) => {}
                 Ok(Some(decoded)) => {
@@ -302,10 +302,15 @@ impl<M> TimestampRing<M> {
                         .flight
                         .take()
                         .ok_or_else(|| invalid("timestamp sample already consumed"))?;
-                    if let Some(milliseconds) = decoded? {
+                    if let Some(ticks) = decoded? {
+                        let milliseconds = ticks
+                            .iter()
+                            .map(|[start, end]| timestamp_millis(end - start, self.period_ns))
+                            .collect();
                         emit(TimestampSample {
                             metadata: flight.metadata,
                             milliseconds,
+                            ticks,
                         });
                     } else {
                         self.wrapped = self.wrapped.saturating_add(1);
@@ -373,18 +378,24 @@ mod tests {
     fn decode_pairs_before_converting_absolute_ticks() -> io::Result<()> {
         let ticks = [u64::MAX - 100, u64::MAX - 90, 0, 25];
         let bytes: Vec<_> = ticks.into_iter().flat_map(u64::to_le_bytes).collect();
-        let durations = decode(&bytes, 2, 1_000_000.0)?.expect("nonwrapping pairs");
+        let pairs = decode(&bytes, 2)?.expect("nonwrapping pairs");
+        assert_eq!(
+            pairs,
+            [[u64::MAX - 100, u64::MAX - 90], [0, 25]],
+            "raw ticks preserved"
+        );
+        let durations: Vec<_> = pairs
+            .iter()
+            .map(|[a, b]| timestamp_millis(b - a, 1_000_000.0))
+            .collect();
         assert_eq!(
             durations,
             vec![10.0, 25.0],
             "subtraction must precede floating-point conversion"
         );
         let wrapped: Vec<_> = [10_u64, 5].into_iter().flat_map(u64::to_le_bytes).collect();
-        assert!(
-            decode(&wrapped, 1, 1.0)?.is_none(),
-            "discard wrapping interval"
-        );
-        assert!(decode(&bytes, 1, 1.0).is_err(), "reject wrong length");
+        assert!(decode(&wrapped, 1)?.is_none(), "discard wrapping interval");
+        assert!(decode(&bytes, 1).is_err(), "reject wrong length");
         Ok(())
     }
 }

@@ -50,3 +50,16 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     if alpha == 0.0 { discard; }
     return vec4(in.color.rgb * alpha, alpha);
 }
+
+@group(1) @binding(0) var<uniform> viewport: vec4f;
+
+@vertex
+fn vs_instance(@builtin(vertex_index) vertex: u32,
+    @location(0) position: vec2f, @location(1) id: u32,
+    @location(2) color: vec4f) -> VertexOut {
+    let corners = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(0,1), vec2f(1,0), vec2f(1,1));
+    let local = corners[vertex] * viewport.zw;
+    let clip = (position + local) * viewport.xy + vec2f(-1, 1);
+    let glyph = glyph_table[id];
+    return VertexOut(vec4f(clip, 0, 1), local - glyph.offset, glyph.origin, glyph.extent, glyph.page, color);
+}

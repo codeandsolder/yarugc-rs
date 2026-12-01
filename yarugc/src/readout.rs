@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod damage;
+mod dynamic;
+pub use dynamic::DynamicTextBatch;
 
 use damage::DamageGrid;
 pub use damage::ReadoutRasterStats;
@@ -105,6 +107,7 @@ pub struct ReadoutRenderer {
     sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    shader: wgpu::ShaderModule,
     clear_pipeline: wgpu::RenderPipeline,
 }
 
@@ -206,7 +209,14 @@ fn create_atlas_layout(
 fn create_pipeline(
     device: &wgpu::Device,
     pages: usize,
-) -> Result<(wgpu::BindGroupLayout, wgpu::RenderPipeline), ReadoutError> {
+) -> Result<
+    (
+        wgpu::BindGroupLayout,
+        wgpu::RenderPipeline,
+        wgpu::ShaderModule,
+    ),
+    ReadoutError,
+> {
     let (layout, source) = create_atlas_layout(device, pages)?;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("yarugc readout shader"),
@@ -246,7 +256,7 @@ fn create_pipeline(
             multiview_mask: None,
             cache: None,
         });
-    Ok((layout, pipeline))
+    Ok((layout, pipeline, shader))
 }
 
 impl ReadoutRenderer {
@@ -290,7 +300,7 @@ impl ReadoutRenderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let (layout, pipeline) = create_pipeline(device, atlas.pages().len())?;
+        let (layout, pipeline, shader) = create_pipeline(device, atlas.pages().len())?;
         Ok(Self {
             device: device.clone(),
             glyphs: Arc::new(GlyphMap::new(metrics.glyphs)),
@@ -302,6 +312,7 @@ impl ReadoutRenderer {
             sampler,
             layout,
             pipeline,
+            shader,
             clear_pipeline: damage::clear_pipeline(device),
         })
     }

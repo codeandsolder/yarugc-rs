@@ -1,0 +1,315 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use peniko::FontData;
+use winit::{
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    keyboard::{Key, NamedKey},
+    window::{Window, WindowId},
+};
+use yarugc::masonry_imaging::texture_render::Renderer;
+use yarugc_engine::{gpu_work::GpuContext, profiler::Capture};
+
+use crate::{PanelOptions, ProfilerPanel};
+
+/// Surface and window created by the application's event loop.
+pub struct WindowTarget {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
+impl WindowTarget {
+    /// Select a compatible swapchain configuration.
+    ///
+    /// # Errors
+    /// The adapter cannot present to the supplied surface.
+    pub fn new(
+        window: Arc<Window>,
+        surface: wgpu::Surface<'static>,
+        adapter: &wgpu::Adapter,
+    ) -> Result<Self> {
+        let size = window.inner_size();
+        let config = surface
+            .get_default_config(adapter, size.width.max(1), size.height.max(1))
+            .context("profiler surface is incompatible with the application adapter")?;
+        Ok(Self {
+            window,
+            surface,
+            config,
+        })
+    }
+}
+
+/// Event handling result; the host retains responsibility for window lifetime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowAction {
+    /// Keep processing events.
+    Continue,
+    /// Remove the profiler window from the host's window registry.
+    Close,
+}
+
+/// Native secondary window sharing the application's GPU device and queue.
+/// The host controls the event loop and redraw cadence.
+pub struct ProfilerWindow {
+    target: WindowTarget,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    panel: ProfilerPanel,
+    cursor: Option<[u32; 2]>,
+    drag: Option<([u32; 2], bool)>,
+    shift: bool,
+    occluded: bool,
+    configure: bool,
+}
+
+impl ProfilerWindow {
+    /// Construct a native window using the host's shared font renderer.
+    ///
+    /// # Errors
+    /// Reports incompatible font atlas or GPU resources.
+    pub fn new(
+        target: WindowTarget,
+        gpu: GpuContext<'_>,
+        imaging: &mut Renderer,
+        font: &FontData,
+        capture: Capture,
+        mut options: PanelOptions,
+    ) -> Result<Self> {
+        let size = target.window.inner_size();
+        options.extent = [size.width, size.height];
+        let panel = ProfilerPanel::new(gpu, imaging, font, target.config.format, capture, options)?;
+        Ok(Self {
+            target,
+            device: gpu.device.clone(),
+            queue: gpu.queue.clone(),
+            panel,
+            cursor: None,
+            drag: None,
+            shift: false,
+            occluded: false,
+            configure: true,
+        })
+    }
+
+    /// The window ID used for event routing.
+    #[must_use]
+    pub fn id(&self) -> WindowId {
+        self.target.window.id()
+    }
+
+    /// Native window handle.
+    #[must_use]
+    pub fn window(&self) -> &Window {
+        &self.target.window
+    }
+
+    /// Access the reusable profiler panel.
+    #[must_use]
+    pub const fn panel(&self) -> &ProfilerPanel {
+        &self.panel
+    }
+
+    /// Mutate panel state for host-specific extensions.
+    pub const fn panel_mut(&mut self) -> &mut ProfilerPanel {
+        &mut self.panel
+    }
+
+    /// Schedule a redraw when the window is visible.
+    pub fn request_redraw(&self) {
+        if !self.occluded && !self.panel.view().extent.contains(&0) {
+            self.target.window.request_redraw();
+        }
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.panel.resize([width, height]);
+        if width != 0 && height != 0 {
+            self.target.config.width = width;
+            self.target.config.height = height;
+            self.configure = true;
+        }
+    }
+
+    /// Process one event routed to this window by the application.
+    ///
+    /// # Errors
+    /// Reports GPU errors during a redraw.
+    pub fn handle_event(&mut self, event: &WindowEvent) -> Result<WindowAction> {
+        match event {
+            WindowEvent::CloseRequested => return Ok(WindowAction::Close),
+            WindowEvent::RedrawRequested => {
+                self.redraw()?;
+                return Ok(WindowAction::Continue);
+            }
+            WindowEvent::Resized(size) => self.resize(size.width, size.height),
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let size = self.target.window.inner_size();
+                self.resize(size.width, size.height);
+            }
+            WindowEvent::Occluded(value) => self.occluded = *value,
+            WindowEvent::CursorMoved { position, .. } => {
+                let point = [pixel(position.x), pixel(position.y)];
+                if let Some((last, moved)) = &mut self.drag {
+                    if *moved || last[0].abs_diff(point[0]) >= 3 {
+                        self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
+                        *last = point;
+                        *moved = true;
+                    }
+                }
+                self.cursor = Some(point);
+                self.panel.hover(self.cursor);
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.cursor = None;
+                self.drag = None;
+                self.panel.hover(None);
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if *state == ElementState::Pressed {
+                    self.drag = self.cursor.map(|point| (point, false));
+                } else if let Some((_, false)) = self.drag.take() {
+                    if let Some(point) = self.cursor {
+                        self.panel.click(point);
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
+                    MouseScrollDelta::PixelDelta(point) => point.y,
+                };
+                if dy != 0.0 {
+                    let x = self
+                        .cursor
+                        .map_or(self.panel.view().extent[0] / 2, |p| p[0]);
+                    if self.shift || x < self.panel.view().label_width {
+                        self.panel.scroll_rows(if dy > 0.0 { -3 } else { 3 });
+                    } else {
+                        self.panel.zoom(x, dy > 0.0);
+                    }
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.shift = modifiers.state().shift_key(),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.panel.editing_filter() {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Escape) => self.panel.finish_filter(true),
+                        Key::Named(NamedKey::Enter) => self.panel.finish_filter(false),
+                        Key::Named(NamedKey::Backspace) => self.panel.filter_backspace(),
+                        _ => {
+                            if let Some(text) = &event.text {
+                                self.panel.filter_input(text);
+                            }
+                        }
+                    }
+                } else {
+                    match &event.logical_key {
+                        Key::Named(NamedKey::Space) if !event.repeat => {
+                            self.panel.toggle_recording()
+                        }
+                        Key::Named(NamedKey::Home) => self.panel.reset_view(),
+                        Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
+                        Key::Named(NamedKey::ArrowDown) => self.panel.scroll_rows(1),
+                        Key::Named(NamedKey::ArrowLeft) => self.panel.pan(80),
+                        Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
+                        Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                            self.panel.follow_live()
+                        }
+                        Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => return Ok(WindowAction::Continue),
+        }
+        self.request_redraw();
+        Ok(WindowAction::Continue)
+    }
+
+    /// Render directly into the swapchain with no blocking device poll.
+    ///
+    /// # Errors
+    /// Reports resource preparation errors or unrecoverable surface loss.
+    pub fn redraw(&mut self) -> Result<()> {
+        if self.occluded || self.panel.view().extent.contains(&0) {
+            return Ok(());
+        }
+        if self.configure {
+            self.target
+                .surface
+                .configure(&self.device, &self.target.config);
+            self.configure = false;
+        }
+        use wgpu::CurrentSurfaceTexture;
+        let frame = match self.target.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(frame) => frame,
+            CurrentSurfaceTexture::Suboptimal(frame) => {
+                self.configure = true;
+                frame
+            }
+            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(()),
+            CurrentSurfaceTexture::Outdated => {
+                self.configure = true;
+                self.request_redraw();
+                return Ok(());
+            }
+            other => anyhow::bail!("profiler swapchain failed: {other:?}"),
+        };
+        let gpu = GpuContext {
+            device: &self.device,
+            queue: &self.queue,
+        };
+        self.panel.prepare(gpu)?;
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("profiler frame"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("profiler timeline and labels"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.025,
+                            g: 0.033,
+                            b: 0.05,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.panel.draw(&mut pass);
+        }
+        self.queue.submit([encoder.finish()]);
+        self.target.window.pre_present_notify();
+        self.queue.present(frame);
+        Ok(())
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "The physical pointer position is clamped to the unsigned pixel domain."
+)]
+fn pixel(value: f64) -> u32 {
+    value.clamp(0.0, f64::from(u32::MAX)) as u32
+}

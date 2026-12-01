@@ -1,0 +1,27 @@
+[package]
+name = "yarugc-profiler"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.100"
+license.workspace = true
+repository = "https://github.com/codeandsolder/yarugc-rs"
+description = "Native GPU-rendered CPU and GPU trace inspection"
+keywords = ["profiling", "gpu", "gui"]
+categories = ["development-tools::profiling", "gui"]
+readme = "README.md"
+publish = false
+
+[dependencies]
+anyhow = "1"
+yarugc-engine = { path = "../yarugc-engine" }
+yarugc = { path = "../yarugc", features = ["readouts"] }
+peniko.workspace = true
+wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles", "parking_lot"] }
+winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
+
+[dev-dependencies]
+pollster = "1.0"
+
+[lints]
+workspace = true
+
