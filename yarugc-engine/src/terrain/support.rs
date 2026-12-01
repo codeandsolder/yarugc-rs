@@ -105,6 +105,7 @@ pub struct SupportHit {
     padding: [u32; 2],
 }
 impl SupportHit {
+    /// Signed offset in metres, absent if no valid covering triangle exists.
     #[must_use = "A missing triangle must not be treated as zero offset"]
     pub const fn offset_m(self) -> Option<f32> {
         if self.valid == 1 {
@@ -168,6 +169,7 @@ pub struct TerrainSupport {
 }
 
 impl TerrainSupport {
+    /// Construct both pipelines from the same resident shader module.
     #[must_use = "Use this pipeline for visible-object terrain support"]
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -202,7 +204,7 @@ impl TerrainSupport {
         if count == 0 {
             return Ok(None);
         }
-        let size = u64::from(count) * u64::try_from(std::mem::size_of::<SupportHit>())?;
+        let size = u64::from(count) * u64::try_from(size_of::<SupportHit>())?;
         let limits = device.limits();
         ensure!(
             size <= limits
@@ -248,13 +250,13 @@ impl TerrainSupport {
                 && u32::try_from(index_words).is_ok(),
             "incompatible terrain support buffers"
         );
-        let output_count = output.size() / u64::try_from(std::mem::size_of::<SupportHit>())?;
+        let output_count = output.size() / u64::try_from(size_of::<SupportHit>())?;
         let mut destinations = std::collections::HashSet::with_capacity(queries.len());
         ensure!(
             output.usage().contains(wgpu::BufferUsages::STORAGE)
                 && output
                     .size()
-                    .is_multiple_of(u64::try_from(std::mem::size_of::<SupportHit>())?),
+                    .is_multiple_of(u64::try_from(size_of::<SupportHit>())?),
             "invalid terrain support output buffer"
         );
         for q in queries {
@@ -275,7 +277,7 @@ impl TerrainSupport {
             );
         }
         let limits = device.limits();
-        let query_bytes = u64::try_from(std::mem::size_of_val(queries))?;
+        let query_bytes = u64::try_from(size_of_val(queries))?;
         let count = u32::try_from(queries.len())?;
         let hit_bytes = output.size();
         let storage_limit = limits
@@ -346,9 +348,9 @@ impl TerrainSupport {
         let limit = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        let pose_bytes = u64::try_from(std::mem::size_of_val(poses))?;
+        let pose_bytes = u64::try_from(size_of_val(poses))?;
         let n = u32::try_from(poses.len())?;
-        let output_bytes = u64::from(n) * u64::try_from(std::mem::size_of::<VisualPose>())?;
+        let output_bytes = u64::from(n) * u64::try_from(size_of::<VisualPose>())?;
         ensure!(
             [pose_bytes, output_bytes, hits.size()]
                 .into_iter()
