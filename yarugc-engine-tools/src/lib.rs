@@ -50,6 +50,105 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Vulkan timestamps"]
+    fn timestamp_ring_reservations_release_and_preserve_metadata() -> Result<()> {
+        use yarugc_engine::timing::{TimestampRing, timestamp_buffers};
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_features: wgpu::Features::TIMESTAMP_QUERY
+                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+                ..Default::default()
+            }))?;
+        assert!(
+            timestamp_buffers(&device, 0, "invalid").is_err(),
+            "zero queries rejected"
+        );
+        assert!(
+            TimestampRing::<u64>::new(&device, &queue, 0, 2, "invalid").is_err(),
+            "zero slots rejected"
+        );
+        assert!(
+            TimestampRing::<u64>::new(&device, &queue, u32::MAX, 2, "invalid").is_err(),
+            "overflow rejected"
+        );
+        let mut ring = TimestampRing::new(&device, &queue, 2, 2, "timestamp lifecycle")?;
+        let mut foreign = TimestampRing::new(&device, &queue, 1, 2, "foreign ring")?;
+        let mut token = ring.reserve(10_u64).expect("first slot");
+        let cancelled = ring.reserve(11).expect("second slot");
+        assert!(ring.reserve(12).is_none(), "full ring must not wait");
+        assert!(
+            ring.finish(&device, |_| {}).is_err(),
+            "unsubmitted reservation must be reported"
+        );
+        drop(cancelled);
+        let other = ring.reserve(13).expect("cancelled slot recovered");
+        assert!(ring.submitted(other).is_err(), "unresolved token rejected");
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        assert!(
+            foreign.resolve(&mut encoder, &mut token).is_err(),
+            "foreign ring cannot resolve"
+        );
+        let base = token.query_base();
+        for index in base..base + 4 {
+            encoder.write_timestamp(ring.query_set(), index);
+        }
+        ring.resolve(&mut encoder, &mut token)?;
+        assert!(
+            ring.resolve(&mut encoder, &mut token).is_err(),
+            "duplicate resolve rejected"
+        );
+        queue.submit([encoder.finish()]);
+        ring.submitted(token)?;
+        let second = ring.reserve(14).expect("remaining slot");
+        assert!(
+            foreign.submitted(second).is_err(),
+            "foreign submission rejected"
+        );
+        for frame in 20..24 {
+            let mut token = ring
+                .reserve(frame)
+                .expect("available slot after collection");
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            for index in token.query_base()..token.query_base() + 4 {
+                encoder.write_timestamp(ring.query_set(), index);
+            }
+            ring.resolve(&mut encoder, &mut token)?;
+            queue.submit([encoder.finish()]);
+            ring.submitted(token)?;
+            let mut samples = Vec::new();
+            ring.finish(&device, |sample| samples.push(sample))?;
+            let expected: Vec<_> = if frame == 20 {
+                vec![10, 20]
+            } else {
+                vec![frame]
+            };
+            let mut actual: Vec<_> = samples.iter().map(|sample| sample.metadata).collect();
+            actual.sort_unstable();
+            assert_eq!(
+                actual, expected,
+                "submitted metadata must survive until collection"
+            );
+            assert!(
+                samples.iter().all(|sample| sample.milliseconds.len() == 2
+                    && sample
+                        .milliseconds
+                        .iter()
+                        .all(|v| v.is_finite() && *v >= 0.0)),
+                "two finite query-pair durations"
+            );
+        }
+        assert_eq!(ring.missed(), 1, "full-ring miss tracked");
+        assert_eq!(ring.wrapped(), 0, "no wrapped test sample");
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires a Vulkan adapter"]
     fn staging_maps_release_on_success_error_and_cancellation() -> Result<()> {
         let (device, queue) = vulkan_device()?;
@@ -173,7 +272,7 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         mesh.encode_cull(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
         queue.submit([encoder.finish()]);
