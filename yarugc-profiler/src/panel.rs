@@ -3,15 +3,20 @@
 
 use anyhow::Result;
 use peniko::FontData;
-use std::{cell::Ref, num::NonZeroUsize, time::Duration};
+use std::{
+    cell::Ref,
+    fmt::{self, Write},
+    num::NonZeroUsize,
+    time::Duration,
+};
 use yarugc::{
     DynamicTextBatch, ReadoutRenderer, ReadoutStyle, masonry_imaging::texture_render::Renderer,
 };
 use yarugc_engine::{
     gpu_work::GpuContext,
     profiler::{
-        Capture, Clock, FrameSummary, GpuFrame, History, HistoryLimits, LaneKind, Span,
-        TimelineRenderer, TimelineView,
+        Capture, Clock, ClockView, ClockViews, FrameSummary, GpuFrame, History, HistoryLimits,
+        LaneKind, Span, TimelineRenderer, TimelineView,
     },
 };
 
@@ -38,7 +43,7 @@ impl Default for PanelOptions {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct TextKey {
     generation: u64,
     status: String,
@@ -53,7 +58,9 @@ pub struct ProfilerPanel {
     view: TimelineView,
     timeline: TimelineRenderer,
     text: DynamicTextBatch,
-    text_key: Option<TextKey>,
+    text_key: TextKey,
+    text_scratch: TextKey,
+    label_scratch: String,
     follow: bool,
     cursor: Option<[u32; 2]>,
     editing_filter: bool,
@@ -91,8 +98,7 @@ impl ProfilerPanel {
         let mut panel = Self {
             capture,
             view: TimelineView {
-                origins: Default::default(),
-                clips: Default::default(),
+                clocks: ClockViews::default(),
                 frame: None,
                 duration: INITIAL_DURATION,
                 extent: options.extent,
@@ -106,7 +112,9 @@ impl ProfilerPanel {
             },
             timeline: TimelineRenderer::new(gpu.device, format),
             text,
-            text_key: None,
+            text_key: TextKey::default(),
+            text_scratch: TextKey::default(),
+            label_scratch: String::new(),
             follow: true,
             cursor: None,
             editing_filter: false,
@@ -177,7 +185,9 @@ impl ProfilerPanel {
         self.view.first_row = 0;
         self.view.collapsed.clear();
         self.view.selected = None;
-        self.view.clips.clear();
+        for clock in self.view.clocks.iter_mut() {
+            clock.clip = None;
+        }
         self.view.frame = None;
         self.follow_live();
     }
@@ -301,7 +311,9 @@ impl ProfilerPanel {
     /// every clock domain. Zooming disengages automatic following.
     pub fn zoom(&mut self, x: u32, closer: bool) {
         self.freeze_view();
-        self.view.clips.clear();
+        for clock in self.view.clocks.iter_mut() {
+            clock.clip = None;
+        }
         self.view.frame = None;
         let old = self.view.duration;
         let new = if closer {
@@ -315,7 +327,8 @@ impl ProfilerPanel {
             .max(1);
         let pixel = x.saturating_sub(self.view.label_width).min(width);
         let shift = |duration| scale_time(duration, pixel, width);
-        for origin in self.view.origins.values_mut() {
+        for clock in self.view.clocks.iter_mut() {
+            let origin = &mut clock.origin;
             *origin = if old >= new {
                 origin.saturating_add(shift(old).saturating_sub(shift(new)))
             } else {
@@ -328,7 +341,9 @@ impl ProfilerPanel {
     /// Pan the timeline by a signed physical-pixel drag.
     pub fn pan(&mut self, pixels: i64) {
         self.freeze_view();
-        self.view.clips.clear();
+        for clock in self.view.clocks.iter_mut() {
+            clock.clip = None;
+        }
         self.view.frame = None;
         let width = self.view.extent[0]
             .saturating_sub(self.view.label_width)
@@ -337,7 +352,8 @@ impl ProfilerPanel {
             u128::from(self.view.duration) * u128::from(pixels.unsigned_abs()) / u128::from(width),
         )
         .unwrap_or(u64::MAX);
-        for origin in self.view.origins.values_mut() {
+        for clock in self.view.clocks.iter_mut() {
+            let origin = &mut clock.origin;
             *origin = if pixels >= 0 {
                 origin.saturating_sub(amount)
             } else {
@@ -412,14 +428,19 @@ impl ProfilerPanel {
 
     fn frame_view(&mut self, frame: FrameSummary) {
         self.view.frame = Some(frame.id);
-        self.view.origins.clear();
-        self.view.clips.clear();
-        self.view.origins.insert(Clock::CPU, frame.cpu[0]);
-        self.view.clips.insert(Clock::CPU, frame.cpu);
+        self.view.clocks = ClockViews {
+            cpu: Some(ClockView {
+                origin: frame.cpu[0],
+                clip: Some(frame.cpu),
+            }),
+            gpu: None,
+        };
         let mut duration = frame.duration_ns();
         if let GpuFrame::Ready(gpu) = frame.gpu {
-            self.view.origins.insert(Clock::GPU, gpu[0]);
-            self.view.clips.insert(Clock::GPU, gpu);
+            self.view.clocks.gpu = Some(ClockView {
+                origin: gpu[0],
+                clip: Some(gpu),
+            });
             duration = duration.max(gpu[1].saturating_sub(gpu[0]));
         }
         self.view.duration = duration.max(10);
@@ -512,20 +533,25 @@ impl ProfilerPanel {
     /// # Errors
     /// Reports GPU capacity or invalid target dimensions.
     pub fn prepare(&mut self, gpu: GpuContext<'_>) -> Result<()> {
-        profiling::scope!("Profiler prepare");
+        puffin::profile_scope!("Profiler prepare");
         self.update_view();
         self.timeline
             .prepare(gpu.device, gpu.queue, &self.capture.history(), &self.view)?;
-        let key = self.text_key();
-        if self.text_key.as_ref() != Some(&key) {
+        let mut key = std::mem::take(&mut self.text_scratch);
+        self.fill_text_key(&mut key)?;
+        if self.text_key != key {
             self.prepare_text(&key)?;
-            self.text_key = Some(key);
+            std::mem::swap(&mut self.text_key, &mut key);
         }
+        self.text_scratch = key;
         Ok(())
     }
 
-    fn text_key(&self) -> TextKey {
+    fn fill_text_key(&self, key: &mut TextKey) -> Result<()> {
         let history = self.capture.history();
+        key.generation = self.timeline.generation();
+        key.status.clear();
+        key.detail.clear();
         let state = if self.capture.recording() {
             "REC"
         } else {
@@ -533,73 +559,73 @@ impl ProfilerPanel {
         };
         let follow = if self.follow { "LIVE" } else { "VIEW FROZEN" };
         let limits = history.limits();
-        let frame_text = self
-            .view
-            .frame
-            .and_then(|id| history.frame(id))
-            .map_or_else(
-                || "timeline".to_owned(),
-                |frame| {
-                    let latest = history.frames().next_back().map_or(frame.id, |f| f.id);
-                    let gpu = match frame.gpu {
-                        GpuFrame::Pending => "GPU pending",
-                        GpuFrame::Ready(_) => "GPU ready",
-                        GpuFrame::Unavailable => "GPU unavailable",
-                    };
-                    format!(
-                        "#{} {} {} (lag {}, omitted {})",
-                        frame.id,
-                        duration(frame.duration_ns()),
-                        gpu,
-                        latest.saturating_sub(frame.id),
-                        frame.lost_spans
-                    )
-                },
-            );
-        let status = format!(
-            "{state} {follow} {frame_text} | {} lanes | {} / {} MiB, {}s | GPU lost {} | omitted {} | expired {} | filter: {}{}",
+        write!(key.status, "{state} {follow} ")?;
+        if let Some(frame) = self.view.frame.and_then(|id| history.frame(id)) {
+            let latest = history.frames().next_back().map_or(frame.id, |f| f.id);
+            let gpu = match frame.gpu {
+                GpuFrame::Pending => "GPU pending",
+                GpuFrame::Ready(_) => "GPU ready",
+                GpuFrame::Unavailable => "GPU unavailable",
+            };
+            write!(
+                key.status,
+                "#{} {} {} (lag {}, omitted {})",
+                frame.id,
+                DurationDisplay(frame.duration_ns()),
+                gpu,
+                latest.saturating_sub(frame.id),
+                frame.lost_spans
+            )?;
+        } else {
+            key.status.push_str("timeline");
+        }
+        write!(
+            key.status,
+            " | {} lanes | {} / {} MiB, {}s | GPU lost {} | omitted {} | expired {} | filter: {}{}",
             history.lanes().len(),
             history.bytes().div_ceil(1024 * 1024),
             limits.bytes.get() / (1024 * 1024),
-            limits.duration.as_secs(),
+            limits.duration.as_secs_f64(),
             history.gpu_dropped(),
             history.lost_spans(),
             history.expired(),
             self.view.filter,
             if self.editing_filter { "_" } else { "" }
-        );
-        let hovered = self.cursor.and_then(|[x, y]| self.view.hit(&history, x, y));
-        let mut detail = self.view.selected.as_ref().map(|(lane, span)| (*lane, span)).or(hovered).map_or_else(
-            || "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds".to_owned(),
-            |(lane, span)| Self::describe(&history, lane, span)
-        );
+        )?;
         if let Some(input) = &self.budget_input {
-            detail = format!(
+            write!(
+                key.detail,
                 "Budget MiB seconds > {input}_   Enter: apply   Esc: cancel   Ctrl+A: clear   {}",
                 self.budget_error.as_deref().unwrap_or("")
-            );
-        }
-        TextKey {
-            generation: self.timeline.generation(),
-            status,
-            detail,
-        }
-    }
-
-    fn describe(history: &History, lane: usize, span: &Span) -> String {
-        let info = history.lanes()[lane].info();
-        format!(
-            "{}  |  {}  |  {}  |  depth {}  |  {} clock",
-            info.name,
-            span.name,
-            duration(span.end - span.start),
-            span.depth,
-            if info.clock == Clock::CPU {
-                "host"
+            )?;
+        } else {
+            let selected = self
+                .view
+                .selected
+                .as_ref()
+                .map(|(lane, span)| (*lane, span))
+                .or_else(|| self.cursor.and_then(|[x, y]| self.view.hit(&history, x, y)));
+            if let Some((lane, span)) = selected {
+                let info = history.lanes()[lane].info();
+                write!(
+                    key.detail,
+                    "{}  |  {}  |  {}  |  depth {}  |  {} clock  |  {}",
+                    info.name,
+                    span.name(),
+                    DurationDisplay(span.end.saturating_sub(span.start)),
+                    span.depth,
+                    if info.clock == Clock::Cpu {
+                        "host"
+                    } else {
+                        "independent"
+                    },
+                    span.location()
+                )?;
             } else {
-                "independent"
+                key.detail.push_str("Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds");
             }
-        )
+        }
+        Ok(())
     }
 
     #[expect(
@@ -636,9 +662,11 @@ impl ProfilerPanel {
         );
         for tick in self.view.ticks() {
             let x = self.view.tick_pixel(tick) as f32;
+            self.label_scratch.clear();
+            write!(self.label_scratch, "{}", DurationDisplay(tick))?;
             self.text.text(
                 [x + 4.0, header - row_height, (x + 98.0).min(w), header],
-                &duration(tick),
+                &self.label_scratch,
                 MUTED,
             );
         }
@@ -649,7 +677,7 @@ impl ProfilerPanel {
             let prefix = match lane.info().kind {
                 LaneKind::Cpu => "CPU",
                 LaneKind::Gpu => {
-                    if lane.info().clock == Clock::CPU {
+                    if lane.info().clock == Clock::Cpu {
                         "GPU"
                     } else {
                         "GPU*"
@@ -657,8 +685,10 @@ impl ProfilerPanel {
                 }
             };
             let first = lane.depths().next().unwrap_or(0);
-            let name = if row.depth == first {
-                format!(
+            self.label_scratch.clear();
+            if row.depth == first {
+                write!(
+                    self.label_scratch,
                     "{prefix} {} {}",
                     if self.view.collapsed.contains(&row.lane) {
                         "+"
@@ -666,13 +696,13 @@ impl ProfilerPanel {
                         "-"
                     },
                     lane.info().name
-                )
+                )?;
             } else {
-                format!("    depth {}", row.depth)
-            };
+                write!(self.label_scratch, "    depth {}", row.depth)?;
+            }
             self.text.text(
                 [8.0, y, label_width - 4.0, (y + row_height).min(h)],
-                &name,
+                &self.label_scratch,
                 if lane.info().kind == LaneKind::Gpu {
                     ACCENT
                 } else {
@@ -683,7 +713,7 @@ impl ProfilerPanel {
         for label in self.timeline.labels() {
             let [x0, y0, x1, y1] = label.bounds;
             self.text
-                .text([x0 + 4.0, y0, x1 - 3.0, y1], &label.span.name, WHITE);
+                .text([x0 + 4.0, y0, x1 - 3.0, y1], label.span.name(), WHITE);
         }
         self.text.prepare()?;
         Ok(())
@@ -701,15 +731,14 @@ impl ProfilerPanel {
         target: &wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
     ) -> Result<()> {
-        profiling::scope!("Profiler panel");
+        puffin::profile_scope!("Profiler panel");
         self.prepare(gpu)?;
-        let capture = self.capture.clone();
-        let profiler = capture.gpu_profiler();
+        let profiler = self.capture.gpu_profiler();
         let query = profiler
             .as_ref()
             .map(|profiler| profiler.begin_pass_query("Profiler overlay", encoder));
         {
-            profiling::scope!("Profiler encode");
+            puffin::profile_scope!("Profiler encode");
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("profiler timeline and labels"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -752,19 +781,25 @@ fn scale_time(duration: u64, pixel: u32, width: u32) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-fn duration(ns: u64) -> String {
-    // Decimal integer formatting avoids precision loss at large timestamps.
-    if ns >= 1_000_000_000 {
-        format!(
-            "{}.{:02} s",
-            ns / 1_000_000_000,
-            ns % 1_000_000_000 / 10_000_000
-        )
-    } else if ns >= 1_000_000 {
-        format!("{}.{:02} ms", ns / 1_000_000, ns % 1_000_000 / 10_000)
-    } else if ns >= 1_000 {
-        format!("{}.{:02} us", ns / 1_000, ns % 1_000 / 10)
-    } else {
-        format!("{ns} ns")
+struct DurationDisplay(u64);
+
+impl fmt::Display for DurationDisplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ns = self.0;
+        // Decimal integer formatting avoids precision loss at large timestamps.
+        if ns >= 1_000_000_000 {
+            write!(
+                f,
+                "{}.{:02} s",
+                ns / 1_000_000_000,
+                ns % 1_000_000_000 / 10_000_000
+            )
+        } else if ns >= 1_000_000 {
+            write!(f, "{}.{:02} ms", ns / 1_000_000, ns % 1_000_000 / 10_000)
+        } else if ns >= 1_000 {
+            write!(f, "{}.{:02} us", ns / 1_000, ns % 1_000 / 10)
+        } else {
+            write!(f, "{ns} ns")
+        }
     }
 }

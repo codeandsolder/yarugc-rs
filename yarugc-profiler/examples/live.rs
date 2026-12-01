@@ -75,7 +75,7 @@ impl GpuWork {
     }
 
     fn tick(&self, capture: &Capture) {
-        profiling::scope!("Host compute dispatch");
+        puffin::profile_scope!("Host compute dispatch");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -262,13 +262,13 @@ fn main() -> Result<()> {
                 .spawn(move || {
                     while running.load(Ordering::Relaxed) {
                         {
-                            profiling::scope!("Simulation update");
+                            puffin::profile_scope!("Simulation update");
                             {
-                                profiling::scope!("Integrate");
+                                puffin::profile_scope!("Integrate");
                                 cpu_work(200_000 + index * 75_000);
                             }
                             {
-                                profiling::scope!("Spatial query");
+                                puffin::profile_scope!("Spatial query");
                                 cpu_work(100_000);
                             }
                         }

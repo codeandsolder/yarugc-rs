@@ -12,7 +12,7 @@ readme = "README.md"
 publish = false
 
 [dependencies]
-profiling = { version = "1.0.18", features = ["profile-with-puffin"] }
+puffin = "0.20.0"
 anyhow = "1"
 yarugc-engine = { path = "../yarugc-engine" }
 yarugc = { path = "../yarugc", features = ["readouts"] }
@@ -22,7 +22,6 @@ winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]
 pollster = "1.0"
-
 
 [lints]
 workspace = true

@@ -69,7 +69,7 @@ fn main() -> Result<()> {
     )?;
     for frame_id in 0..3 {
         {
-            profiling::scope!("Application simulation");
+            puffin::profile_scope!("Application simulation");
             std::hint::black_box(frame_id);
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -125,29 +125,25 @@ fn main() -> Result<()> {
         let gpu_lane = history
             .lanes()
             .iter()
-            .find(|lane| lane.info().clock == Clock::GPU)
+            .find(|lane| lane.info().clock == Clock::Gpu)
             .context("missing GPU lane")?;
         let spans = gpu_lane.visible(0, start, end).collect::<Vec<_>>();
         anyhow::ensure!(
-            spans
-                .iter()
-                .any(|span| span.name.as_ref() == "Application render"),
+            spans.iter().any(|span| span.name() == "Application render"),
             "missing application GPU query"
         );
         anyhow::ensure!(
-            spans
-                .iter()
-                .any(|span| span.name.as_ref() == "Profiler overlay"),
+            spans.iter().any(|span| span.name() == "Profiler overlay"),
             "missing profiler self-query"
         );
         let cpu = history
             .lanes()
             .iter()
-            .filter(|lane| lane.info().clock == Clock::CPU)
+            .filter(|lane| lane.info().clock == Clock::Cpu)
             .flat_map(|lane| lane.visible(0, frame.cpu[0], frame.cpu[1]));
         anyhow::ensure!(
             cpu.into_iter()
-                .any(|span| span.name.as_ref() == "Application simulation"),
+                .any(|span| span.name() == "Application simulation"),
             "missing CPU scope"
         );
         #[expect(

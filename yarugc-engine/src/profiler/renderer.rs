@@ -3,16 +3,48 @@
 
 use super::{Clock, DisplayRange, FrameSummary, GpuFrame, History, Span};
 use crate::buffer::{BufferUpdate, ResidentBuffer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+/// Visible origin and optional frame clipping for one time domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockView {
+    /// Start timestamp in nanoseconds.
+    pub origin: u64,
+    /// Optional clipping to the selected host frame.
+    pub clip: Option<[u64; 2]>,
+}
+
+/// Two independent clock domains currently supported by the native capture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClockViews {
+    /// CPU clock, when present.
+    pub cpu: Option<ClockView>,
+    /// Independent GPU clock, when available.
+    pub gpu: Option<ClockView>,
+}
+
+impl ClockViews {
+    /// Retrieve the viewport for this time domain.
+    #[must_use = "Use the requested clock viewport."]
+    pub const fn get(&self, clock: Clock) -> Option<ClockView> {
+        match clock {
+            Clock::Cpu => self.cpu,
+            Clock::Gpu => self.gpu,
+        }
+    }
+
+    /// Mutate each present domain without allocating.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut ClockView> {
+        self.cpu.iter_mut().chain(self.gpu.iter_mut())
+    }
+}
 
 /// Independently positioned clock domains sharing a horizontal time scale.
 /// CPU and uncalibrated GPU clocks must use separate origins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimelineView {
-    /// Start timestamp per clock domain, in nanoseconds.
-    pub origins: BTreeMap<Clock, u64>,
-    /// Optional per-clock clipping to the selected host frame.
-    pub clips: BTreeMap<Clock, [u64; 2]>,
+    /// Clock origins and optional per-domain clipping.
+    pub clocks: ClockViews,
     /// Host frame selected in the overview strip.
     pub frame: Option<u64>,
     /// Visible duration in nanoseconds (zero renders no events).
@@ -174,7 +206,7 @@ impl TimelineView {
 
     /// Intersect a query with the selected frame when frame-locked.
     fn bounds(&self, clock: Clock, start: u64, end: u64) -> Option<[u64; 2]> {
-        let [lo, hi] = self.clips.get(&clock).copied().unwrap_or([0, u64::MAX]);
+        let [lo, hi] = self.clocks.get(clock)?.clip.unwrap_or([0, u64::MAX]);
         let bounds = [start.max(lo), end.min(hi)];
         (bounds[0] <= bounds[1]).then_some(bounds)
     }
@@ -190,7 +222,7 @@ impl TimelineView {
             .rows(history)
             .find(|row| y >= row.y && y - row.y < self.row_height.max(1))?;
         let lane = &history.lanes()[row.lane];
-        let origin = *self.origins.get(&lane.info().clock)?;
+        let origin = self.clocks.get(lane.info().clock)?.origin;
         let width = self.extent[0] - self.label_width;
         let offset = |pixel| {
             u64::try_from(u128::from(pixel) * u128::from(self.duration) / u128::from(width))
@@ -200,7 +232,7 @@ impl TimelineView {
         let end = origin.saturating_add(offset(x - self.label_width + 1));
         let [start, end] = self.bounds(lane.info().clock, start, end)?;
         lane.visible(row.depth, start, end)
-            .filter(|span| span.name.contains(&self.filter))
+            .filter(|span| span.name().contains(&self.filter))
             .min_by_key(|span| span.end - span.start)
             .map(|span| (row.lane, span))
     }
@@ -358,7 +390,7 @@ impl Geometry {
             let lane = &history.lanes()[row.lane];
             let y = row.y as f32;
             let bottom = row.y.saturating_add(view.row_height.max(1)).min(height) as f32;
-            let Some(&origin) = view.origins.get(&lane.info().clock) else {
+            let Some(ClockView { origin, .. }) = view.clocks.get(lane.info().clock) else {
                 continue;
             };
             let Some([start, end]) = view.bounds(
@@ -368,10 +400,9 @@ impl Geometry {
             ) else {
                 continue;
             };
-            let pixel = |ns: u64| {
-                (ns.saturating_sub(origin).min(view.duration) as f64 / view.duration as f64
-                    * f64::from(timeline_width)) as f32
-            };
+            let scale = f64::from(timeline_width) / view.duration as f64;
+            let pixel =
+                |ns: u64| (ns.saturating_sub(origin).min(view.duration) as f64 * scale) as f32;
             let mut last_tiny = None;
             for span in lane
                 .display(
@@ -384,7 +415,7 @@ impl Geometry {
                         coalesce: view.filter.is_empty() && view.selected.is_none(),
                     },
                 )
-                .filter(|span| span.name.contains(&view.filter))
+                .filter(|span| span.name().contains(&view.filter))
             {
                 let x0 = pixel(span.start.max(start));
                 let x1 = pixel(span.end.min(end));
@@ -420,11 +451,11 @@ impl Geometry {
                                 bounds[2] - 2.0,
                                 bounds[3] - 2.0,
                             ],
-                            span.color.to_le_bytes(),
+                            span.color().to_le_bytes(),
                         );
                     }
                 } else {
-                    self.rect(view.extent, bounds, span.color.to_le_bytes());
+                    self.rect(view.extent, bounds, span.color().to_le_bytes());
                 }
                 if bounds[2] - bounds[0] >= 16.0 {
                     self.labels.push(TimelineLabel {
@@ -529,7 +560,13 @@ impl TimelineRenderer {
         )?;
         self.count = count;
         self.generation = self.generation.wrapping_add(1);
-        self.prepared = Some((history.identity(), history.revision(), view.clone()));
+        if let Some((identity, revision, previous)) = &mut self.prepared {
+            *identity = history.identity();
+            *revision = history.revision();
+            previous.clone_from(view);
+        } else {
+            self.prepared = Some((history.identity(), history.revision(), view.clone()));
+        }
         Ok(update)
     }
 

@@ -34,9 +34,9 @@ fn measure(threads: usize, scopes: u32, enabled: bool) -> Result<Measurement> {
                 for _ in 0..FRAMES {
                     barrier.wait();
                     {
-                        profiling::scope!("Worker frame");
+                        puffin::profile_scope!("Worker frame");
                         for item in 0..scopes {
-                            profiling::scope!("Task");
+                            puffin::profile_scope!("Task");
                             std::hint::black_box(item.wrapping_mul(17));
                         }
                     }

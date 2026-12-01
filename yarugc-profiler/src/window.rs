@@ -278,7 +278,7 @@ impl ProfilerWindow {
     /// # Errors
     /// Reports resource preparation errors or unrecoverable surface loss.
     pub fn redraw(&mut self) -> Result<()> {
-        profiling::scope!("Profiler window");
+        puffin::profile_scope!("Profiler window");
         if self.occluded || self.panel.view().extent.contains(&0) {
             return Ok(());
         }

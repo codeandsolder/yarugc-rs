@@ -98,8 +98,9 @@ struct Task {
     run: Work,
 }
 impl Task {
-    #[cfg_attr(not(test), profiling::function)]
     fn step(self) -> Option<Self> {
+        #[cfg(not(test))]
+        puffin::profile_function!();
         let Self {
             id,
             class,
@@ -110,14 +111,15 @@ impl Task {
         if token.cancelled() {
             return None;
         }
-        let class_name = match class {
-            WorkClass::Terrain => "Terrain",
-            WorkClass::Scatter => "Scatter",
-            WorkClass::Prediction => "Prediction",
-            WorkClass::Causal => "Causal simulation",
-            WorkClass::Replay => "Replay",
+        // Each call site has its own static Puffin scope ID. A dynamic
+        // string argument to a named scope would only register its first value.
+        let _task_scope = match class {
+            WorkClass::Terrain => puffin::profile_scope_custom!("Terrain"),
+            WorkClass::Scatter => puffin::profile_scope_custom!("Scatter"),
+            WorkClass::Prediction => puffin::profile_scope_custom!("Prediction"),
+            WorkClass::Causal => puffin::profile_scope_custom!("Causal simulation"),
+            WorkClass::Replay => puffin::profile_scope_custom!("Replay"),
         };
-        profiling::scope!("Engine task", class_name);
         match run {
             Work::Once(run) => {
                 run(token);
@@ -189,8 +191,9 @@ impl Dispatcher {
             self.queued.push(task);
         }
     }
-    #[cfg_attr(not(test), profiling::function)]
     fn dispatch(&mut self) {
+        #[cfg(not(test))]
+        puffin::profile_function!();
         self.queued.retain(|task| !task.token.cancelled());
         while self.running.len() < CPU_WORKERS && !self.queued.is_empty() {
             let Some(index) = select_next(&self.queued, &self.running, self.last) else {
@@ -443,8 +446,9 @@ impl SharedCompute {
     ///
     /// # Errors
     /// Reports coordination lock failures.
-    #[cfg_attr(not(test), profiling::function)]
     pub fn pump(&self) -> Result<()> {
+        #[cfg(not(test))]
+        puffin::profile_function!();
         let runtime = self
             .runtime
             .lock()
@@ -482,7 +486,6 @@ impl SharedCompute {
         self.enqueue(owner, class, priority, Work::Resumable(Box::new(run)))
     }
 
-    #[cfg_attr(not(test), profiling::function)]
     fn enqueue(
         self: &Arc<Self>,
         owner: &Arc<AtomicBool>,
@@ -490,6 +493,8 @@ impl SharedCompute {
         priority: f64,
         run: Work,
     ) -> Result<Ticket> {
+        #[cfg(not(test))]
+        puffin::profile_function!();
         ensure!(priority.is_finite(), "nonfinite CPU task priority");
         ensure!(!owner.load(Ordering::Relaxed), "CPU task owner shut down");
         let id = self

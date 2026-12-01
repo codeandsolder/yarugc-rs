@@ -8,14 +8,14 @@ cargo run --release -p yarugc-profiler --example live -- --history-mib 64 --hist
 
 ## Integration
 
-Use the `profiling/profile-with-puffin` feature for the host's existing `profiling::scope!` and `#[profiling::function]` instrumentation. Do not select another mutually exclusive `profiling` backend in the same binary. Ordinary tracing remains available for logging, but is no longer captured as profiling scopes.
+The engine and viewer use Puffin directly, without imposing a mutually exclusive `profiling` feature on downstream crates. Use the `profiling/profile-with-puffin` feature for the host's existing `profiling::scope!` and `#[profiling::function]` instrumentation. Do not select another mutually exclusive `profiling` backend in the same binary. Ordinary tracing remains available for logging, but is no longer captured as profiling scopes.
 
 Create one host-owned `Capture` before starting workers, then call `capture.attach_gpu(GpuContext { device, queue })` once if GPU timestamps are supported. Request the adapter's supported intersection with `GpuProfiler::ALL_WGPU_TIMER_FEATURES` when creating the device. Share the capture with `ProfilerWindow` or `ProfilerPanel`.
 
 The application owns the frame boundary, including the profiler's own rendering:
 
 1. Poll the device without waiting and call `capture.collect_gpu()` before preparing the next frame.
-2. Encode application passes using the shared `capture.gpu_profiler()`, opening and closing upstream queries. Drop the borrow, call `capture.resolve_gpu(&mut encoder)`, then submit.
+2. Use `Capture::encode_gpu(capture.as_ref(), label, &mut encoder, |encoder| ...)` for encoder regions. For individual passes, encode using the shared `capture.gpu_profiler()`, opening and closing upstream queries. Drop the borrow, call `capture.resolve_gpu(&mut encoder)`, then submit.
 3. Draw the profiler window once using the already completed capture. It records its own CPU preparation/encoding and GPU pass into the current frame automatically.
 4. After application and overlay submissions, and after the CPU scopes have exited, call `capture.finish_frame()` exactly once. Do not additionally call `profiling::finish_frame!()`. This closes the Puffin frame and starts asynchronous GPU mapping for that same host frame.
 
@@ -31,7 +31,7 @@ Live mode selects the newest completed snapshot. When GPU work is still in fligh
 
 ## Rendering and retention
 
-The host owns one rolling trace history, independent of window lifetime. The default global budget is 64 MiB of accounted decoded entries and ten seconds of completed frame history, whichever expires first. Whole older frames are evicted; oversized frames can omit individual intervals and report the loss. This is a decoded-history budget, not a hard process RSS cap: Puffin's active frame and metadata, allocation capacity, and GPU query/readback resources are separate. A paused capture keeps its retained frames.
+The host owns one rolling trace history, independent of window lifetime. The default global budget is 64 MiB of accounted decoded entries and ten seconds of completed frame history, whichever expires first. Whole older frames are evicted; oversized frames can omit individual intervals and report the loss. This is a decoded-history budget, not a hard process RSS cap: Puffin's active frame, shared scope metadata, allocation capacity, and GPU query/readback resources are separate. A paused capture keeps its retained frames.
 
 The timeline has sorted nesting rows, viewport clipping, indexed jumps over subpixel runs, a retained rectangle instance buffer and shared-atlas glyph instances. The native window uses one render pass with two instanced draws (20 and 16 bytes per instance respectively), updating changed GPU ranges. No per-event UI widgets, blocking GPU timer waits, or duplicate CPU capture backend. Long-running worker scopes are delivered when their outermost Puffin scope exits; instrumentation is not OS-wide sampling.
 

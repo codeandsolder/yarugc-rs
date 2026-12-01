@@ -6,29 +6,28 @@
 mod capture;
 mod renderer;
 pub use capture::Capture;
-pub use renderer::{TimelineLabel, TimelineRenderer, TimelineRow, TimelineView};
+pub use renderer::{
+    ClockView, ClockViews, TimelineLabel, TimelineRenderer, TimelineRow, TimelineView,
+};
 pub use wgpu_profiler;
 
 use anyhow::{Context, Result};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, VecDeque},
     num::NonZeroUsize,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
 /// Independent timestamp domains. GPU time is not assumed to be CPU time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Clock(pub u64);
-
-impl Clock {
+pub enum Clock {
     /// Puffin's monotonic host clock.
-    pub const CPU: Self = Self(0);
+    Cpu,
     /// The device timestamp clock.
-    pub const GPU: Self = Self(1);
+    Gpu,
 }
 
 /// Lane type.
@@ -44,29 +43,99 @@ pub enum LaneKind {
 #[derive(Clone, Debug)]
 pub struct LaneInfo {
     /// Display name.
-    pub name: Arc<str>,
+    pub name: Rc<str>,
     /// Source type.
     pub kind: LaneKind,
     /// Time domain for all events on this lane.
     pub clock: Clock,
 }
 
+// A scope can be reported by a second thread before Puffin has delivered
+// the registering thread's metadata. Resolve that handle in place when its
+// metadata arrives so all retained events immediately get their proper name.
+#[derive(Debug, Default)]
+struct ScopeLabel(OnceCell<LabelData>);
+
+#[derive(Debug)]
+struct LabelData {
+    name: Box<str>,
+    color: u32,
+    location: Box<str>,
+}
+
+impl ScopeLabel {
+    fn new(name: &str, color: u32) -> Rc<Self> {
+        Rc::new(Self(OnceCell::from(LabelData {
+            name: name.into(),
+            color,
+            location: "".into(),
+        })))
+    }
+
+    fn from_details(detail: &puffin::ScopeDetails) -> LabelData {
+        let name = detail.name().as_ref();
+        LabelData {
+            name: name.into(),
+            color: capture::color(name),
+            location: detail.location().into_boxed_str(),
+        }
+    }
+
+    fn resolve(&self, detail: &puffin::ScopeDetails) {
+        let _ = self.0.get_or_init(|| Self::from_details(detail));
+    }
+}
+
 /// A completed interval in nanoseconds within its lane's clock domain.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Span {
     /// Start timestamp.
     pub start: u64,
-    /// End timestamp.
+    /// End timestamp, inclusive of zero-duration markers.
     pub end: u64,
-    /// Shared label; no allocation on the capture hot path.
-    pub name: Arc<str>,
+    label: Rc<ScopeLabel>,
     /// Nested row index.
     pub depth: u16,
-    /// Stable category color, packed as little-endian RGBA.
-    pub color: u32,
 }
 
-/// Retained decoded-history budget, excluding backend working memory and GPU buffers.
+impl PartialEq for Span {
+    fn eq(&self, other: &Self) -> bool {
+        self.start == other.start
+            && self.end == other.end
+            && self.depth == other.depth
+            && Rc::ptr_eq(&self.label, &other.label)
+    }
+}
+
+impl Eq for Span {}
+
+impl Span {
+    /// Display name, shared across occurrences of the same scope.
+    #[must_use = "Use the scope name."]
+    pub fn name(&self) -> &str {
+        self.label
+            .0
+            .get()
+            .map_or("Unresolved scope", |data| data.name.as_ref())
+    }
+
+    /// Source file and line for instrumented CPU scopes.
+    #[must_use = "Use the scope source location."]
+    pub fn location(&self) -> &str {
+        self.label.0.get().map_or("", |data| data.location.as_ref())
+    }
+
+    /// Stable category color, packed as little-endian RGBA.
+    #[must_use = "Use the scope color."]
+    pub fn color(&self) -> u32 {
+        self.label.0.get().map_or(0xff9a9a9a, |data| data.color)
+    }
+}
+
+// This is the hot decoded event representation, not a wire format.
+const _: () = assert!(size_of::<Span>() <= 32);
+
+/// Retained decoded-history budget, excluding shared metadata, backend working memory and GPU buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryLimits {
     /// Maximum accounted retained bytes across all lanes.
@@ -143,12 +212,23 @@ impl Row {
         } else {
             self.spans.partition_point(|s| s.start <= span.start)
         };
+        let maximum = index
+            .checked_sub(1)
+            .map_or(span.end, |i| self.max_end[i].max(span.end));
         self.spans.insert(index, span);
-        self.max_end.insert(index, 0);
-        self.reindex_from(index);
+        self.max_end.insert(index, maximum);
+        self.reindex_from(index + 1);
     }
 
     fn remove(&mut self, span: &Span) -> Result<()> {
+        if self.spans.front() == Some(span) {
+            self.spans.pop_front();
+            let removed = self.max_end.pop_front();
+            if self.max_end.front().copied() == removed {
+                self.reindex_from(0);
+            }
+            return Ok(());
+        }
         let start = self.spans.partition_point(|s| s.start < span.start);
         let index = self
             .spans
@@ -170,6 +250,9 @@ impl Row {
         let mut end = index.checked_sub(1).map_or(0, |i| self.max_end[i]);
         for (span, maximum) in self.spans.iter().zip(&mut self.max_end).skip(index) {
             end = end.max(span.end);
+            if *maximum == end {
+                break;
+            }
             *maximum = end;
         }
     }
@@ -356,10 +439,19 @@ impl History {
     /// Find a retained frame by its host identity.
     #[must_use = "Use the selected frame."]
     pub fn frame(&self, id: u64) -> Option<FrameSummary> {
-        self.frames
-            .iter()
-            .find(|frame| frame.summary.id == id)
+        self.frame_index(id)
+            .and_then(|index| self.frames.get(index))
             .map(|frame| frame.summary)
+    }
+
+    fn frame_index(&self, id: u64) -> Option<usize> {
+        let last = self.frames.len().checked_sub(1)?;
+        if self.frames[last].summary.id == id {
+            return Some(last);
+        }
+        self.frames
+            .binary_search_by_key(&id, |frame| frame.summary.id)
+            .ok()
     }
 
     /// Prefer the newest resolved frame, without pairing unrelated CPU/GPU data.
@@ -422,10 +514,9 @@ impl History {
     }
 
     fn add_span(&mut self, frame_id: u64, lane: usize, span: Span) -> Result<()> {
-        // Account for both index entries, eviction key and label storage.
-        // Count shared labels per span conservatively.
-        let bytes =
-            size_of::<(usize, Span)>() + size_of::<Span>() + size_of::<u64>() + span.name.len();
+        // Account for the row entry, frame eviction entry and prefix index.
+        // Shared scope metadata is accounted separately from decoded events.
+        let bytes = size_of::<(usize, Span)>() + size_of::<Span>() + size_of::<u64>();
         // Never evict the destination frame or newer frames just to append a
         // delayed result. Oversized frames are explicitly marked incomplete.
         while self.bytes.saturating_add(bytes) > self.limits.bytes.get()
@@ -436,14 +527,10 @@ impl History {
         {
             self.evict_oldest()?;
         }
-        let Some(frame) = self
-            .frames
-            .iter_mut()
-            .rev()
-            .find(|frame| frame.summary.id == frame_id)
-        else {
+        let Some(index) = self.frame_index(frame_id) else {
             return Ok(());
         };
+        let frame = &mut self.frames[index];
         if self.bytes.saturating_add(bytes) > self.limits.bytes.get() {
             frame.summary.lost_spans = frame.summary.lost_spans.saturating_add(1);
             self.lost_spans = self.lost_spans.saturating_add(1);
@@ -462,7 +549,8 @@ impl History {
     }
 
     fn finish_gpu(&mut self, id: u64, state: GpuFrame) {
-        if let Some(frame) = self.frames.iter_mut().find(|frame| frame.summary.id == id) {
+        if let Some(index) = self.frame_index(id) {
+            let frame = &mut self.frames[index];
             frame.summary.gpu = state;
             self.revision = self.revision.wrapping_add(1);
         }
@@ -522,9 +610,8 @@ mod tests {
         Span {
             start,
             end,
-            name: "test".into(),
+            label: ScopeLabel::new("test", 0),
             depth: 0,
-            color: 0,
         }
     }
 
@@ -561,6 +648,36 @@ mod tests {
     }
 
     #[test]
+    fn prefix_index_matches_linear_oracle_after_mixed_insertions_and_eviction() -> Result<()> {
+        let mut row = Row::default();
+        let mut oracle = Vec::new();
+        // Delayed worker completions, duplicate starts and overlapping intervals.
+        for n in 0..128_u64 {
+            let start = (n * 37) % 97;
+            let event = span(start, start + (n * 11) % 51);
+            row.insert(event.clone());
+            oracle.push(event);
+        }
+        for remove in 0..96 {
+            for start in [0, 20, 70, 120] {
+                let end = start + 7;
+                let expected = oracle
+                    .iter()
+                    .filter(|s| s.start <= end && s.end >= start)
+                    .count();
+                assert_eq!(
+                    row.visible(start, end).count(),
+                    expected,
+                    "index must match linear oracle after {remove} evictions"
+                );
+            }
+            let event = oracle.remove((remove * 13) % oracle.len());
+            row.remove(&event)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn global_budget_and_late_gpu_result() -> Result<()> {
         let mut h = History::new(HistoryLimits {
             bytes: NonZeroUsize::new(4096).context("budget")?,
@@ -569,7 +686,7 @@ mod tests {
         let lane = h.register_lane(LaneInfo {
             name: "CPU".into(),
             kind: LaneKind::Cpu,
-            clock: Clock::CPU,
+            clock: Clock::Cpu,
         });
         h.begin_frame(FrameSummary {
             id: 1,

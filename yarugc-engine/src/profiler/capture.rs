@@ -7,7 +7,7 @@ use std::{
     cell::{Cell, Ref, RefCell},
     collections::{BTreeMap, HashMap, VecDeque},
     fmt,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -21,7 +21,9 @@ use puffin::{
 };
 use wgpu_profiler::{GpuProfiler, GpuProfilerSettings, GpuTimerQueryResult};
 
-use super::{Clock, FrameSummary, GpuFrame, History, HistoryLimits, LaneInfo, LaneKind, Span};
+use super::{
+    Clock, FrameSummary, GpuFrame, History, HistoryLimits, LaneInfo, LaneKind, ScopeLabel, Span,
+};
 use crate::gpu_work::GpuContext;
 
 static CAPTURE_ATTACHED: AtomicBool = AtomicBool::new(false);
@@ -152,7 +154,7 @@ impl Capture {
             let lane = self.0.history.borrow_mut().register_lane(LaneInfo {
                 name: "GPU queue (independent clock)".into(),
                 kind: LaneKind::Gpu,
-                clock: Clock::GPU,
+                clock: Clock::Gpu,
             });
             *gpu = Some(GpuReader {
                 profiler,
@@ -160,6 +162,7 @@ impl Capture {
                 lane,
                 pending: VecDeque::with_capacity(PENDING_GPU_FRAMES),
                 anchor: None,
+                labels: HashMap::new(),
             });
         }
         Ok(())
@@ -180,6 +183,23 @@ impl Capture {
         Some(profiler)
     }
 
+    /// Instrument an encoder region, closing its timestamp scope even if
+    /// the encoding closure returns an error. When recording is off or the
+    /// adapter cannot timestamp inside encoders, only the closure runs.
+    pub fn encode_gpu<T>(
+        capture: Option<&Self>,
+        label: &'static str,
+        encoder: &mut wgpu::CommandEncoder,
+        encode: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
+    ) -> T {
+        if let Some(profiler) = capture.and_then(Self::gpu_profiler) {
+            let scope = profiler.scope(label, encoder);
+            encode(scope.recorder)
+        } else {
+            encode(encoder)
+        }
+    }
+
     /// Resolve queries in an encoder immediately before its submission.
     pub fn resolve_gpu(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.0.gpu_used.get() {
@@ -195,7 +215,7 @@ impl Capture {
     /// # Errors
     /// Reports an invalid GPU timestamp or frame association.
     pub fn collect_gpu(&self) -> Result<()> {
-        profiling::scope!("Profiler GPU readback");
+        puffin::profile_scope!("Profiler GPU readback");
         if let Some(gpu) = self.0.gpu.borrow_mut().as_mut() {
             gpu.collect(&mut self.0.history.borrow_mut())?;
         }
@@ -218,7 +238,7 @@ impl Capture {
         self.0.next_frame.set(id.wrapping_add(1));
         GlobalProfiler::lock().new_frame();
         // This work belongs to the new frame, not the snapshot just closed.
-        profiling::scope!("Profiler process frame");
+        puffin::profile_scope!("Profiler process frame");
         let cpu_frame = self
             .0
             .mailbox
@@ -266,7 +286,8 @@ fn now() -> u64 {
 #[derive(Default)]
 struct CpuReader {
     scopes: ScopeCollection,
-    labels: HashMap<ScopeId, Arc<str>>,
+    labels: HashMap<ScopeId, Rc<ScopeLabel>>,
+    unresolved: Vec<ScopeId>,
     lanes: BTreeMap<ThreadInfo, usize>,
 }
 
@@ -275,22 +296,37 @@ impl CpuReader {
         for detail in &frame.scope_delta {
             self.scopes.insert(Arc::clone(detail));
         }
+        if !frame.scope_delta.is_empty() {
+            self.unresolved.retain(|id| {
+                let Some(detail) = self.scopes.fetch_by_id(id) else {
+                    return true;
+                };
+                if let Some(label) = self.labels.get(id) {
+                    label.resolve(detail);
+                }
+                false
+            });
+        }
         let unpacked = frame
             .unpacked()
             .map_err(|error| anyhow::anyhow!("Puffin frame: {error}"))?;
         for (thread, stream) in &unpacked.thread_streams {
-            let lane = *self.lanes.entry(thread.clone()).or_insert_with(|| {
+            let lane = if let Some(&lane) = self.lanes.get(thread) {
+                lane
+            } else {
                 let name = if thread.name.is_empty() {
                     "CPU thread"
                 } else {
                     &thread.name
                 };
-                history.register_lane(LaneInfo {
+                let lane = history.register_lane(LaneInfo {
                     name: format!("{name} #{}", history.lanes().len()).into(),
                     kind: LaneKind::Cpu,
-                    clock: Clock::CPU,
-                })
-            });
+                    clock: Clock::Cpu,
+                });
+                self.lanes.insert(thread.clone(), lane);
+                lane
+            };
             self.read_scopes(
                 &stream.stream,
                 Reader::from_start(&stream.stream),
@@ -314,11 +350,14 @@ impl CpuReader {
     ) -> Result<()> {
         for scope in reader {
             let scope = scope.map_err(|error| anyhow::anyhow!("Puffin scope: {error:?}"))?;
-            let name = self.labels.entry(scope.id).or_insert_with(|| {
-                self.scopes.fetch_by_id(&scope.id).map_or_else(
-                    || Arc::from("Unknown scope"),
-                    |detail| Arc::from(detail.name().as_ref()),
-                )
+            let label = self.labels.entry(scope.id).or_insert_with(|| {
+                let label = Rc::new(ScopeLabel::default());
+                if let Some(detail) = self.scopes.fetch_by_id(&scope.id) {
+                    label.resolve(detail);
+                } else {
+                    self.unresolved.push(scope.id);
+                }
+                label
             });
             let start = u64::try_from(scope.record.start_ns)?;
             let end = u64::try_from(scope.record.stop_ns())?;
@@ -328,8 +367,7 @@ impl CpuReader {
                 Span {
                     start,
                     end,
-                    color: color(name),
-                    name: Arc::clone(name),
+                    label: Rc::clone(label),
                     depth,
                 },
             )?;
@@ -352,6 +390,7 @@ struct GpuReader {
     lane: usize,
     pending: VecDeque<u64>,
     anchor: Option<f64>,
+    labels: HashMap<String, Weak<ScopeLabel>>,
 }
 
 impl GpuReader {
@@ -380,6 +419,7 @@ impl GpuReader {
             if history.frame(id).is_none() {
                 continue;
             }
+            self.labels.retain(|_, label| label.strong_count() > 0);
             let mut range = None;
             self.read_queries(&results, 0, id, history, &mut range)?;
             history.finish_gpu(id, range.map_or(GpuFrame::Unavailable, GpuFrame::Ready));
@@ -404,14 +444,23 @@ impl GpuReader {
                     let bounds = range.get_or_insert([start, end]);
                     bounds[0] = bounds[0].min(start);
                     bounds[1] = bounds[1].max(end);
+                    let label = self
+                        .labels
+                        .get(query.label.as_str())
+                        .and_then(Weak::upgrade)
+                        .unwrap_or_else(|| {
+                            let label = ScopeLabel::new(&query.label, color(&query.label));
+                            self.labels
+                                .insert(query.label.clone(), Rc::downgrade(&label));
+                            label
+                        });
                     history.add_span(
                         id,
                         self.lane,
                         Span {
                             start,
                             end,
-                            color: color(&query.label),
-                            name: Arc::from(query.label.as_str()),
+                            label,
                             depth,
                         },
                     )?;
@@ -439,7 +488,7 @@ fn gpu_ns(anchor: f64, seconds: f64) -> Result<u64> {
     .context("GPU time outside representable domain")
 }
 
-fn color(name: &str) -> u32 {
+pub(super) fn color(name: &str) -> u32 {
     const PALETTE: [[u8; 4]; 8] = [
         [59, 141, 216, 255],
         [45, 154, 117, 255],
@@ -462,6 +511,57 @@ mod tests {
     use super::*;
     use std::num::NonZeroUsize;
 
+    // The macro's first caller holds an outer scope while a second
+    // thread reports the same static ID. The metadata arrives later.
+    fn shared_callsite() {
+        puffin::profile_scope!("late metadata scope");
+        std::hint::black_box(123);
+    }
+    fn verify_late_metadata(capture: &Capture) -> Result<()> {
+        std::thread::scope(|threads| -> Result<()> {
+            let (registered_tx, registered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let first = threads.spawn(move || -> Result<()> {
+                puffin::profile_scope!("hold registration");
+                shared_callsite();
+                registered_tx.send(())?;
+                release_rx.recv()?;
+                Ok(())
+            });
+            registered_rx.recv()?;
+            let second = threads.spawn(shared_callsite);
+            second
+                .join()
+                .map_err(|_| anyhow::anyhow!("second worker panicked"))?;
+            capture.finish_frame()?;
+            let old = {
+                let history = capture.history();
+                let frame = history
+                    .live_frame()
+                    .context("missing delayed metadata frame")?;
+                history
+                    .lanes()
+                    .iter()
+                    .flat_map(|lane| lane.visible(0, frame.cpu[0], frame.cpu[1]))
+                    .find(|span| span.name() == "Unresolved scope")
+                    .cloned()
+            };
+            release_tx.send(())?;
+            first
+                .join()
+                .map_err(|_| anyhow::anyhow!("first worker panicked"))??;
+            capture.finish_frame()?;
+            let old = old.context("missing unresolved label")?;
+            assert_eq!(
+                old.name(),
+                "late metadata scope",
+                "earlier events share resolved metadata"
+            );
+            assert!(!old.location().is_empty(), "source location available");
+            Ok(())
+        })
+    }
+
     #[test]
     fn captures_completed_cpu_frames_and_distinct_workers() -> Result<()> {
         let capture = Capture::new(HistoryLimits::default())?;
@@ -470,9 +570,9 @@ mod tests {
                 std::thread::Builder::new()
                     .name(format!("capture worker {i}"))
                     .spawn(|| {
-                        profiling::scope!("worker");
+                        puffin::profile_scope!("worker");
                         {
-                            profiling::scope!("nested worker");
+                            puffin::profile_scope!("nested worker");
                             std::hint::black_box(123);
                         }
                     })
@@ -484,7 +584,7 @@ mod tests {
                 .map_err(|_| anyhow::anyhow!("capture worker panicked"))?;
         }
         {
-            profiling::scope!("frame zero");
+            puffin::profile_scope!("frame zero");
             std::hint::black_box(456);
         }
         capture.finish_frame()?;
@@ -501,18 +601,18 @@ mod tests {
             for lane in workers {
                 assert!(
                     lane.visible(0, frame.cpu[0], frame.cpu[1])
-                        .any(|span| span.name.as_ref() == "worker"),
+                        .any(|span| span.name() == "worker"),
                     "outer worker scope"
                 );
                 assert!(
                     lane.visible(1, frame.cpu[0], frame.cpu[1])
-                        .any(|span| span.name.as_ref() == "nested worker"),
+                        .any(|span| span.name() == "nested worker"),
                     "inner worker scope"
                 );
             }
         }
         {
-            profiling::scope!("frame one");
+            puffin::profile_scope!("frame one");
             std::hint::black_box(789);
         }
         capture.finish_frame()?;
@@ -525,15 +625,16 @@ mod tests {
                     .lanes()
                     .iter()
                     .flat_map(|lane| lane.visible(0, frame.cpu[0], frame.cpu[1]))
-                    .any(|span| span.name.as_ref() == "frame one"),
+                    .any(|span| span.name() == "frame one"),
                 "latest frame contains new work"
             );
         }
+        verify_late_metadata(&capture)?;
         capture.set_recording(false);
         capture.finish_frame()?;
         let before = capture.history().frames().len();
         {
-            profiling::scope!("paused");
+            puffin::profile_scope!("paused");
             std::hint::black_box(42);
         }
         capture.finish_frame()?;
