@@ -9,6 +9,7 @@ pub mod boundary;
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use planetmap::{
+    Chunk,
     cache::RenderableChunk,
     cubemap::Edge,
     grid::{GridKey, PatchGrid, coarse_neighbors},
@@ -56,6 +57,29 @@ fn address(grid: PatchGrid, slot: u32, index: usize) -> Result<u32> {
         .context("terrain point address overflow or reserved sentinel")
 }
 
+fn validate_cut(cut: &[RenderableChunk]) -> Result<HashMap<Chunk, usize>> {
+    let mut order = HashMap::with_capacity(cut.len());
+    let mut slots = HashSet::with_capacity(cut.len());
+    for (index, item) in cut.iter().enumerate() {
+        ensure!(
+            order.insert(item.chunk, index).is_none(),
+            "duplicate visible terrain chunk"
+        );
+        ensure!(slots.insert(item.slot), "duplicate visible terrain slot");
+    }
+    for item in cut {
+        ensure!(
+            !item
+                .chunk
+                .path()
+                .skip(1)
+                .any(|ancestor| order.contains_key(&ancestor)),
+            "overlapping terrain cut ancestor"
+        );
+    }
+    Ok(order)
+}
+
 /// Construct GPU-ready topology from the ordered visible cut.
 ///
 /// All interpolation uses Planetmap's exact integer seam mapping. Normal
@@ -64,20 +88,20 @@ fn address(grid: PatchGrid, slot: u32, index: usize) -> Result<u32> {
 /// Rejects duplicate slots/chunks, overflowing point addresses, invalid
 /// coarse dependencies and more than four coincident boundary samples.
 pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> {
-    let mut visible = HashMap::with_capacity(cut.len());
-    let mut slots = HashSet::with_capacity(cut.len());
-    let mut incidence = HashMap::<GridKey, Vec<u32>>::new();
+    let visible = validate_cut(cut)?;
+    let mut incidence = HashMap::<GridKey, NormalGroup>::new();
     for item in cut {
-        ensure!(
-            visible.insert(item.chunk, item.slot).is_none(),
-            "duplicate visible terrain chunk"
-        );
-        ensure!(slots.insert(item.slot), "duplicate visible terrain slot");
         address(grid, item.slot, grid.points() - 1)?;
         for (index, key) in grid.boundary(item.chunk) {
-            let group = incidence.entry(key).or_default();
-            ensure!(group.len() < 4, "more than four incident terrain vertices");
-            group.push(address(grid, item.slot, index)?);
+            let group = incidence.entry(key).or_insert(NormalGroup {
+                sources: [u32::MAX; 4],
+            });
+            let point = group
+                .sources
+                .iter_mut()
+                .find(|source| **source == u32::MAX)
+                .context("more than four incident terrain vertices")?;
+            *point = address(grid, item.slot, index)?;
         }
     }
     let mut output = Vec::with_capacity(cut.len());
@@ -96,7 +120,7 @@ pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> 
         let coarse = coarse_neighbors(item.chunk, |chunk| visible.contains_key(&chunk));
         for edge in Edge::iter() {
             if let Some(neighbor) = coarse[edge as usize] {
-                let slot = visible[&neighbor];
+                let slot = cut[visible[&neighbor]].slot;
                 for sample in grid
                     .seam(item.chunk, edge, neighbor)
                     .context("invalid coarse edge in visible cut")?
@@ -122,8 +146,7 @@ pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> 
             grid.points()
         ];
         for (index, key) in grid.boundary(item.chunk) {
-            let group = &incidence[&key];
-            normals[index].sources[..group.len()].copy_from_slice(group);
+            normals[index] = incidence[&key];
         }
         output.push(Topology { stitches, normals });
     }
@@ -269,7 +292,7 @@ impl CutCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use planetmap::{Chunk, cache::Neighborhood, cubemap::Face};
+    use planetmap::{cache::Neighborhood, cubemap::Face};
 
     fn tile(slot: u32, coarse: Option<u32>, normal: Option<u32>) -> Topology {
         let grid = PatchGrid::new(1).expect("unit grid");
@@ -393,6 +416,27 @@ mod tests {
         assert!(
             cache.update(&refs(&topology), &empty).is_err(),
             "nonfinite weight rejected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_overlapping_ancestor_and_duplicate_physical_slot() -> Result<()> {
+        let grid = PatchGrid::new(1).context("grid")?;
+        let root = Chunk::root(Face::Px);
+        let child = root.children().context("children")?[0];
+        let item = |chunk, slot| RenderableChunk {
+            chunk,
+            slot,
+            neighborhood: Neighborhood::default(),
+        };
+        assert!(
+            build(grid, &[item(root, 0), item(child, 1)]).is_err(),
+            "ancestor overlap rejected"
+        );
+        assert!(
+            build(grid, &[item(root, 0), item(Chunk::root(Face::Nx), 0)]).is_err(),
+            "duplicate physical slot rejected"
         );
         Ok(())
     }
