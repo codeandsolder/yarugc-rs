@@ -19,6 +19,8 @@ pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 pub mod arena;
 /// Shared exact seam topology and dependency-driven cut invalidation.
 pub mod cut;
+/// Shared indexed GPU endpoint morph and immutable handoff ownership.
+pub mod morph;
 /// Regional field refinement, seam welding and scratch recipe generation.
 pub mod regional;
 /// Resident terrain payload ownership and exact local dependency versions.
