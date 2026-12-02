@@ -151,9 +151,12 @@ impl Picker {
         let pipeline = geometry.compute_pipeline(
             device,
             &layout,
+            &geometry.interval_layout,
             "trace inspection",
             concat!(
                 include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../interval_single.wgsl"),
                 "\n",
                 include_str!("../pick.wgsl")
             ),

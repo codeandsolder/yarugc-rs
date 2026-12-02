@@ -96,8 +96,9 @@ impl Grid {
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
         // One prepared instance per pixel/row rather than per event.
-        // Require at least 2x reduction in candidate instance count.
-        if candidates <= count.saturating_mul(2)
+        // Require at least 16x reduction: lower density A/B measurements
+        // were dominated by extra preparation rather than raster overdraw.
+        if candidates <= count.saturating_mul(16)
             || u64::from(count) * super::prepare::RECT_BYTES > limit
             || u64::from(winners) * 4 > limit
         {

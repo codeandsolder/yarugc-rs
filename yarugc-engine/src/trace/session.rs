@@ -182,13 +182,28 @@ fn allocate_history(
 }
 
 impl TraceCapture {
-    /// Optional host-device features for shared memory and hardware timing.
+    /// Optional host-device features for shared memory, hardware timing and
+    /// batched access to independent shared-memory leases.
     #[must_use = "Include supported features when creating the host device"]
     pub fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
-        LeasePlacement::optional_features(adapter)
+        let arrays = if super::geometry::batch::available(adapter) {
+            super::geometry::batch::ARRAY_FEATURES
+        } else {
+            wgpu::Features::empty()
+        };
+        arrays
+            | LeasePlacement::optional_features(adapter)
             | (adapter.features()
                 & (wgpu::Features::TIMESTAMP_QUERY
                     | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
+    }
+
+    /// Raise the host's descriptor array limit for native shared leases.
+    /// Call alongside optional_features before opening the device.
+    pub fn configure_limits(adapter: &wgpu::Adapter, limits: &mut wgpu::Limits) {
+        limits.max_binding_array_elements_per_shader_stage = limits
+            .max_binding_array_elements_per_shader_stage
+            .max(super::geometry::batch::array_limit(adapter));
     }
 
     /// Create a bounded session and begin host epoch zero.

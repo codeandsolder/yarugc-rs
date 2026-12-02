@@ -26,6 +26,11 @@ fn device(name: Option<&str>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queu
     let adapter = adapter::select(&instance, name, None, wgpu::Features::TIMESTAMP_QUERY)?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: TraceCapture::optional_features(&adapter),
+        required_limits: {
+            let mut limits = wgpu::Limits::default();
+            TraceCapture::configure_limits(&adapter, &mut limits);
+            limits
+        },
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -238,6 +243,7 @@ struct Measurements {
     handoff: Vec<Duration>,
     peak_intervals: u32,
     peak_instances: u32,
+    peak_dispatches: usize,
     peak_chrome: u32,
 }
 
@@ -249,6 +255,7 @@ impl Measurements {
         handoff: Duration,
         [rects, cells]: [u32; 2],
         instances: u32,
+        dispatches: usize,
     ) {
         self.cpu.push(cpu);
         self.gpu.push(gpu.prepare + gpu.render);
@@ -257,6 +264,7 @@ impl Measurements {
         self.handoff.push(handoff);
         self.peak_intervals = self.peak_intervals.max(rects);
         self.peak_instances = self.peak_instances.max(instances);
+        self.peak_dispatches = self.peak_dispatches.max(dispatches);
         self.peak_chrome = self.peak_chrome.max(cells);
     }
 
@@ -276,12 +284,13 @@ impl Measurements {
         )]
         {
             println!(
-                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} view={} peak_intervals={} peak_instances={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
+                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} view={} peak_intervals={} peak_instances={} peak_dispatches={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
                 options.warmup,
                 options.scopes,
                 if options.history { "history" } else { "live" },
                 self.peak_intervals,
                 self.peak_instances,
+                self.peak_dispatches,
                 self.peak_chrome,
                 self.cpu[p50],
                 self.cpu[p95],
@@ -384,6 +393,7 @@ fn main() -> Result<()> {
                 handoff_time,
                 panel.candidate_counts(),
                 panel.interval_instances(),
+                panel.interval_dispatches(),
             );
         }
     }

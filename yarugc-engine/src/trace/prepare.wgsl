@@ -19,7 +19,7 @@ struct BlockRange {
     start: u32,
     count: u32,
     destination: u32,
-    padding: u32,
+    group_end: u32,
 }
 
 @group(2) @binding(0) var<uniform> label_view: LabelView;
@@ -27,7 +27,13 @@ struct BlockRange {
 @group(2) @binding(2) var<storage, read> glyph_ids: array<u32>;
 @group(2) @binding(3) var<storage, read_write> cells: array<Cell>;
 @group(2) @binding(4) var<storage, read_write> arguments: Arguments;
-@group(2) @binding(5) var<uniform> block: BlockRange;
+struct Batch {
+    count: u32,
+    groups: u32,
+    padding: vec2u,
+    blocks: array<BlockRange, 64>,
+}
+@group(2) @binding(5) var<uniform> batch: Batch;
 
 @group(2) @binding(6) var<storage, read_write> rectangles: array<u32>;
 @group(2) @binding(7) var<storage, read_write> winners: array<atomic<u32>>;
@@ -88,13 +94,25 @@ fn reserve_cells(count: u32) -> u32 {
 @compute @workgroup_size(64)
 fn prepare_geometry(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) shape: vec3u,
     @builtin(local_invocation_index) lane_index: u32) {
-    let candidate = (group.y * shape.x + group.x) * 64u + lane_index;
+    let workgroup = group.y * shape.x + group.x;
+    if workgroup >= batch.groups { return; }
+    var lo = 0u;
+    var hi = batch.count;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u;
+        if workgroup < batch.blocks[mid].group_end { hi = mid; }
+        else { lo = mid + 1u; }
+    }
+    let block = batch.blocks[lo];
+    var previous = 0u;
+    if lo != 0u { previous = batch.blocks[lo - 1u].group_end; }
+    let candidate = (workgroup - previous) * 64u + lane_index;
     if candidate >= block.count { return; }
-    let index = block.start + candidate;
-    let rect = rectangle(index);
+    let event = load_interval(block.start + candidate, lo);
+    let rect = rectangle(event, lo);
     write_rectangle(block.destination + candidate, rect);
     if !rect.visible || label_view.capacity == 0u || rect.bounds.z - rect.bounds.x < label_view.cell_size.x + 5.0 { return; }
-    let scope = intervals[index].scope_id;
+    let scope = event.scope_id;
     if scope >= label_view.range_count { return; }
     let range = glyph_ranges[scope];
     if range.offset > label_view.id_count || range.count > label_view.id_count - range.offset { return; }

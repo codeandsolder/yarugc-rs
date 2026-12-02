@@ -4,7 +4,7 @@
 //! Generate ordered rectangles and visible glyph cells in one compute pass.
 
 use super::{
-    Draw, TraceGeometry, buffer_entry,
+    Draw, TraceGeometry, batch, buffer_entry,
     pixels::{Grid, Resolve},
 };
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
@@ -60,15 +60,6 @@ pub(super) struct LabelView {
     grid: Grid,
 }
 
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-#[repr(C)]
-struct BlockRange {
-    start: u32,
-    count: u32,
-    destination: u32,
-    padding: u32,
-}
-
 #[derive(Debug)]
 pub(super) struct Prepared {
     pipeline: wgpu::ComputePipeline,
@@ -76,8 +67,8 @@ pub(super) struct Prepared {
     view: wgpu::Buffer,
     ranges: ResidentBuffer,
     ids: ResidentBuffer,
-    blocks: ResidentBuffer,
-    scratch: Vec<u8>,
+    directory: batch::Directory,
+    array_layout: Option<wgpu::BindGroupLayout>,
     pages: Vec<Page>,
     counts: Vec<u32>,
     destinations: Vec<Destination>,
@@ -97,9 +88,9 @@ pub(super) const RECT_BYTES: u64 = 20;
 /// Packed geometry pages preserve the original draw order. A draw block
 /// always fits one page: its input interval storage has a larger stride.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Destination {
-    page: usize,
-    start: u32,
+pub(super) struct Destination {
+    pub(super) page: usize,
+    pub(super) start: u32,
 }
 
 fn plan_pages(
@@ -183,22 +174,39 @@ impl Prepared {
                 buffer_entry(2, read, false, 4, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(3, write, false, 16, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(4, write, false, 16, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(5, uniform, true, 16, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(5, uniform, true, batch::BYTES, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(6, write, false, 4, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(7, write, false, 4, wgpu::ShaderStages::COMPUTE),
             ],
         });
-        let pipeline = geometry.compute_pipeline(
-            device,
-            &layout,
-            "trace combined geometry",
+        let array_layout = batch::layout(device);
+        let source = if array_layout.is_some() {
             concat!(
                 include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../interval_array.wgsl"),
                 "\n",
                 include_str!("../pixels.wgsl"),
                 "\n",
                 include_str!("../prepare.wgsl")
-            ),
+            )
+        } else {
+            concat!(
+                include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../interval_single.wgsl"),
+                "\n",
+                include_str!("../pixels.wgsl"),
+                "\n",
+                include_str!("../prepare.wgsl")
+            )
+        };
+        let pipeline = geometry.compute_pipeline(
+            device,
+            &layout,
+            array_layout.as_ref().unwrap_or(&geometry.interval_layout),
+            "trace combined geometry",
+            source,
             "prepare_geometry",
         );
         let view = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -212,8 +220,8 @@ impl Prepared {
             view,
             ranges: ResidentBuffer::new(device, "trace glyph ranges", wgpu::BufferUsages::STORAGE),
             ids: ResidentBuffer::new(device, "trace glyph IDs", wgpu::BufferUsages::STORAGE),
-            blocks: ResidentBuffer::new(device, "trace glyph blocks", wgpu::BufferUsages::UNIFORM),
-            scratch: Vec::new(),
+            directory: batch::Directory::new(device),
+            array_layout,
             pages: Vec::new(),
             counts: Vec::new(),
             destinations: Vec::new(),
@@ -252,36 +260,6 @@ impl Prepared {
                 wgpu::BufferUsages::STORAGE,
             ),
         }
-    }
-
-    fn upload_blocks(&mut self, gpu: GpuContext<'_>, draws: &[Draw]) -> Result<(bool, usize)> {
-        let alignment = (gpu.device.limits().min_uniform_buffer_offset_alignment as usize)
-            .max(size_of::<BlockRange>());
-        let bytes = alignment
-            .checked_mul(draws.len())
-            .context("trace glyph block capacity overflow")?;
-        ensure!(
-            u64::try_from(bytes)? <= gpu.device.limits().max_buffer_size,
-            "trace glyph blocks exceed device limit"
-        );
-        self.scratch.clear();
-        self.scratch.resize(bytes, 0);
-        for (index, draw) in draws.iter().enumerate() {
-            let start = index * alignment;
-            let block = BlockRange {
-                start: draw.records.start,
-                count: draw.records.end - draw.records.start,
-                destination: self.destinations[index].start,
-                padding: 0,
-            };
-            self.scratch[start..start + size_of::<BlockRange>()]
-                .copy_from_slice(bytemuck::bytes_of(&block));
-        }
-        let changed = self
-            .blocks
-            .update(gpu.device, gpu.queue, &self.scratch, 0)?
-            .reallocated;
-        Ok((changed, alignment))
     }
 
     pub(super) fn invalidate_bindings(&mut self) {
@@ -339,7 +317,14 @@ impl Prepared {
                             binding: 4,
                             resource: output.arguments.as_entire_binding(),
                         },
-                        super::uniform_binding::<BlockRange>(5, self.blocks.buffer()),
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: self.directory.buffer(),
+                                offset: 0,
+                                size: NonZeroU64::new(batch::BYTES),
+                            }),
+                        },
                         wgpu::BindGroupEntry {
                             binding: 6,
                             resource: page.buffer.as_entire_binding(),
@@ -552,7 +537,12 @@ impl Prepared {
             },
         });
         let changed = self.upload_labels(gpu, labels.ranges, labels.ids, labels.output)?;
-        let (blocks_changed, alignment) = self.upload_blocks(gpu, &geometry.draws)?;
+        let blocks_changed = self.directory.upload(
+            gpu,
+            &geometry.draws,
+            &self.destinations,
+            self.array_layout.as_ref(),
+        )?;
         self.bind_pages(gpu.device, labels.output, changed || blocks_changed)?;
         if self.grid.count() != 0 {
             for page in self.pages.iter().take(self.counts.len()) {
@@ -564,7 +554,7 @@ impl Prepared {
                 );
             }
         }
-        self.dispatch(gpu, geometry, encoder, global, alignment)?;
+        self.dispatch(encoder, global)?;
         if let Some(resolve) = self.resolve.as_ref().filter(|_| self.grid.count() != 0) {
             resolve.encode(
                 gpu.device,
@@ -579,36 +569,28 @@ impl Prepared {
         Ok(())
     }
 
-    fn dispatch(
-        &self,
-        gpu: GpuContext<'_>,
-        geometry: &TraceGeometry,
-        encoder: &mut wgpu::CommandEncoder,
-        global: &wgpu::BindGroup,
-        alignment: usize,
-    ) -> Result<()> {
+    fn dispatch(&self, encoder: &mut wgpu::CommandEncoder, global: &wgpu::BindGroup) -> Result<()> {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("prepare trace geometry and glyphs"),
             timestamp_writes: None,
         });
         pass.set_pipeline(&self.pipeline);
-        for (index, draw) in geometry.draws.iter().enumerate() {
-            let page = &self.pages[self.destinations[index].page];
-            let binding = page
+        for dispatch in self.directory.dispatches() {
+            let binding = self.pages[dispatch.page]
                 .binding
                 .as_ref()
                 .context("missing prepared trace page binding")?;
-            pass.set_bind_group(0, global, &[draw.lane_offset]);
-            pass.set_bind_group(1, &draw.binding, &[]);
-            pass.set_bind_group(2, binding, &[u32::try_from(index * alignment)?]);
-            let groups = (draw.records.end - draw.records.start).div_ceil(64);
-            let [x, y, z] = crate::kernel::Kernel::dispatch_shape(
-                groups,
-                gpu.device.limits().max_compute_workgroups_per_dimension,
-            )?;
+            pass.set_bind_group(0, global, &[dispatch.lane_offset]);
+            pass.set_bind_group(1, &dispatch.binding, &[]);
+            pass.set_bind_group(2, binding, &[dispatch.offset]);
+            let [x, y, z] = dispatch.shape;
             pass.dispatch_workgroups(x, y, z);
         }
         Ok(())
+    }
+
+    pub(super) fn dispatch_count(&self) -> usize {
+        self.directory.dispatches().len()
     }
 
     pub(super) fn instance_count(&self) -> u32 {

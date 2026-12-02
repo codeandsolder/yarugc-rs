@@ -3,6 +3,7 @@
 
 //! GPU-only geometry and label preparation from resident trace records.
 
+pub(super) mod batch;
 mod pick;
 mod pixels;
 mod prepare;
@@ -166,6 +167,7 @@ struct DrawLocation {
 
 #[derive(Debug)]
 struct Draw {
+    buffer: wgpu::Buffer,
     binding: wgpu::BindGroup,
     records: Range<u32>,
     lane_offset: u32,
@@ -260,7 +262,14 @@ impl TraceGeometry {
     fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("direct trace geometry"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("geometry.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("geometry.wgsl"),
+                    "\n",
+                    include_str!("interval_single.wgsl")
+                )
+                .into(),
+            ),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("direct trace geometry layout"),
@@ -408,6 +417,7 @@ impl TraceGeometry {
         &self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
+        intervals: &wgpu::BindGroupLayout,
         label: &'static str,
         source: &'static str,
         entry: &'static str,
@@ -418,11 +428,7 @@ impl TraceGeometry {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(label),
-            bind_group_layouts: &[
-                Some(&self.global_layout),
-                Some(&self.interval_layout),
-                Some(layout),
-            ],
+            bind_group_layouts: &[Some(&self.global_layout), Some(intervals), Some(layout)],
             immediate_size: 0,
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -460,6 +466,7 @@ impl TraceGeometry {
             })
         });
         self.draws.push(Draw {
+            buffer: buffer.clone(),
             binding: binding.clone(),
             records,
             lane_offset,
@@ -702,6 +709,17 @@ impl TraceGeometry {
             .iter()
             .map(|draw| draw.records.end - draw.records.start)
             .fold(0, u32::saturating_add)
+    }
+
+    /// Compute dispatch count used for current interval preparation.
+    #[must_use = "Use dispatch count to measure command batching"]
+    pub fn dispatch_count(&self) -> usize {
+        if self.draws.is_empty() || !self.ready {
+            return 0;
+        }
+        self.prepared
+            .as_ref()
+            .map_or(0, prepare::Prepared::dispatch_count)
     }
 
     /// Number of rectangle instances submitted after screen-space reduction.

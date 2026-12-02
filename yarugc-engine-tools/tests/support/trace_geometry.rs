@@ -3,7 +3,7 @@
 
 //! A pixel oracle for direct interval vertex pulling, including u64 wrap.
 
-use super::{Result, device, device_with_features, gpu_trace};
+use super::{Result, device_with_features, device_with_trace_arrays, gpu_trace};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
     time::Duration,
@@ -325,7 +325,7 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
 /// A small physical viewport forces reduction while many exact original
 /// records overlap across two retained blocks and two nesting rows.
 fn dense_records(epoch: u32) -> Vec<Interval> {
-    (0..64_u32)
+    (0..if epoch == 0 { 255_u32 } else { 257_u32 })
         .map(|index| {
             let start = ((index * 7 + epoch * 3) % 8) * 100;
             let width = if index % 7 == 0 { 350 } else { 40 };
@@ -345,7 +345,7 @@ fn dense_history(
     encoder: &mut wgpu::CommandEncoder,
 ) -> Result<(TraceHistory, WriteRing, Vec<Interval>)> {
     let config = RecorderConfig {
-        records_per_slot: NonZeroUsize::new(64).ok_or("slot capacity")?,
+        records_per_slot: NonZeroUsize::new(257).ok_or("slot capacity")?,
         ..config(placement)
     };
     let mut ring = WriteRing::new(
@@ -353,7 +353,7 @@ fn dense_history(
         "dense pixel test source",
         placement,
         wgpu::BufferUsages::STORAGE,
-        64 * size_of::<Interval>(),
+        257 * size_of::<Interval>(),
         config.slots_per_lane,
     )?;
     let mut history = TraceHistory::new(
@@ -375,7 +375,7 @@ fn dense_history(
             lane: 0,
             max_depth: 1,
             bounds: [ORIGIN, ORIGIN + 1050],
-            records: 64,
+            records: u32::try_from(records.len())?,
             lease: lease.publish().ok_or("missing dense published trace")?,
         }];
         history.ingest(
@@ -442,13 +442,28 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     let output = render(gpu, &mut geometry, &mut encoder)?;
     assert_eq!(
         geometry.candidate_count(),
-        128,
+        512,
         "all original records retained"
     );
     assert_eq!(
         geometry.instance_count(),
         16,
         "only screen-resolution bars submitted"
+    );
+    let array_enabled = gpu
+        .device
+        .limits()
+        .max_binding_array_elements_per_shader_stage
+        >= 64;
+    let expected_dispatches = if placement == LeasePlacement::Staging || array_enabled {
+        1
+    } else {
+        2
+    };
+    assert_eq!(
+        geometry.dispatch_count(),
+        expected_dispatches,
+        "batch both original blocks without copying their records"
     );
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     for depth in 0..2_u32 {
@@ -475,7 +490,7 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
             assert_eq!(
                 hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
                 expected.map(|(index, event)| (
-                    (index / 64) as u64,
+                    u64::from(index >= 255),
                     [event.start_ns, event.end_ns],
                     event.scope_id
                 )),
@@ -502,7 +517,7 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     let output = render(gpu, &mut geometry, &mut encoder)?;
     assert_eq!(
         geometry.instance_count(),
-        128,
+        512,
         "sparse geometry uses original ordered rectangles"
     );
     let _bytes = pixels(gpu, encoder, &output, &mut history)?;
@@ -514,16 +529,18 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
 #[test]
 #[ignore = "requires a working wgpu adapter"]
 fn direct_trace_geometry_pixels() -> Result<()> {
-    let (adapter, device, queue) = device()?;
-    let gpu = GpuContext {
-        device: &device,
-        queue: &queue,
-    };
-    exercise(gpu, LeasePlacement::Staging)?;
-    dense_pixels(gpu, LeasePlacement::Staging)?;
-    if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
-        exercise(gpu, LeasePlacement::Shared)?;
-        dense_pixels(gpu, LeasePlacement::Shared)?;
+    for arrays in [false, true] {
+        let (adapter, device, queue) = device_with_trace_arrays(wgpu::Features::empty(), arrays)?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        exercise(gpu, LeasePlacement::Staging)?;
+        dense_pixels(gpu, LeasePlacement::Staging)?;
+        if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
+            exercise(gpu, LeasePlacement::Shared)?;
+            dense_pixels(gpu, LeasePlacement::Shared)?;
+        }
     }
     Ok(())
 }
