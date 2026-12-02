@@ -1341,27 +1341,11 @@ fn measure_readout_gpu(
         rx.recv()??;
         {
             let bytes = read.slice(..).get_mapped_range()?;
-            let (words, tail) = bytes.as_chunks::<8>();
-            let (triples, remainder) = words.as_chunks::<3>();
-            assert!(
-                tail.is_empty() && remainder.is_empty(),
-                "timestamp readback must contain complete triples"
-            );
-            assert_eq!(
-                triples.len(),
+            let (raster, compose) = decode_readout_timings(
+                &bytes,
                 SAMPLES as usize,
-                "one timestamp triple per sample"
-            );
-            let period = f64::from(queue.get_timestamp_period());
-            let mut raster = Vec::with_capacity(triples.len());
-            let mut compose = Vec::with_capacity(triples.len());
-            for triple in triples {
-                let [start, middle, end] = triple.map(u64::from_ne_bytes);
-                raster.push(timestamp_micros(start, middle, period)?);
-                compose.push(timestamp_micros(middle, end, period)?);
-            }
-            raster.sort_by(f64::total_cmp);
-            compose.sort_by(f64::total_cmp);
+                f64::from(queue.get_timestamp_period()),
+            )?;
             let mid = raster.len() / 2;
             let p95 = raster.len() * 95 / 100;
             eprintln!(
@@ -1372,6 +1356,31 @@ fn measure_readout_gpu(
         read.unmap();
     }
     Ok(())
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
+fn decode_readout_timings(
+    bytes: &[u8],
+    samples: usize,
+    period: f64,
+) -> TestResult<(Vec<f64>, Vec<f64>)> {
+    let (words, tail) = bytes.as_chunks::<8>();
+    let (triples, remainder) = words.as_chunks::<3>();
+    assert!(
+        tail.is_empty() && remainder.is_empty(),
+        "timestamp readback must contain complete triples"
+    );
+    assert_eq!(triples.len(), samples, "one timestamp triple per sample");
+    let mut raster = Vec::with_capacity(triples.len());
+    let mut compose = Vec::with_capacity(triples.len());
+    for triple in triples {
+        let [start, middle, end] = triple.map(u64::from_ne_bytes);
+        raster.push(timestamp_micros(start, middle, period)?);
+        compose.push(timestamp_micros(middle, end, period)?);
+    }
+    raster.sort_by(f64::total_cmp);
+    compose.sort_by(f64::total_cmp);
+    Ok((raster, compose))
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]

@@ -1576,7 +1576,7 @@ mod tests {
     ) {
         harness
             .edit_widget(tag, |mut flex| {
-                Flex::set_params(&mut flex, index, alignment).unwrap()
+                Flex::set_params(&mut flex, index, alignment).unwrap();
             })
             .unwrap();
     }
