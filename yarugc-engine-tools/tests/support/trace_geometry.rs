@@ -500,6 +500,19 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     }
     assert_eq!(pixel(&bytes, 247, 8), [0, 0, 0, 255], "lane label excluded");
     assert_eq!(pixel(&bytes, 250, 16), [0, 0, 0, 255], "row gap preserved");
+    for point in [
+        [247, 8],
+        [250, 16],
+        [250, 31],
+        [250, 32],
+        [256, 8],
+        [250, 64],
+    ] {
+        assert!(
+            pick(gpu, &mut geometry, point)?.is_none(),
+            "dense query must exclude gaps and offscreen coordinates"
+        );
+    }
     // A zoomed viewport naturally switches back to exact rectangle drawing.
     let mut encoder = gpu
         .device
@@ -521,6 +534,43 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
         "sparse geometry uses original ordered rectangles"
     );
     let _bytes = pixels(gpu, encoder, &output, &mut history)?;
+    let expected = records.iter().enumerate().rev().find(|(_, event)| {
+        event.depth == 0
+            && event.scope_id != 2
+            && event.start_ns <= ORIGIN + 50
+            && event.end_ns > ORIGIN + 50
+    });
+    let hit = pick(gpu, &mut geometry, [46, 8])?;
+    assert_eq!(
+        hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
+        expected.map(|(index, event)| (
+            u64::from(index >= 255),
+            [event.start_ns, event.end_ns],
+            event.scope_id
+        )),
+        "sparse zoom uses its own exact current transform"
+    );
+    // Empty view invalidates prior dense and sparse winners.
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    geometry.prepare(
+        gpu,
+        TraceScene {
+            history: &history,
+            view,
+            rows: &[],
+            styles: &styles,
+            gpu: None,
+        },
+    )?;
+    geometry.encode(gpu, &mut encoder, None)?;
+    gpu.queue.submit([encoder.finish()]);
+    assert!(
+        pick(gpu, &mut geometry, [250, 8])?.is_none(),
+        "empty view never selects stale history"
+    );
+
     history.clear_after_submit();
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
