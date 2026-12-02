@@ -24,8 +24,10 @@ use serde::{Deserialize, Serialize};
 use xilem::masonry::core::ArcStr;
 
 #[derive(Serialize, Deserialize)]
-/// The most recent version of the `LoginData` struct.
+/// Versioned on-disk login data. Deserialize directly from JSON so that
+/// integer application-generation map keys use serde_json's key parser.
 pub(super) struct LoginData {
+    version: LoginVersion,
     /// Information about each server you've connected to.
     /// Key is the server's hostname, e.g. "mastodon.social".
     // TODO: Presumably we don't want to support non-https servers?
@@ -35,7 +37,7 @@ pub(super) struct LoginData {
 }
 
 impl LoginData {
-    /// Load the login data from disk, updating it to the latest format if possible.
+    /// Read and validate saved login data, returning only display metadata.
     ///
     /// See the module level data for information about where the login data is stored.
     ///
@@ -53,6 +55,7 @@ impl LoginData {
             Ok(data) => data,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(Self {
+                    version: LoginVersion::V0,
                     servers: BTreeMap::new(),
                     accounts: Vec::new(),
                 });
@@ -63,10 +66,9 @@ impl LoginData {
     }
 
     fn parse(data: &str) -> anyhow::Result<Self> {
-        let StoredLoginData::V0(data) = serde_json::from_str(data).map_err(|_| {
+        serde_json::from_str(data).map_err(|_| {
             anyhow::anyhow!("Stored login data has an invalid format; the file was not changed")
-        })?;
-        Ok(data)
+        })
     }
 
     // Only the non-secret display metadata is presented by the unfinished login UI.
@@ -213,10 +215,9 @@ struct RemoteAccount {
 /// The name "app" is a pretty poor one from Mastodon, because it instead more closely refers to
 /// a "login session".
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "version")]
-enum StoredLoginData {
+enum LoginVersion {
     #[serde(rename = "0")]
-    V0(LoginData),
+    V0,
 }
 
 #[cfg(test)]
@@ -255,6 +256,8 @@ mod tests {
         }"#,
         )
         .unwrap();
+        let serialized = serde_json::to_string(&data).unwrap();
+        let data = LoginData::parse(&serialized).unwrap();
         assert_eq!(
             data.account_summary(),
             "Saved servers: 1, saved accounts: 1\nServer: Example (example.test)\nAccount: alice (https://example.test, read-only)",
