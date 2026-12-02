@@ -24,8 +24,9 @@ use crate::core::{MessageCtx, MessageResult, Mut, NoElement, View, ViewMarker};
 /// a shutdown request has been made. This task uses cooperative shutdown so the future
 /// can perform asynchronous cleanup. Messages are rejected once the state is removed.
 ///
-/// Note that this task will not be updated if the view is rebuilt, so `init_future`
-/// cannot capture.
+/// Rebuilding the view does not restart this task. To avoid stale captured
+/// data, `task` requires a zero-sized initializer. Use [`task_raw`] when
+/// retaining captured data from the original build is intentional.
 pub fn task<M, F, H, State, Action, Fut>(init_future: F, on_event: H) -> Task<F, H, M>
 where
     F: Fn(TaskProxy, ShutdownSignal) -> Fut + 'static,
@@ -76,6 +77,7 @@ impl AbortHandle {
     }
 }
 
+/// Cooperative shutdown signal sent when the associated task view is removed.
 pub struct ShutdownSignal {
     shutdown_rx: oneshot::Receiver<()>,
 }
@@ -110,6 +112,7 @@ impl ShutdownSignal {
     }
 }
 
+/// A retained asynchronous task view with message delivery to application state.
 pub struct Task<F, H, M> {
     init_future: F,
     on_event: H,
@@ -151,6 +154,7 @@ impl Drop for TaskState {
     }
 }
 
+/// Message sender associated with a live task registration.
 pub struct TaskProxy {
     thunk: Rc<MessageThunk>,
     active: Rc<Cell<bool>>,
@@ -166,6 +170,7 @@ impl std::fmt::Debug for TaskProxy {
 }
 
 impl TaskProxy {
+    /// Queue a task message for delivery on the browser event loop. Messages from a removed task are ignored.
     pub fn send_message<M>(&self, message: M)
     where
         M: AnyDebug,

@@ -17,9 +17,13 @@ pub fn diff_iters<T, I: Iterator<Item = T>>(old: I, new: I) -> DiffIterator<T, I
 ///
 /// `Remove` and `Skip` contain the count of elements that were deleted/skipped
 pub enum Diff<T> {
+    /// Append one item from the new sequence.
     Add(T),
+    /// Remove the specified number of old items.
     Remove(usize),
+    /// Replace the next old item with the new value.
     Change(T),
+    /// Retain the specified number of equal items.
     Skip(usize),
 }
 

@@ -11,6 +11,7 @@ use crate::core::{Mut, View, ViewElement, ViewMarker};
 use crate::modifiers::{AttributeModifier, Attributes, Modifier, WithModifier};
 use crate::{DomView, ViewCtx};
 
+/// A view that sets the fill color of an SVG element.
 pub struct Fill<V, State, Action> {
     child: V,
     // This could reasonably be static Cow also, but keep things simple
@@ -70,6 +71,7 @@ impl StrokeStyle {
     }
 }
 
+/// A view that sets the stroke color and geometry of an SVG element.
 pub struct Stroke<V, State, Action> {
     child: V,
     // This could reasonably be static Cow also, but keep things simple
@@ -83,6 +85,7 @@ crate::core::impl_view_debug!(Stroke<V, State, Action> {
     fields { color, style }
 });
 
+/// Wrap an SVG view with the supplied fill color.
 pub fn fill<State, Action, V>(child: V, color: impl Into<Color>) -> Fill<V, State, Action> {
     Fill {
         child,
@@ -91,6 +94,7 @@ pub fn fill<State, Action, V>(child: V, color: impl Into<Color>) -> Fill<V, Stat
     }
 }
 
+/// Wrap an SVG view with the supplied stroke color and geometry.
 pub fn stroke<State, Action, V>(
     child: V,
     color: impl Into<Color>,

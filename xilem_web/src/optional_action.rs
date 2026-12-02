@@ -10,6 +10,7 @@ pub trait Action {}
 /// Trait that allows callbacks to be polymorphic on return type
 /// (`Action`, `Option<Action>` or `()`). An implementation detail.
 pub trait OptionalAction<A>: sealed::Sealed {
+    /// Convert a callback output into an optional action for the parent view.
     fn action(self) -> Option<A>;
 }
 mod sealed {
@@ -17,6 +18,7 @@ mod sealed {
         unnameable_types,
         reason = "Seal callback action conversion to the supported output types."
     )]
+    /// Restrict callback output conversion to the supported forms.
     pub trait Sealed {}
 }
 

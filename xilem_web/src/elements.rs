@@ -148,6 +148,7 @@ impl std::fmt::Debug for DomChildrenSplice<'_, '_, '_, '_> {
 }
 
 impl<'a, 'b, 'c, 'd> DomChildrenSplice<'a, 'b, 'c, 'd> {
+    /// Create a splice over retained children and reusable scratch buffers. The parent indicates the DOM node whose children are being reconciled.
     pub fn new(
         scratch: &'a mut AppendVec<AnyPod>,
         children: &'b mut Vec<AnyPod>,
@@ -253,6 +254,7 @@ impl std::fmt::Debug for ElementState {
 
 impl ElementState {
     #[must_use = "Retain the state for rebuilding the child sequence."]
+    /// Initialize retained child-sequence state and empty reconciliation scratch buffers.
     pub fn new(seq_state: Box<dyn Any>) -> Self {
         Self {
             seq_state,

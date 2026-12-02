@@ -50,9 +50,6 @@
 #![cfg_attr(target_pointer_width = "64", deny(clippy::trivially_copy_pass_by_ref))]
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// TODO: Remove any items listed as "Deferred"
-#![expect(missing_docs, reason = "We have many as-yet undocumented items")]
-#![expect(unreachable_pub, reason = "Potentially controversial code style")]
 
 use std::any::Any;
 use std::ops::Deref as _;
@@ -138,6 +135,7 @@ use core::{AnyView, View, ViewSequence};
 /// A trait used for type erasure of [`DomNode`]s
 /// It is e.g. used in [`AnyPod`]
 pub trait AnyNode: AsRef<web_sys::Node> + 'static {
+    /// Access the erased node for a checked mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -149,6 +147,7 @@ impl<N: AsRef<web_sys::Node> + 'static> AnyNode for N {
 
 /// A trait to represent DOM nodes, which can optionally have associated `props` that are applied while building/rebuilding the views
 pub trait DomNode: AnyNode {
+    /// Retained properties applied to this concrete DOM node.
     type Props: 'static;
     /// When this is called any accumulated (virtual) `props` changes are applied to the underlying DOM node.
     /// Where `props` stands for all kinds of modifiable properties, like attributes, styles, classes or more specific properties related to an element.
@@ -162,6 +161,7 @@ pub type AnyDomView<State, Action = ()> = dyn AnyView<State, Action, ViewCtx, An
 pub trait DomView<State: 'static, Action = ()>:
     View<State, Action, ViewCtx, Element = Pod<Self::DomNode>>
 {
+    /// The concrete DOM node produced by the view.
     type DomNode: DomNode;
 
     /// Returns a boxed type erased [`AnyDomView`]
@@ -278,7 +278,9 @@ impl DomNode for web_sys::HtmlInputElement {
     }
 }
 
+/// Convert a value using the view context, for example to construct specialized DOM properties.
 pub trait FromWithContext<T>: Sized {
+    /// Construct the target value with access to the current view context.
     fn from_with_ctx(value: T, ctx: &mut ViewCtx) -> Self;
 }
 
