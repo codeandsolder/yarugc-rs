@@ -188,6 +188,7 @@ impl TraceCapture {
     pub fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
         let arrays = if super::geometry::batch::available(adapter) {
             super::geometry::batch::ARRAY_FEATURES
+                | (adapter.features() & wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY)
         } else {
             wgpu::Features::empty()
         };

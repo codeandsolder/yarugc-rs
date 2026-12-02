@@ -62,6 +62,7 @@ pub(super) struct Dispatch {
     pub(super) lane_offset: u32,
     pub(super) binding: wgpu::BindGroup,
     pub(super) offset: u32,
+    pub(super) array: bool,
     pub(super) shape: [u32; 3],
 }
 
@@ -76,7 +77,7 @@ pub(super) struct Directory {
     buffer: ResidentBuffer,
     scratch: Vec<u8>,
     dispatches: Vec<Dispatch>,
-    arrays: Vec<ArrayBinding>,
+    arrays: Vec<Option<ArrayBinding>>,
 }
 
 fn batch_end(draws: &[Draw], destinations: &[Destination], start: usize, arrays: bool) -> usize {
@@ -103,7 +104,12 @@ fn array_binding(
         .iter()
         .map(wgpu::Buffer::as_entire_buffer_binding)
         .collect();
-    bindings.resize(BLOCKS, draws[0].buffer.as_entire_buffer_binding());
+    if !device
+        .features()
+        .contains(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY)
+    {
+        bindings.resize(BLOCKS, draws[0].buffer.as_entire_buffer_binding());
+    }
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("trace batch source buffers"),
         layout,
@@ -142,27 +148,33 @@ impl Directory {
         device: &wgpu::Device,
         layout: Option<&wgpu::BindGroupLayout>,
         draws: &[Draw],
-    ) -> wgpu::BindGroup {
-        let Some(layout) = layout else {
-            return draws[0].binding.clone();
-        };
+    ) -> (wgpu::BindGroup, bool) {
         let index = self.dispatches.len();
-        if self.arrays.get(index).is_some_and(|cached| {
+        if self.arrays.len() <= index {
+            self.arrays.resize_with(index + 1, || None);
+        }
+        let Some(layout) = layout.filter(|_| {
+            draws[1..]
+                .iter()
+                .any(|draw| draw.binding != draws[0].binding)
+        }) else {
+            // Live mode and the discrete resident ring retain their normal
+            // single-source binding, even on a descriptor-indexing adapter.
+            self.arrays[index] = None;
+            return (draws[0].binding.clone(), false);
+        };
+        if let Some(cached) = self.arrays[index].as_ref().filter(|cached| {
             cached
                 .buffers
                 .iter()
                 .eq(draws.iter().map(|draw| &draw.buffer))
         }) {
-            return self.arrays[index].group.clone();
+            return (cached.group.clone(), true);
         }
         let binding = array_binding(device, layout, draws);
         let group = binding.group.clone();
-        if index == self.arrays.len() {
-            self.arrays.push(binding);
-        } else {
-            self.arrays[index] = binding;
-        }
-        group
+        self.arrays[index] = Some(binding);
+        (group, true)
     }
 
     fn append_batch(
@@ -196,11 +208,12 @@ impl Directory {
         }
         self.scratch[start..start + 8]
             .copy_from_slice(bytemuck::bytes_of(&[u32::try_from(draws.len())?, groups]));
-        let binding = self.source_binding(gpu.device, layout, draws);
+        let (binding, array) = self.source_binding(gpu.device, layout, draws);
         self.dispatches.push(Dispatch {
             page: destinations[0].page,
             lane_offset: draws[0].lane_offset,
             binding,
+            array,
             offset: u32::try_from(start)?,
             shape: crate::kernel::Kernel::dispatch_shape(
                 groups,

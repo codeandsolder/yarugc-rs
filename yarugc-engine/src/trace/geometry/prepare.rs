@@ -63,6 +63,7 @@ pub(super) struct LabelView {
 #[derive(Debug)]
 pub(super) struct Prepared {
     pipeline: wgpu::ComputePipeline,
+    array_pipeline: Option<wgpu::ComputePipeline>,
     layout: wgpu::BindGroupLayout,
     view: wgpu::Buffer,
     ranges: ResidentBuffer,
@@ -180,17 +181,29 @@ impl Prepared {
             ],
         });
         let array_layout = batch::layout(device);
-        let source = if array_layout.is_some() {
-            concat!(
-                include_str!("../interval_array.wgsl"),
-                "\n",
-                include_str!("../geometry.wgsl"),
-                "\n",
-                include_str!("../pixels.wgsl"),
-                "\n",
-                include_str!("../prepare.wgsl")
+        let array_pipeline = array_layout.as_ref().map(|inputs| {
+            geometry.compute_pipeline(
+                device,
+                &layout,
+                inputs,
+                "trace shared-lease batch",
+                concat!(
+                    include_str!("../interval_array.wgsl"),
+                    "\n",
+                    include_str!("../geometry.wgsl"),
+                    "\n",
+                    include_str!("../pixels.wgsl"),
+                    "\n",
+                    include_str!("../prepare.wgsl")
+                ),
+                "prepare_geometry",
             )
-        } else {
+        });
+        let pipeline = geometry.compute_pipeline(
+            device,
+            &layout,
+            &geometry.interval_layout,
+            "trace combined geometry",
             concat!(
                 include_str!("../geometry.wgsl"),
                 "\n",
@@ -199,14 +212,7 @@ impl Prepared {
                 include_str!("../pixels.wgsl"),
                 "\n",
                 include_str!("../prepare.wgsl")
-            )
-        };
-        let pipeline = geometry.compute_pipeline(
-            device,
-            &layout,
-            array_layout.as_ref().unwrap_or(&geometry.interval_layout),
-            "trace combined geometry",
-            source,
+            ),
             "prepare_geometry",
         );
         let view = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -216,6 +222,7 @@ impl Prepared {
         });
         Self {
             pipeline,
+            array_pipeline,
             layout,
             view,
             ranges: ResidentBuffer::new(device, "trace glyph ranges", wgpu::BufferUsages::STORAGE),
@@ -574,8 +581,19 @@ impl Prepared {
             label: Some("prepare trace geometry and glyphs"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        let mut current = None;
         for dispatch in self.directory.dispatches() {
+            if current != Some(dispatch.array) {
+                let pipeline = if dispatch.array {
+                    self.array_pipeline
+                        .as_ref()
+                        .context("missing native trace array pipeline")?
+                } else {
+                    &self.pipeline
+                };
+                pass.set_pipeline(pipeline);
+                current = Some(dispatch.array);
+            }
             let binding = self.pages[dispatch.page]
                 .binding
                 .as_ref()
