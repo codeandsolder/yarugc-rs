@@ -23,16 +23,24 @@ use yarugc_engine::{
 };
 use yarugc_profiler::{OverlayMode, PanelOptions, ProfilerPanel};
 
-fn device(name: Option<&str>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+fn device(name: Option<&str>, arrays: bool) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
     let adapter = adapter::select(&instance, name, None, wgpu::Features::TIMESTAMP_QUERY)?;
+    let mut required_features = TraceCapture::optional_features(&adapter);
+    let mut required_limits = wgpu::Limits::default();
+    if arrays {
+        TraceCapture::configure_limits(&adapter, &mut required_limits);
+    } else {
+        required_features.remove(
+            wgpu::Features::BUFFER_BINDING_ARRAY
+                | wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY
+                | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
+                | wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY,
+        );
+    }
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: TraceCapture::optional_features(&adapter),
-        required_limits: {
-            let mut limits = wgpu::Limits::default();
-            TraceCapture::configure_limits(&adapter, &mut limits);
-            limits
-        },
+        required_features,
+        required_limits,
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -197,6 +205,7 @@ struct Options {
     adapter: Option<String>,
     history: bool,
     pick_samples: u32,
+    arrays: bool,
 }
 
 fn options() -> Result<Options> {
@@ -207,12 +216,20 @@ fn options() -> Result<Options> {
         adapter: None,
         history: false,
         pick_samples: 0,
+        arrays: true,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
-        if flag == "--history" {
-            options.history = true;
-            continue;
+        match flag.as_str() {
+            "--history" => {
+                options.history = true;
+                continue;
+            }
+            "--no-trace-arrays" => {
+                options.arrays = false;
+                continue;
+            }
+            _ => {}
         }
         let value = args.next().context("missing option value")?;
         match flag.as_str() {
@@ -313,7 +330,7 @@ impl Measurements {
 
 fn main() -> Result<()> {
     let options = options()?;
-    let (adapter, device, queue) = device(options.adapter.as_deref())?;
+    let (adapter, device, queue) = device(options.adapter.as_deref(), options.arrays)?;
     let gpu = GpuContext {
         device: &device,
         queue: &queue,

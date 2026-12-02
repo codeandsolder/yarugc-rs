@@ -3,7 +3,7 @@
 
 //! Targeted asynchronous event inspection of the resident interval directory.
 
-use super::{LaneUniform, TraceGeometry, TraceViewport, buffer_entry, words};
+use super::{TraceGeometry, TraceViewport, buffer_entry, words};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext, readback::PendingMap};
 use anyhow::{Context, Result, ensure};
 
@@ -237,13 +237,7 @@ impl Picker {
             {
                 continue;
             }
-            let offset = draw.lane_offset as usize;
-            let row: LaneUniform = bytemuck::pod_read_unaligned(
-                &geometry.lane_bytes[offset..offset + size_of::<LaneUniform>()],
-            );
-            if point[1] < row.top
-                || point[1] >= (row.count as f32).mul_add(geometry.row_height, row.top)
-            {
+            if !geometry.row_contains(draw.lane_offset, point[1]) {
                 continue;
             }
             let params = PickParams {

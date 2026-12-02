@@ -112,6 +112,7 @@ struct Pair {
     reference: TraceGeometry,
     prepared: TraceGeometry,
     queries: Queries,
+    extent: [u32; 2],
 }
 
 impl Pair {
@@ -132,7 +133,80 @@ impl Pair {
             reference,
             prepared,
             queries: Queries::new(gpu.device),
+            extent: scene.view.extent,
         })
+    }
+
+    // Diagnostic only: a mismatch identifies whether the prepared winner
+    // is absent from the actual rendered pixel or only from the hit lookup.
+    fn rendered_pixel(&self, gpu: GpuContext<'_>, point: [u32; 2]) -> Result<[u8; 4]> {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("trace inspection mismatch witness"),
+            size: wgpu::Extent3d {
+                width: self.extent[0],
+                height: self.extent[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trace inspection pixel readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.prepared.draw(&mut pass);
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: point[0],
+                    y: point[1],
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: None,
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        Ok(PendingMap::begin(&staging, 0..4)?
+            .wait(gpu.device, bytemuck::pod_read_unaligned::<[u8; 4]>)?)
     }
 
     fn measure(
@@ -164,10 +238,15 @@ impl Pair {
         let TracePick::Ready(optimized) = optimized.try_take()? else {
             anyhow::bail!("prepared pick unfinished");
         };
-        ensure!(
-            original == optimized,
-            "exact pick mismatch at {point:?}: {original:?} vs {optimized:?}"
-        );
+        if original != optimized {
+            let pixel = self.rendered_pixel(gpu, point)?;
+            anyhow::bail!(
+                "exact pick mismatch at {point:?}: {original:?} vs {optimized:?}; rendered pixel {pixel:?}, array_limit={}",
+                gpu.device
+                    .limits()
+                    .max_binding_array_elements_per_shader_stage
+            );
+        }
         Ok(([original_cpu, optimized_cpu], times, optimized))
     }
 }

@@ -175,6 +175,10 @@ impl DensePicker {
         self.pages.truncate(count);
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Physical pointer position uses shader pixel centers."
+    )]
     pub(super) fn encode(
         &mut self,
         gpu: GpuContext<'_>,
@@ -208,7 +212,11 @@ impl DensePicker {
                 &self.ordinary
             };
             pass.set_pipeline(pipeline);
+            let y = point[1] as f32 + 0.5;
             for dispatch in directory.dispatches() {
+                if !geometry.row_contains(dispatch.lane_offset, y) {
+                    continue;
+                }
                 let page = self
                     .pages
                     .get(dispatch.page)

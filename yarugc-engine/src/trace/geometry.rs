@@ -442,6 +442,18 @@ impl TraceGeometry {
         })
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Physical lane coordinates use the shader's f32 pixel transform."
+    )]
+    fn row_contains(&self, offset: u32, y: f32) -> bool {
+        let offset = offset as usize;
+        let row: LaneUniform = bytemuck::pod_read_unaligned(
+            &self.lane_bytes[offset..offset + size_of::<LaneUniform>()],
+        );
+        y >= row.top && y < (row.count as f32).mul_add(self.row_height, row.top)
+    }
+
     fn set_row(&mut self, offset: usize, row: LaneUniform) -> Result<u32> {
         self.lane_bytes[offset..offset + size_of::<LaneUniform>()]
             .copy_from_slice(bytemuck::bytes_of(&row));
