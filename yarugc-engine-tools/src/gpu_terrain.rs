@@ -2,10 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #![recursion_limit = "256"]
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "Root diagnostic modules are crate-visible, not a public binary API; unreachable_pub rejects unrestricted visibility."
-)]
 
 //! Regional terrain and fixed-step contact regression executable.
 

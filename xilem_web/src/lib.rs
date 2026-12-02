@@ -96,10 +96,6 @@ macro_rules! forward_view_lifecycle {
 }
 
 mod after_update;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Message dispatch is shared only within the backend"
-)]
 mod app;
 mod attribute_value;
 mod context;
@@ -110,10 +106,6 @@ mod pod;
 mod pointer;
 mod templated;
 mod text;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Splice implementation is internal to the web backend"
-)]
 mod vec_splice;
 mod vecmap;
 

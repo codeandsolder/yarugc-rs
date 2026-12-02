@@ -18,10 +18,6 @@ use winit::event_loop::OwnedDisplayHandle;
 ))]
 use copypasta::{ClipboardContext, ClipboardProvider};
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Restrict the window-system clipboard to its owning native host module."
-)]
 pub(super) enum NativeClipboard {
     #[cfg(any(
         target_os = "linux",

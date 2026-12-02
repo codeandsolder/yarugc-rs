@@ -42,10 +42,6 @@ fn compile_error(msg: &str, span: Span) -> TokenStream {
     super::compile_error(msg, span).into()
 }
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "The proc-macro crate requires non-macro helpers to remain internal; unreachable_pub rejects unrestricted visibility."
-)]
 pub(super) fn include_doc_path_impl(
     relative_path: &str,
     span: Span,
