@@ -628,14 +628,10 @@ pub struct OnResize<V, State, Action, Callback> {
     pub(crate) phantom_event_ty: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<V, State, Action, Callback> std::fmt::Debug for OnResize<V, State, Action, Callback> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnResize")
-            .field("view_type", &std::any::type_name::<V>())
-            .field("callback_type", &std::any::type_name::<Callback>())
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(OnResize<V, State, Action, Callback> {
+    types { view_type: V, callback_type: Callback }
+    fields {  }
+});
 
 pub struct OnResizeState<VState> {
     child_state: VState,
@@ -644,13 +640,10 @@ pub struct OnResizeState<VState> {
     observer: web_sys::ResizeObserver,
 }
 
-impl<VState> std::fmt::Debug for OnResizeState<VState> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnResizeState")
-            .field("child_state_type", &std::any::type_name::<VState>())
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(OnResizeState<VState> {
+    types { child_state_type: VState }
+    fields {  }
+});
 
 impl<VState> Drop for OnResizeState<VState> {
     fn drop(&mut self) {

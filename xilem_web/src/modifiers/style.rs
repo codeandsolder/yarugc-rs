@@ -516,14 +516,10 @@ pub struct Rotate<E, State, Action> {
     radians: f64,
 }
 
-impl<E, State, Action> std::fmt::Debug for Rotate<E, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Rotate")
-            .field("element_type", &std::any::type_name::<E>())
-            .field("radians", &self.radians)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Rotate<E, State, Action> {
+    types { element_type: E }
+    fields { radians }
+});
 
 impl<E, State, Action> Rotate<E, State, Action> {
     pub(crate) fn new(element: E, radians: f64) -> Self {
@@ -639,14 +635,10 @@ pub struct Scale<E, State, Action> {
     value: ScaleValue,
 }
 
-impl<E, State, Action> std::fmt::Debug for Scale<E, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Scale")
-            .field("element_type", &std::any::type_name::<E>())
-            .field("value", &self.value)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Scale<E, State, Action> {
+    types { element_type: E }
+    fields { value }
+});
 
 impl<E, State, Action> Scale<E, State, Action> {
     pub(crate) fn new(element: E, scale: impl Into<ScaleValue>) -> Self {

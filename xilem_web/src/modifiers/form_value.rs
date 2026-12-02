@@ -190,6 +190,17 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_omit_live_form_contents() {
+        let mut state = FormValueState::default();
+        let mut flags = PodFlags::new(false);
+        let value = "private input".into_attr_value();
+        FormValueState::push(&mut Modifier::new(&mut state, &mut flags), value.as_ref());
+        let rendered = format!("{state:?}");
+        assert!(rendered.contains("has_value: true"));
+        assert!(!rendered.contains("private input"));
+    }
+
+    #[test]
     fn property_setter_only_runs_when_live_value_differs() {
         assign_if_changed("same", "same", |_| panic!("unnecessary value write"));
         let mut result = String::new();

@@ -116,15 +116,10 @@ pub struct Task<F, H, M> {
     message: PhantomData<fn() -> M>,
 }
 
-impl<F, H, M> std::fmt::Debug for Task<F, H, M> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Task")
-            .field("init_future_type", &std::any::type_name::<F>())
-            .field("on_event_type", &std::any::type_name::<H>())
-            .field("message_type", &std::any::type_name::<M>())
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Task<F, H, M> {
+    types { init_future_type: F, on_event_type: H, message_type: M }
+    fields {  }
+});
 
 /// Retained lifetime and cancellation state for a browser task.
 pub struct TaskState {

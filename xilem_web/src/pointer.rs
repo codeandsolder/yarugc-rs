@@ -29,14 +29,10 @@ pub struct Pointer<V, T, A, F> {
     phantom: PhantomData<fn() -> (T, A)>,
 }
 
-impl<V, T, A, F> std::fmt::Debug for Pointer<V, T, A, F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pointer")
-            .field("child_type", &std::any::type_name::<V>())
-            .field("callback_type", &std::any::type_name::<F>())
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Pointer<V, T, A, F> {
+    types { child_type: V, callback_type: F }
+    fields {  }
+});
 
 /// Retained pointer registrations and active gestures for a pointer view.
 pub struct PointerState<S> {

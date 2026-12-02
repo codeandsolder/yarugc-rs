@@ -456,3 +456,19 @@ impl_dom_node_for_elements!(
     SvgfeTurbulenceElement,
     SvgmPathElement,
 );
+
+#[cfg(test)]
+mod debug_tests {
+    use crate::{elements::html, interfaces::Element as _};
+
+    #[test]
+    fn diagnostics_do_not_require_debug_or_browser_runtime() {
+        struct State(u32);
+        let element =
+            html::div::<State, (), _>("hello").on_click(|state: &mut State, _| state.0 += 1);
+        let rendered = format!("{element:?}");
+        assert!(rendered.contains("OnClick"));
+        assert!(rendered.contains("callback_type"));
+        assert!(rendered.contains("passive: true"));
+    }
+}
