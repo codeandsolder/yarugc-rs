@@ -6,6 +6,7 @@ struct View {
 }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> selected: array<u32>;
+@group(0) @binding(2) var<storage, read> triangle_groups: array<u32>;
 
 struct Output {
     @builtin(position) position: vec4f,
@@ -15,14 +16,14 @@ struct Output {
 }
 
 @vertex
-fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) group: u32,
+fn vs(@location(0) p: vec3f, @location(1) n: vec3f,
       @builtin(vertex_index) i: u32) -> Output {
     let h = vec4f(p, 1.0);
     var out: Output;
     out.position = vec4f(dot(view.x,h), dot(view.y,h), dot(view.z,h), 1.0);
     out.normal = vec3f(dot(normalize(view.x.xyz),n), dot(normalize(view.y.xyz),n), dot(normalize(view.z.xyz),n));
     out.bary = vec3f(select(0.0,1.0,i % 3u == 0u),select(0.0,1.0,i % 3u == 1u),select(0.0,1.0,i % 3u == 2u));
-    out.group = group;
+    out.group = triangle_groups[i / 3u];
     return out;
 }
 

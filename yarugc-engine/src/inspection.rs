@@ -160,12 +160,16 @@ impl Camera {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct Vertex {
-    position: Vec3,
-    normal: Vec3,
-    group: u32,
+// A triangle stream is already in the shader's six-float vertex layout.
+const FLOATS_PER_VERTEX: usize = 6;
+const FLOATS_PER_TRIANGLE: usize = 3 * FLOATS_PER_VERTEX;
+
+const fn triangle_positions(triangle: &[f32; FLOATS_PER_TRIANGLE]) -> [Vec3; 3] {
+    [
+        [triangle[0], triangle[1], triangle[2]],
+        [triangle[6], triangle[7], triangle[8]],
+        [triangle[12], triangle[13], triangle[14]],
+    ]
 }
 
 fn intersection(
@@ -218,15 +222,16 @@ struct Picking {
 }
 
 impl Picking {
-    fn new(vertices: &[Vertex]) -> Result<Self> {
-        let mut triangles = vertices
-            .as_chunks::<3>()
+    fn new(stream: &[f32], ids: &[u32]) -> Result<Self> {
+        let mut triangles = stream
+            .as_chunks::<FLOATS_PER_TRIANGLE>()
             .0
             .iter()
+            .zip(ids)
             .enumerate()
-            .map(|(ordinal, triangle)| PickTriangle {
-                positions: triangle.map(|vertex| vertex.position),
-                group: triangle[0].group,
+            .map(|(ordinal, (triangle, &group))| PickTriangle {
+                positions: triangle_positions(triangle),
+                group,
                 ordinal,
             })
             .collect::<Vec<_>>();
@@ -434,6 +439,11 @@ impl InspectionRenderer {
                     wgpu::ShaderStages::FRAGMENT,
                     wgpu::BufferBindingType::Storage { read_only: true },
                 ),
+                entry(
+                    2,
+                    wgpu::ShaderStages::VERTEX,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                ),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -453,9 +463,9 @@ impl InspectionRenderer {
                 entry_point: Some("vs"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
+                    array_stride: (FLOATS_PER_VERTEX * size_of::<f32>()) as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -463,16 +473,23 @@ impl InspectionRenderer {
                 entry_point: Some("fs"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: config.color, blend: None, write_mask: wgpu::ColorWrites::ALL,
+                    format: config.color,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: config.depth, depth_write_enabled: Some(true),
+                format: config.depth,
+                depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(), bias: wgpu::DepthBiasState::default(),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState { count: config.samples, ..Default::default() },
+            multisample: wgpu::MultisampleState {
+                count: config.samples,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
@@ -491,7 +508,8 @@ impl InspectionRenderer {
         group_count: u32,
     ) -> Result<InspectionMesh> {
         ensure!(
-            stream.len().is_multiple_of(18) && stream.len() / 18 == ids.len(),
+            stream.len().is_multiple_of(FLOATS_PER_TRIANGLE)
+                && stream.len() / FLOATS_PER_TRIANGLE == ids.len(),
             "invalid triangle stream"
         );
         ensure!(!ids.is_empty(), "empty geometry");
@@ -500,34 +518,30 @@ impl InspectionRenderer {
             "invalid selection group"
         );
         ensure!(stream.iter().all(|x| x.is_finite()), "nonfinite vertex");
-        let count = u32::try_from(stream.len() / 6)?;
-        let bytes = u64::from(count) * size_of::<Vertex>() as u64;
+        let count = u32::try_from(stream.len() / FLOATS_PER_VERTEX)?;
+        let bytes = u64::from(count) * (FLOATS_PER_VERTEX * size_of::<f32>()) as u64;
+        let group_bytes = u64::try_from(ids.len())? * size_of::<u32>() as u64;
         let flags = (u64::from(group_count) / 32 + 1) * 4;
         let limits = device.limits();
         ensure!(
             bytes <= limits.max_buffer_size
                 && flags <= limits.max_buffer_size
-                && flags <= limits.max_storage_buffer_binding_size,
+                && flags <= limits.max_storage_buffer_binding_size
+                && group_bytes <= limits.max_buffer_size
+                && group_bytes <= limits.max_storage_buffer_binding_size,
             "geometry exceeds device limits"
         );
-        let vertices: Vec<Vertex> = stream
-            .as_chunks::<6>()
-            .0
-            .iter()
-            .zip(ids.iter().flat_map(|&id| [id; 3]))
-            .map(|(v, group)| Vertex {
-                position: [v[0], v[1], v[2]],
-                normal: [v[3], v[4], v[5]],
-                group,
-            })
-            .collect();
+        let picking = Picking::new(stream, ids)?;
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection vertices"),
-            contents: bytemuck::cast_slice(&vertices),
+            contents: bytemuck::cast_slice(stream),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let picking = Picking::new(&vertices)?;
-        drop(vertices);
+        let triangle_groups = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("inspection triangle groups"),
+            contents: bytemuck::cast_slice(ids),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("inspection camera"),
             size: size_of::<ViewUniform>() as u64,
@@ -551,6 +565,10 @@ impl InspectionRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: selection.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: triangle_groups.as_entire_binding(),
                 },
             ],
         });
@@ -707,37 +725,36 @@ mod tests {
 
     #[test]
     fn spatial_picking_matches_original_triangle_order() -> Result<()> {
-        let mut vertices = Vec::new();
+        let mut source = Vec::new();
+        let mut stream = Vec::new();
+        let mut ids = Vec::new();
         for row in 0..16_u16 {
             for column in 0..16_u16 {
                 let x = f32::from(column) * 0.25;
                 let y = f32::from(row) * 0.25;
                 for layer in [0.5, 0.0, 0.0] {
-                    let group = u32::try_from(vertices.len() / 3 + 1)?;
-                    for position in [[x, y, layer], [x + 0.2, y, layer], [x, y + 0.2, layer]] {
-                        vertices.push(Vertex {
-                            position,
-                            normal: [0., 0., 1.],
-                            group,
-                        });
+                    let group = u32::try_from(source.len() + 1)?;
+                    let positions = [[x, y, layer], [x + 0.2, y, layer], [x, y + 0.2, layer]];
+                    source.push((positions, group));
+                    ids.push(group);
+                    for position in positions {
+                        stream.extend(position);
+                        stream.extend([0., 0., 1.]);
                     }
                 }
             }
         }
-        let picking = Picking::new(&vertices)?;
+        let picking = Picking::new(&stream, &ids)?;
         assert!(picking.nodes.len() > 1);
         for row in 0..33_u16 {
             for column in 0..33_u16 {
                 let origin = [f32::from(column) * 0.125, f32::from(row) * 0.125, -2.];
                 let direction = [0., 0., 1.];
-                let expected = vertices
-                    .as_chunks::<3>()
-                    .0
+                let expected = source
                     .iter()
-                    .filter_map(|triangle| {
-                        let [first, second, third] = triangle.map(|vertex| vertex.position);
+                    .filter_map(|&([first, second, third], group)| {
                         intersection(origin, direction, first, second, third)
-                            .map(|distance| (distance, triangle[0].group))
+                            .map(|distance| (distance, group))
                     })
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map_or(0, |(_, group)| group);
