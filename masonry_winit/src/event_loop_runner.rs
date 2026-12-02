@@ -118,7 +118,7 @@ impl Default for DecorationMode {
     }
 }
 
-fn chrome_controls(buttons: WindowButtons) -> ChromeControls {
+const fn chrome_controls(buttons: WindowButtons) -> ChromeControls {
     ChromeControls {
         minimize: buttons.contains(WindowButtons::MINIMIZE),
         maximize: buttons.contains(WindowButtons::MAXIMIZE),

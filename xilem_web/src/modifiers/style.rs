@@ -528,7 +528,7 @@ where
             Styles::update_with_modify_style(
                 &mut styles,
                 "transform",
-                prev.radians != self.radians,
+                prev.radians.to_bits() != self.radians.to_bits(),
                 |transform| rotate_transform_modifier(transform, self.radians),
             );
         });
