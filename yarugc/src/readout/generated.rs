@@ -23,13 +23,15 @@ pub struct GpuGlyphCell {
 
 const _: () = assert!(size_of::<GpuGlyphCell>() == 16, "GPU glyph cell layout");
 
-/// Writable resources for a GPU text producer. The argument buffer holds
+/// Writable resources for a GPU text producer.
+///
+/// The argument buffer holds
 /// four u32 draw arguments: six vertices, an atomic instance count, zero
 /// first vertex and zero first instance. Producers must bound reservations
 /// by capacity; no CPU readback is necessary for the draw.
 #[derive(Clone, Copy, Debug)]
 pub struct GpuTextOutput<'a> {
-    /// Storage array of GpuGlyphCell.
+    /// Storage array of `GpuGlyphCell`.
     pub cells: &'a wgpu::Buffer,
     /// Storage and indirect-draw arguments.
     pub arguments: &'a wgpu::Buffer,
