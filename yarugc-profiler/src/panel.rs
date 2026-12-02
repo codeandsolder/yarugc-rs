@@ -20,7 +20,6 @@ use yarugc_engine::{
         CaptureOptions, FrameBoundary, GpuPassTimestamps, PendingTraceHit, RecordedTraceHit,
         ScopeInfo, TraceCapture, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHistory,
         TraceHit, TraceLabelOutput, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
-        scope_info,
     },
     trace_scope_if,
 };
@@ -573,7 +572,7 @@ impl ProfilerPanel {
                 self.view.select(frame);
             }
         } else if let Some(id) = self.view.frame
-            && !history.frames().iter().any(|frame| frame.epoch == id)
+            && history.frame(id).is_none()
         {
             self.view.frame = None;
             self.selected = None;
@@ -581,7 +580,7 @@ impl ProfilerPanel {
         if self
             .view
             .gpu_anchor
-            .is_some_and(|id| !history.frames().iter().any(|frame| frame.epoch == id))
+            .is_some_and(|id| history.frame(id).is_none())
         {
             self.view.gpu_anchor = history.frames().front().map(|frame| frame.epoch);
             self.view.gpu_offset = 0;
@@ -605,15 +604,11 @@ impl ProfilerPanel {
         let history = self.capture.history();
         for lane in &mut self.lanes {
             if let LaneKey::Cpu(id) = lane.key {
-                lane.max_depth = history
-                    .blocks_for_lane(id)
-                    .map(|block| block.max_depth)
-                    .max()
-                    .unwrap_or(0);
+                lane.max_depth = history.max_depth(id);
             }
         }
         if let Some(gpu) = self.capture.gpu_history() {
-            let max_depth = gpu.frames().map(|block| block.max_depth).max().unwrap_or(0);
+            let max_depth = gpu.max_depth();
             if let Some(lane) = self
                 .lanes
                 .last_mut()
@@ -657,10 +652,16 @@ impl ProfilerPanel {
     }
 
     fn prepare_geometry(&mut self, gpu: GpuContext<'_>) -> Result<()> {
-        self.update_view();
-        self.update_lanes();
-        self.clamp_scroll();
         let revision = self.capture.revision();
+        let changed = self
+            .prepared
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != revision);
+        if changed {
+            self.update_view();
+            self.update_lanes();
+            self.clamp_scroll();
+        }
         if self
             .prepared
             .as_ref()
@@ -791,16 +792,10 @@ impl ProfilerPanel {
         };
         let follow = if self.follow { "LIVE" } else { "VIEW FROZEN" };
         write!(key.status, "{state} {follow} ")?;
-        if let Some(frame) = self.view.frame.and_then(|id| {
-            history
-                .frames()
-                .iter()
-                .find(|frame| frame.epoch == id)
-                .copied()
-        }) {
+        if let Some(frame) = self.view.frame.and_then(|id| history.frame(id)) {
             let gpu = self.capture.gpu_history().is_some_and(|ring| {
-                ring.frames()
-                    .any(|block| block.epoch == frame.epoch && block.records > 0)
+                ring.frame(frame.epoch)
+                    .is_some_and(|block| block.records > 0)
             });
             write!(
                 key.status,
@@ -838,7 +833,7 @@ impl ProfilerPanel {
                 self.budget_error.as_deref().unwrap_or("")
             )?;
         } else if let Some(hit) = self.selected.or(self.hover_hit) {
-            let site = scope_info(hit.scope_id);
+            let site = self.scopes.get(hit.scope_id as usize).copied();
             let name = site.map_or("unregistered scope", |site| site.name);
             let elapsed = hit.timestamps[1].saturating_sub(hit.timestamps[0]);
             let (clock, elapsed) = if hit.clock == 0 {

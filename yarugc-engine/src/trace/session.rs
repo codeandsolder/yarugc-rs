@@ -380,11 +380,7 @@ impl TraceCapture {
             .saturating_mul(state.config.slots_per_lane.get() as u64)
             .saturating_mul(lanes as u64);
         let gpu_bytes = state.gpu.as_ref().map_or(0, GpuTraceRing::allocated_bytes);
-        let gpu_records = state.gpu.as_ref().map_or(0, |ring| {
-            ring.frames()
-                .map(|block| u64::from(block.records))
-                .sum::<u64>()
-        });
+        let gpu_records = state.gpu.as_ref().map_or(0, GpuTraceRing::retained_records);
         CaptureStats {
             lanes,
             allocated_bytes: cpu_bytes

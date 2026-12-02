@@ -113,6 +113,34 @@ fn register_site(name: &'static str, file: &'static str, line: u32) -> Option<u3
     Some(id)
 }
 
+/// Retained maximum nesting depth, with exact removal on frame eviction.
+#[derive(Debug, Default)]
+struct DepthCounts(std::collections::BTreeMap<u32, usize>);
+
+impl DepthCounts {
+    fn insert(&mut self, depth: u32) {
+        *self.0.entry(depth).or_default() += 1;
+    }
+
+    fn remove(&mut self, depth: u32) {
+        if let std::collections::btree_map::Entry::Occupied(mut count) = self.0.entry(depth) {
+            if *count.get() == 1 {
+                count.remove();
+            } else {
+                *count.get_mut() -= 1;
+            }
+        }
+    }
+
+    fn maximum(&self) -> u32 {
+        self.0.last_key_value().map_or(0, |(&depth, _)| depth)
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// Immutable metadata for one registered CPU lane.
 #[derive(Debug)]
 pub struct LaneInfo {

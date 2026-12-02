@@ -4,7 +4,7 @@
 //! GPU-only timestamp resolution, using the same fixed interval layout as
 //! native CPU recording but retaining the independent device tick domain.
 
-use super::{Interval, register_site};
+use super::{DepthCounts, Interval, register_site};
 use crate::{gpu_work::GpuContext, kernel::Kernel};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -96,6 +96,8 @@ pub struct GpuTraceRing {
     scopes: Vec<ScopeMeta>,
     labels: HashMap<&'static str, u32>,
     frames: VecDeque<GpuTraceBlock>,
+    depths: DepthCounts,
+    retained_records: u64,
     last_epoch: Option<u64>,
     active: Option<ActiveFrame>,
 }
@@ -202,6 +204,8 @@ impl GpuTraceRing {
             scopes: Vec::with_capacity(pairs as usize),
             labels: HashMap::new(),
             frames: VecDeque::with_capacity(slots as usize),
+            depths: DepthCounts::default(),
+            retained_records: 0,
             last_epoch: None,
             active: None,
         })
@@ -232,10 +236,34 @@ impl GpuTraceRing {
         self.frames.iter().copied()
     }
 
+    /// Look up a retained GPU frame without scanning all descriptors.
+    #[must_use = "Use the retained GPU frame directory entry"]
+    pub fn frame(&self, epoch: u64) -> Option<GpuTraceBlock> {
+        self.frames
+            .binary_search_by_key(&epoch, |frame| frame.epoch)
+            .ok()
+            .map(|index| self.frames[index])
+    }
+
+    /// Maximum nesting depth in retained GPU frames.
+    #[must_use = "Use the retained GPU lane depth"]
+    pub fn max_depth(&self) -> u32 {
+        self.depths.maximum()
+    }
+
+    /// Logical number of retained GPU interval records.
+    #[must_use = "Account for logical GPU history occupancy"]
+    pub const fn retained_records(&self) -> u64 {
+        self.retained_records
+    }
+
     /// Drop descriptors whose CPU frame history has expired.
     pub fn expire_before(&mut self, epoch: u64) {
         while self.frames.front().is_some_and(|frame| frame.epoch < epoch) {
-            self.frames.pop_front();
+            if let Some(frame) = self.frames.pop_front() {
+                self.depths.remove(frame.max_depth);
+                self.retained_records -= u64::from(frame.records);
+            }
         }
     }
 
@@ -478,6 +506,8 @@ impl ResolvedGpuTrace<'_> {
         ring.expire_before(self.block.epoch.saturating_sub(u64::from(ring.slots) - 1));
         ring.last_epoch = Some(self.block.epoch);
         ring.active = None;
+        ring.depths.insert(self.block.max_depth);
+        ring.retained_records += u64::from(self.block.records);
         ring.frames.push_back(self.block);
     }
 }

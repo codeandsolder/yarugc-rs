@@ -425,11 +425,10 @@ impl TraceGeometry {
                     clock: 0,
                 },
             )?;
-            for block in history.blocks_for_lane(row.lane).filter(|block| {
-                block.bounds[0] < end
-                    && block.bounds[1] >= view.origin_ns
-                    && block.max_depth >= row.first_depth
-            }) {
+            for block in history
+                .blocks_in_time(row.lane, [view.origin_ns, end])
+                .filter(|block| block.max_depth >= row.first_depth)
+            {
                 self.add_draw(
                     device,
                     block.buffer,
@@ -461,8 +460,8 @@ impl TraceGeometry {
     ) -> Result<()> {
         let Some(anchor) = source
             .ring
-            .frames()
-            .find(|frame| frame.epoch == source.anchor_epoch && frame.records != 0)
+            .frame(source.anchor_epoch)
+            .filter(|frame| frame.records != 0)
         else {
             return Ok(());
         };
@@ -486,11 +485,10 @@ impl TraceGeometry {
                 clock: 1,
             },
         )?;
-        for block in source.ring.frames().filter(|block| {
-            block.records != 0
-                && block.max_depth >= source.first_depth
-                && (!source.frame_only || block.epoch == source.anchor_epoch)
-        }) {
+        let mut add = |block: super::GpuTraceBlock| -> Result<()> {
+            if block.records == 0 || block.max_depth < source.first_depth {
+                return Ok(());
+            }
             self.add_draw(
                 device,
                 source.ring.buffer(),
@@ -503,6 +501,14 @@ impl TraceGeometry {
                 block.epoch,
                 0,
             );
+            Ok(())
+        };
+        if source.frame_only {
+            add(anchor)?;
+        } else {
+            for block in source.ring.frames() {
+                add(block)?;
+            }
         }
         Ok(())
     }
