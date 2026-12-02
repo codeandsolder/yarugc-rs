@@ -19,6 +19,7 @@ pub struct OverwriteBool {
 }
 
 impl OverwriteBool {
+    /// Rewind the cursor by the number of modifiers contributed by the previous view before rebuilding them.
     pub const fn rebuild(&mut self, prev_len: usize) {
         self.idx -= prev_len;
     }
@@ -77,6 +78,7 @@ macro_rules! overwrite_bool_modifier {
                 $crate::modifiers::Modifier::new(&mut this.modifier.0, this.flags)
             }
 
+            /// Apply the effective boolean when it has changed.
             pub fn apply_changes(&mut self, f: impl FnOnce(Option<bool>)) {
                 self.0.apply_changes(f);
             }
@@ -105,6 +107,7 @@ macro_rules! overwrite_bool_modifier_view {
         }
 
         impl<V, State, Action> $modifier<V, State, Action> {
+            /// Wrap the inner view and set the boolean property to the supplied value.
             pub fn new(inner: V, value: bool) -> Self {
                 $modifier {
                     inner,

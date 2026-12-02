@@ -179,11 +179,14 @@ impl<V> NamedModifierState<V> {
 /// This struct is a container, with the current Element state (e.g. whether it was created/hydrated or generally needs an update), and the modifier itself.
 #[derive(Debug)]
 pub struct Modifier<'a, M> {
+    /// The retained modifier state being reconciled.
     pub modifier: &'a mut M,
+    /// Shared node lifecycle and update flags.
     pub flags: &'a mut PodFlags,
 }
 
 impl<'a, M> Modifier<'a, M> {
+    /// Pair a retained modifier with its owning node flags.
     pub const fn new(modifier: &'a mut M, flags: &'a mut PodFlags) -> Self {
         Self { modifier, flags }
     }
@@ -191,6 +194,7 @@ impl<'a, M> Modifier<'a, M> {
 
 /// This trait is intended to give access to modifiers of a [`ViewElement`](crate::core::ViewElement).
 pub trait WithModifier<M> {
+    /// Borrow the requested modifier and the flags for its owning node.
     fn modifier(&mut self) -> Modifier<'_, M>;
 }
 
@@ -209,6 +213,7 @@ impl<T, N: DomNode<Props: AsMut<T>>> WithModifier<T> for PodMut<'_, N> {
     }
 }
 
+/// Ordered retained children of a DOM element.
 pub type Children = Vec<AnyPod>;
 
 #[cfg(test)]

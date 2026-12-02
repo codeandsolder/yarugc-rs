@@ -157,6 +157,7 @@ impl ViewCtx {
         r
     }
 
+    /// Run a build closure with an existing DOM node as the hydration starting point.
     pub fn with_hydration_node<R>(
         &mut self,
         node: web_sys::Node,
@@ -209,6 +210,7 @@ impl ViewCtx {
     }
 
     #[inline]
+    /// Consume the accumulated capacity hint for modifier type `T` at this element. A later call returns zero until another hint is added.
     pub fn take_modifier_size_hint<T: 'static>(&mut self) -> usize {
         self.current_size_hints_mut()
             .get_mut(&TypeId::of::<T>())
@@ -235,6 +237,7 @@ impl ViewCtx {
     }
 
     #[inline]
+    /// Accumulate a modifier capacity hint for the current element before building its child view.
     pub fn with_size_hint<T: 'static, R>(
         &mut self,
         size: usize,

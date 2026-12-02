@@ -12,8 +12,11 @@ use crate::{AnyNode, DomNode, ViewCtx};
 ///
 /// These attributes are not directly set on the DOM node to avoid mutating or reading from the DOM tree unnecessarily, and to have more control over the whole update flow.
 pub struct Pod<N: DomNode> {
+    /// The concrete DOM node retained by this view.
     pub node: N,
+    /// Creation, hydration and pending-property-update flags.
     pub flags: PodFlags,
+    /// Retained property state for the node.
     pub props: N::Props,
 }
 
@@ -31,6 +34,7 @@ impl<N: DomNode> std::fmt::Debug for Pod<N> {
 pub type AnyPod = Pod<Box<dyn AnyNode>>;
 
 impl<N: DomNode> Pod<N> {
+    /// Associate a concrete node with its retained properties and lifecycle flags.
     pub const fn new(node: N, props: N::Props, flags: PodFlags) -> Self {
         Self { node, flags, props }
     }
@@ -108,12 +112,18 @@ impl<N: DomNode> AnyElement<Pod<N>, ViewCtx> for AnyPod {
 /// This is a container which contains info of what has changed and provides mutable access to the underlying element and its props
 /// When it's dropped all changes are applied to the underlying DOM node
 pub struct PodMut<'a, N: DomNode> {
+    /// Mutable access to the retained node.
     pub node: &'a mut N,
+    /// Mutable access to the retained property state.
     pub props: &'a mut N::Props,
+    /// Lifecycle flags shared with the owning pod.
     pub flags: &'a mut PodFlags,
+    /// The containing node, if attached to one.
     pub parent: Option<&'a web_sys::Node>,
+    /// Whether the element was removed during teardown; removed nodes skip property application.
     pub was_removed: bool,
-    pub is_reborrow: bool,
+    // Only the owning borrow applies changes; callers cannot disable drop reconciliation.
+    is_reborrow: bool,
 }
 
 impl<N: DomNode> std::fmt::Debug for PodMut<'_, N> {
@@ -130,6 +140,7 @@ impl<N: DomNode> std::fmt::Debug for PodMut<'_, N> {
 }
 
 impl<'a, N: DomNode> PodMut<'a, N> {
+    /// Borrow a node and its state for a reconciliation pass. Changes are applied on drop unless the node was removed.
     pub const fn new(
         node: &'a mut N,
         props: &'a mut N::Props,
@@ -147,6 +158,7 @@ impl<'a, N: DomNode> PodMut<'a, N> {
         }
     }
 
+    /// Create a shorter-lived mutable borrow. Only the owning borrow applies changes when dropped.
     pub const fn reborrow_mut(&mut self) -> PodMut<'_, N> {
         PodMut {
             node: self.node,
@@ -218,7 +230,10 @@ impl PodFlags {
     const WAS_CREATED: u8 = 1 << 1;
     const NEEDS_UPDATE: u8 = 1 << 2;
 
-    pub(crate) const fn new(in_hydration: bool) -> Self {
+    /// Flags for a newly constructed or hydrated node. Hydration preserves
+    /// existing DOM properties until later reconciliation.
+    #[must_use = "Retain the initial flags with the node."]
+    pub const fn new(in_hydration: bool) -> Self {
         if in_hydration {
             Self(Self::WAS_CREATED | Self::IN_HYDRATION)
         } else {

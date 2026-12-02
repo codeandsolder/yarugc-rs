@@ -1,7 +1,7 @@
 // Copyright 2024 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! This module contains the state (called props in this crate) of the virtual DOM.
+//! Retained virtual-DOM property storage and traits used by custom element views.
 
 mod element;
 pub use element::*;

@@ -19,7 +19,9 @@ type CowStr = std::borrow::Cow<'static, str>;
 ///
 /// It's used in [`Classes`].
 pub enum ClassModifier {
+    /// Add the named class to the element.
     Add(CowStr),
+    /// Remove the named class from the element.
     Remove(CowStr),
 }
 

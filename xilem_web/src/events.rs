@@ -1,6 +1,8 @@
 // Copyright 2023 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
+//! Event views and the lifecycle of DOM event listener registrations.
+
 use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -52,6 +54,7 @@ impl<V, State, Action, Event, Callback> OnEvent<V, State, Action, Event, Callbac
 where
     Event: JsCast + 'static,
 {
+    /// Attach a named DOM event with a typed callback. The listener is passive and non-capturing by default.
     pub fn new(dom_view: V, event: impl Into<Cow<'static, str>>, handler: Callback) -> Self {
         Self {
             dom_view,
@@ -438,6 +441,7 @@ macro_rules! event_definitions {
 
         impl<V, State, Action, Callback> ViewMarker for $ty_name<V, State, Action, Callback> {}
         impl<V, State, Action, Callback> $ty_name<V, State, Action, Callback> {
+            /// Create this event view with a passive, non-capturing listener.
             pub fn new(dom_view: V, handler: Callback) -> Self {
                 Self {
                     dom_view,
@@ -622,6 +626,7 @@ event_definitions!(
     (OnWheel, "wheel", WheelEvent)
 );
 
+/// A view that observes changes to the size of its underlying DOM element.
 pub struct OnResize<V, State, Action, Callback> {
     pub(crate) dom_view: V,
     pub(crate) handler: Callback,
@@ -633,6 +638,7 @@ crate::core::impl_view_debug!(OnResize<V, State, Action, Callback> {
     fields {  }
 });
 
+/// Retained child state and resize observer registration. The registration is disconnected on teardown or drop.
 pub struct OnResizeState<VState> {
     child_state: VState,
     // Keep the JavaScript callback alive for the lifetime of the observer.

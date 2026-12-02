@@ -55,8 +55,11 @@ impl<S> std::fmt::Debug for PointerState<S> {
 #[derive(Clone, Copy, Debug)]
 /// A message representing a pointer event.
 pub enum PointerMsg {
+    /// A pointer begins an interaction.
     Down(PointerDetails),
+    /// A pointer changes position or button state.
     Move(PointerDetails),
+    /// A pointer ends an active interaction.
     Up(PointerDetails),
     /// A started gesture was cancelled or lost its capture.
     Cancel(PointerDetails),
@@ -99,10 +102,13 @@ impl PointerMsg {
 #[derive(Clone, Copy, Debug)]
 /// Details of a pointer event.
 pub struct PointerDetails {
+    /// Browser-assigned pointer identifier.
     pub id: i32,
+    /// Button whose state changed, or -1 when no button changed.
     pub button: i16,
     /// All currently pressed buttons, using the DOM `MouseEvent.buttons` bitmask.
     pub buttons: u16,
+    /// Position in viewport CSS pixels.
     pub position: Point,
 }
 
@@ -158,7 +164,7 @@ fn track_pointer(active: &mut Vec<PointerDetails>, event: PointerMsg) -> Option<
     Some(event)
 }
 
-pub fn pointer<T: 'static, A, F: Fn(&mut T, PointerMsg), V: Element<T, A>>(
+pub(crate) fn pointer<T: 'static, A, F: Fn(&mut T, PointerMsg), V: Element<T, A>>(
     child: V,
     callback: F,
 ) -> Pointer<V, T, A, F> {

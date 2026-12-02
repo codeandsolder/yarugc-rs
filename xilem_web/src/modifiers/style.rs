@@ -35,6 +35,7 @@ pub trait StyleIter: PartialEq + Debug + 'static {
     /// Iterates over key value pairs of style properties, `None` as value means remove the current value if it was previously set.
     fn styles_iter(&self) -> impl Iterator<Item = (CowStr, Option<CowStr>)>;
 
+    /// Convert style declarations to the ordered set/remove modifiers used for reconciliation.
     fn style_modifiers_iter(&self) -> impl Iterator<Item = StyleModifier> {
         self.styles_iter().map(From::from)
     }
@@ -535,7 +536,9 @@ where
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// A wrapper, for some syntax sugar, such that `el.scale(1.5).scale((0.75, 2.0))` is possible.
 pub enum ScaleValue {
+    /// Use one scale factor for both axes.
     Uniform(f64),
+    /// Separate horizontal and vertical scale factors.
     NonUniform(f64, f64),
 }
 
