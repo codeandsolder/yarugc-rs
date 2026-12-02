@@ -324,13 +324,13 @@ mod tests {
 
     #[test]
     fn solid_color_to_string() {
-        let transparent: Color = palette::css::TRANSPARENT.into();
+        let transparent: Color = palette::css::TRANSPARENT;
         assert_eq!(color_to_string(&transparent), "none");
 
-        let red: Color = palette::css::RED.into();
+        let red: Color = palette::css::RED;
         assert_eq!(color_to_string(&red), "#ff0000");
 
-        let lime: Color = palette::css::LIME.with_alpha(0.5).into();
+        let lime: Color = palette::css::LIME.with_alpha(0.5);
         assert_eq!(color_to_string(&lime), "#00ff00");
     }
 }

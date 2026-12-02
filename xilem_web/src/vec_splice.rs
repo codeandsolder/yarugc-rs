@@ -79,6 +79,6 @@ mod tests {
         assert_eq!(splice.delete_next(), Some(5));
         assert_eq!(splice.delete_next(), None);
         assert_eq!(children, [1, 10, 2, 3, 4]);
-        assert!(scratch.is_empty());
+        assert_eq!(scratch, [] as [i32; 0]);
     }
 }
