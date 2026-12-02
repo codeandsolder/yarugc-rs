@@ -5,8 +5,6 @@
 //!
 //! This is an integration test so that it can use the infrastructure in [`common`].
 
-#![expect(clippy::missing_assert_message, reason = "Deferred: Noisy")]
-
 use xilem_core::one_of::{OneOf, OneOf2, OneOfCtx, PhantomElementCtx};
 use xilem_core::{DynMessage, MessageResult, Mut, View, ViewId};
 
@@ -77,7 +75,11 @@ impl
     ) {
         match new_elem {
             OneOf::A(new_elem) | OneOf::B(new_elem) => {
-                assert_eq!(new_elem.operations.len(), 1);
+                assert_eq!(
+                    new_elem.operations.len(),
+                    1,
+                    "Replacement must contain only its initial build"
+                );
                 let Some(Operation::Build(new_id)) = new_elem.operations.first() else {
                     unreachable!()
                 };
@@ -161,8 +163,16 @@ fn one_of_path() {
     let mut ctx = TestCtx::default();
     let (element, _state) = view1.build(&mut ctx, &mut ());
     ctx.assert_empty();
-    assert_eq!(element.view_path.len(), 1);
-    assert_eq!(element.view_path[0], ViewId::new(0));
+    assert_eq!(
+        element.view_path.len(),
+        1,
+        "OneOf must add exactly one generation component"
+    );
+    assert_eq!(
+        element.view_path[0],
+        ViewId::new(0),
+        "Unchanged variant must retain its initial generation"
+    );
 }
 
 #[test]
@@ -176,10 +186,15 @@ fn one_of_same_type_rebuild() {
     let view2 = OneOf2::A(record_ops_0(1));
     view2.rebuild(&view1, &mut state, &mut ctx, &mut element, &mut ());
     ctx.assert_empty();
-    assert_eq!(element.view_path[0], ViewId::new(0));
+    assert_eq!(
+        element.view_path[0],
+        ViewId::new(0),
+        "Unchanged variant must retain its initial generation"
+    );
     assert_eq!(
         element.operations,
-        &[Operation::Build(0), Operation::Rebuild { from: 0, to: 1 }]
+        &[Operation::Build(0), Operation::Rebuild { from: 0, to: 1 }],
+        "Lifecycle operations must match the variant transition"
     );
 }
 
@@ -194,14 +209,19 @@ fn one_of_type_change_rebuild() {
     let view2 = OneOf2::B(record_ops_1(1));
     view2.rebuild(&view1, &mut state, &mut ctx, &mut element, &mut ());
     ctx.assert_empty();
-    assert_eq!(element.view_path[0], ViewId::new(1));
+    assert_eq!(
+        element.view_path[0],
+        ViewId::new(1),
+        "Variant replacement must advance the generation"
+    );
     assert_eq!(
         element.operations,
         &[
             Operation::Build(0),
             Operation::Teardown(0),
             Operation::Replace(1),
-        ]
+        ],
+        "Lifecycle operations must match the variant transition"
     );
 }
 
@@ -212,14 +232,23 @@ fn one_of_passthrough_teardown() {
     let mut ctx = TestCtx::default();
     let (mut element, mut state) = view1.build(&mut ctx, &mut ());
     ctx.assert_empty();
-    assert_eq!(element.operations, &[Operation::Build(0)]);
+    assert_eq!(
+        element.operations,
+        &[Operation::Build(0)],
+        "Initial build must not perform extra lifecycle operations"
+    );
 
     view1.teardown(&mut state, &mut ctx, &mut element);
     ctx.assert_empty();
-    assert_eq!(element.view_path[0], ViewId::new(0));
+    assert_eq!(
+        element.view_path[0],
+        ViewId::new(0),
+        "Unchanged variant must retain its initial generation"
+    );
     assert_eq!(
         element.operations,
-        &[Operation::Build(0), Operation::Teardown(0)]
+        &[Operation::Build(0), Operation::Teardown(0)],
+        "Lifecycle operations must match the variant transition"
     );
 }
 
@@ -229,7 +258,11 @@ fn one_of_passthrough_message() {
     let mut ctx = TestCtx::default();
     let (mut element, mut state) = view1.build(&mut ctx, &mut ());
     ctx.assert_empty();
-    assert_eq!(element.operations, &[Operation::Build(0)]);
+    assert_eq!(
+        element.operations,
+        &[Operation::Build(0)],
+        "Initial build must not perform extra lifecycle operations"
+    );
 
     ctx.with_message_context(element.view_path.clone(), DynMessage::new(()), |ctx| {
         let result = view1.message(&mut state, ctx, &mut element, &mut ());
@@ -254,12 +287,16 @@ fn one_of_no_message_after_stale() {
             Operation::Build(0),
             Operation::Teardown(0),
             Operation::Replace(1)
-        ]
+        ],
+        "Lifecycle operations must match the variant transition"
     );
 
     ctx.with_message_context(path, DynMessage::new(()), |ctx| {
         let result = view2.message(&mut state, ctx, &mut element, &mut ());
-        assert!(matches!(result, MessageResult::Stale));
+        assert!(
+            matches!(result, MessageResult::Stale),
+            "Messages for the replaced generation must be discarded"
+        );
     });
 }
 
@@ -280,7 +317,8 @@ fn one_of_no_message_after_stale_then_same_type() {
             Operation::Build(0),
             Operation::Teardown(0),
             Operation::Replace(1)
-        ]
+        ],
+        "Lifecycle operations must match the variant transition"
     );
 
     let view3 = OneOf2::A(OperationView::<0>(2));
@@ -294,11 +332,15 @@ fn one_of_no_message_after_stale_then_same_type() {
             Operation::Replace(1),
             Operation::Teardown(1),
             Operation::Replace(2)
-        ]
+        ],
+        "Lifecycle operations must match the variant transition"
     );
 
     ctx.with_message_context(path, DynMessage::new(()), |ctx| {
         let result = view3.message(&mut state, ctx, &mut element, &mut ());
-        assert!(matches!(result, MessageResult::Stale));
+        assert!(
+            matches!(result, MessageResult::Stale),
+            "Messages for the replaced generation must be discarded"
+        );
     });
 }

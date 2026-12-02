@@ -81,11 +81,14 @@ pub enum VirtualScrollAction {
 
 /// Direction of scrolling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(missing_docs, reason = "self explanatory")]
 pub enum ScrollDirection {
+    /// Lay out children from top to bottom.
     TopToBottom,
+    /// Lay out children from bottom to top.
     BottomToTop,
+    /// Lay out children from left to right.
     LeftToRight,
+    /// Lay out children from right to left.
     RightToLeft,
 }
 
@@ -359,13 +362,15 @@ impl VirtualScroll {
     /// The number of currently active children in this widget.
     ///
     /// This is intended for sanity-checking of higher-level processes (i.e. so that inconsistencies can be caught early).
-    #[expect(
-        clippy::len_without_is_empty,
-        reason = "The only time the VirtualScroll unloads all children is when given an empty valid range."
-    )]
     #[must_use = "Use the returned value."]
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// Whether there are no currently active children, regardless of the total item count.
+    #[must_use = "Use the returned value."]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 
     // Deltas here are in index-order coordinates. Return whether the clamped
@@ -1467,6 +1472,10 @@ mod tests {
             10,
             "last item is visible"
         );
+        assert!(
+            !harness.root_widget().unwrap().is_empty(),
+            "a populated viewport has active children"
+        );
         harness
             .edit_root_widget(|mut scroll| {
                 VirtualScroll::set_len(&mut scroll, 0);
@@ -1486,6 +1495,10 @@ mod tests {
         assert!(
             harness.root_widget().unwrap().range_in_viewport.is_empty(),
             "empty list has no visible items"
+        );
+        assert!(
+            harness.root_widget().unwrap().is_empty(),
+            "shrinking to zero must retire all active children"
         );
     }
 

@@ -6,7 +6,6 @@
     reason = "This is a utility module, which means that some exposed items aren't used in all instantiations"
 )]
 #![deny(unreachable_pub)]
-#![expect(clippy::missing_assert_message, reason = "Deferred: Noisy")]
 
 use xilem_core::*;
 
@@ -129,7 +128,11 @@ where
         element: Mut<'_, Self::Element>,
         app_state: &mut (),
     ) {
-        assert_eq!(&*element.view_path, ctx.view_path());
+        assert_eq!(
+            &*element.view_path,
+            ctx.view_path(),
+            "Lifecycle must run at the element's recorded path"
+        );
         element.operations.push(Operation::Rebuild {
             from: prev.id,
             to: self.id,
@@ -149,7 +152,11 @@ where
         ctx: &mut TestCtx,
         element: Mut<'_, Self::Element>,
     ) {
-        assert_eq!(&*element.view_path, ctx.view_path());
+        assert_eq!(
+            &*element.view_path,
+            ctx.view_path(),
+            "Lifecycle must run at the element's recorded path"
+        );
         element.operations.push(Operation::Teardown(self.id));
         let mut elements = SeqTracker {
             inner: element.children.as_mut().unwrap(),
@@ -201,7 +208,11 @@ impl<const N: u32> View<(), Action, TestCtx> for OperationView<N> {
         element: Mut<'_, Self::Element>,
         _: &mut (),
     ) {
-        assert_eq!(&*element.view_path, ctx.view_path());
+        assert_eq!(
+            &*element.view_path,
+            ctx.view_path(),
+            "Lifecycle must run at the element's recorded path"
+        );
         element.operations.push(Operation::Rebuild {
             from: prev.0,
             to: self.0,
@@ -214,7 +225,11 @@ impl<const N: u32> View<(), Action, TestCtx> for OperationView<N> {
         ctx: &mut TestCtx,
         element: Mut<'_, Self::Element>,
     ) {
-        assert_eq!(&*element.view_path, ctx.view_path());
+        assert_eq!(
+            &*element.view_path,
+            ctx.view_path(),
+            "Lifecycle must run at the element's recorded path"
+        );
         element.operations.push(Operation::Teardown(self.0));
     }
 
@@ -249,11 +264,18 @@ impl SuperElement<Self, TestCtx> for TestElement {
 
 impl AnyElement<Self, TestCtx> for TestElement {
     fn replace_inner(this: Self::Mut<'_>, child: Self) -> Self::Mut<'_> {
-        assert_eq!(child.operations.len(), 1);
+        assert_eq!(
+            child.operations.len(),
+            1,
+            "Replacement must be a freshly built child"
+        );
         let Operation::Build(child_id) = child.operations.first().unwrap() else {
             panic!()
         };
-        assert_ne!(child.view_path, this.view_path);
+        assert_ne!(
+            child.view_path, this.view_path,
+            "Replacement must invalidate the old path"
+        );
         this.operations.push(Operation::Replace(*child_id));
         this.view_path = child.view_path;
         if let Some((mut new_seq, old_seq)) = child.children.zip(this.children.as_mut()) {
@@ -285,7 +307,7 @@ pub(super) fn assert_action(result: MessageResult<Action>, id: u32) {
     let MessageResult::Action(inner) = result else {
         panic!()
     };
-    assert_eq!(inner.id, id);
+    assert_eq!(inner.id, id, "Action must originate from the expected view");
 }
 
 impl ElementSplice<TestElement> for SeqTracker<'_> {

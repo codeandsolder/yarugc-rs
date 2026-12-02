@@ -4,9 +4,9 @@
 use crate::core::Property;
 
 /// The duration of an animation.
-#[expect(missing_docs, reason = "field names are self-descriptive")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnimationDuration {
+    /// Animation duration in seconds.
     pub seconds: f64,
 }
 

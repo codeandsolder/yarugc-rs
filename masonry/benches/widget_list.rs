@@ -1,7 +1,7 @@
 // Copyright 2026 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-#![expect(missing_docs, reason = "Bench crate")]
+//! Measure creation and painting costs for large widget lists.
 
 use divan::Bencher;
 use masonry::core::{CollectionWidget, NewWidget};

@@ -469,9 +469,10 @@ where
 
 /// A spacer that can be used within a [`Flex`] [`View`]
 #[derive(Copy, Clone, PartialEq)]
-#[expect(missing_docs, reason = "TODO - Need to document units used.")]
 pub enum FlexSpacer {
+    /// Fixed length along the flex container's main axis.
     Fixed(Length),
+    /// Relative weight for distributing remaining main-axis space.
     Flex(f64),
 }
 
