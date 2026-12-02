@@ -204,6 +204,15 @@ pub struct CollectionState<S, E> {
     scratch: crate::core::AppendVec<E>,
 }
 
+impl<S, E> std::fmt::Debug for CollectionState<S, E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollectionState")
+            .field("seq_state_type", &std::any::type_name::<S>())
+            .field("scratch_elements", &self.scratch.index())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     fn rebuild<State, Action, Seq, W>(
         &mut self,

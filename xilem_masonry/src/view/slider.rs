@@ -19,6 +19,19 @@ pub struct Slider<State, Action, F> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
+impl<State, Action, F> std::fmt::Debug for Slider<State, Action, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Slider")
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("value", &self.value)
+            .field("step", &self.step)
+            .field("disabled", &self.disabled)
+            .field("on_change_type", &std::any::type_name::<F>())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Creates a slider widget for selecting a value from a range.
 pub fn slider<State: 'static, Action, F: Fn(&mut State, f64) -> Action + Send + Sync + 'static>(
     min: f64,

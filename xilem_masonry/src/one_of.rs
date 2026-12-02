@@ -146,6 +146,33 @@ pub enum OneOfWidget<
 }
 
 impl<
+    A: Widget + ?Sized,
+    B: Widget + ?Sized,
+    C: Widget + ?Sized,
+    D: Widget + ?Sized,
+    E: Widget + ?Sized,
+    F: Widget + ?Sized,
+    G: Widget + ?Sized,
+    H: Widget + ?Sized,
+    I: Widget + ?Sized,
+> std::fmt::Debug for OneOfWidget<A, B, C, D, E, F, G, H, I>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::A(child) => f.debug_tuple("A").field(child).finish(),
+            Self::B(child) => f.debug_tuple("B").field(child).finish(),
+            Self::C(child) => f.debug_tuple("C").field(child).finish(),
+            Self::D(child) => f.debug_tuple("D").field(child).finish(),
+            Self::E(child) => f.debug_tuple("E").field(child).finish(),
+            Self::F(child) => f.debug_tuple("F").field(child).finish(),
+            Self::G(child) => f.debug_tuple("G").field(child).finish(),
+            Self::H(child) => f.debug_tuple("H").field(child).finish(),
+            Self::I(child) => f.debug_tuple("I").field(child).finish(),
+        }
+    }
+}
+
+impl<
     A: Widget + FromDynWidget + ?Sized,
     B: Widget + FromDynWidget + ?Sized,
     C: Widget + FromDynWidget + ?Sized,

@@ -38,6 +38,15 @@ pub struct Transformed<V, State, Action> {
     phantom: PhantomData<(State, Action)>,
 }
 
+impl<V, State, Action> std::fmt::Debug for Transformed<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Transformed")
+            .field("child_type", &std::any::type_name::<V>())
+            .field("transform", &self.transform)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<V, State, Action> Transformed<V, State, Action> {
     #[must_use = "Use the transformed view."]
     /// Rotate the widget by `radians` radians about the origin of its natural location.
@@ -86,6 +95,15 @@ mod private {
     pub struct TransformedState<ChildState> {
         pub(super) child: ChildState,
         pub(super) previous_transform: Affine,
+    }
+
+    impl<ChildState> std::fmt::Debug for TransformedState<ChildState> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TransformedState")
+                .field("child_type", &std::any::type_name::<ChildState>())
+                .field("previous_transform", &self.previous_transform)
+                .finish_non_exhaustive()
+        }
     }
 }
 

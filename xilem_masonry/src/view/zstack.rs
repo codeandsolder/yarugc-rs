@@ -50,6 +50,15 @@ pub struct ZStack<Seq> {
     alignment: UnitPoint,
 }
 
+impl<Seq> std::fmt::Debug for ZStack<Seq> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZStack")
+            .field("sequence_type", &std::any::type_name::<Seq>())
+            .field("alignment", &self.alignment)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<Seq> ZStack<Seq> {
     /// Changes the alignment of the children.
     pub fn alignment(mut self, alignment: impl Into<UnitPoint>) -> Self {
@@ -131,6 +140,15 @@ pub struct ZStackItem<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<V, State, Action> std::fmt::Debug for ZStackItem<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZStackItem")
+            .field("view_type", &std::any::type_name::<V>())
+            .field("alignment", &self.alignment)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Constructs a new `ZStackItem`.
 /// See also [`ZStackExt::alignment`], for constructing a `ZStackItem` from an existing view.
 pub fn zstack_item<V, State, Action>(
@@ -172,12 +190,14 @@ where
 // --- MARK: ZStackElement
 
 /// A struct implementing [`ViewElement`] for a `ZStack`.
+#[derive(Debug)]
 pub struct ZStackElement {
     widget: Pod<dyn Widget>,
     alignment: ChildAlignment,
 }
 
 /// A mutable version of `ZStackElement`.
+#[derive(Debug)]
 pub struct ZStackElementMut<'w> {
     parent: WidgetMut<'w, widgets::ZStack>,
     idx: usize,

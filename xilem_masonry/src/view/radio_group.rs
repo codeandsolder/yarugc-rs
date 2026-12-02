@@ -54,6 +54,14 @@ pub struct RadioGroup<V> {
     child: V,
 }
 
+impl<V> std::fmt::Debug for RadioGroup<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RadioGroup")
+            .field("child_type", &std::any::type_name::<V>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<V> ViewMarker for RadioGroup<V> {}
 impl<State, Action, V> View<State, Action, ViewCtx> for RadioGroup<V>
 where

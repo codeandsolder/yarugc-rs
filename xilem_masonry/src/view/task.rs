@@ -120,6 +120,17 @@ pub struct Task<State, Action, F, H, M> {
     message: PhantomData<fn(State) -> (Action, M)>,
 }
 
+impl<State, Action, F, H, M> std::fmt::Debug for Task<State, Action, F, H, M> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Task")
+            .field("init_future_type", &std::any::type_name::<F>())
+            .field("on_event_type", &std::any::type_name::<H>())
+            .field("message_type", &std::any::type_name::<M>())
+            .field("runtime", &self.runtime)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, Action, F, H, M> ViewMarker for Task<State, Action, F, H, M> {}
 impl<State, Action, F, H, M, Fut> View<State, Action, ViewCtx> for Task<State, Action, F, H, M>
 where

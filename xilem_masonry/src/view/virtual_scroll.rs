@@ -30,6 +30,22 @@ pub struct VirtualScroll<State, Action, ChildrenViews, F, G> {
     on_scroll: G,
 }
 
+impl<State, Action, ChildrenViews, F, G> std::fmt::Debug for VirtualScroll<State, Action, ChildrenViews, F, G> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VirtualScroll")
+            .field("child_type", &std::any::type_name::<ChildrenViews>())
+            .field("func_type", &std::any::type_name::<F>())
+            .field("on_scroll_type", &std::any::type_name::<G>())
+            .field("anchor_index", &self.anchor_index)
+            .field("len", &self.len)
+            .field("viewport", &self.viewport)
+            .field("extent_revision", &self.extent_revision)
+            .field("direction", &self.direction)
+            .field("scrolling", &self.scrolling)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A (vertical) virtual scrolling View, for Masonry's [`VirtualScroll`](widgets::VirtualScroll).
 ///
 /// Virtual scrolling is a technique to improve performance when scrolling through long lists, by
@@ -186,6 +202,18 @@ mod private {
         pub(super) pending_action: Option<widgets::VirtualScrollFetchAction>,
         pub(super) children: BTreeMap<usize, ChildState<View, State>>,
         pub(super) next_generation: u64,
+    }
+
+    impl<View, State> std::fmt::Debug for VirtualScrollState<View, State> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("VirtualScrollState")
+                .field("view_type", &std::any::type_name::<View>())
+                .field("state_type", &std::any::type_name::<State>())
+                .field("retained_children", &self.children.len())
+                .field("pending_action", &self.pending_action)
+                .field("next_generation", &self.next_generation)
+                .finish_non_exhaustive()
+        }
     }
 
     pub(super) struct ChildState<View, State> {

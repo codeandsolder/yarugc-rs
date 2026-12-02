@@ -18,6 +18,16 @@ pub struct OptionalChildState<T> {
     generation: u64,
 }
 
+impl<T> std::fmt::Debug for OptionalChildState<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OptionalChildState")
+            .field("state_type", &std::any::type_name::<T>())
+            .field("has_state", &self.state.is_some())
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
 pub(super) trait OptionalChildParent: Widget + FromDynWidget {
     fn get<'a, W: Widget + FromDynWidget + ?Sized>(
         element: &'a mut WidgetMut<'_, Self>,

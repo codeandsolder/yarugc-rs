@@ -79,6 +79,15 @@ pub struct ResizeObserver<V, F, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<V, F, State, Action> std::fmt::Debug for ResizeObserver<V, F, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResizeObserver")
+            .field("inner_type", &std::any::type_name::<V>())
+            .field("on_resize_type", &std::any::type_name::<F>())
+            .finish_non_exhaustive()
+    }
+}
+
 // Use a distinctive number here, to be able to catch bugs.
 /// This is a randomly generated 32 bit number - 2850384319 in decimal.
 const RESIZE_OBSERVER_CONTENT_VIEW_ID: ViewId = ViewId::new(0xa9e5_69bf);

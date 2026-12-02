@@ -79,6 +79,16 @@ pub struct Grid<Seq, Col, Row, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<Seq, Col, Row, State, Action> std::fmt::Debug for Grid<Seq, Col, Row, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grid")
+            .field("sequence_type", &std::any::type_name::<Seq>())
+            .field("columns_type", &std::any::type_name::<Col>())
+            .field("rows_type", &std::any::type_name::<Row>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<Seq, Col, Row, State, Action> Grid<Seq, Col, Row, State, Action> {
     /// Sets the column widths. See [`GridTrackSize`] for more info.
     pub fn columns<NewCol>(self, columns: NewCol) -> Grid<Seq, NewCol, Row, State, Action> {
@@ -354,6 +364,7 @@ pub trait GridExt<State: 'static, Action>: WidgetView<State, Action> {
 impl<State: 'static, Action, V: WidgetView<State, Action>> GridExt<State, Action> for V {}
 
 /// A child widget within a [`Grid`] view.
+#[derive(Debug)]
 pub struct GridElement {
     /// The child widget.
     child: Pod<dyn Widget>,
@@ -362,6 +373,7 @@ pub struct GridElement {
 }
 
 /// A mutable reference to a [`GridElement`], used internally by Xilem traits.
+#[derive(Debug)]
 pub struct GridElementMut<'w> {
     parent: WidgetMut<'w, widgets::Grid>,
     idx: usize,
@@ -374,6 +386,15 @@ pub struct GridItem<V, State, Action> {
     view: V,
     params: GridParams,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<V, State, Action> std::fmt::Debug for GridItem<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GridItem")
+            .field("view_type", &std::any::type_name::<V>())
+            .field("params", &self.params)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Creates a [`GridItem`] from a view and [`GridParams`].

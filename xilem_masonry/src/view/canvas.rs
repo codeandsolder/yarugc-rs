@@ -51,6 +51,15 @@ pub struct Canvas<State, F> {
     phantom: PhantomData<fn() -> State>,
 }
 
+impl<State, F> std::fmt::Debug for Canvas<State, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Canvas")
+            .field("draw_type", &std::any::type_name::<F>())
+            .field("has_alt_text", &self.alt_text.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, F> Canvas<State, F> {
     /// Sets alt text for the contents of the canvas.
     ///
