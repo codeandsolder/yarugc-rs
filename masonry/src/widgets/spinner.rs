@@ -28,6 +28,7 @@ use crate::theme;
     ")",
 )]
 /// Non-positive or non-finite animation durations pause rotation.
+#[derive(Debug)]
 pub struct Spinner {
     rotation_progress: f64,
 }

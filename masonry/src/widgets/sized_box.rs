@@ -56,6 +56,7 @@ use crate::properties::{BorderWidth, Padding};
     include_doc_path!("screenshots/sized_box_label_box_with_padding.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct SizedBox {
     child: Option<WidgetPod<dyn Widget>>,
     width: Option<Length>,

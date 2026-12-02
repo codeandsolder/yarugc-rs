@@ -3,8 +3,7 @@
 
 //! Tests for [`SequenceView`] with vectors.
 
-mod common;
-use common::*;
+use crate::common::*;
 use xilem_core::{DynMessage, MessageResult, View};
 
 const fn record_ops(id: u32) -> OperationView<0> {

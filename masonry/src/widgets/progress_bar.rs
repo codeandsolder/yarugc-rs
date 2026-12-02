@@ -30,6 +30,7 @@ use crate::widgets::Label;
     include_doc_path!("screenshots/progress_bar_25_percent.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct ProgressBar {
     /// A value in the range `[0, 1]` inclusive, where 0 is 0% and 1 is 100% complete.
     ///

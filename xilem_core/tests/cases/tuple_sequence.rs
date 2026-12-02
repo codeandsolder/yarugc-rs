@@ -3,8 +3,7 @@
 
 //! Tests for [`SequenceView`] with tuples.
 
-mod common;
-use common::*;
+use crate::common::*;
 use xilem_core::{DynMessage, View};
 
 const fn record_ops(id: u32) -> OperationView<0> {

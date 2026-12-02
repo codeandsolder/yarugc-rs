@@ -4,12 +4,11 @@
 //! Test for the behaviour of [`OrphanView<V, State, Action>`] where `V` is a view that suffers from the orphan rules.
 //! This is more of a showcase how to use the `OrphanView` than a real test, as its implementation is trivial.
 //!
-//! This is an integration test so that it can use the infrastructure in [`common`].
+//! This is an integration test so that it can use the infrastructure in [`crate::common`].
 
 use xilem_core::{MessageCtx, MessageResult, Mut, OrphanView, View, ViewPathTracker};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 /// Simple string view that increments its "generation", when it has changed.
 /// This is more for documentation purposes then an actual test

@@ -755,18 +755,13 @@ impl ProfilerPanel {
             .zip(gpu_rows)
             .and_then(|(ring, rows)| {
                 let anchor_epoch = self.view.gpu_anchor?;
-                let start = ns_to_ticks(self.view.gpu_offset, ring.period_ns());
-                let end_ns = self
-                    .view
-                    .gpu_offset
-                    .saturating_add(i64::try_from(self.view.duration).unwrap_or(i64::MAX));
+                let ticks = ring
+                    .period()
+                    .viewport(self.view.gpu_offset, self.view.duration)?;
                 Some(TraceGpuView {
                     ring,
                     anchor_epoch,
-                    ticks: [
-                        start,
-                        ns_to_ticks(end_ns, ring.period_ns()).max(start.saturating_add(1)),
-                    ],
+                    ticks,
                     frame_only: self.view.frame.is_some(),
                     first_depth: rows.first_depth,
                     count: rows.count,
@@ -922,15 +917,12 @@ impl ProfilerPanel {
             let (clock, elapsed) = if hit.clock == 0 {
                 ("CPU", elapsed)
             } else {
-                (
-                    "GPU*",
-                    ticks_to_ns(
-                        elapsed,
-                        self.capture
-                            .gpu_history()
-                            .map_or(1.0, |ring| ring.period_ns()),
-                    ),
-                )
+                let Some(ring) = self.capture.gpu_history() else {
+                    key.detail
+                        .push_str("Selected GPU timestamp history is unavailable");
+                    return Ok(());
+                };
+                ("GPU*", ring.period().ticks_to_ns(elapsed))
             };
             let lane = if hit.clock == 0 {
                 self.lanes
@@ -1210,34 +1202,6 @@ const fn scope_color(id: u32) -> u32 {
         [85, 121, 142, 255],
     ];
     u32::from_le_bytes(COLORS[(id.wrapping_mul(0x9e37_79b9) >> 29) as usize])
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "The device timestamp period is an f32 calibration factor."
-)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Rounded relative ticks saturate to the native signed range."
-)]
-fn ns_to_ticks(ns: i64, period: f32) -> i64 {
-    (ns as f64 / f64::from(period)).round() as i64
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Device timestamp period is an f32 calibration factor."
-)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Rounded relative duration saturates to the native unsigned range."
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Timestamp periods and durations are positive."
-)]
-fn ticks_to_ns(ticks: u64, period: f32) -> u64 {
-    (ticks as f64 * f64::from(period)).round() as u64
 }
 
 struct DurationDisplay(u64);

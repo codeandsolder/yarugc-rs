@@ -52,6 +52,18 @@ pub struct TextInput {
     clip: bool,
 }
 
+impl std::fmt::Debug for TextInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextInput")
+            .field("text", &self.text)
+            .field("placeholder", &self.placeholder)
+            .field("text_alignment", &self.text_alignment)
+            .field("clip", &self.clip)
+            .field("placeholder_bytes", &self.placeholder_text.len())
+            .finish_non_exhaustive()
+    }
+}
+
 // --- MARK: BUILDERS
 impl TextInput {
     /// Creates a new `TextInput` with the given text.

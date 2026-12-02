@@ -22,6 +22,7 @@ const DEFAULT_LENGTH: Length = crate::layout::length!(8.);
 
 /// A triangle button that points towards the right when undisclosed
 /// and points towards the bottom when disclosed.
+#[derive(Debug)]
 pub struct DisclosureButton {
     is_disclosed: bool,
     activation: Activation,

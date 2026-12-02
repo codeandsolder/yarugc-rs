@@ -36,6 +36,7 @@ use crate::widgets::Label;
 ///
 /// This allows higher-level components to choose how the checkbox responds,
 /// and ensure that its value is based on their correct source of truth.
+#[derive(Debug)]
 pub struct Checkbox {
     checked: bool,
     activation: super::selection_control::Activation,

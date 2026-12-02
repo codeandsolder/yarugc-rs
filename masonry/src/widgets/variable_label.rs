@@ -139,6 +139,7 @@ impl AnimationStatus {
 /// [`Dimensions`]: crate::properties::Dimensions
 /// [`Dimensions::fixed`]: crate::properties::Dimensions::fixed
 /// [`Dimensions::MAX`]: crate::properties::Dimensions::MAX
+#[derive(Debug)]
 pub struct VariableLabel {
     label: WidgetPod<Label>,
     weight: AnimatedF32,

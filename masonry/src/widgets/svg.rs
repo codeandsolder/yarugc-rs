@@ -56,6 +56,20 @@ pub struct Svg {
     alt_text: Option<ArcStr>,
 }
 
+impl std::fmt::Debug for Svg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Svg")
+            .field("intrinsic_size", &self.tree.size())
+            .field(
+                "raster_extent",
+                &self.rasterized.as_ref().map(|raster| raster.pixel_size),
+            )
+            .field("has_alt_text", &self.alt_text.is_some())
+            .field("decorative", &self.decorative)
+            .finish_non_exhaustive()
+    }
+}
+
 struct RasterizedSvg {
     brush: ImageBrush,
     logical_size: Size,

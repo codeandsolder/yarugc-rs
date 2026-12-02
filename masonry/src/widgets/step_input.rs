@@ -141,7 +141,33 @@ pub struct StepInput<T> {
     label_x_end: f64,
 }
 
-#[derive(Default)]
+impl<T: Debug> Debug for StepInput<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StepInput")
+            .field("base", &self.base)
+            .field("step", &self.step)
+            .field("snap", &self.snap)
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("value", &self.value)
+            .field("ticks", &self.ticks)
+            .field("snap_active", &self.snap_active)
+            .field("min_ticks", &self.min_ticks)
+            .field("max_ticks", &self.max_ticks)
+            .field("wrap", &self.wrap)
+            .field("label", &self.label)
+            .field("custom_display", &self.display.is_some())
+            .field("drag_start", &self.drag_start)
+            .field("slide_last", &self.slide_last)
+            .field("gearing", &self.gearing)
+            .field("hover_backward", &self.hover_backward)
+            .field("label_x_start", &self.label_x_start)
+            .field("label_x_end", &self.label_x_end)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Default)]
 struct SlideGearing {
     slower: bool,
     faster: bool,

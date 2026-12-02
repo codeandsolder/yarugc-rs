@@ -347,6 +347,7 @@ impl Widget for ChromeButton {
 ///
 /// Actions bubble to the host. Native controllers start compositor drags;
 /// embedded controllers can use the same drag coordinates to update bounds.
+#[derive(Debug)]
 pub struct WindowChrome {
     title: WidgetPod<Label>,
     header: Option<WidgetPod<dyn Widget>>,
@@ -859,6 +860,7 @@ impl Widget for WindowChrome {
 }
 
 /// Geometry and content for an embedded tool window.
+#[derive(Debug)]
 pub struct ToolWindow {
     chrome: WidgetPod<WindowChrome>,
     state: ChromeState,
@@ -1001,6 +1003,7 @@ pub enum ToolWorkspaceAction {
 /// Geometry changes do not replace the content widgets. Use
 /// [`Dimensions::STRETCH`](crate::properties::Dimensions::STRETCH) to fill
 /// the available workspace, rather than its background's preferred size.
+#[derive(Debug)]
 pub struct ToolWorkspace {
     background: WidgetPod<dyn Widget>,
     windows: Vec<ToolWindow>,

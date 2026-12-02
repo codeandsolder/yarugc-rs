@@ -1,10 +1,6 @@
 // Copyright 2024 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-#![expect(
-    dead_code,
-    reason = "This is a utility module, which means that some exposed items aren't used in all instantiations"
-)]
 #![deny(unreachable_pub)]
 
 use xilem_core::*;
@@ -299,7 +295,7 @@ pub(super) struct SeqChildren {
     pub(super) deleted: Vec<(usize, TestElement)>,
 }
 
-pub(super) struct SeqTracker<'a> {
+struct SeqTracker<'a> {
     scratch: &'a mut AppendVec<TestElement>,
     ix: usize,
     inner: &'a mut SeqChildren,

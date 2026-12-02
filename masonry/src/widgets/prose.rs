@@ -37,6 +37,7 @@ use crate::widgets::TextArea;
     include_doc_path!("screenshots/prose_alignment_flex.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Prose {
     text: WidgetPod<TextArea<false>>,
 

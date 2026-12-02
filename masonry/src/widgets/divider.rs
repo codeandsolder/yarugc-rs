@@ -42,6 +42,7 @@ use crate::widgets::Label;
     include_doc_path!("screenshots/divider_styled.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Divider {
     axis: Axis,
     /// No set thickness means hairline - 1 device pixel.

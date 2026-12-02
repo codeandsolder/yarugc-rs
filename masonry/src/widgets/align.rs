@@ -28,6 +28,7 @@ use crate::layout::{AsUnit, LenReq, Length, SizeDef, UnitPoint};
     include_doc_path!("screenshots/align_right.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Align {
     alignment: UnitPoint,
     child: WidgetPod<dyn Widget>,

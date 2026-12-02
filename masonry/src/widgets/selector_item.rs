@@ -12,6 +12,7 @@ use crate::layout::UnitPoint;
 use crate::widgets::Label;
 
 /// An option in a [`SelectorMenu`](crate::layers::SelectorMenu).
+#[derive(Debug)]
 pub struct SelectorItem {
     child: WidgetPod<Label>,
     selected: bool,

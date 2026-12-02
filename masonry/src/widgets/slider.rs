@@ -31,12 +31,13 @@ use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, step_sum};
     include_doc_path!("screenshots/slider_initial_state.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Slider {
     state: SliderState,
     drag: Option<SliderDrag>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct SliderDrag {
     offset: f64,
     last_x: f64,

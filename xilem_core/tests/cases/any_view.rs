@@ -5,8 +5,7 @@
 
 use xilem_core::{AnyView, DynMessage, MessageResult, View};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 type AnyNoopView = dyn AnyView<(), Action, TestCtx, TestElement>;
 

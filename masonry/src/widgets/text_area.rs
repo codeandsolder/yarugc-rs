@@ -111,6 +111,21 @@ pub struct TextArea<const USER_EDITABLE: bool> {
     anim_elapsed: u64,
 }
 
+impl<const EDITABLE: bool> std::fmt::Debug for TextArea<EDITABLE> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextArea")
+            .field("editable", &EDITABLE)
+            .field("composing", &self.editor.is_composing())
+            .field("text_alignment", &self.text_alignment)
+            .field("word_wrap", &self.word_wrap)
+            .field("last_max_advance", &self.last_max_advance)
+            .field("hint", &self.hint)
+            .field("insert_newline", &self.insert_newline)
+            .field("anim_cursor_visible", &self.anim_cursor_visible)
+            .finish_non_exhaustive()
+    }
+}
+
 // --- MARK: BUILDERS
 impl TextArea<true> {
     /// Creates a new `TextArea` which can be edited.

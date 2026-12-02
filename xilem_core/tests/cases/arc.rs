@@ -5,14 +5,13 @@
 //!
 //! Also has some tests for [`Box<V>`], for which there is no special behaviour
 //!
-//! This is an integration test so that it can use the infrastructure in [`common`].
+//! This is an integration test so that it can use the infrastructure in [`crate::common`].
 
 use std::sync::Arc;
 
 use xilem_core::{DynMessage, View};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 const fn record_ops(id: u32) -> OperationView<0> {
     OperationView(id)

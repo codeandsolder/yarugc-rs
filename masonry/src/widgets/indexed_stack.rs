@@ -27,7 +27,7 @@ use crate::layout::{LayoutSize, LenReq, Length, SizeDef};
     include_doc_path!("screenshots/indexed_stack_builder_new_widget.png"),
     ")",
 )]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct IndexedStack {
     children: Vec<WidgetPod<dyn Widget>>,
     // Note: active_child must be 0 if there are no children
