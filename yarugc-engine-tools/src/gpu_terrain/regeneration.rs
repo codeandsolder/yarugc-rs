@@ -7,62 +7,26 @@ use super::{Result, encoder};
 use i_love_proland::terrain::Region;
 use std::{io, path::Path, time::Instant};
 use yarugc_engine::terrain::{
-    CollisionGrid, TerrainGpu, TerrainPointRequest, TerrainRequest, TerrainSample,
+    CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
+    TerrainSample,
 };
 
 const SIDE: u16 = 129;
 const SMALL: u16 = 65;
 const SPACING: u32 = 16;
-const SPAN: u32 = (SIDE as u32 - 1) * SPACING;
 const LOCATIONS: u32 = 16;
 
-fn extent_ticks(region: &Region) -> u32 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "integer-addressed chart extent"
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "validated nonnegative regional chart"
-    )]
-    let extent = (region.chart().extent() * 16.0).floor() as u32;
-    extent
-}
-
-fn tick_origin(center: [f64; 2], limit: u32) -> [u32; 2] {
-    // All independently generated grids lie on the same one-metre
-    // lattice, including near the clipped chart boundary.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "clamped integer lattice address"
-    )]
-    #[expect(clippy::cast_sign_loss, reason = "clamped nonnegative coordinate")]
-    let origin = center.map(|value| {
-        f64::from(SPAN / SPACING)
-            .mul_add(-0.5, value)
-            .floor()
-            .clamp(0.0, f64::from(limit / SPACING)) as u32
-            * SPACING
-    });
-    origin
-}
-
 fn requests(region: &Region) -> Result<Vec<TerrainRequest>> {
-    let limit = extent_ticks(region)
-        .checked_sub(SPAN)
-        .ok_or_else(|| io::Error::other("regional chart is smaller than the regeneration grid"))?;
-    let aligned = limit / SPACING * SPACING;
+    let bounds = TerrainGridBounds::new(region.chart(), SIDE, SPACING, SPACING)?;
+    let aligned = bounds.max_origin_ticks();
     let mut origins = vec![[0, 0], [aligned, 0], [0, aligned], [aligned, aligned]];
     // Include the major channel, a wide range of relief and arbitrary
     // addresses rather than only synthetic flat terrain.
     let mut reaches = region.reaches().iter().collect::<Vec<_>>();
     reaches.sort_by(|a, b| b.a.width.total_cmp(&a.a.width));
-    origins.extend(
-        reaches
-            .iter()
-            .take(4)
-            .map(|reach| tick_origin(reach.a.xy, limit)),
-    );
+    for reach in reaches.iter().take(4) {
+        origins.push(bounds.centered_origin(reach.a.xy)?);
+    }
     let mut state = 0x83d8_551b_u32;
     while origins.len() < LOCATIONS as usize {
         origins.push(std::array::from_fn(|_| {
