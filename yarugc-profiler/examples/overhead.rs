@@ -97,7 +97,7 @@ fn measure(
             // The benchmark isolates recording and handoff, rather than
             // queue backlog. Complete remaps outside measured work.
             if let Err(failure) = gpu.device.poll(wgpu::PollType::wait_indefinitely()) {
-                error.get_or_insert(failure.into());
+                error.get_or_insert_with(|| failure.into());
             }
         }
         workers

@@ -10,7 +10,7 @@ use yarugc_engine::{
     trace::{GpuInterval, TraceCapture, scope_info},
 };
 
-pub(super) fn gpu_intervals(
+pub fn gpu_intervals(
     gpu: GpuContext<'_>,
     capture: &TraceCapture,
     epoch: u64,
@@ -47,14 +47,16 @@ pub(super) fn gpu_intervals(
     Ok(
         PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
             bytes
-                .chunks_exact(size_of::<GpuInterval>())
-                .map(bytemuck::pod_read_unaligned)
+                .as_chunks::<{ size_of::<GpuInterval>() }>()
+                .0
+                .iter()
+                .map(|record| bytemuck::pod_read_unaligned(record))
                 .collect()
         })?,
     )
 }
 
-pub(super) fn named_interval(intervals: &[GpuInterval], name: &str) -> Option<GpuInterval> {
+pub fn named_interval(intervals: &[GpuInterval], name: &str) -> Option<GpuInterval> {
     intervals
         .iter()
         .copied()

@@ -126,8 +126,10 @@ fn verify_cpu(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> Res
     gpu.queue.submit([encoder.finish()]);
     let found = PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
         bytes
-            .chunks_exact(size_of::<Interval>())
-            .map(bytemuck::pod_read_unaligned::<Interval>)
+            .as_chunks::<{ size_of::<Interval>() }>()
+            .0
+            .iter()
+            .map(|record| bytemuck::pod_read_unaligned::<Interval>(record))
             .any(|event| {
                 scope_info(event.scope_id).is_some_and(|site| site.name == "Application simulation")
             })
