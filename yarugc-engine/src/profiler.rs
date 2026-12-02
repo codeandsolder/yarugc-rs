@@ -193,6 +193,37 @@ struct Frame {
     bytes: usize,
 }
 
+// Account for the row entry, frame eviction entry and prefix index.
+const SPAN_BYTES: usize = size_of::<(usize, Span)>() + size_of::<Span>() + size_of::<u64>();
+
+struct SpanWriter<'a> {
+    frame: &'a mut Frame,
+    lane: &'a mut Lane,
+    lane_id: usize,
+    remaining: usize,
+    bytes: &'a mut usize,
+    lost: &'a mut u64,
+}
+
+impl SpanWriter<'_> {
+    fn insert(&mut self, span: Span) {
+        if self.remaining == 0 {
+            self.frame.summary.lost_spans = self.frame.summary.lost_spans.saturating_add(1);
+            *self.lost = self.lost.saturating_add(1);
+            return;
+        }
+        self.remaining -= 1;
+        self.frame.bytes += SPAN_BYTES;
+        *self.bytes += SPAN_BYTES;
+        self.lane
+            .rows
+            .entry(span.depth)
+            .or_default()
+            .insert(span.clone());
+        self.frame.spans.push((self.lane_id, span));
+    }
+}
+
 // A time-ordered deque and prefix maximum index. Sequential insertion
 // and FIFO eviction are constant-time; delayed scopes can arrive out of order.
 #[derive(Debug, Default)]
@@ -203,15 +234,17 @@ struct Row {
 
 impl Row {
     fn insert(&mut self, span: Span) {
-        let index = if self
+        if self
             .spans
             .back()
             .is_none_or(|last| last.start <= span.start)
         {
-            self.spans.len()
-        } else {
-            self.spans.partition_point(|s| s.start <= span.start)
-        };
+            let maximum = self.max_end.back().copied().unwrap_or(0).max(span.end);
+            self.spans.push_back(span);
+            self.max_end.push_back(maximum);
+            return;
+        }
+        let index = self.spans.partition_point(|s| s.start <= span.start);
         let maximum = index
             .checked_sub(1)
             .map_or(span.end, |i| self.max_end[i].max(span.end));
@@ -513,13 +546,19 @@ impl History {
         Ok(())
     }
 
-    fn add_span(&mut self, frame_id: u64, lane: usize, span: Span) -> Result<()> {
-        // Account for the row entry, frame eviction entry and prefix index.
-        // Shared scope metadata is accounted separately from decoded events.
-        let bytes = size_of::<(usize, Span)>() + size_of::<Span>() + size_of::<u64>();
-        // Never evict the destination frame or newer frames just to append a
-        // delayed result. Oversized frames are explicitly marked incomplete.
-        while self.bytes.saturating_add(bytes) > self.limits.bytes.get()
+    fn span_writer(
+        &mut self,
+        frame_id: u64,
+        lane: usize,
+        count: usize,
+    ) -> Result<Option<SpanWriter<'_>>> {
+        if self.frame_index(frame_id).is_none() {
+            return Ok(None);
+        }
+        // Reserve once for a completed stream, not once for every decoded span.
+        // Never evict the destination frame or newer frames to append late data.
+        let requested = SPAN_BYTES.saturating_mul(count);
+        while self.bytes.saturating_add(requested) > self.limits.bytes.get()
             && self
                 .frames
                 .front()
@@ -527,24 +566,27 @@ impl History {
         {
             self.evict_oldest()?;
         }
-        let Some(index) = self.frame_index(frame_id) else {
-            return Ok(());
-        };
+        let index = self
+            .frame_index(frame_id)
+            .context("reserved destination frame disappeared")?;
+        let available =
+            (self.limits.bytes.get().saturating_sub(self.bytes) / SPAN_BYTES).min(count);
         let frame = &mut self.frames[index];
-        if self.bytes.saturating_add(bytes) > self.limits.bytes.get() {
-            frame.summary.lost_spans = frame.summary.lost_spans.saturating_add(1);
-            self.lost_spans = self.lost_spans.saturating_add(1);
-            return Ok(());
+        frame.spans.reserve(available);
+        Ok(Some(SpanWriter {
+            frame,
+            lane: self.lanes.get_mut(lane).context("missing indexed lane")?,
+            lane_id: lane,
+            remaining: available,
+            bytes: &mut self.bytes,
+            lost: &mut self.lost_spans,
+        }))
+    }
+
+    fn add_span(&mut self, frame_id: u64, lane: usize, span: Span) -> Result<()> {
+        if let Some(mut writer) = self.span_writer(frame_id, lane, 1)? {
+            writer.insert(span);
         }
-        let lane_data = self.lanes.get_mut(lane).context("missing indexed lane")?;
-        frame.bytes = frame.bytes.saturating_add(bytes);
-        self.bytes = self.bytes.saturating_add(bytes);
-        lane_data
-            .rows
-            .entry(span.depth)
-            .or_default()
-            .insert(span.clone());
-        frame.spans.push((lane, span));
         Ok(())
     }
 
@@ -677,6 +719,66 @@ mod tests {
             let event = oracle.remove((remove * 13) % oracle.len());
             row.remove(&event)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn stream_reservation_matches_scalar_admission() -> Result<()> {
+        let limits = HistoryLimits {
+            bytes: NonZeroUsize::new(size_of::<Frame>() * 2 + SPAN_BYTES * 10)
+                .context("test budget")?,
+            duration: Duration::MAX,
+        };
+        let build = |batch: bool| -> Result<History> {
+            let mut h = History::new(limits);
+            let lane = h.register_lane(LaneInfo {
+                name: "test".into(),
+                kind: LaneKind::Cpu,
+                clock: Clock::Cpu,
+            });
+            for id in 0..5_u64 {
+                h.begin_frame(FrameSummary {
+                    id,
+                    cpu: [id * 10, id * 10 + 10],
+                    gpu: GpuFrame::Unavailable,
+                    lost_spans: 0,
+                })?;
+                let count = if id == 4 { 15 } else { 6 };
+                if batch {
+                    let mut writer = h.span_writer(id, lane, count)?.context("missing writer")?;
+                    for n in 0..count {
+                        writer.insert(span(
+                            id * 10 + u64::try_from(n)?,
+                            id * 10 + u64::try_from(n)? + 1,
+                        ));
+                    }
+                } else {
+                    for n in 0..count {
+                        h.add_span(
+                            id,
+                            lane,
+                            span(id * 10 + u64::try_from(n)?, id * 10 + u64::try_from(n)? + 1),
+                        )?;
+                    }
+                }
+            }
+            Ok(h)
+        };
+        let bulk = build(true)?;
+        let scalar = build(false)?;
+        assert_eq!(bulk.bytes(), scalar.bytes(), "equal budget accounting");
+        assert_eq!(
+            bulk.frames().collect::<Vec<_>>(),
+            scalar.frames().collect::<Vec<_>>(),
+            "equal frame eviction and losses"
+        );
+        let times = |h: &History| {
+            h.lanes()[0]
+                .visible(0, 0, u64::MAX)
+                .map(|s| (s.start, s.end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(times(&bulk), times(&scalar), "equal retained intervals");
         Ok(())
     }
 

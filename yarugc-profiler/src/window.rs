@@ -8,9 +8,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use peniko::FontData;
+use wgpu::CurrentSurfaceTexture;
 use winit::{
-    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    keyboard::{Key, NamedKey},
+    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
+    keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::Renderer;
@@ -121,8 +122,7 @@ pub struct ProfilerWindow {
     panel: ProfilerPanel,
     cursor: Option<[u32; 2]>,
     drag: Option<([u32; 2], bool)>,
-    shift: bool,
-    control: bool,
+    modifiers: ModifiersState,
     occluded: bool,
     configure: bool,
     cadence: FrameCadence,
@@ -153,8 +153,7 @@ impl ProfilerWindow {
             panel,
             cursor: None,
             drag: None,
-            shift: false,
-            control: false,
+            modifiers: ModifiersState::empty(),
             occluded: false,
             configure: true,
             cadence,
@@ -255,12 +254,12 @@ impl ProfilerWindow {
             WindowEvent::Occluded(value) => self.occluded = *value,
             WindowEvent::CursorMoved { position, .. } => {
                 let point = [pixel(position.x), pixel(position.y)];
-                if let Some((last, moved)) = &mut self.drag {
-                    if *moved || last[0].abs_diff(point[0]) >= 3 {
-                        self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
-                        *last = point;
-                        *moved = true;
-                    }
+                if let Some((last, moved)) = &mut self.drag
+                    && (*moved || last[0].abs_diff(point[0]) >= 3)
+                {
+                    self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
+                    *last = point;
+                    *moved = true;
                 }
                 self.cursor = Some(point);
                 self.panel.hover(self.cursor);
@@ -277,10 +276,10 @@ impl ProfilerWindow {
             } => {
                 if *state == ElementState::Pressed {
                     self.drag = self.cursor.map(|point| (point, false));
-                } else if let Some((_, false)) = self.drag.take() {
-                    if let Some(point) = self.cursor {
-                        self.panel.click(point);
-                    }
+                } else if let Some((_, false)) = self.drag.take()
+                    && let Some(point) = self.cursor
+                {
+                    self.panel.click(point);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -291,8 +290,8 @@ impl ProfilerWindow {
                 if dy != 0.0 {
                     let x = self
                         .cursor
-                        .map_or(self.panel.view().extent[0] / 2, |p| p[0]);
-                    if self.shift || x < self.panel.view().label_width {
+                        .map_or_else(|| self.panel.view().extent[0] / 2, |p| p[0]);
+                    if self.modifiers.shift_key() || x < self.panel.view().label_width {
                         self.panel.scroll_rows(if dy > 0.0 { -3 } else { 3 });
                     } else {
                         self.panel.zoom(x, dy > 0.0);
@@ -300,74 +299,80 @@ impl ProfilerWindow {
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.shift = modifiers.state().shift_key();
-                self.control = modifiers.state().control_key();
+                self.modifiers = modifiers.state();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if self.panel.editing_budget() {
-                    match &event.logical_key {
-                        Key::Named(NamedKey::Escape) => self.panel.finish_budget(false),
-                        Key::Named(NamedKey::Enter) => self.panel.finish_budget(true),
-                        Key::Named(NamedKey::Backspace) => self.panel.budget_backspace(false),
-                        Key::Character(c) if self.control && c.eq_ignore_ascii_case("a") => {
-                            self.panel.budget_backspace(true)
-                        }
-                        _ => {
-                            if let Some(text) = &event.text {
-                                self.panel.budget_input(text);
-                            }
-                        }
-                    }
-                } else if self.panel.editing_filter() {
-                    match &event.logical_key {
-                        Key::Named(NamedKey::Escape) => self.panel.finish_filter(true),
-                        Key::Named(NamedKey::Enter) => self.panel.finish_filter(false),
-                        Key::Named(NamedKey::Backspace) => self.panel.filter_backspace(),
-                        _ => {
-                            if let Some(text) = &event.text {
-                                self.panel.filter_input(text);
-                            }
-                        }
-                    }
-                } else {
-                    match &event.logical_key {
-                        Key::Named(NamedKey::Space) if !event.repeat => {
-                            self.panel.toggle_recording()
-                        }
-                        Key::Named(NamedKey::Home) => self.panel.reset_view(),
-                        Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
-                        Key::Named(NamedKey::ArrowDown) => self.panel.scroll_rows(1),
-                        Key::Named(NamedKey::ArrowLeft) => self.panel.pan(80),
-                        Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
-                        Key::Character(c) if c.eq_ignore_ascii_case("f") => {
-                            self.panel.follow_live()
-                        }
-                        Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
-                        Key::Character(c) if c.eq_ignore_ascii_case("b") => {
-                            self.panel.begin_budget()
-                        }
-                        Key::Character(c) if c.as_str() == "[" => {
-                            self.panel.adjust_budget(true, false)?
-                        }
-                        Key::Character(c) if c.as_str() == "]" => {
-                            self.panel.adjust_budget(true, true)?
-                        }
-                        Key::Character(c) if c.as_str() == "," => {
-                            self.panel.adjust_budget(false, false)?
-                        }
-                        Key::Character(c) if c.as_str() == "." => {
-                            self.panel.adjust_budget(false, true)?
-                        }
-                        Key::Named(NamedKey::PageUp) => self.panel.step_frame(false),
-                        Key::Named(NamedKey::PageDown) => self.panel.step_frame(true),
-                        _ => {}
-                    }
-                }
+                self.handle_key(event)?;
             }
             _ => return Ok(WindowAction::Continue),
         }
         self.request_redraw();
         Ok(WindowAction::Continue)
+    }
+
+    fn handle_key(&mut self, event: &KeyEvent) -> Result<()> {
+        if self.panel.editing_budget() {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => self.panel.finish_budget(false),
+                Key::Named(NamedKey::Enter) => self.panel.finish_budget(true),
+                Key::Named(NamedKey::Backspace) => self.panel.budget_backspace(false),
+                Key::Character(c)
+                    if self.modifiers.control_key() && c.eq_ignore_ascii_case("a") =>
+                {
+                    self.panel.budget_backspace(true);
+                }
+                _ => {
+                    if let Some(text) = &event.text {
+                        self.panel.budget_input(text);
+                    }
+                }
+            }
+        } else if self.panel.editing_filter() {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => self.panel.finish_filter(true),
+                Key::Named(NamedKey::Enter) => self.panel.finish_filter(false),
+                Key::Named(NamedKey::Backspace) => self.panel.filter_backspace(),
+                _ => {
+                    if let Some(text) = &event.text {
+                        self.panel.filter_input(text);
+                    }
+                }
+            }
+        } else {
+            match &event.logical_key {
+                Key::Named(NamedKey::Space) if !event.repeat => {
+                    self.panel.toggle_recording();
+                }
+                Key::Named(NamedKey::Home) => self.panel.reset_view(),
+                Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
+                Key::Named(NamedKey::ArrowDown) => self.panel.scroll_rows(1),
+                Key::Named(NamedKey::ArrowLeft) => self.panel.pan(80),
+                Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
+                Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                    self.panel.follow_live();
+                }
+                Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
+                Key::Character(c) if c.eq_ignore_ascii_case("b") => {
+                    self.panel.begin_budget();
+                }
+                Key::Character(c) if c.as_str() == "[" => {
+                    self.panel.adjust_budget(true, false)?;
+                }
+                Key::Character(c) if c.as_str() == "]" => {
+                    self.panel.adjust_budget(true, true)?;
+                }
+                Key::Character(c) if c.as_str() == "," => {
+                    self.panel.adjust_budget(false, false)?;
+                }
+                Key::Character(c) if c.as_str() == "." => {
+                    self.panel.adjust_budget(false, true)?;
+                }
+                Key::Named(NamedKey::PageUp) => self.panel.step_frame(false),
+                Key::Named(NamedKey::PageDown) => self.panel.step_frame(true),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Render directly into the swapchain with no blocking device poll.
@@ -392,7 +397,6 @@ impl ProfilerWindow {
                 .configure(&self.device, &self.target.config);
             self.configure = false;
         }
-        use wgpu::CurrentSurfaceTexture;
         let frame = match self.target.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) => frame,
             CurrentSurfaceTexture::Suboptimal(frame) => {

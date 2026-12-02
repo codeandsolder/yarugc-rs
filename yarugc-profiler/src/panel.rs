@@ -5,6 +5,7 @@ use anyhow::Result;
 use peniko::FontData;
 use std::{
     cell::Ref,
+    collections::BTreeSet,
     fmt::{self, Write},
     num::NonZeroUsize,
     time::Duration,
@@ -116,7 +117,7 @@ impl ProfilerPanel {
                 row_height: 24,
                 header_height: 96,
                 first_row: 0,
-                collapsed: Default::default(),
+                collapsed: BTreeSet::new(),
                 filter: String::new(),
                 selected: None,
             },
@@ -173,12 +174,12 @@ impl ProfilerPanel {
     }
 
     /// Follow the newest interval in each clock domain.
-    pub fn follow_live(&mut self) {
+    pub const fn follow_live(&mut self) {
         self.follow = true;
     }
 
     /// Freeze the current visible time range while continuing capture.
-    pub fn freeze_view(&mut self) {
+    pub const fn freeze_view(&mut self) {
         self.follow = false;
     }
 
@@ -244,32 +245,30 @@ impl ProfilerPanel {
 
     /// Apply a valid exact budget; invalid input remains editable.
     pub fn finish_budget(&mut self, apply: bool) {
-        if apply {
-            if let Some(input) = &self.budget_input {
-                let mut fields = input.split_whitespace();
-                let parsed = (|| {
-                    let bytes = fields
-                        .next()?
-                        .parse::<usize>()
-                        .ok()?
-                        .checked_mul(1024 * 1024)?;
-                    let seconds = Duration::try_from_secs_f64(fields.next()?.parse().ok()?).ok()?;
-                    if seconds.is_zero() || fields.next().is_some() {
-                        return None;
-                    }
-                    Some(HistoryLimits {
-                        bytes: NonZeroUsize::new(bytes)?,
-                        duration: seconds,
-                    })
-                })();
-                let Some(limits) = parsed else {
-                    self.budget_error = Some("Enter two positive values: MiB seconds".to_owned());
-                    return;
-                };
-                if let Err(error) = self.set_history_limits(limits) {
-                    self.budget_error = Some(error.to_string());
-                    return;
+        if apply && let Some(input) = &self.budget_input {
+            let mut fields = input.split_whitespace();
+            let parsed = (|| {
+                let bytes = fields
+                    .next()?
+                    .parse::<usize>()
+                    .ok()?
+                    .checked_mul(1024 * 1024)?;
+                let seconds = Duration::try_from_secs_f64(fields.next()?.parse().ok()?).ok()?;
+                if seconds.is_zero() || fields.next().is_some() {
+                    return None;
                 }
+                Some(HistoryLimits {
+                    bytes: NonZeroUsize::new(bytes)?,
+                    duration: seconds,
+                })
+            })();
+            let Some(limits) = parsed else {
+                self.budget_error = Some("Enter two positive values: MiB seconds".to_owned());
+                return;
+            };
+            if let Err(error) = self.set_history_limits(limits) {
+                self.budget_error = Some(error.to_string());
+                return;
             }
         }
         self.budget_input = None;
@@ -282,7 +281,7 @@ impl ProfilerPanel {
     }
 
     /// Begin editing the filter with the native keyboard.
-    pub fn begin_filter(&mut self) {
+    pub const fn begin_filter(&mut self) {
         self.editing_filter = true;
     }
 
@@ -313,7 +312,7 @@ impl ProfilerPanel {
     }
 
     /// Set hover location in physical pixels.
-    pub fn hover(&mut self, cursor: Option<[u32; 2]>) {
+    pub const fn hover(&mut self, cursor: Option<[u32; 2]>) {
         self.cursor = cursor;
     }
 
@@ -493,7 +492,7 @@ impl ProfilerPanel {
     ///
     /// # Errors
     /// Reports an inconsistent retained index.
-    pub fn set_history_limits(&mut self, limits: HistoryLimits) -> Result<()> {
+    pub fn set_history_limits(&self, limits: HistoryLimits) -> Result<()> {
         self.capture.set_limits(limits)
     }
 
@@ -579,10 +578,9 @@ impl ProfilerPanel {
             };
             write!(
                 key.status,
-                "#{} {} {} (lag {}, omitted {})",
+                "#{} {} {gpu} (lag {}, omitted {})",
                 frame.id,
                 DurationDisplay(frame.duration_ns()),
-                gpu,
                 latest.saturating_sub(frame.id),
                 frame.lost_spans
             )?;
@@ -658,7 +656,7 @@ impl ProfilerPanel {
         self.text.text(
             [
                 8.0,
-                header - 2.0 * row_height,
+                2.0_f32.mul_add(-row_height, header),
                 label_width - 4.0,
                 header - row_height,
             ],
@@ -766,7 +764,7 @@ impl ProfilerPanel {
                 })],
                 timestamp_writes: query
                     .as_ref()
-                    .and_then(|query| query.render_pass_timestamp_writes()),
+                    .and_then(yarugc_engine::profiler::wgpu_profiler::GpuProfilerQuery::render_pass_timestamp_writes),
                 ..Default::default()
             });
             self.draw(&mut pass);

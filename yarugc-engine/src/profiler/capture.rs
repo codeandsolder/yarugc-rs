@@ -23,6 +23,7 @@ use wgpu_profiler::{GpuProfiler, GpuProfilerSettings, GpuTimerQueryResult};
 
 use super::{
     Clock, FrameSummary, GpuFrame, History, HistoryLimits, LaneInfo, LaneKind, ScopeLabel, Span,
+    SpanWriter,
 };
 use crate::gpu_work::GpuContext;
 
@@ -360,14 +361,14 @@ impl CpuReader {
                 self.lanes.insert(thread.clone(), lane);
                 lane
             };
-            self.read_scopes(
-                &stream.stream,
-                Reader::from_start(&stream.stream),
-                0,
-                id,
-                lane,
-                history,
-            )?;
+            if let Some(mut writer) = history.span_writer(id, lane, stream.num_scopes)? {
+                self.read_scopes(
+                    &stream.stream,
+                    Reader::from_start(&stream.stream),
+                    0,
+                    &mut writer,
+                )?;
+            }
         }
         Ok(())
     }
@@ -377,9 +378,7 @@ impl CpuReader {
         stream: &Stream,
         reader: Reader<'_>,
         depth: u16,
-        frame: u64,
-        lane: usize,
-        history: &mut History,
+        writer: &mut SpanWriter<'_>,
     ) -> Result<()> {
         for scope in reader {
             let scope = scope.map_err(|error| anyhow::anyhow!("Puffin scope: {error:?}"))?;
@@ -394,23 +393,19 @@ impl CpuReader {
             });
             let start = u64::try_from(scope.record.start_ns)?;
             let end = u64::try_from(scope.record.stop_ns())?;
-            history.add_span(
-                frame,
-                lane,
-                Span {
-                    start,
-                    end,
-                    label: Rc::clone(label),
-                    depth,
-                },
-            )?;
+            writer.insert(Span {
+                start,
+                end,
+                label: Rc::clone(label),
+                depth,
+            });
             if scope.child_begin_position < scope.child_end_position {
                 let children = Reader::with_offset(stream, scope.child_begin_position)
                     .map_err(|error| anyhow::anyhow!("Puffin child: {error:?}"))?;
                 let depth = depth
                     .checked_add(1)
                     .context("CPU trace nesting exceeds index")?;
-                self.read_scopes(stream, children, depth, frame, lane, history)?;
+                self.read_scopes(stream, children, depth, writer)?;
             }
         }
         Ok(())
