@@ -22,7 +22,7 @@ pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 // thread. Retained widgets use Rc, and WebGPU handles cannot leave the browser
 // thread. The explicit local future type makes that boundary part of the API.
 pub(super) type LocalFuture<'a, T = ()> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = TestResult<T>> + 'a>>;
+    std::pin::Pin<Box<dyn Future<Output = TestResult<T>> + 'a>>;
 
 pub(super) const EXTENT: [u32; 2] = [64, 16];
 
@@ -1095,7 +1095,7 @@ fn verify_sparse_reconstruction<'a>(
 fn verify_overlap<'a>(
     gpu: &'a HostGpu<'_>,
     glyphs: &'a yarugc::ReadoutRenderer,
-    slots: &[yarugc::ReadoutSlot],
+    slots: &'a [yarugc::ReadoutSlot],
     target: &'a Surface,
 ) -> LocalFuture<'a> {
     Box::pin(async move {

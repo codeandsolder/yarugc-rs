@@ -281,7 +281,7 @@ mod tests {
         };
 
         let render_1 = {
-            let image_widget = NewWidget::new(Image::new(brush));
+            let image_widget = NewWidget::new(Image::new(brush.clone()));
 
             let mut harness =
                 TestHarness::create_with_size(test_property_set(), image_widget, (40, 60));

@@ -1430,7 +1430,7 @@ mod tests {
             "scroll remains inside the first item"
         );
         harness
-            .edit_root_widget(|scroll| driver(request, scroll))
+            .edit_root_widget(|scroll| driver(&request, scroll))
             .unwrap();
         drive_to_fixpoint(&mut harness, id, driver);
         assert!(
