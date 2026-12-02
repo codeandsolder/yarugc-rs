@@ -136,7 +136,10 @@ impl NativeClipboard {
                 target_os = "macos"
             ))]
             Self::System(clipboard) => clipboard.set_contents(text).map_err(io::Error::other),
-            Self::Unavailable(reason) => Err(io::Error::other(reason.clone())),
+            Self::Unavailable(reason) => {
+                drop(text);
+                Err(io::Error::other(reason.clone()))
+            }
         }
     }
 }
