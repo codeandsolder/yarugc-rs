@@ -291,7 +291,8 @@ impl ResidentClusters {
         self.selected_count
     }
 
-    /// Publish an ordered hierarchy cut and its camera without reuploading geometry.
+    /// Publish an ordered hierarchy cut without reuploading geometry.
+    /// A missing view emits all selected draws without visibility rejection.
     ///
     /// # Errors
     /// Rejects invalid IDs, count, camera or dispatch dimensions.
@@ -299,14 +300,16 @@ impl ResidentClusters {
         &mut self,
         queue: &wgpu::Queue,
         selected: &[u32],
-        view: CullView,
+        view: Option<CullView>,
     ) -> io::Result<()> {
         let count = u32::try_from(selected.len()).map_err(io::Error::other)?;
         if count > self.capacity || selected.iter().any(|&id| id >= self.capacity) {
             return Err(invalid("selected cluster IDs exceed resident capacity"));
         }
         let dispatch = Kernel::dispatch_shape(count.div_ceil(WORKGROUP_SIZE), self.dispatch_limit)?;
-        validate_view(view)?;
+        if let Some(view) = view {
+            validate_view(view)?;
+        }
         if count > 0 {
             queue.write_buffer(&self.selected, 0, bytemuck::cast_slice(selected));
         }
@@ -316,31 +319,33 @@ impl ResidentClusters {
         Ok(())
     }
 
-    /// Change the camera while retaining the currently selected hierarchy cut.
+    /// Change the camera or disable culling while retaining the selected cut.
     ///
     /// # Errors
     /// Rejects nonfinite camera coordinates or planes.
-    pub fn set_view(&self, queue: &wgpu::Queue, view: CullView) -> io::Result<()> {
-        validate_view(view)?;
+    pub fn set_view(&self, queue: &wgpu::Queue, view: Option<CullView>) -> io::Result<()> {
+        if let Some(view) = view {
+            validate_view(view)?;
+        }
         self.write_view(queue, view);
         Ok(())
     }
 
-    fn write_view(&self, queue: &wgpu::Queue, view: CullView) {
-        let [x, y, z] = view.eye;
-        queue.write_buffer(
-            &self.uniform,
-            0,
-            bytemuck::bytes_of(&CullUniform {
-                planes: view.planes,
-                eye: [x, y, z, 1.0],
-                count: [self.selected_count, 0, 0, 0],
-            }),
-        );
+    fn write_view(&self, queue: &wgpu::Queue, view: Option<CullView>) {
+        let mut uniform = CullUniform::zeroed();
+        uniform.count[0] = self.selected_count;
+        if let Some(view) = view {
+            let [x, y, z] = view.eye;
+            uniform.planes = view.planes;
+            uniform.eye = [x, y, z, 1.0];
+            uniform.count[1] = 1;
+        }
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }
 
-    /// Record visibility and indirect command generation for the current cut.
-    pub fn encode_cull(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Record indirect command generation for the current cut, applying visibility
+    /// rejection only when a view was supplied.
+    pub fn encode_commands(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.selected_count != 0 {
             self.kernel.dispatch(
                 encoder,

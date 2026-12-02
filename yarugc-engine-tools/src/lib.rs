@@ -947,19 +947,31 @@ mod tests {
             eye: [0.0, 0.0, -1.0],
         };
         let selection = [2, 0, 1];
-        mesh.select(&queue, &selection, view)?;
+        mesh.select(&queue, &selection, Some(view))?;
         let commands = read_commands(&device, &queue, &mesh)?;
         assert_eq!(
             commands,
             [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [0, 1, 3, 0, 0]],
             "wide cone intersects the visible hemisphere; only the narrow back-facing cluster may be rejected"
         );
+        mesh.set_view(&queue, None)?;
+        assert_eq!(
+            read_commands(&device, &queue, &mesh)?,
+            [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [3, 1, 3, 0, 0]],
+            "unculled command generation preserves all selected ranges"
+        );
+        mesh.set_view(&queue, Some(view))?;
+        assert_eq!(
+            read_commands(&device, &queue, &mesh)?,
+            commands,
+            "re-enabling culling restores the previous visibility without changing the cut"
+        );
         mesh.set_view(
             &queue,
-            CullView {
+            Some(CullView {
                 eye: [0.0, 0.0, 1.0],
                 ..view
-            },
+            }),
         )?;
         let commands = read_commands(&device, &queue, &mesh)?;
         assert_eq!(
@@ -968,7 +980,7 @@ mod tests {
             "front-facing view must preserve all selected ranges and their ordering"
         );
         assert!(
-            mesh.select(&queue, &[3], view).is_err(),
+            mesh.select(&queue, &[3], Some(view)).is_err(),
             "invalid cut must not overwrite the current selection"
         );
         assert_eq!(
@@ -976,7 +988,7 @@ mod tests {
             3,
             "rejected update must retain the previous cut"
         );
-        mesh.select(&queue, &[], view)?;
+        mesh.select(&queue, &[], Some(view))?;
         assert_eq!(
             mesh.selected_count(),
             0,
@@ -998,7 +1010,7 @@ mod tests {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        mesh.encode_cull(&mut encoder);
+        mesh.encode_commands(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
         queue.submit([encoder.finish()]);
         Ok(PendingMap::begin(&staging, 0..size)?.wait(device, |bytes| {

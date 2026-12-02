@@ -41,7 +41,7 @@ fn cull(
     }
     let cluster = clusters[selected[slot]];
     commands[slot] = DrawIndexed(
-        select(0u, cluster.indexed.y, visible(cluster)),
+        select(0u, cluster.indexed.y, camera.count.y == 0u || visible(cluster)),
         1u,
         cluster.indexed.x,
         0,
