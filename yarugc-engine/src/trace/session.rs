@@ -1,0 +1,415 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Host-owned direct capture session shared by application and profiler view.
+
+use super::{
+    FrameBoundary, GpuTraceFrame, GpuTraceRing, Interval, LaneInfo, RecorderConfig, ScopeInfo,
+    TraceChunk, TraceHistory, TraceRecorder,
+};
+use crate::{buffer::LeasePlacement, gpu_work::GpuContext};
+use anyhow::{Context, Result, ensure};
+use std::{
+    cell::{Ref, RefCell},
+    num::{NonZeroU32, NonZeroUsize},
+    rc::Rc,
+    time::Duration,
+};
+
+/// Physical memory ceiling and circular-buffer configuration.
+///
+/// All lanes have equal slot size. The byte ceiling includes the maximum
+/// CPU write-ring allocation, the discrete resident mirror and GPU timestamps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CaptureOptions {
+    /// Maximum total trace buffer bytes, excluding driver metadata.
+    pub bytes: NonZeroUsize,
+    /// Maximum elapsed history duration.
+    pub duration: Duration,
+    /// Maximum number of retained host frame epochs.
+    pub frames: NonZeroU32,
+    /// Maximum registered CPU lanes.
+    pub lanes: NonZeroUsize,
+    /// Maximum GPU scope pairs per host frame.
+    pub gpu_pairs: NonZeroU32,
+}
+
+impl Default for CaptureOptions {
+    fn default() -> Self {
+        Self {
+            bytes: NonZeroUsize::new(64 * 1024 * 1024).unwrap_or(NonZeroUsize::MIN),
+            duration: Duration::from_secs(10),
+            frames: NonZeroU32::new(600).unwrap_or(NonZeroU32::MIN),
+            lanes: NonZeroUsize::new(16).unwrap_or(NonZeroUsize::MIN),
+            gpu_pairs: NonZeroU32::new(128).unwrap_or(NonZeroU32::MIN),
+        }
+    }
+}
+
+impl CaptureOptions {
+    fn recorder(
+        self,
+        gpu: GpuContext<'_>,
+        placement: LeasePlacement,
+        gpu_bytes: usize,
+    ) -> Result<RecorderConfig> {
+        ensure!(!self.duration.is_zero(), "trace duration must be positive");
+        let frames = usize::try_from(self.frames.get())?;
+        let slots = match placement {
+            LeasePlacement::Shared => frames.checked_add(2).context("shared ring slot overflow")?,
+            LeasePlacement::Staging => 3,
+        };
+        let resident_slots = if placement == LeasePlacement::Staging {
+            frames
+        } else {
+            0
+        };
+        let unit = slots
+            .checked_add(resident_slots)
+            .and_then(|count| count.checked_mul(self.lanes.get()))
+            .and_then(|count| count.checked_mul(size_of::<Interval>()))
+            .context("trace allocation denominator overflow")?;
+        let remaining = self
+            .bytes
+            .get()
+            .checked_sub(gpu_bytes)
+            .context("GPU trace exceeds memory budget")?;
+        let limit = gpu
+            .device
+            .limits()
+            .max_buffer_size
+            .min(gpu.device.limits().max_storage_buffer_binding_size);
+        let per_lane_slots = if placement == LeasePlacement::Staging {
+            frames
+        } else {
+            1
+        };
+        let divisor = u64::try_from(
+            size_of::<Interval>()
+                .checked_mul(per_lane_slots)
+                .context("trace lane size overflow")?,
+        )?;
+        let max_records = usize::try_from(limit / divisor).unwrap_or(usize::MAX);
+        let records = (remaining / unit)
+            .min(max_records)
+            .min(u32::MAX as usize / frames);
+        let config = RecorderConfig {
+            records_per_slot: NonZeroUsize::new(records)
+                .context("trace budget too small for one record per lane/frame")?,
+            slots_per_lane: NonZeroUsize::new(slots).context("invalid trace slots")?,
+            max_lanes: self.lanes,
+            placement,
+        };
+        config.validate(gpu.device)?;
+        Ok(config)
+    }
+}
+
+/// A snapshot of actual retained occupancy and bounded admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CaptureStats {
+    /// Number of registered CPU lanes, including currently idle workers.
+    pub lanes: usize,
+    /// Physical trace allocation on active lanes and GPU timestamp storage.
+    pub allocated_bytes: u64,
+    /// Logical bytes of retained interval records.
+    pub retained_bytes: u64,
+    /// CPU events omitted because of capacity or concurrent handoff.
+    pub omitted_cpu: u64,
+    /// GPU scopes omitted because of query capacity.
+    pub omitted_gpu: u64,
+    /// Delayed CPU intervals arriving after their epoch expired.
+    pub expired_cpu: u64,
+}
+
+#[derive(Debug)]
+struct State {
+    recorder: TraceRecorder,
+    history: TraceHistory,
+    gpu: Option<GpuTraceRing>,
+    chunks: Vec<TraceChunk>,
+    options: CaptureOptions,
+    config: RecorderConfig,
+    epoch: u64,
+    revision: u64,
+    flush_pending: bool,
+    omitted_cpu: u64,
+    omitted_gpu: u64,
+}
+
+#[derive(Debug)]
+struct Session {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    state: RefCell<State>,
+}
+
+/// One shared native recording session on the host's existing device.
+///
+/// The CPU writes directly into mapped leases and the GPU resolves its own
+/// timestamps. The frame boundary submits one ordered tail command buffer
+/// containing only trace transfers and timestamp resolution. Presentation
+/// and application encoders can be submitted separately before that boundary.
+#[derive(Clone, Debug)]
+pub struct TraceCapture(Rc<Session>);
+
+impl TraceCapture {
+    /// Create a bounded session and begin host epoch zero.
+    ///
+    /// # Errors
+    /// Device capabilities or requested retention exceed the memory ceiling,
+    /// or another native recorder is attached.
+    pub fn new(
+        gpu: GpuContext<'_>,
+        adapter: &wgpu::Adapter,
+        options: CaptureOptions,
+    ) -> Result<Self> {
+        let placement = LeasePlacement::for_device(adapter, gpu.device);
+        let mut timestamps = gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+            .then(|| GpuTraceRing::new(gpu, options.frames, options.gpu_pairs))
+            .transpose()?;
+        let gpu_bytes = timestamps.as_ref().map_or(0, GpuTraceRing::allocated_bytes);
+        let config = options.recorder(gpu, placement, usize::try_from(gpu_bytes)?)?;
+        let history = TraceHistory::new(
+            gpu.device,
+            config,
+            NonZeroUsize::try_from(usize::try_from(options.frames.get())?)?,
+            options.duration,
+        )?;
+        let recorder = TraceRecorder::new(gpu.device, config)?;
+        if let Some(ring) = &mut timestamps {
+            let _frame = ring.begin_frame(0)?;
+        }
+        Ok(Self(Rc::new(Session {
+            device: gpu.device.clone(),
+            queue: gpu.queue.clone(),
+            state: RefCell::new(State {
+                recorder,
+                history,
+                gpu: timestamps,
+                chunks: Vec::new(),
+                options,
+                config,
+                epoch: 0,
+                revision: 0,
+                flush_pending: false,
+                omitted_cpu: 0,
+                omitted_gpu: 0,
+            }),
+        })))
+    }
+
+    /// The enabled capture options, including the actual allocation ceiling.
+    #[must_use = "Use configured capture options"]
+    pub fn options(&self) -> CaptureOptions {
+        self.0.state.borrow().options
+    }
+
+    /// Actual fixed CPU lane/slot dimensions derived from the budget.
+    #[must_use = "Use actual buffer dimensions"]
+    pub fn recorder_config(&self) -> RecorderConfig {
+        self.0.state.borrow().config
+    }
+
+    /// Whether new instrumentation is being accepted.
+    #[must_use = "Use the capture state"]
+    pub fn recording(&self) -> bool {
+        self.0.state.borrow().recorder.recording()
+    }
+
+    /// Snapshot revision for redraw coalescing.
+    #[must_use = "Use the retained snapshot revision"]
+    pub fn revision(&self) -> u64 {
+        self.0.state.borrow().revision
+    }
+
+    /// Pause without expiring retained data. The next frame boundary flushes
+    /// the last active epoch once; later paused boundaries are no-ops.
+    ///
+    /// # Errors
+    /// The timestamp ring cannot open the next epoch.
+    pub fn set_recording(&self, active: bool) -> Result<()> {
+        let mut state = self.0.state.borrow_mut();
+        if state.recorder.recording() == active {
+            return Ok(());
+        }
+        if active {
+            let epoch = state.epoch;
+            if !state.flush_pending
+                && let Some(ring) = &mut state.gpu
+            {
+                let _frame = ring.begin_frame(epoch)?;
+            }
+        } else {
+            state.flush_pending = true;
+        }
+        state.recorder.set_recording(active);
+        state.revision = state.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Read-only metadata and GPU buffer directory for the CPU lanes.
+    #[must_use = "Use the retained CPU history"]
+    pub fn history(&self) -> Ref<'_, TraceHistory> {
+        Ref::map(self.0.state.borrow(), |state| &state.history)
+    }
+
+    /// Read-only GPU timestamp directory and resident storage.
+    #[must_use = "Use the resident GPU history"]
+    pub fn gpu_history(&self) -> Option<Ref<'_, GpuTraceRing>> {
+        Ref::filter_map(self.0.state.borrow(), |state| state.gpu.as_ref()).ok()
+    }
+
+    /// Visit registered CPU lane identities without touching intervals.
+    pub fn visit_lanes(&self, visit: impl FnMut(&LaneInfo)) {
+        self.0.state.borrow().recorder.visit_lanes(visit);
+    }
+
+    /// Visit only newly registered static scope metadata.
+    #[must_use = "Advance the metadata cursor"]
+    pub fn visit_scopes_since(cursor: usize, visit: impl FnMut(ScopeInfo)) -> usize {
+        TraceRecorder::visit_scopes_since(cursor, visit)
+    }
+
+    /// Actual allocation and interval admission statistics.
+    #[must_use = "Report actual storage and omitted events"]
+    pub fn stats(&self) -> CaptureStats {
+        let state = self.0.state.borrow();
+        let mut lanes = 0;
+        state.recorder.visit_lanes(|_| lanes += 1);
+        let cpu_bytes = u64::try_from(state.config.records_per_slot.get())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(size_of::<Interval>() as u64)
+            .saturating_mul(state.config.slots_per_lane.get() as u64)
+            .saturating_mul(lanes as u64);
+        let gpu_bytes = state.gpu.as_ref().map_or(0, GpuTraceRing::allocated_bytes);
+        let gpu_records = state.gpu.as_ref().map_or(0, |ring| {
+            ring.frames()
+                .map(|block| u64::from(block.records))
+                .sum::<u64>()
+        });
+        CaptureStats {
+            lanes,
+            allocated_bytes: cpu_bytes
+                .saturating_add(state.history.device_bytes())
+                .saturating_add(gpu_bytes),
+            retained_bytes: (state.history.bytes() as u64)
+                .saturating_add(gpu_records * size_of::<Interval>() as u64),
+            omitted_cpu: state.omitted_cpu,
+            omitted_gpu: state.omitted_gpu,
+            expired_cpu: state.history.expired_records(),
+        }
+    }
+
+    /// Instrument an encoder region without holding a session borrow across
+    /// the application closure. Nested instrumented regions remain valid.
+    pub fn encode_gpu<T>(
+        capture: Option<&Self>,
+        label: &'static str,
+        encoder: &mut wgpu::CommandEncoder,
+        encode: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
+    ) -> T {
+        let region = capture.and_then(|capture| {
+            let mut state = capture.0.state.borrow_mut();
+            if !state.recorder.recording() {
+                return None;
+            }
+            state
+                .gpu
+                .as_mut()?
+                .resume_frame()?
+                .begin_region(label, encoder)
+        });
+        let result = encode(encoder);
+        if let Some((capture, region)) = capture.zip(region)
+            && let Some(mut frame) = capture
+                .0
+                .state
+                .borrow_mut()
+                .gpu
+                .as_mut()
+                .and_then(GpuTraceRing::resume_frame)
+        {
+            frame.end_region(region, encoder);
+        }
+        result
+    }
+
+    /// Borrow the active GPU frame for a pass timestamp descriptor. The
+    /// closure should encode the pass immediately, without reentering capture.
+    /// CPU-only or paused sessions supply None.
+    pub fn with_gpu_frame<T>(&self, encode: impl FnOnce(Option<&mut GpuTraceFrame<'_>>) -> T) -> T {
+        let mut state = self.0.state.borrow_mut();
+        let mut frame = if state.recorder.recording() {
+            state.gpu.as_mut().and_then(GpuTraceRing::resume_frame)
+        } else {
+            None
+        };
+        encode(frame.as_mut())
+    }
+
+    /// Finish the host frame after all application and viewer submissions.
+    /// The ordinary path never maps GPU timestamps or waits for the device.
+    ///
+    /// # Errors
+    /// A frame is inconsistent or an encoder region is left open.
+    pub fn finish_frame(&self) -> Result<Option<FrameBoundary>> {
+        let mut state = self.0.state.borrow_mut();
+        if !state.recorder.recording() && !state.flush_pending {
+            return Ok(None);
+        }
+        let gpu = GpuContext {
+            device: &self.0.device,
+            queue: &self.0.queue,
+        };
+        let boundary = state.finish_frame(gpu)?;
+        Ok(Some(boundary))
+    }
+}
+
+impl State {
+    fn finish_frame(&mut self, gpu: GpuContext<'_>) -> Result<FrameBoundary> {
+        let boundary = self.recorder.finish_frame(&mut self.chunks);
+        ensure!(
+            boundary.epoch == self.epoch,
+            "CPU trace frame epoch mismatch"
+        );
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("direct trace frame boundary"),
+            });
+        self.history
+            .ingest(gpu.device, &mut encoder, boundary, &mut self.chunks)?;
+        let resolved = self
+            .gpu
+            .as_mut()
+            .and_then(GpuTraceRing::resume_frame)
+            .map(|frame| frame.resolve(gpu.queue, &mut encoder))
+            .transpose()?;
+        gpu.queue.submit([encoder.finish()]);
+        self.history.retire_after_submit();
+        if let Some(resolved) = resolved {
+            resolved.publish_after_submit();
+        }
+        self.omitted_cpu = self.omitted_cpu.saturating_add(boundary.omitted);
+        self.epoch = self.epoch.checked_add(1).context("trace epoch overflow")?;
+        if let Some(ring) = &mut self.gpu {
+            if let Some(frame) = ring.frames().next_back() {
+                self.omitted_gpu = self.omitted_gpu.saturating_add(frame.omitted);
+            }
+            if let Some(oldest) = self.history.frames().front() {
+                ring.expire_before(oldest.epoch);
+            }
+            if self.recorder.recording() {
+                let _frame = ring.begin_frame(self.epoch)?;
+            }
+        }
+        self.flush_pending = false;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(boundary)
+    }
+}

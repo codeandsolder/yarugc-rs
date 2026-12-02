@@ -18,7 +18,9 @@ pub use geometry::{
     TraceScopeStyle, TraceViewport,
 };
 mod producer;
+mod session;
 pub use history::{TraceBlock, TraceHistory};
+pub use session::{CaptureOptions, CaptureStats, TraceCapture};
 
 use crate::buffer::{LeasePlacement, PublishedLease};
 use anyhow::{Context, Result, ensure};

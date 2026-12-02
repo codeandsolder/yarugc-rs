@@ -67,6 +67,14 @@ pub struct GpuTraceBlock {
     pub omitted: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ActiveFrame {
+    epoch: u64,
+    depth: u32,
+    max_depth: u32,
+    omitted: u64,
+}
+
 /// Fixed-capacity GPU timestamp history on the host's existing device.
 ///
 /// One query set and scratch allocation are reused in queue order. Each
@@ -89,6 +97,7 @@ pub struct GpuTraceRing {
     labels: HashMap<&'static str, u32>,
     frames: VecDeque<GpuTraceBlock>,
     last_epoch: Option<u64>,
+    active: Option<ActiveFrame>,
 }
 
 fn allocate(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -179,6 +188,7 @@ impl GpuTraceRing {
             labels: HashMap::new(),
             frames: VecDeque::with_capacity(slots as usize),
             last_epoch: None,
+            active: None,
         })
     }
 
@@ -224,14 +234,33 @@ impl GpuTraceRing {
             self.last_epoch.is_none_or(|last| epoch > last),
             "nonmonotonic GPU trace epoch"
         );
+        ensure!(
+            self.active.is_none(),
+            "previous GPU trace frame still active"
+        );
         self.scopes.clear();
-        Ok(GpuTraceFrame {
-            ring: self,
+        self.active = Some(ActiveFrame {
             epoch,
             depth: 0,
             max_depth: 0,
             omitted: 0,
-        })
+        });
+        Ok(GpuTraceFrame { ring: self })
+    }
+
+    /// Borrow the active frame again after another host submission.
+    /// No timestamps or query metadata are discarded.
+    #[must_use = "Use the active frame for further instrumentation"]
+    pub fn resume_frame(&mut self) -> Option<GpuTraceFrame<'_>> {
+        self.active.as_ref()?;
+        Some(GpuTraceFrame { ring: self })
+    }
+
+    /// Discard an active frame after abandoning its unsubmitted commands.
+    /// Already submitted query commands remain ordered on the same queue.
+    pub fn discard_frame(&mut self) {
+        self.active = None;
+        self.scopes.clear();
     }
 
     fn scope_id(&mut self, label: &'static str) -> Option<u32> {
@@ -249,29 +278,68 @@ impl GpuTraceRing {
 #[derive(Debug)]
 pub struct GpuTraceFrame<'a> {
     ring: &'a mut GpuTraceRing,
+}
+
+/// Encoder region reservation, independent of the short frame borrow.
+#[derive(Debug)]
+pub(super) struct Region {
+    index: u32,
     epoch: u64,
     depth: u32,
-    max_depth: u32,
-    omitted: u64,
 }
 
 impl<'a> GpuTraceFrame<'a> {
     fn reserve(&mut self, label: &'static str) -> Option<u32> {
-        if self.ring.scopes.len() >= self.ring.pairs as usize {
-            self.omitted = self.omitted.saturating_add(1);
+        let ring = &mut *self.ring;
+        let active = ring.active.as_mut()?;
+        if ring.scopes.len() >= ring.pairs as usize {
+            active.omitted = active.omitted.saturating_add(1);
             return None;
         }
-        let Some(id) = self.ring.scope_id(label) else {
-            self.omitted = self.omitted.saturating_add(1);
+        let Some(id) = ring.scope_id(label) else {
+            if let Some(active) = &mut ring.active {
+                active.omitted = active.omitted.saturating_add(1);
+            }
             return None;
         };
-        let index = u32::try_from(self.ring.scopes.len()).ok()? * 2;
-        self.ring.scopes.push(ScopeMeta {
+        let active = ring.active.as_mut()?;
+        let index = u32::try_from(ring.scopes.len()).ok()? * 2;
+        ring.scopes.push(ScopeMeta {
             id,
-            depth: self.depth,
+            depth: active.depth,
         });
-        self.max_depth = self.max_depth.max(self.depth);
+        active.max_depth = active.max_depth.max(active.depth);
         Some(index)
+    }
+
+    pub(super) fn begin_region(
+        &mut self,
+        label: &'static str,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Option<Region> {
+        if !self.ring.encoder_timestamps {
+            return None;
+        }
+        let index = self.reserve(label)?;
+        let active = self.ring.active.as_mut()?;
+        let region = Region {
+            index,
+            epoch: active.epoch,
+            depth: active.depth,
+        };
+        active.depth += 1;
+        encoder.write_timestamp(&self.ring.queries, index);
+        Some(region)
+    }
+
+    pub(super) fn end_region(&mut self, region: Region, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(active) = &mut self.ring.active
+            && active.epoch == region.epoch
+            && active.depth == region.depth + 1
+        {
+            active.depth = region.depth;
+            encoder.write_timestamp(&self.ring.queries, region.index + 1);
+        }
     }
 
     /// Time an encoder region when arbitrary encoder timestamps are supported.
@@ -283,17 +351,11 @@ impl<'a> GpuTraceFrame<'a> {
         encoder: &mut wgpu::CommandEncoder,
         encode: impl FnOnce(&mut Self, &mut wgpu::CommandEncoder) -> T,
     ) -> T {
-        if !self.ring.encoder_timestamps {
-            return encode(self, encoder);
-        }
-        let Some(index) = self.reserve(label) else {
-            return encode(self, encoder);
-        };
-        encoder.write_timestamp(&self.ring.queries, index);
-        self.depth += 1;
+        let region = self.begin_region(label, encoder);
         let result = encode(self, encoder);
-        self.depth -= 1;
-        encoder.write_timestamp(&self.ring.queries, index + 1);
+        if let Some(region) = region {
+            self.end_region(region, encoder);
+        }
         result
     }
 
@@ -319,18 +381,19 @@ impl<'a> GpuTraceFrame<'a> {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<ResolvedGpuTrace<'a>> {
-        ensure!(self.depth == 0, "unclosed GPU trace region");
         let ring = self.ring;
+        let active = ring.active.context("missing GPU trace frame")?;
+        ensure!(active.depth == 0, "unclosed GPU trace region");
         let count = u32::try_from(ring.scopes.len())?;
-        let slot = u32::try_from(self.epoch % u64::from(ring.slots))?;
+        let slot = u32::try_from(active.epoch % u64::from(ring.slots))?;
         let base = slot * (ring.pairs + 1);
         let block = GpuTraceBlock {
-            epoch: self.epoch,
+            epoch: active.epoch,
             first_record: base + 1,
             records: count,
             summary_record: base,
-            max_depth: self.max_depth,
-            omitted: self.omitted,
+            max_depth: active.max_depth,
+            omitted: active.omitted,
         };
         // Empty frames do not expose stale slot data, and need no dispatch.
         if count != 0 {
@@ -399,6 +462,7 @@ impl ResolvedGpuTrace<'_> {
         let ring = self.ring;
         ring.expire_before(self.block.epoch.saturating_sub(u64::from(ring.slots) - 1));
         ring.last_epoch = Some(self.block.epoch);
+        ring.active = None;
         ring.frames.push_back(self.block);
     }
 }

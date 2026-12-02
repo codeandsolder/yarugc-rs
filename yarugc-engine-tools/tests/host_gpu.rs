@@ -153,6 +153,8 @@ mod direct_trace;
 mod gpu_trace;
 #[path = "support/trace_geometry.rs"]
 mod trace_geometry;
+#[path = "support/trace_session.rs"]
+mod trace_session;
 
 #[test]
 #[ignore = "requires a working wgpu adapter"]
