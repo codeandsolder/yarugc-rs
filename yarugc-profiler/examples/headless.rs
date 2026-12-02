@@ -188,6 +188,7 @@ struct Options {
     scopes: u32,
     warmup: u32,
     adapter: Option<String>,
+    history: bool,
 }
 
 fn options() -> Result<Options> {
@@ -196,9 +197,14 @@ fn options() -> Result<Options> {
         scopes: 1,
         warmup: 0,
         adapter: None,
+        history: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--history" {
+            options.history = true;
+            continue;
+        }
         let value = args.next().context("missing option value")?;
         match flag.as_str() {
             "--frames" => options.frames = value.parse::<NonZeroU32>()?.get(),
@@ -267,9 +273,10 @@ impl Measurements {
         )]
         {
             println!(
-                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_intervals={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
+                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} view={} peak_intervals={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
                 options.warmup,
                 options.scopes,
+                if options.history { "history" } else { "live" },
                 self.peak_intervals,
                 self.peak_chrome,
                 self.cpu[p50],
@@ -313,6 +320,9 @@ fn main() -> Result<()> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encode_application(&capture, &mut encoder, &target);
         let overlay_started = Instant::now();
+        if options.history {
+            panel.fit_history();
+        }
         panel.encode(
             gpu,
             &mut encoder,
@@ -322,10 +332,27 @@ fn main() -> Result<()> {
         )?;
         let encoding_time = overlay_started.elapsed();
         if frame_id > 0 {
-            anyhow::ensure!(
-                panel.view().frame == Some(frame_id - 1),
-                "viewer must show previous completed frame"
-            );
+            if options.history {
+                let history = capture.history();
+                anyhow::ensure!(
+                    panel.view().frame.is_none()
+                        && history
+                            .frames()
+                            .front()
+                            .is_some_and(|first| panel.view().origin == first.cpu[0])
+                        && history.frames().back().is_some_and(|last| panel
+                            .view()
+                            .origin
+                            .saturating_add(panel.view().duration)
+                            >= last.cpu[1]),
+                    "history view must cover every completed host frame"
+                );
+            } else {
+                anyhow::ensure!(
+                    panel.view().frame == Some(frame_id - 1),
+                    "viewer must show previous completed frame"
+                );
+            }
             let [rects, cells] = panel.candidate_counts();
             anyhow::ensure!(
                 rects > 0 && cells > 0,

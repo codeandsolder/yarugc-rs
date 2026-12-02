@@ -34,7 +34,7 @@ const WHITE: [u8; 4] = [231, 238, 247, 255];
 const MUTED: [u8; 4] = [155, 175, 198, 255];
 const ACCENT: [u8; 4] = [112, 208, 236, 255];
 const INITIAL_DURATION: u64 = 100_000_000;
-const CONTROLS: &str = "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds";
+const CONTROLS: &str = "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   H: history   Space: record   B: budget   [ ]: MiB   , .: seconds";
 
 /// Distinguish application-frame self-profiling from standalone inspection.
 /// Inspection redraws must not add timestamps to a future game frame.
@@ -270,6 +270,36 @@ impl ProfilerPanel {
         self.invalidate_inspection();
         self.follow = record;
         Ok(())
+    }
+
+    /// Fit the entire retained CPU timeline, anchored to the oldest
+    /// available GPU frame in its independent clock domain.
+    ///
+    /// New capture continues, but the selected time range stays fixed.
+    pub fn fit_history(&mut self) {
+        let bounds = {
+            let history = self.capture.history();
+            history
+                .frames()
+                .front()
+                .zip(history.frames().back())
+                .map(|(first, last)| [first.cpu[0], last.cpu[1]])
+        };
+        let Some([start, end]) = bounds else {
+            return;
+        };
+        let anchor = self.capture.gpu_history().and_then(|ring| {
+            ring.frames()
+                .find(|frame| frame.records != 0)
+                .map(|frame| frame.epoch)
+        });
+        self.freeze_view();
+        self.clear_selection();
+        self.view.frame = None;
+        self.view.origin = start;
+        self.view.duration = end.saturating_sub(start).max(10);
+        self.view.gpu_anchor = anchor;
+        self.view.gpu_offset = 0;
     }
 
     /// Return to the default frame-scale live view.
