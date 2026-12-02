@@ -35,7 +35,11 @@ const SVG_SCALE: f64 = 1.0;
 // Convert a validated, positive logical extent to an integer raster dimension.
 #[expect(
     clippy::cast_sign_loss,
-    reason = "Bounds and finiteness are checked before conversion."
+    reason = "The rounded extent is checked to be positive before conversion"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Ceil produces an integer and the u32 range is checked"
 )]
 fn raster_dimension(extent: f64) -> Option<u32> {
     let rounded = extent.ceil();
@@ -155,6 +159,10 @@ impl Svg {
 }
 
 impl Svg {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "tiny-skia uses f32 affine coefficients; reject nonfinite results before rendering"
+    )]
     fn rasterize(
         &self,
         logical_size: Size,

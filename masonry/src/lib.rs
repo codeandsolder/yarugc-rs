@@ -192,8 +192,6 @@
 #![cfg_attr(target_pointer_width = "64", deny(clippy::trivially_copy_pass_by_ref))]
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// TODO: Remove any items listed as "Deferred"
-#![expect(clippy::cast_possible_truncation, reason = "Deferred: Noisy")]
 
 // TODO - re-add #[doc(hidden)]
 pub mod doc;

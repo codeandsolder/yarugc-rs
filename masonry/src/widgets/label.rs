@@ -501,7 +501,7 @@ impl Widget for Label {
         let cache = ctx.property_cache();
         let line_break_mode = props.get::<LineBreaking>(cache);
 
-        let inline_space = size.get_coord(inline) as f32;
+        let inline_space = super::text_layout::parley_width(size.get_coord(inline));
 
         let max_advance = match line_break_mode {
             LineBreaking::WordWrap => Some(inline_space),
