@@ -73,17 +73,22 @@ fn outside() -> Vertex {
     return Vertex(vec4f(2, 2, 0, 1), vec4f(0));
 }
 
-@vertex
-fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> Vertex {
+struct Rectangle {
+    bounds: vec4f,
+    color: u32,
+    visible: bool,
+}
+
+fn rectangle(index: u32) -> Rectangle {
     var event = intervals[index];
     let device_clock = lane.clock != 0u;
     var origin = view.origin;
     var limit = view.end;
     var scale = view.scale;
     if device_clock {
-        if view.gpu_enabled == 0u || less(event.end, event.start) { return outside(); }
+        if view.gpu_enabled == 0u || less(event.end, event.start) { return Rectangle(vec4f(0), 0u, false); }
         let anchor = intervals[view.gpu_anchor];
-        if anchor.scope_id == 0u { return outside(); }
+        if anchor.scope_id == 0u { return Rectangle(vec4f(0), 0u, false); }
         event.start = difference(event.start, anchor.start);
         event.end = difference(event.end, anchor.start);
         origin = view.gpu_origin;
@@ -92,12 +97,12 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -
     }
     if before(event.end, origin, device_clock) || !before(event.start, limit, device_clock) ||
         event.depth < lane.first_depth || event.depth - lane.first_depth >= lane.count {
-        return outside();
+        return Rectangle(vec4f(0), 0u, false);
     }
     var color = 0xff9a9a9au;
     if event.scope_id < view.style_count {
         let style = styles[event.scope_id];
-        if style.visible == 0u { return outside(); }
+        if style.visible == 0u { return Rectangle(vec4f(0), 0u, false); }
         color = style.color;
     }
     let start = select(event.start, origin, before(event.start, origin, device_clock));
@@ -107,11 +112,18 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -
     let y = lane.top + f32(event.depth - lane.first_depth) * view.row_height;
     let y0 = y + 1.0;
     let y1 = min(view.extent.y, max(y0, y + view.row_height - 1.0));
-    if x0 >= x1 || y0 >= y1 { return outside(); }
+    if x0 >= x1 || y0 >= y1 { return Rectangle(vec4f(0), 0u, false); }
+    return Rectangle(vec4f(x0, y0, x1, y1), color, true);
+}
+
+@vertex
+fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> Vertex {
+    let rect = rectangle(index);
+    if !rect.visible { return outside(); }
     let corners = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(0,1), vec2f(1,0), vec2f(1,1));
-    let pixel = mix(vec2f(x0, y0), vec2f(x1, y1), corners[vertex]);
+    let pixel = mix(rect.bounds.xy, rect.bounds.zw, corners[vertex]);
     let clip = pixel * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
-    return Vertex(vec4f(clip, 0, 1), unpack4x8unorm(color));
+    return Vertex(vec4f(clip, 0, 1), unpack4x8unorm(rect.color));
 }
 
 @fragment

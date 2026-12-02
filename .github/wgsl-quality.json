@@ -116,6 +116,13 @@
         "yarugc-engine/src/terrain/visual_pose.wgsl",
         "yarugc-engine/src/terrain/support.wgsl"
       ]
+    },
+    {
+      "name": "resident trace interval geometry and generated glyphs",
+      "sources": [
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/labels.wgsl"
+      ]
     }
   ],
   "negative_tests": []
