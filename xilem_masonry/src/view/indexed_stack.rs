@@ -73,6 +73,11 @@ pub struct IndexedStack<Seq, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(IndexedStack<Seq, State, Action> {
+    types { sequence_type: Seq }
+    fields { active_child }
+});
+
 impl<Seq, State, Action> IndexedStack<Seq, State, Action> {
     /// Set the active item for this stack.
     /// Out-of-range indices select the last child, or zero for an empty stack.
@@ -187,12 +192,14 @@ where
 {
 }
 /// A child widget within a [`IndexedStack`] view.
+#[derive(Debug)]
 pub struct IndexedStackElement {
     /// The child widget.
     child: Pod<dyn Widget>,
 }
 
 /// A mutable reference to a [`IndexedStackElement`], used internally by Xilem traits.
+#[derive(Debug)]
 pub struct IndexedStackElementMut<'w> {
     parent: WidgetMut<'w, widgets::IndexedStack>,
     idx: usize,

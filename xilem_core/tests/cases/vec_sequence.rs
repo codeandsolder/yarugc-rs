@@ -14,7 +14,8 @@ const fn record_ops(id: u32) -> OperationView<0> {
 fn zero_zero() {
     let view = sequence(0, Vec::<OperationView<0>>::new());
     let mut ctx = TestCtx::default();
-    let (mut element, mut state) = view.build(&mut ctx, &mut ());
+    let (mut element, mut state): (_, (xilem_core::state::VecViewState<()>, _)) =
+        view.build(&mut ctx, &mut ());
     ctx.assert_empty();
     assert_eq!(element.operations, &[Operation::Build(0)]);
     assert_eq!(element.view_path, &[]);

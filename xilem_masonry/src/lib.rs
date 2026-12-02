@@ -27,12 +27,6 @@
 #![cfg_attr(target_pointer_width = "64", deny(clippy::trivially_copy_pass_by_ref))]
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// TODO: Remove any items listed as "Deferred"
-#![expect(
-    missing_debug_implementations,
-    reason = "Deferred: Noisy. Requires same lint to be addressed in Masonry"
-)]
-
 pub use masonry;
 pub use xilem_core as core;
 
@@ -51,6 +45,7 @@ mod test_support;
 
 pub use any_view::AnyWidgetView;
 pub use masonry_root::{InitialRootWidget, MasonryRoot};
+pub use one_of::OneOfWidget;
 pub use pod::Pod;
 pub use view_ctx::ViewCtx;
 pub use widget_view::{WidgetView, WidgetViewSequence};

@@ -3,7 +3,7 @@
 
 //! Statically typed alternatives to the type-erased [`AnyView`](`crate::AnyView`).
 
-use hidden::OneOfState;
+pub use hidden::OneOfState;
 
 // Build the selected variant for both initial construction and replacement.
 macro_rules! build_variant {
@@ -541,10 +541,6 @@ mod hidden {
         }
     }
     /// The state used to implement `View` for `OneOfN`
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
     #[derive(Debug)]
     pub struct OneOfState<A, B, C, D, E, F, G, H, I> {
         /// The current state of the inner view or view sequence.

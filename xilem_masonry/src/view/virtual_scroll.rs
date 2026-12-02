@@ -30,6 +30,11 @@ pub struct VirtualScroll<State, Action, ChildrenViews, F, G> {
     on_scroll: G,
 }
 
+crate::core::impl_view_debug!(VirtualScroll<State, Action, ChildrenViews, F, G> {
+    types { child_type: ChildrenViews, func_type: F, on_scroll_type: G }
+    fields { anchor_index, len, viewport, extent_revision, direction, scrolling }
+});
+
 /// A (vertical) virtual scrolling View, for Masonry's [`VirtualScroll`](widgets::VirtualScroll).
 ///
 /// Virtual scrolling is a technique to improve performance when scrolling through long lists, by
@@ -166,6 +171,8 @@ impl<State, Action, ChildrenViews, F, G> VirtualScroll<State, Action, ChildrenVi
     }
 }
 
+pub use private::VirtualScrollState;
+
 mod private {
     use std::{collections::BTreeMap, ops::Range};
 
@@ -178,14 +185,23 @@ mod private {
         MessageResult::Nop
     }
 
-    #[expect(
-        unnameable_types,
-        reason = "Not meaningful public API; required to be public due to design of View trait"
-    )]
+    /// Retained children, outstanding fetch and routing generations for virtual scrolling.
     pub struct VirtualScrollState<View, State> {
         pub(super) pending_action: Option<widgets::VirtualScrollFetchAction>,
         pub(super) children: BTreeMap<usize, ChildState<View, State>>,
         pub(super) next_generation: u64,
+    }
+
+    impl<View, State> std::fmt::Debug for VirtualScrollState<View, State> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("VirtualScrollState")
+                .field("view_type", &std::any::type_name::<View>())
+                .field("state_type", &std::any::type_name::<State>())
+                .field("retained_children", &self.children.len())
+                .field("pending_action", &self.pending_action)
+                .field("next_generation", &self.next_generation)
+                .finish_non_exhaustive()
+        }
     }
 
     pub(super) struct ChildState<View, State> {
@@ -220,7 +236,7 @@ where
 {
     fn rebuild_loaded(
         &self,
-        state: &mut private::VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>,
+        state: &mut VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>,
         ctx: &mut ViewCtx,
         element: &mut masonry::core::WidgetMut<'_, widgets::VirtualScroll>,
         app_state: &mut State,
@@ -265,7 +281,7 @@ where
 {
     type Element = Pod<widgets::VirtualScroll>;
 
-    type ViewState = private::VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>;
+    type ViewState = VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>;
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         // TODO: How does the anchor interact with Xilem?
@@ -279,7 +295,7 @@ where
         ctx.record_action_source(pod.new_widget.id());
         (
             pod,
-            private::VirtualScrollState {
+            VirtualScrollState {
                 pending_action: None,
                 children: BTreeMap::default(),
                 next_generation: 0,

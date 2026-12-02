@@ -129,6 +129,11 @@ pub struct Flex<Seq, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(Flex<Seq, State, Action> {
+    types { sequence_type: Seq }
+    fields { axis, cross_axis_alignment, main_axis_alignment }
+});
+
 impl<Seq, State, Action> Flex<Seq, State, Action> {
     /// Set the flex direction (see [`Axis`]).
     pub const fn direction(mut self, axis: Axis) -> Self {
@@ -154,11 +159,7 @@ mod hidden {
     use crate::core::View;
     use crate::{AnyWidgetView, ViewCtx};
 
-    #[doc(hidden)]
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
+    /// Retained state and routing generation for a type-erased flex child.
     pub struct AnyFlexChildState<State: 'static, Action: 'static> {
         /// Just the optional view state of the flex item view
         #[expect(
@@ -176,9 +177,18 @@ mod hidden {
         /// where `None` would represent a Spacer, and `Some` a view
         pub(crate) generation: u64,
     }
+
+    impl<State: 'static, Action: 'static> std::fmt::Debug for AnyFlexChildState<State, Action> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("AnyFlexChildState")
+                .field("has_inner", &self.inner.is_some())
+                .field("generation", &self.generation)
+                .finish_non_exhaustive()
+        }
+    }
 }
 
-use hidden::AnyFlexChildState;
+pub use hidden::AnyFlexChildState;
 
 impl<Seq, State, Action> ViewMarker for Flex<Seq, State, Action> {}
 impl<State, Action, Seq> View<State, Action, ViewCtx> for Flex<Seq, State, Action>
@@ -237,6 +247,7 @@ where
 }
 
 /// A child element of a [`Flex`] view.
+#[derive(Debug)]
 pub enum FlexElement {
     /// Child widget.
     Child(Box<Pod<dyn Widget>>, FlexParams),
@@ -247,6 +258,7 @@ pub enum FlexElement {
 }
 
 /// A mutable reference to a [`FlexElement`], used internally by Xilem traits.
+#[derive(Debug)]
 pub struct FlexElementMut<'w> {
     parent: WidgetMut<'w, widgets::Flex>,
     idx: usize,
@@ -398,6 +410,11 @@ pub struct FlexItem<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(FlexItem<V, State, Action> {
+    types { view_type: V }
+    fields { params }
+});
+
 /// Applies [`impl Into<FlexParams>`](`FlexParams`) to the [`View`] `V`, can be used as child of a [`Flex`] View.
 ///
 /// # Examples
@@ -468,7 +485,7 @@ where
 }
 
 /// A spacer that can be used within a [`Flex`] [`View`]
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, PartialEq)]
 pub enum FlexSpacer {
     /// Fixed length along the flex container's main axis.
     Fixed(Length),
@@ -546,6 +563,15 @@ pub enum AnyFlexChild<State, Action = ()> {
     /// A spacer.
     Spacer(FlexSpacer),
 }
+impl<State, Action> std::fmt::Debug for AnyFlexChild<State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Item(item) => f.debug_tuple("Item").field(item).finish(),
+            Self::Spacer(spacer) => f.debug_tuple("Spacer").field(spacer).finish(),
+        }
+    }
+}
+
 
 impl FlexSpacer {
     /// Turns this [`FlexSpacer`] into an [`AnyFlexChild`],

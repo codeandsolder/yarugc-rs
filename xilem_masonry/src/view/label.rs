@@ -63,6 +63,22 @@ pub struct Label {
     // TODO: add more attributes of `masonry::widgets::Label`
 }
 
+impl std::fmt::Debug for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Label")
+            .field("text_bytes", &self.text.len())
+            .field("text_alignment", &self.text_alignment)
+            .field("text_size", &self.text_size)
+            .field("weight", &self.weight)
+            .field("enable_hinting", &self.enable_hinting)
+            .field("line_height", &self.line_height)
+            .field("font", &self.font)
+            .field("letter_spacing", &self.letter_spacing)
+            .field("word_spacing", &self.word_spacing)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Label {
     /// Sets text alignment: `Start`, `Middle`, `End` or `Justified`.
     pub const fn text_alignment(mut self, text_alignment: TextAlign) -> Self {

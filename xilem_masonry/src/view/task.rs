@@ -120,6 +120,11 @@ pub struct Task<State, Action, F, H, M> {
     message: PhantomData<fn(State) -> (Action, M)>,
 }
 
+crate::core::impl_view_debug!(Task<State, Action, F, H, M> {
+    types { init_future_type: F, on_event_type: H, message_type: M }
+    fields { runtime }
+});
+
 impl<State, Action, F, H, M> ViewMarker for Task<State, Action, F, H, M> {}
 impl<State, Action, F, H, M, Fut> View<State, Action, ViewCtx> for Task<State, Action, F, H, M>
 where

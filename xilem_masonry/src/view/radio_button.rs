@@ -65,6 +65,17 @@ pub struct RadioButton<F> {
     disabled: bool,
 }
 
+impl<F> std::fmt::Debug for RadioButton<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RadioButton")
+            .field("label_bytes", &self.label.len())
+            .field("callback_type", &std::any::type_name::<F>())
+            .field("checked", &self.checked)
+            .field("disabled", &self.disabled)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<F> RadioButton<F> {
     /// Set the disabled state of the widget.
     pub const fn disabled(mut self, disabled: bool) -> Self {

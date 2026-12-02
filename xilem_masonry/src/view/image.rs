@@ -35,6 +35,7 @@ pub fn image(image: impl Into<ImageBrush>) -> Image {
 ///
 /// See `image`'s docs for more details.
 #[must_use = "View values do nothing unless provided to Xilem."]
+#[derive(Debug)]
 pub struct Image {
     brush: ImageBrush,
     decorative: bool,

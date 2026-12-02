@@ -22,6 +22,7 @@ pub fn variable_label(text: impl Into<ArcStr>) -> VariableLabel {
 
 /// The [`View`] created by [`variable_label`].
 #[must_use = "View values do nothing unless provided to Xilem."]
+#[derive(Debug)]
 pub struct VariableLabel {
     label: Label,
     target_weight: FontWeight,

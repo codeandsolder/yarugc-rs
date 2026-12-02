@@ -159,6 +159,20 @@ pub struct Worker<State, Action, F, H, M, S, V> {
     message: PhantomData<fn(M, V, State) -> Action>,
 }
 
+impl<State, Action, F, H, M, S, V> std::fmt::Debug for Worker<State, Action, F, H, M, S, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Worker")
+            .field("capacity", &self.capacity)
+            .field("runtime", &self.runtime)
+            .field("init_future_type", &std::any::type_name::<F>())
+            .field("store_sender_type", &std::any::type_name::<S>())
+            .field("on_response_type", &std::any::type_name::<H>())
+            .field("message_type", &std::any::type_name::<M>())
+            .field("response_type", &std::any::type_name::<V>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, Action, F, H, M, S, V> ViewMarker for Worker<State, Action, F, H, M, S, V> {}
 
 impl<State, Action, F, H, M, Fut, S, V> View<State, Action, ViewCtx>

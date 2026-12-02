@@ -119,10 +119,7 @@ impl crate::core::one_of::PhantomElementCtx for ViewCtx {
     type PhantomElement = Pod<dyn Widget>;
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+/// Widget element used by the statically typed alternatives in [`xilem_core::one_of`].
 pub enum OneOfWidget<
     A: Widget + ?Sized,
     B: Widget + ?Sized,
@@ -134,15 +131,51 @@ pub enum OneOfWidget<
     H: Widget + ?Sized,
     I: Widget + ?Sized,
 > {
+    /// The active widget for alternative `A`.
     A(WidgetPod<A>),
+    /// The active widget for alternative `B`.
     B(WidgetPod<B>),
+    /// The active widget for alternative `C`.
     C(WidgetPod<C>),
+    /// The active widget for alternative `D`.
     D(WidgetPod<D>),
+    /// The active widget for alternative `E`.
     E(WidgetPod<E>),
+    /// The active widget for alternative `F`.
     F(WidgetPod<F>),
+    /// The active widget for alternative `G`.
     G(WidgetPod<G>),
+    /// The active widget for alternative `H`.
     H(WidgetPod<H>),
+    /// The active widget for alternative `I`.
     I(WidgetPod<I>),
+}
+
+impl<
+    A: Widget + ?Sized,
+    B: Widget + ?Sized,
+    C: Widget + ?Sized,
+    D: Widget + ?Sized,
+    E: Widget + ?Sized,
+    F: Widget + ?Sized,
+    G: Widget + ?Sized,
+    H: Widget + ?Sized,
+    I: Widget + ?Sized,
+> std::fmt::Debug for OneOfWidget<A, B, C, D, E, F, G, H, I>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::A(child) => f.debug_tuple("A").field(child).finish(),
+            Self::B(child) => f.debug_tuple("B").field(child).finish(),
+            Self::C(child) => f.debug_tuple("C").field(child).finish(),
+            Self::D(child) => f.debug_tuple("D").field(child).finish(),
+            Self::E(child) => f.debug_tuple("E").field(child).finish(),
+            Self::F(child) => f.debug_tuple("F").field(child).finish(),
+            Self::G(child) => f.debug_tuple("G").field(child).finish(),
+            Self::H(child) => f.debug_tuple("H").field(child).finish(),
+            Self::I(child) => f.debug_tuple("I").field(child).finish(),
+        }
+    }
 }
 
 impl<
