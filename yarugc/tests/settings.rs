@@ -11,6 +11,8 @@ use masonry::widgets::{Button, Label};
 use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use masonry_core::core::{Widget, WidgetId, WidgetRef};
 use masonry_core::dpi::PhysicalSize;
+use masonry_core::parley::fontique::{FallbackKey, Script};
+use masonry_core::peniko::Blob;
 use yarugc::settings::{
     Binding, GraphicsCapabilities, Reconstruction, Settings, SettingsEditor, SettingsTheme,
     SettingsWindow,
@@ -61,13 +63,23 @@ fn widget_actions_stage_and_apply_settings() {
         samples: vec![1, 4],
         unsynchronized: true,
     };
+    let mut font_context = masonry_core::app::empty_font_context();
+    let font: &[u8] =
+        include_bytes!("../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+    let families = font_context
+        .collection
+        .register_fonts(Blob::new(Arc::new(font)), None);
+    font_context.collection.append_fallbacks(
+        FallbackKey::new(Script::from_bytes(*b"Latn"), None),
+        families.iter().map(|(family, _)| *family),
+    );
     let mut window = SettingsWindow::new(
         SettingsEditor::new(defaults.clone(), defaults, capabilities),
         SettingsTheme::default(),
         RenderRootOptions {
             default_properties: Arc::new(masonry::theme::default_property_set()),
             diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
+            font_context,
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(720, 640),
             scale_factor: 1.0,
