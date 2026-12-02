@@ -133,6 +133,54 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
         flushed.epoch + 1,
         "resume advances exactly once"
     );
+    let generation = capture.generation();
+    let retained = capture.history().frames().len();
+    capture.reconfigure(CaptureOptions {
+        duration: Duration::from_secs(20),
+        ..options
+    })?;
+    assert_eq!(
+        capture.generation(),
+        generation,
+        "duration-only change retains allocation"
+    );
+    assert_eq!(
+        capture.history().frames().len(),
+        retained,
+        "duration-only change preserves retained frames"
+    );
+    let resized = CaptureOptions {
+        bytes: NonZeroUsize::new(2 * 1024 * 1024).ok_or("resized budget")?,
+        ..options
+    };
+    capture.reconfigure(resized)?;
+    assert_eq!(
+        capture.generation(),
+        generation + 1,
+        "physical resize invalidates bindings"
+    );
+    assert!(
+        capture.history().frames().is_empty(),
+        "old ring data cannot survive physical replacement"
+    );
+    assert!(capture.recording(), "resize preserves recording state");
+    submit_application(gpu, &capture);
+    assert_eq!(
+        capture.finish_frame()?.ok_or("new frame")?.epoch,
+        0,
+        "new physical ring begins a new epoch"
+    );
+    assert!(
+        capture.stats().allocated_bytes <= resized.bytes.get() as u64,
+        "new physical ceiling"
+    );
+    capture.set_recording(false)?;
+    capture.reconfigure(options)?;
+    assert!(!capture.recording(), "resize preserves paused state");
+    assert!(
+        capture.finish_frame()?.is_none(),
+        "paused replacement does not manufacture frames"
+    );
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
 }

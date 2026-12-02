@@ -110,6 +110,21 @@ fn allocate(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu
 }
 
 impl GpuTraceRing {
+    /// Compute the physical timestamp buffer allocation before creating resources.
+    ///
+    /// # Errors
+    /// The requested ring index or byte count overflows.
+    pub fn required_bytes(frames: NonZeroU32, pairs: NonZeroU32) -> Result<u64> {
+        let pairs = pairs.get();
+        let records = pairs
+            .checked_add(1)
+            .and_then(|count| count.checked_mul(frames.get()))
+            .context("GPU trace index overflow")?;
+        Ok(u64::from(records) * size_of::<GpuInterval>() as u64
+            + u64::from(pairs) * (2 * size_of::<u64>() + size_of::<ScopeMeta>()) as u64
+            + size_of::<ResolveParams>() as u64)
+    }
+
     /// Allocate the query scratch space and retained GPU interval ring.
     ///
     /// # Errors

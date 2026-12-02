@@ -132,6 +132,7 @@ struct State {
     config: RecorderConfig,
     epoch: u64,
     revision: u64,
+    generation: u64,
     flush_pending: bool,
     omitted_cpu: u64,
     omitted_gpu: u64,
@@ -153,6 +154,33 @@ struct Session {
 #[derive(Clone, Debug)]
 pub struct TraceCapture(Rc<Session>);
 
+fn allocate_history(
+    gpu: GpuContext<'_>,
+    placement: LeasePlacement,
+    options: CaptureOptions,
+) -> Result<(RecorderConfig, TraceHistory, Option<GpuTraceRing>)> {
+    let supported = gpu
+        .device
+        .features()
+        .contains(wgpu::Features::TIMESTAMP_QUERY);
+    let gpu_bytes = if supported {
+        GpuTraceRing::required_bytes(options.frames, options.gpu_pairs)?
+    } else {
+        0
+    };
+    let config = options.recorder(gpu, placement, usize::try_from(gpu_bytes)?)?;
+    let timestamps = supported
+        .then(|| GpuTraceRing::new(gpu, options.frames, options.gpu_pairs))
+        .transpose()?;
+    let history = TraceHistory::new(
+        gpu.device,
+        config,
+        NonZeroUsize::try_from(usize::try_from(options.frames.get())?)?,
+        options.duration,
+    )?;
+    Ok((config, history, timestamps))
+}
+
 impl TraceCapture {
     /// Create a bounded session and begin host epoch zero.
     ///
@@ -165,20 +193,7 @@ impl TraceCapture {
         options: CaptureOptions,
     ) -> Result<Self> {
         let placement = LeasePlacement::for_device(adapter, gpu.device);
-        let mut timestamps = gpu
-            .device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY)
-            .then(|| GpuTraceRing::new(gpu, options.frames, options.gpu_pairs))
-            .transpose()?;
-        let gpu_bytes = timestamps.as_ref().map_or(0, GpuTraceRing::allocated_bytes);
-        let config = options.recorder(gpu, placement, usize::try_from(gpu_bytes)?)?;
-        let history = TraceHistory::new(
-            gpu.device,
-            config,
-            NonZeroUsize::try_from(usize::try_from(options.frames.get())?)?,
-            options.duration,
-        )?;
+        let (config, history, mut timestamps) = allocate_history(gpu, placement, options)?;
         let recorder = TraceRecorder::new(gpu.device, config)?;
         if let Some(ring) = &mut timestamps {
             let _frame = ring.begin_frame(0)?;
@@ -195,6 +210,7 @@ impl TraceCapture {
                 config,
                 epoch: 0,
                 revision: 0,
+                generation: 0,
                 flush_pending: false,
                 omitted_cpu: 0,
                 omitted_gpu: 0,
@@ -212,6 +228,75 @@ impl TraceCapture {
     #[must_use = "Use actual buffer dimensions"]
     pub fn recorder_config(&self) -> RecorderConfig {
         self.0.state.borrow().config
+    }
+
+    /// Identity of the physical history buffers. Viewers invalidate their
+    /// bindings and selection when this changes.
+    #[must_use = "Invalidate stale bindings after storage replacement"]
+    pub fn generation(&self) -> u64 {
+        self.0.state.borrow().generation
+    }
+
+    /// Register the calling thread before the measured workload begins.
+    #[must_use = "Check that the calling thread has a recording lane"]
+    pub fn prepare_current_thread(&self) -> bool {
+        self.0.state.borrow().recorder.prepare_current_thread()
+    }
+
+    /// Apply capture options between host submissions. A duration-only edit
+    /// preserves retained data; a physical ring resize discards old history.
+    /// Unsubmitted commands must not refer to the replaced buffers.
+    ///
+    /// # Errors
+    /// The new configuration cannot fit its physical budget or device limits.
+    pub fn reconfigure(&self, options: CaptureOptions) -> Result<()> {
+        let mut state = self.0.state.borrow_mut();
+        if state.options == options {
+            return Ok(());
+        }
+        ensure!(
+            !options.duration.is_zero(),
+            "trace duration must be positive"
+        );
+        if (CaptureOptions {
+            duration: options.duration,
+            ..state.options
+        }) == options
+        {
+            state.history.set_duration_after_submit(options.duration);
+            if let Some(oldest) = state.history.frames().front().map(|frame| frame.epoch)
+                && let Some(ring) = &mut state.gpu
+            {
+                ring.expire_before(oldest);
+            }
+            state.options = options;
+            state.revision = state.revision.wrapping_add(1);
+            return Ok(());
+        }
+        let gpu = GpuContext {
+            device: &self.0.device,
+            queue: &self.0.queue,
+        };
+        let (config, history, mut timestamps) =
+            allocate_history(gpu, state.config.placement, options)?;
+        let recording = state.recorder.recording();
+        if recording && let Some(ring) = &mut timestamps {
+            let _frame = ring.begin_frame(0)?;
+        }
+        state.history.clear_after_submit();
+        state.recorder.restart(config)?;
+        state.chunks.clear();
+        state.history = history;
+        state.gpu = timestamps;
+        state.options = options;
+        state.config = config;
+        state.epoch = 0;
+        state.flush_pending = false;
+        state.omitted_cpu = 0;
+        state.omitted_gpu = 0;
+        state.generation = state.generation.wrapping_add(1);
+        state.revision = state.revision.wrapping_add(1);
+        Ok(())
     }
 
     /// Whether new instrumentation is being accepted.

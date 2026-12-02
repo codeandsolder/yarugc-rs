@@ -368,6 +368,16 @@ impl TraceHistory {
         Ok(())
     }
 
+    /// Change the elapsed-time limit without replacing physical ring storage.
+    /// All previously encoded users must already have been submitted.
+    pub fn set_duration_after_submit(&mut self, duration: Duration) {
+        self.duration_ns = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
+        if let Some(boundary) = self.frames.back().copied() {
+            self.expire(boundary);
+        }
+        self.retire_after_submit();
+    }
+
     /// Remap completed staging sources and expired shared allocations after
     /// submitting the encoder containing their last use. The normal host
     /// poll drives callbacks; this method never waits or submits separately.

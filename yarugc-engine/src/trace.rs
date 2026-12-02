@@ -225,6 +225,30 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(device: &wgpu::Device, config: RecorderConfig, token: u64) -> Self {
+        Self {
+            device: device.clone(),
+            config,
+            state: Arc::new(RecordingState {
+                epoch: AtomicU64::new(0),
+                token: AtomicU64::new(token),
+                omitted: AtomicU64::new(0),
+                closed: AtomicBool::new(false),
+            }),
+            lanes: Mutex::new(Vec::new()),
+            next_lane: AtomicUsize::new(0),
+        }
+    }
+
+    fn close(&self) {
+        self.state.token.store(0, Ordering::Release);
+        self.state.closed.store(true, Ordering::Release);
+        // Worker TLS may outlive the session; release mapped allocations.
+        for lane in lock(&self.lanes).iter() {
+            lane.close();
+        }
+    }
+
     fn register_lane(&self, token: u64) -> Option<Arc<producer::Lane>> {
         let index = self
             .next_lane
@@ -281,18 +305,7 @@ impl TraceRecorder {
             "native trace already attached"
         );
         let token = next_token();
-        let shared = Arc::new(Shared {
-            device: device.clone(),
-            config,
-            state: Arc::new(RecordingState {
-                epoch: AtomicU64::new(0),
-                token: AtomicU64::new(token),
-                omitted: AtomicU64::new(0),
-                closed: AtomicBool::new(false),
-            }),
-            lanes: Mutex::new(Vec::new()),
-            next_lane: AtomicUsize::new(0),
-        });
+        let shared = Arc::new(Shared::new(device, config, token));
         let previous_boundary = now_ns();
         *current = Some(Arc::downgrade(&shared));
         ACTIVE_TOKEN.store(token, Ordering::Release);
@@ -303,6 +316,27 @@ impl TraceRecorder {
             token,
             sealed: Vec::new(),
         })
+    }
+
+    /// Restart the fixed per-thread rings after a physical budget change.
+    /// Existing history must be retired by the host first. Static scope IDs
+    /// survive; old guards cannot write into the new recording generation.
+    ///
+    /// # Errors
+    /// The new configuration exceeds device limits.
+    pub fn restart(&mut self, config: RecorderConfig) -> Result<()> {
+        config.validate(&self.shared.device)?;
+        let token = if self.recording() { next_token() } else { 0 };
+        let shared = Arc::new(Shared::new(&self.shared.device, config, token));
+        ACTIVE_TOKEN.store(0, Ordering::Release);
+        self.shared.close();
+        self.sealed.clear();
+        *lock(&SESSION) = Some(Arc::downgrade(&shared));
+        self.shared = shared;
+        self.previous_boundary = now_ns();
+        self.token = token;
+        ACTIVE_TOKEN.store(token, Ordering::Release);
+        Ok(())
     }
 
     /// Pause or resume without discarding published history. A scope spanning
@@ -389,14 +423,8 @@ impl TraceRecorder {
 impl Drop for TraceRecorder {
     fn drop(&mut self) {
         ACTIVE_TOKEN.store(0, Ordering::Release);
-        self.shared.state.token.store(0, Ordering::Release);
-        self.shared.state.closed.store(true, Ordering::Release);
         *lock(&SESSION) = None;
-        // Worker TLS may outlive the session. Release all large mapped
-        // allocations now, leaving only tiny lane identities in those TLSes.
-        for lane in lock(&self.shared.lanes).iter() {
-            lane.close();
-        }
+        self.shared.close();
     }
 }
 
