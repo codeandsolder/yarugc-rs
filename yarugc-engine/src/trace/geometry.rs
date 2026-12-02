@@ -3,7 +3,9 @@
 
 //! GPU-only geometry and label preparation from resident trace records.
 
+pub(super) mod batch;
 mod pick;
+mod pixels;
 mod prepare;
 pub use pick::{PendingTraceHit, RecordedTraceHit, TraceHit, TracePick};
 pub use prepare::{TraceGlyphRange, TraceLabelOutput, TraceLabels};
@@ -156,13 +158,20 @@ const fn buffer_entry(
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DrawLocation {
+    epoch: u64,
+    lane: u32,
+    cpu_bounds: Option<[u64; 2]>,
+}
+
 #[derive(Debug)]
 struct Draw {
+    buffer: wgpu::Buffer,
     binding: wgpu::BindGroup,
     records: Range<u32>,
     lane_offset: u32,
-    epoch: u64,
-    lane: u32,
+    location: DrawLocation,
 }
 
 /// Prepare and draw retained trace records on the host GPU.
@@ -182,11 +191,13 @@ pub struct TraceGeometry {
     lane_bytes: Vec<u8>,
     draws: Vec<Draw>,
     prepared: Option<prepare::Prepared>,
+    pixel_grid: pixels::Grid,
     ready: bool,
     picker: Option<pick::Picker>,
     extent: [f32; 2],
     left: f32,
     row_height: f32,
+    cpu_view: Option<TraceViewport>,
 }
 
 impl TraceGeometry {
@@ -238,18 +249,27 @@ impl TraceGeometry {
             lane_bytes: Vec::new(),
             draws: Vec::new(),
             prepared: None,
+            pixel_grid: pixels::Grid::default(),
             ready: false,
             picker: None,
             extent: [0.0; 2],
             left: 0.0,
             row_height: 0.0,
+            cpu_view: None,
         }
     }
 
     fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("direct trace geometry"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("geometry.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("geometry.wgsl"),
+                    "\n",
+                    include_str!("interval_single.wgsl")
+                )
+                .into(),
+            ),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("direct trace geometry layout"),
@@ -311,6 +331,8 @@ impl TraceGeometry {
     pub fn prepare(&mut self, gpu: GpuContext<'_>, scene: TraceScene<'_>) -> Result<()> {
         self.draws.clear();
         self.ready = false;
+        self.pixel_grid = pixels::Grid::default();
+        self.cpu_view = None;
         let TraceScene {
             history,
             view,
@@ -329,6 +351,7 @@ impl TraceGeometry {
         {
             return Ok(());
         }
+        self.cpu_view = Some(view);
         let width = (view.extent[0] - view.left) as f32;
         let mut uniform = ViewUniform {
             origin: words(view.origin_ns),
@@ -379,6 +402,14 @@ impl TraceGeometry {
         gpu.queue
             .write_buffer(&self.viewport, 0, bytemuck::bytes_of(&uniform));
         self.upload_directory(gpu, styles)?;
+        self.pixel_grid = pixels::Grid::plan(
+            view,
+            rows,
+            device_view,
+            styles,
+            self.candidate_count(),
+            &gpu.device.limits(),
+        );
         Ok(())
     }
 
@@ -386,6 +417,7 @@ impl TraceGeometry {
         &self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
+        intervals: &wgpu::BindGroupLayout,
         label: &'static str,
         source: &'static str,
         entry: &'static str,
@@ -396,11 +428,7 @@ impl TraceGeometry {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(label),
-            bind_group_layouts: &[
-                Some(&self.global_layout),
-                Some(&self.interval_layout),
-                Some(layout),
-            ],
+            bind_group_layouts: &[Some(&self.global_layout), Some(intervals), Some(layout)],
             immediate_size: 0,
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -425,8 +453,7 @@ impl TraceGeometry {
         buffer: &wgpu::Buffer,
         records: Range<u32>,
         lane_offset: u32,
-        epoch: u64,
-        lane: u32,
+        location: DrawLocation,
     ) {
         let binding = self.bindings.entry(buffer.clone()).or_insert_with(|| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -439,11 +466,11 @@ impl TraceGeometry {
             })
         });
         self.draws.push(Draw {
+            buffer: buffer.clone(),
             binding: binding.clone(),
             records,
             lane_offset,
-            epoch,
-            lane,
+            location,
         });
     }
 
@@ -486,8 +513,11 @@ impl TraceGeometry {
                             .checked_add(block.records)
                             .context("trace instance range overflow")?,
                     lane_offset,
-                    block.epoch,
-                    row.lane,
+                    DrawLocation {
+                        epoch: block.epoch,
+                        lane: row.lane,
+                        cpu_bounds: Some(block.bounds),
+                    },
                 );
             }
         }
@@ -546,8 +576,11 @@ impl TraceGeometry {
                         .checked_add(block.records)
                         .context("GPU trace instance range overflow")?,
                 lane_offset,
-                block.epoch,
-                0,
+                DrawLocation {
+                    epoch: block.epoch,
+                    lane: 0,
+                    cpu_bounds: None,
+                },
             );
             Ok(())
         };
@@ -571,15 +604,7 @@ impl TraceGeometry {
         } else {
             styles
         };
-        let empty_style = TraceScopeStyle {
-            color: 0,
-            visible: 0,
-        };
-        let style_bytes = if styles.is_empty() {
-            bytemuck::bytes_of(&empty_style)
-        } else {
-            bytemuck::cast_slice(styles)
-        };
+        let style_bytes = bytemuck::cast_slice(styles);
         ensure!(
             u64::try_from(style_bytes.len())?
                 <= gpu.device.limits().max_storage_buffer_binding_size,
@@ -622,7 +647,9 @@ impl TraceGeometry {
     /// Prepare all visible bar instances and optional shared-atlas glyphs.
     ///
     /// The same GPU invocation computes exact clipping once for both outputs.
-    /// Geometry pages preserve draw order without atomic rectangle reservations.
+    /// Sparse views retain ordered rectangles. Dense opaque, row-aligned
+    /// views reduce overlapping bars to deterministic physical pixel winners.
+    /// Both preserve original event identity for exact picking.
     /// Call after updating the viewport and before drawing; unchanged views
     /// retain their prepared GPU geometry. Glyph metadata remains append-only
     /// until the renderer is reset.
@@ -682,6 +709,28 @@ impl TraceGeometry {
             .iter()
             .map(|draw| draw.records.end - draw.records.start)
             .fold(0, u32::saturating_add)
+    }
+
+    /// Compute dispatch count used for current interval preparation.
+    #[must_use = "Use dispatch count to measure command batching"]
+    pub fn dispatch_count(&self) -> usize {
+        if self.draws.is_empty() || !self.ready {
+            return 0;
+        }
+        self.prepared
+            .as_ref()
+            .map_or(0, prepare::Prepared::dispatch_count)
+    }
+
+    /// Number of rectangle instances submitted after screen-space reduction.
+    #[must_use = "Use the actual draw count for diagnostics"]
+    pub fn instance_count(&self) -> u32 {
+        if self.draws.is_empty() || !self.ready {
+            return 0;
+        }
+        self.prepared
+            .as_ref()
+            .map_or(0, prepare::Prepared::instance_count)
     }
 
     /// Draw prepared GPU intervals into the host's existing render pass.

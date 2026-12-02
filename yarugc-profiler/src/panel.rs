@@ -1184,6 +1184,18 @@ impl ProfilerPanel {
     pub fn candidate_counts(&self) -> [u32; 2] {
         [self.timeline.candidate_count(), self.chrome.count()]
     }
+
+    /// Compute dispatches submitted to prepare the interval geometry.
+    #[must_use = "Use dispatch count to measure command batching"]
+    pub fn interval_dispatches(&self) -> usize {
+        self.timeline.dispatch_count()
+    }
+
+    /// Actual rectangle instances after GPU screen-space reduction.
+    #[must_use = "Use the submitted interval instance count"]
+    pub fn interval_instances(&self) -> u32 {
+        self.timeline.instance_count()
+    }
 }
 
 const fn scope_color(id: u32) -> u32 {

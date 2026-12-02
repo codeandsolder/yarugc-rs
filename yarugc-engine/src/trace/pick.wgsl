@@ -28,7 +28,7 @@ var<workgroup> winners: array<u32, 64>;
 fn pick_interval(@builtin(local_invocation_index) worker: u32) {
     var winner = 0u;
     for (var candidate = worker; candidate < pick.count; candidate += 64u) {
-        let rect = rectangle(pick.start + candidate);
+        let rect = rectangle(load_interval(pick.start + candidate, 0u), 0u);
         if rect.visible && all(pick.point >= rect.bounds.xy) && all(pick.point < rect.bounds.zw) {
             winner = candidate + 1u;
         }
@@ -42,6 +42,6 @@ fn pick_interval(@builtin(local_invocation_index) worker: u32) {
         workgroupBarrier();
     }
     if worker == 0u && winners[0] != 0u {
-        hit = Hit(intervals[pick.start + winners[0] - 1u], pick.epoch, pick.lane_id, lane.clock, 1u, 0u);
+        hit = Hit(load_interval(pick.start + winners[0] - 1u, 0u), pick.epoch, pick.lane_id, lane.clock, 1u, 0u);
     }
 }

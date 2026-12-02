@@ -3,7 +3,7 @@
 
 //! A pixel oracle for direct interval vertex pulling, including u64 wrap.
 
-use super::{Result, device, device_with_features, gpu_trace};
+use super::{Result, device_with_features, device_with_trace_arrays, gpu_trace};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
     time::Duration,
@@ -322,17 +322,225 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     Ok(())
 }
 
+/// A small physical viewport forces reduction while many exact original
+/// records overlap across two retained blocks and two nesting rows.
+fn dense_records(epoch: u32) -> Vec<Interval> {
+    (0..if epoch == 0 { 255_u32 } else { 257_u32 })
+        .map(|index| {
+            let start = ((index * 7 + epoch * 3) % 8) * 100;
+            let width = if index % 7 == 0 { 350 } else { 40 };
+            Interval {
+                start_ns: ORIGIN + u64::from(start),
+                end_ns: ORIGIN + u64::from(start + width),
+                scope_id: (index + epoch) % 3,
+                depth: (index / 3) % 2,
+            }
+        })
+        .collect()
+}
+
+fn dense_history(
+    gpu: GpuContext<'_>,
+    placement: LeasePlacement,
+    encoder: &mut wgpu::CommandEncoder,
+) -> Result<(TraceHistory, WriteRing, Vec<Interval>)> {
+    let config = RecorderConfig {
+        records_per_slot: NonZeroUsize::new(257).ok_or("slot capacity")?,
+        ..config(placement)
+    };
+    let mut ring = WriteRing::new(
+        gpu.device,
+        "dense pixel test source",
+        placement,
+        wgpu::BufferUsages::STORAGE,
+        257 * size_of::<Interval>(),
+        config.slots_per_lane,
+    )?;
+    let mut history = TraceHistory::new(
+        gpu.device,
+        config,
+        NonZeroUsize::new(2).ok_or("frame capacity")?,
+        Duration::from_secs(10),
+    )?;
+    let mut expected = Vec::new();
+    for epoch in 0..2 {
+        let records = dense_records(epoch);
+        let mut lease = ring.try_acquire()?.ok_or("missing dense mapped slot")?;
+        assert!(
+            lease.append(bytemuck::cast_slice(&records)),
+            "dense payload fits"
+        );
+        let mut chunks = vec![TraceChunk {
+            epoch: u64::from(epoch),
+            lane: 0,
+            max_depth: 1,
+            bounds: [ORIGIN, ORIGIN + 1050],
+            records: u32::try_from(records.len())?,
+            lease: lease.publish().ok_or("missing dense published trace")?,
+        }];
+        history.ingest(
+            gpu.device,
+            encoder,
+            FrameBoundary {
+                epoch: u64::from(epoch),
+                cpu: [
+                    ORIGIN + u64::from(epoch) * 1000,
+                    ORIGIN + u64::from(epoch + 1) * 1000,
+                ],
+                omitted: 0,
+            },
+            &mut chunks,
+        )?;
+        expected.extend(records);
+    }
+    Ok((history, ring, expected))
+}
+
+fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let (mut history, _ring, records) = dense_history(gpu, placement, &mut encoder)?;
+    let mut geometry = TraceGeometry::new(gpu.device, wgpu::TextureFormat::Rgba8Unorm);
+    let view = TraceViewport {
+        origin_ns: ORIGIN,
+        duration_ns: 800,
+        extent: EXTENT,
+        left: 248,
+        row_height: 16,
+    };
+    let rows = [TraceLaneRows {
+        lane: 0,
+        first_depth: 0,
+        count: 2,
+        top: 0,
+    }];
+    let styles = [
+        TraceScopeStyle {
+            color: 0xff00_00ff,
+            visible: 1,
+        },
+        TraceScopeStyle {
+            color: 0xff00_ff00,
+            visible: 1,
+        },
+        TraceScopeStyle {
+            color: 0xffff_0000,
+            visible: 0,
+        },
+    ];
+    geometry.prepare(
+        gpu,
+        TraceScene {
+            history: &history,
+            view,
+            rows: &rows,
+            styles: &styles,
+            gpu: None,
+        },
+    )?;
+    let output = render(gpu, &mut geometry, &mut encoder)?;
+    assert_eq!(
+        geometry.candidate_count(),
+        512,
+        "all original records retained"
+    );
+    assert_eq!(
+        geometry.instance_count(),
+        16,
+        "only screen-resolution bars submitted"
+    );
+    let array_enabled = gpu
+        .device
+        .limits()
+        .max_binding_array_elements_per_shader_stage
+        >= 64;
+    let expected_dispatches = if placement == LeasePlacement::Staging || array_enabled {
+        1
+    } else {
+        2
+    };
+    assert_eq!(
+        geometry.dispatch_count(),
+        expected_dispatches,
+        "batch both original blocks without copying their records"
+    );
+    let bytes = pixels(gpu, encoder, &output, &mut history)?;
+    for depth in 0..2_u32 {
+        for x in 0..8_u32 {
+            // Generated event starts are whole pixel coordinates; the short
+            // interval is expanded to one pixel, just as in rectangle().
+            let timestamp = ORIGIN + u64::from(x) * 100 + 50;
+            let expected = records.iter().enumerate().rev().find(|(_, event)| {
+                let end = event.end_ns.max(event.start_ns + 100);
+                event.depth == depth
+                    && event.scope_id != 2
+                    && event.start_ns <= timestamp
+                    && timestamp < end
+            });
+            let color = expected.map_or(0xff00_0000, |(_, event)| {
+                styles[event.scope_id as usize].color
+            });
+            assert_eq!(
+                pixel(&bytes, (248 + x) as usize, (8 + 16 * depth) as usize),
+                color.to_le_bytes(),
+                "last opaque interval wins at each pixel"
+            );
+            let hit = pick(gpu, &mut geometry, [248 + x, 8 + 16 * depth])?;
+            assert_eq!(
+                hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
+                expected.map(|(index, event)| (
+                    u64::from(index >= 255),
+                    [event.start_ns, event.end_ns],
+                    event.scope_id
+                )),
+                "reduced pixels still select exact original interval"
+            );
+        }
+    }
+    assert_eq!(pixel(&bytes, 247, 8), [0, 0, 0, 255], "lane label excluded");
+    assert_eq!(pixel(&bytes, 250, 16), [0, 0, 0, 255], "row gap preserved");
+    // A zoomed viewport naturally switches back to exact rectangle drawing.
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    geometry.prepare(
+        gpu,
+        TraceScene {
+            history: &history,
+            view: TraceViewport { left: 32, ..view },
+            rows: &rows,
+            styles: &styles,
+            gpu: None,
+        },
+    )?;
+    let output = render(gpu, &mut geometry, &mut encoder)?;
+    assert_eq!(
+        geometry.instance_count(),
+        512,
+        "sparse geometry uses original ordered rectangles"
+    );
+    let _bytes = pixels(gpu, encoder, &output, &mut history)?;
+    history.clear_after_submit();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a working wgpu adapter"]
 fn direct_trace_geometry_pixels() -> Result<()> {
-    let (adapter, device, queue) = device()?;
-    let gpu = GpuContext {
-        device: &device,
-        queue: &queue,
-    };
-    exercise(gpu, LeasePlacement::Staging)?;
-    if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
-        exercise(gpu, LeasePlacement::Shared)?;
+    for arrays in [false, true] {
+        let (adapter, device, queue) = device_with_trace_arrays(wgpu::Features::empty(), arrays)?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        exercise(gpu, LeasePlacement::Staging)?;
+        dense_pixels(gpu, LeasePlacement::Staging)?;
+        if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
+            exercise(gpu, LeasePlacement::Shared)?;
+            dense_pixels(gpu, LeasePlacement::Shared)?;
+        }
     }
     Ok(())
 }

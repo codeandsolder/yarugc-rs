@@ -15,19 +15,11 @@ struct Arguments {
     first_vertex: u32,
     first_instance: u32,
 }
-struct LabelView {
-    cell_size: vec2f,
-    capacity: u32,
-    color: u32,
-    range_count: u32,
-    id_count: u32,
-    padding: vec2u,
-}
 struct BlockRange {
     start: u32,
     count: u32,
     destination: u32,
-    padding: u32,
+    group_end: u32,
 }
 
 @group(2) @binding(0) var<uniform> label_view: LabelView;
@@ -35,23 +27,55 @@ struct BlockRange {
 @group(2) @binding(2) var<storage, read> glyph_ids: array<u32>;
 @group(2) @binding(3) var<storage, read_write> cells: array<Cell>;
 @group(2) @binding(4) var<storage, read_write> arguments: Arguments;
-@group(2) @binding(5) var<uniform> block: BlockRange;
-
-// A tightly packed 20-byte instance, also consumed as a vertex buffer.
-struct PreparedRect {
-    bounds: array<f32, 4>,
-    color: u32,
+struct Batch {
+    count: u32,
+    groups: u32,
+    padding: vec2u,
+    blocks: array<BlockRange, 64>,
 }
-@group(2) @binding(6) var<storage, read_write> rectangles: array<PreparedRect>;
+@group(2) @binding(5) var<uniform> batch: Batch;
+
+@group(2) @binding(6) var<storage, read_write> rectangles: array<u32>;
+@group(2) @binding(7) var<storage, read_write> winners: array<atomic<u32>>;
 
 fn write_rectangle(index: u32, rect: Rectangle) {
-    var bounds = array<f32, 4>(2.0, 2.0, 2.0, 2.0);
-    if rect.visible {
-        let first = rect.bounds.xy * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
-        let last = rect.bounds.zw * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
-        bounds = array<f32, 4>(first.x, first.y, last.x, last.y);
+    let grid = label_view.grid;
+    if grid.width == 0u {
+        var result = empty_rectangle();
+        if rect.visible { result = project_rectangle(rect.bounds, rect.color, view.extent); }
+        let offset = index * 5u;
+        rectangles[offset] = bitcast<u32>(result.bounds[0]);
+        rectangles[offset + 1u] = bitcast<u32>(result.bounds[1]);
+        rectangles[offset + 2u] = bitcast<u32>(result.bounds[2]);
+        rectangles[offset + 3u] = bitcast<u32>(result.bounds[3]);
+        rectangles[offset + 4u] = result.color;
+        return;
     }
-    rectangles[index] = PreparedRect(bounds, rect.color);
+    if !rect.visible { return; }
+    // Pixel-center coverage is identical to targeted picking. Last original
+    // record wins regardless of compute scheduling. Each page is resolved
+    // independently and pages are drawn in original order.
+    rectangles[index] = rect.color;
+    let row = u32((rect.bounds.y - 1.0 - f32(grid.top)) / grid.row_height);
+    let first = u32(clamp(ceil(rect.bounds.x - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
+    let last = u32(clamp(ceil(rect.bounds.z - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
+    // The dyadic cover needs at most two nodes per level, even for
+    // a full-width scope. A one-pixel interval touches one leaf.
+    let base = row * grid.leaf_base * 2u;
+    var left = first + grid.leaf_base;
+    var right = last + grid.leaf_base;
+    while left < right {
+        if (left & 1u) != 0u {
+            atomicMax(&winners[base + left], index + 1u);
+            left += 1u;
+        }
+        if (right & 1u) != 0u {
+            right -= 1u;
+            atomicMax(&winners[base + right], index + 1u);
+        }
+        left >>= 1u;
+        right >>= 1u;
+    }
 }
 
 fn reserve_cells(count: u32) -> u32 {
@@ -70,13 +94,25 @@ fn reserve_cells(count: u32) -> u32 {
 @compute @workgroup_size(64)
 fn prepare_geometry(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) shape: vec3u,
     @builtin(local_invocation_index) lane_index: u32) {
-    let candidate = (group.y * shape.x + group.x) * 64u + lane_index;
+    let workgroup = group.y * shape.x + group.x;
+    if workgroup >= batch.groups { return; }
+    var lo = 0u;
+    var hi = batch.count;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u;
+        if workgroup < batch.blocks[mid].group_end { hi = mid; }
+        else { lo = mid + 1u; }
+    }
+    let block = batch.blocks[lo];
+    var previous = 0u;
+    if lo != 0u { previous = batch.blocks[lo - 1u].group_end; }
+    let candidate = (workgroup - previous) * 64u + lane_index;
     if candidate >= block.count { return; }
-    let index = block.start + candidate;
-    let rect = rectangle(index);
+    let event = load_interval(block.start + candidate, lo);
+    let rect = rectangle(event, lo);
     write_rectangle(block.destination + candidate, rect);
     if !rect.visible || label_view.capacity == 0u || rect.bounds.z - rect.bounds.x < label_view.cell_size.x + 5.0 { return; }
-    let scope = intervals[index].scope_id;
+    let scope = event.scope_id;
     if scope >= label_view.range_count { return; }
     let range = glyph_ranges[scope];
     if range.offset > label_view.id_count || range.count > label_view.id_count - range.offset { return; }

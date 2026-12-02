@@ -130,6 +130,11 @@ impl App {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_features: TraceCapture::optional_features(&adapter),
+                required_limits: {
+                    let mut limits = wgpu::Limits::default();
+                    TraceCapture::configure_limits(&adapter, &mut limits);
+                    limits
+                },
                 ..Default::default()
             }))?;
         let gpu = GpuContext {

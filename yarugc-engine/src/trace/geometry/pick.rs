@@ -3,7 +3,7 @@
 
 //! Targeted asynchronous event inspection of the resident interval directory.
 
-use super::{LaneUniform, TraceGeometry, buffer_entry, words};
+use super::{LaneUniform, TraceGeometry, TraceViewport, buffer_entry, words};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext, readback::PendingMap};
 use anyhow::{Context, Result, ensure};
 
@@ -90,6 +90,32 @@ struct PickParams {
     padding: u32,
 }
 
+// A conservative inverse of the GPU x transform for metadata-only CPU
+// block culling. The two-pixel allowance covers pixel centers and minimum
+// one-pixel bars. Eight f32 epsilons of the physical extent cover rounding
+// in the relative timestamp conversion, scale, multiply, and translation.
+// Long cross-frame scopes retain their original bounds.
+fn cpu_time_window(view: TraceViewport, x: u32) -> [u64; 2] {
+    let width = view.extent[0].saturating_sub(view.left).max(1);
+    let margin = 2 + view.extent[0].div_ceil(1 << 20);
+    let pixel = x.saturating_sub(view.left);
+    let start = pixel.saturating_sub(margin).min(width);
+    let end = pixel.saturating_add(margin).min(width);
+    let duration = view.origin_ns.saturating_add(view.duration_ns) - view.origin_ns;
+    let relative = |pixels: u32, ceil: bool| {
+        let numerator = u128::from(pixels) * u128::from(duration);
+        let denominator = u128::from(width);
+        let ns = if ceil {
+            numerator.div_ceil(denominator)
+        } else {
+            numerator / denominator
+        };
+        view.origin_ns
+            .saturating_add(u64::try_from(ns).unwrap_or(u64::MAX))
+    };
+    [relative(start, false), relative(end, true)]
+}
+
 #[derive(Debug)]
 pub(super) struct Picker {
     pipeline: wgpu::ComputePipeline,
@@ -125,9 +151,12 @@ impl Picker {
         let pipeline = geometry.compute_pipeline(
             device,
             &layout,
+            &geometry.interval_layout,
             "trace inspection",
             concat!(
                 include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../interval_single.wgsl"),
                 "\n",
                 include_str!("../pick.wgsl")
             ),
@@ -166,6 +195,9 @@ impl Picker {
         geometry: &TraceGeometry,
         point: [u32; 2],
     ) -> Result<usize> {
+        let time = geometry
+            .cpu_view
+            .map(|view| cpu_time_window(view, point[0]));
         let point = point.map(|value| value as f32 + 0.5);
         let alignment = (gpu.device.limits().min_uniform_buffer_offset_alignment as usize)
             .max(size_of::<PickParams>());
@@ -178,6 +210,12 @@ impl Picker {
             return Ok(alignment);
         }
         for (index, draw) in geometry.draws.iter().enumerate() {
+            if time
+                .zip(draw.location.cpu_bounds)
+                .is_some_and(|(time, bounds)| bounds[1] < time[0] || bounds[0] > time[1])
+            {
+                continue;
+            }
             let offset = draw.lane_offset as usize;
             let row: LaneUniform = bytemuck::pod_read_unaligned(
                 &geometry.lane_bytes[offset..offset + size_of::<LaneUniform>()],
@@ -191,8 +229,8 @@ impl Picker {
                 point,
                 start: draw.records.start,
                 count: draw.records.end - draw.records.start,
-                epoch: words(draw.epoch),
-                lane: draw.lane,
+                epoch: words(draw.location.epoch),
+                lane: draw.location.lane,
                 padding: 0,
             };
             let start = self.scratch.len();
@@ -270,5 +308,62 @@ impl Picker {
         });
         encoder.copy_buffer_to_buffer(&self.result, 0, &staging, 0, self.result.size());
         Ok(RecordedTraceHit { staging })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Reproduce the shader's f32 timestamp projection."
+    )]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Reproduce the shader's split u64 words."
+    )]
+    #[expect(clippy::cast_sign_loss, reason = "Projected pixels are nonnegative.")]
+    fn conservative_pick_window_keeps_every_projected_interval() {
+        for duration in [10_u64, 10_000, 1 << 32, 1 << 52, u64::MAX] {
+            for width in [1_u32, 17, 980, 8192, 65535] {
+                let origin = 1 << 50;
+                let view = TraceViewport {
+                    origin_ns: origin,
+                    duration_ns: duration,
+                    extent: [width + 32, 64],
+                    left: 32,
+                    row_height: 16,
+                };
+                let limit = origin.saturating_add(duration);
+                let actual = limit - origin;
+                let scale = width as f32 / actual.max(1) as f32;
+                for index in 0..257_u64 {
+                    let start =
+                        u64::try_from(u128::from(actual) * u128::from(index) / 257).unwrap();
+                    let end = start.saturating_add(actual / 13).min(actual);
+                    let project = |delta: u64| {
+                        32.0 + ((delta >> 32) as f32 * 4294967296.0 + (delta as u32) as f32) * scale
+                    };
+                    let first = project(start);
+                    let last = project(end).max(first + 1.0).min((width + 32) as f32);
+                    for x in [
+                        first.floor() as u32,
+                        ((first + last) * 0.5).floor() as u32,
+                        last.floor() as u32,
+                    ] {
+                        let point = x as f32 + 0.5;
+                        if point >= first && point < last {
+                            let [lo, hi] = cpu_time_window(view, x);
+                            assert!(
+                                origin + end >= lo && origin + start <= hi,
+                                "visible interval must survive block culling"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -41,7 +41,6 @@ struct ScopeStyle {
 @group(0) @binding(0) var<uniform> view: Viewport;
 @group(0) @binding(1) var<uniform> lane: LaneRows;
 @group(0) @binding(2) var<storage, read> styles: array<ScopeStyle>;
-@group(1) @binding(0) var<storage, read> intervals: array<Interval>;
 
 struct Vertex {
     @builtin(position) position: vec4f,
@@ -75,15 +74,15 @@ struct Rectangle {
     visible: bool,
 }
 
-fn rectangle(index: u32) -> Rectangle {
-    var event = intervals[index];
+fn rectangle(original: Interval, source: u32) -> Rectangle {
+    var event = original;
     let device_clock = lane.clock != 0u;
     var origin = view.origin;
     var limit = view.end;
     var scale = view.scale;
     if device_clock {
         if view.gpu_enabled == 0u || less(event.end, event.start) { return Rectangle(vec4f(0), 0u, false); }
-        let anchor = intervals[view.gpu_anchor];
+        let anchor = load_interval(view.gpu_anchor, source);
         if anchor.scope_id == 0u { return Rectangle(vec4f(0), 0u, false); }
         event.start = difference(event.start, anchor.start);
         event.end = difference(event.end, anchor.start);
