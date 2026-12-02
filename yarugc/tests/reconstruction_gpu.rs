@@ -100,6 +100,36 @@ fn readback(
 }
 
 #[test]
+fn output_bounds_respect_both_texture_extents() {
+    for (mode, scale, viewport, expected) in [
+        (Reconstruction::Supersample, 200, [1920, 1080], [1920, 1080]),
+        (Reconstruction::Supersample, 200, [8192, 4096], [2048, 1024]),
+        (
+            Reconstruction::TemporalUpscale,
+            50,
+            [8192, 4096],
+            [4096, 2048],
+        ),
+        (Reconstruction::Supersample, 125, [4096, 4096], [3276, 3276]),
+        (Reconstruction::Native, 100, [4096, 1], [4096, 1]),
+    ] {
+        let graphics = GraphicsSettings {
+            reconstruction: mode,
+            scale_percent: scale,
+            ..GraphicsSettings::default()
+        };
+        let output = graphics.bounded_output(viewport, 4096).unwrap();
+        assert_eq!(output, expected);
+        assert!(graphics.scene_extent(output, 4096).is_some());
+    }
+    assert!(
+        GraphicsSettings::default()
+            .bounded_output([100, 100], 0)
+            .is_none()
+    );
+}
+
+#[test]
 #[ignore = "requires a wgpu adapter"]
 fn reconstruction_resolves_and_rejects_stale_history() {
     let instance = wgpu::Instance::default();
