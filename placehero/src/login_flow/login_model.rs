@@ -41,7 +41,7 @@ impl LoginData {
     ///
     /// This function returns an error if the login file cannot be loaded or parsed.
     // TODO: Would it be worth loading this async? Probably not.
-    pub(super) fn load() -> anyhow::Result<Self> {
+    pub(super) fn load_summary() -> anyhow::Result<ArcStr> {
         let file_path = login_file_path().ok_or_else(|| {
             anyhow::anyhow!("Run Placehero with cargo run from its example project")
         })?;
