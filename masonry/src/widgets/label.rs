@@ -63,6 +63,19 @@ pub struct Label {
     accessibility: LayoutAccessibility,
 }
 
+impl std::fmt::Debug for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Label")
+            .field("text_bytes", &self.text.len())
+            .field("cached_layouts", &self.layouts.len())
+            .field("active_layout", &self.active_layout)
+            .field("text_alignment", &self.text_alignment)
+            .field("hint", &self.hint)
+            .field("accessibility_hidden", &self.accessibility_hidden)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Text layout computation inputs and output.
 struct TextLayout {
     /// Computed text layout.

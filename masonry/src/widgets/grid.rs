@@ -26,7 +26,7 @@ use crate::util::debug_panic;
     include_doc_path!("screenshots/grid_with_changed_spacing.png"),
     ")",
 )]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Grid {
     children: Vec<Child>,
     columns: Vec<GridTrackSize>,
@@ -44,7 +44,7 @@ struct Child {
 }
 
 /// Describes how a grid track (row/column) should be sized.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridTrackSize {
     /// At least the minimum intrinsic size of the content and
     /// at most the maximum intrinsic size of the content.

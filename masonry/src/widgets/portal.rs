@@ -61,7 +61,32 @@ pub struct Portal<W: Widget + ?Sized> {
     nanos_since_last_pointer_move: Option<u64>,
 }
 
-#[derive(Default)]
+impl<W: Widget + ?Sized> std::fmt::Debug for Portal<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Portal")
+            .field("child", &self.child)
+            .field("content_size", &self.content_size)
+            .field("viewport_pos", &self.viewport_pos)
+            .field("constraints", &self.constraints)
+            .field("scrollbar_horizontal", &self.scrollbar_horizontal)
+            .field(
+                "scrollbar_horizontal_visible",
+                &self.scrollbar_horizontal_visible,
+            )
+            .field("scrollbar_vertical", &self.scrollbar_vertical)
+            .field(
+                "scrollbar_vertical_visible",
+                &self.scrollbar_vertical_visible,
+            )
+            .field(
+                "nanos_since_last_pointer_move",
+                &self.nanos_since_last_pointer_move,
+            )
+            .finish()
+    }
+}
+
+#[derive(Debug, Default)]
 struct ViewportConstraints {
     constrain_horizontal: bool,
     constrain_vertical: bool,

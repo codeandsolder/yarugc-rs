@@ -47,6 +47,7 @@ use crate::util::Sanitize;
     include_doc_path!("screenshots/flex_col_main_axis_spaceAround.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Flex {
     direction: Axis,
     cross_alignment: CrossAxisAlignment,
@@ -109,6 +110,7 @@ fn effective_basis(basis: Option<FlexBasis>, flex: f64) -> FlexBasis {
 //       Currently it's fine because we always write to them before reading.
 //       However, having the compiler enforce that by using a local variable would be much better.
 //       Problems arise if e.g. measure() writes and then layout() reads-before-writing.
+#[derive(Debug)]
 enum Child {
     Widget {
         widget: WidgetPod<dyn Widget>,

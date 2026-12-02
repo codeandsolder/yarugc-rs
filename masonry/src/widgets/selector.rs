@@ -29,6 +29,19 @@ pub struct Selector {
     active_option: Option<(WidgetId, WidgetId)>,
 }
 
+impl std::fmt::Debug for Selector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Selector")
+            .field("option_count", &self.options.len())
+            .field("selected_option", &self.selected_option)
+            .field("child", &self.child)
+            .field("activation", &self.activation)
+            .field("popup_anchor", &self.popup_anchor)
+            .field("active_option", &self.active_option)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The requested option index does not exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidSelection {

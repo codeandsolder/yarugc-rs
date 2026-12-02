@@ -28,6 +28,15 @@ pub struct Canvas {
     scene: Scene,
 }
 
+impl std::fmt::Debug for Canvas {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Canvas")
+            .field("size", &self.size)
+            .field("has_alt_text", &self.alt_text.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 // --- MARK: BUILDERS
 impl Canvas {
     /// Sets the text that will describe the canvas to screen readers.

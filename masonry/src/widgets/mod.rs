@@ -3,11 +3,6 @@
 
 //! Common widgets.
 
-#![expect(
-    missing_debug_implementations,
-    reason = "Widgets are not expected to implement Debug"
-)]
-
 mod align;
 mod badge;
 mod badged;
@@ -94,3 +89,47 @@ pub use self::variable_label::*;
 pub use self::virtual_scroll::*;
 pub use self::window_chrome::*;
 pub use self::zstack::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::Widget;
+
+    #[test]
+    fn generic_container_debug_does_not_require_debug_children() {
+        fn assert_debug<T: std::fmt::Debug>() {}
+
+        assert_debug::<Portal<dyn Widget>>();
+        assert_debug::<Split<dyn Widget, dyn Widget>>();
+    }
+
+    #[test]
+    fn widget_debug_reports_state_without_dumping_text_or_callbacks() {
+        let text = "sample content";
+        let label = format!("{:?}", Label::new(text));
+        assert!(
+            label.contains("text_bytes: 14"),
+            "label debug reports text size"
+        );
+        assert!(!label.contains(text), "label debug does not dump content");
+        let area = format!("{:?}", TextArea::new_editable(text));
+        assert!(
+            area.contains("editable: true"),
+            "text area debug reports editing mode"
+        );
+        assert!(
+            !area.contains(text),
+            "text area debug does not dump content"
+        );
+        let step = StepInput::new(1, 1, 0, 10).with_display(|state| format!("{}", state.value));
+        let debug = format!("{step:?}");
+        assert!(
+            debug.contains("value: 1"),
+            "step debug reports current value"
+        );
+        assert!(
+            debug.contains("custom_display: true"),
+            "step debug reports custom formatter presence"
+        );
+    }
+}

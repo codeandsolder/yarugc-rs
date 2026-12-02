@@ -43,6 +43,7 @@ use crate::properties::{
 /// When toggled, this widget will have the `#toggled` [class].
 ///
 /// [class]: masonry_core::doc::masonry_concepts#classes
+#[derive(Debug)]
 pub struct Switch {
     on: bool,
     activation: super::selection_control::Activation,

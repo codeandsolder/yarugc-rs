@@ -40,6 +40,7 @@ const IMAGE_SCALE: f64 = 1.0;
 /// than the image size).
 ///
 /// You can change the sizing of the image with the [`ObjectFit`] property.
+#[derive(Debug)]
 pub struct Image {
     brush: ImageBrush,
     decorative: bool,

@@ -17,6 +17,7 @@ use crate::layout::{LayoutSize, LenReq, Length, SizeDef};
 use crate::widgets::{Button, ButtonPress};
 
 /// Pagination for navigating between different page numbers.
+#[derive(Debug)]
 pub struct Pagination {
     /// Total number of pages.
     page_count: usize,
@@ -35,6 +36,7 @@ pub struct Pagination {
 }
 
 /// One button for a specific page.
+#[derive(Debug)]
 struct PageButton {
     widget: WidgetPod<Button>,
     disabled: bool,

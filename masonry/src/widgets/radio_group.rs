@@ -11,6 +11,7 @@ use crate::widgets::RadioButton;
 ///
 /// At most one button in the nearest group is selected. If multiple buttons
 /// are initially checked, the last one in registration order is selected.
+#[derive(Debug)]
 pub struct RadioGroup {
     pub(crate) child: WidgetPod<dyn Widget>,
     selected_button: Option<WidgetId>,
