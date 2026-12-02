@@ -513,7 +513,7 @@ mod tests {
             placement
                 .translated(Vec2::new(200.0, 0.0))
                 .vertices([100, 100]),
-            []
+            Vec::<[f32; 4]>::new()
         );
     }
 
@@ -527,13 +527,13 @@ mod tests {
         ] {
             let clipped = placement.clone().clipped(clip);
             assert_eq!(clipped.clip_polygon(), []);
-            assert_eq!(clipped.vertices([100, 100]), []);
+            assert_eq!(clipped.vertices([100, 100]), Vec::<[f32; 4]>::new());
         }
         assert_eq!(
             placement
                 .translated(Vec2::new(100.0, 0.0))
                 .vertices([100, 100]),
-            []
+            Vec::<[f32; 4]>::new()
         );
     }
 
