@@ -182,9 +182,9 @@ impl Prepared {
         let array_layout = batch::layout(device);
         let source = if array_layout.is_some() {
             concat!(
-                include_str!("../geometry.wgsl"),
-                "\n",
                 include_str!("../interval_array.wgsl"),
+                "\n",
+                include_str!("../geometry.wgsl"),
                 "\n",
                 include_str!("../pixels.wgsl"),
                 "\n",

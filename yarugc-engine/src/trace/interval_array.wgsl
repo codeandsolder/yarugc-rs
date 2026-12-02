@@ -1,3 +1,5 @@
+enable wgpu_binding_array;
+
 struct IntervalBuffer {
     records: array<Interval>,
 }
