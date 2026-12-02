@@ -34,11 +34,15 @@ fn button(widget: WidgetRef<'_, dyn Widget>, caption: &str) -> Option<WidgetId> 
         .find_map(|child| button(child, caption))
 }
 
+fn layout_button(root: &mut masonry_core::app::RenderRoot, caption: &str) -> WidgetId {
+    let _ = root.redraw();
+    button(root.get_content_root().unwrap(), caption)
+        .unwrap_or_else(|| panic!("button not found: {caption}"))
+}
+
 fn click(window: &mut SettingsWindow, caption: &str) {
     let root = window.window().root();
-    let _ = root.redraw();
-    let id = button(root.get_widget(root.content_root_id()).unwrap(), caption)
-        .unwrap_or_else(|| panic!("button not found: {caption}"));
+    let id = layout_button(root, caption);
     root.handle_access_event(ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
@@ -48,8 +52,7 @@ fn click(window: &mut SettingsWindow, caption: &str) {
     window.sync_actions();
 }
 
-#[test]
-fn widget_actions_stage_and_apply_settings() {
+fn editor() -> SettingsEditor {
     let defaults = Settings {
         bindings: vec![Binding {
             id: "jump".into(),
@@ -63,6 +66,10 @@ fn widget_actions_stage_and_apply_settings() {
         samples: vec![1, 4],
         unsynchronized: true,
     };
+    SettingsEditor::new(defaults.clone(), defaults, capabilities)
+}
+
+fn fonts() -> masonry_core::parley::FontContext {
     let mut font_context = masonry_core::app::empty_font_context();
     let font: &[u8] =
         include_bytes!("../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
@@ -73,13 +80,18 @@ fn widget_actions_stage_and_apply_settings() {
         FallbackKey::new(Script::from_bytes(*b"Latn"), None),
         families.iter().map(|(family, _)| *family),
     );
+    font_context
+}
+
+#[test]
+fn widget_actions_stage_and_apply_settings() {
     let mut window = SettingsWindow::new(
-        SettingsEditor::new(defaults.clone(), defaults, capabilities),
+        editor(),
         SettingsTheme::default(),
         RenderRootOptions {
             default_properties: Arc::new(masonry::theme::default_property_set()),
             diagnostics: RenderDiagnostics::default(),
-            font_context,
+            font_context: fonts(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(720, 640),
             scale_factor: 1.0,
@@ -111,4 +123,116 @@ fn widget_actions_stage_and_apply_settings() {
     );
     click(&mut window, "Revert");
     assert!(!window.editor().dirty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn overlay_pointer(
+    overlay: &mut yarugc::settings::SettingsOverlay,
+    caption: &str,
+    origin: [f64; 2],
+    scale: f64,
+) {
+    let position = {
+        let root = overlay.window().window().root();
+        let id = layout_button(root, caption);
+        root.get_widget(id).unwrap().ctx().bounding_box().center()
+    };
+    overlay.cursor(
+        position.x.mul_add(scale, origin[0]),
+        position.y.mul_add(scale, origin[1]),
+    );
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires a working wgpu adapter"]
+fn modal_overlay_routes_fractional_dpi_and_restores_focus() {
+    use masonry_core::core::{
+        TextEvent,
+        keyboard::{Code, KeyState, KeyboardEvent},
+    };
+    use masonry_imaging::texture_render::Backend;
+    use yarugc::{AlphaMode, Compositor, settings::SettingsOverlay};
+
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = Compositor::new(&device, format)
+        .create_surface([1024, 960], AlphaMode::Premultiplied)
+        .unwrap();
+    let mut overlay = SettingsOverlay::new(
+        &device,
+        format,
+        Backend::Vello,
+        editor(),
+        SettingsTheme::default(),
+        fonts(),
+    )
+    .unwrap();
+    let origin = [137.0, 55.0];
+    let scale = 1.25;
+    overlay.resize(target.size(), scale);
+    overlay.focus();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    overlay
+        .draw(&adapter, &device, &queue, &mut encoder, target.view())
+        .unwrap();
+    queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+    overlay_pointer(&mut overlay, "SSAA", origin, scale);
+    overlay.click(true);
+    overlay.cancel_pointers();
+    overlay.click(false);
+    assert_eq!(
+        overlay.window().editor().draft().graphics.reconstruction,
+        Reconstruction::Native
+    );
+    assert!(overlay.window().window().root().window_focused());
+    overlay.click(true);
+    overlay.click(false);
+    assert_eq!(
+        overlay.window().editor().draft().graphics.reconstruction,
+        Reconstruction::Supersample
+    );
+    overlay_pointer(&mut overlay, "Apply", origin, scale);
+    overlay.click(true);
+    overlay.click(false);
+    overlay.window().apply_pending(|_| Ok(()));
+    assert!(!overlay.window().editor().dirty());
+
+    overlay_pointer(&mut overlay, "Key bindings", origin, scale);
+    overlay.click(true);
+    overlay.click(false);
+    overlay_pointer(&mut overlay, "Unbound", origin, scale);
+    overlay.click(true);
+    overlay.click(false);
+    assert!(overlay.window().editor().capturing());
+    overlay.cancel();
+    assert!(!overlay.window().editor().capturing());
+    assert!(!overlay.window().window().root().window_focused());
+    overlay.focus();
+    assert!(overlay.window().window().root().window_focused());
+    overlay_pointer(&mut overlay, "Unbound", origin, scale);
+    overlay.click(true);
+    overlay.click(false);
+    assert!(overlay.window().editor().capturing());
+    for state in [KeyState::Down, KeyState::Up] {
+        overlay.text(&TextEvent::Keyboard(KeyboardEvent {
+            code: Code::KeyX,
+            state,
+            ..KeyboardEvent::default()
+        }));
+    }
+    assert_eq!(
+        overlay.window().editor().draft().bindings[0]
+            .shortcut
+            .unwrap()
+            .code(),
+        Code::KeyX
+    );
 }
