@@ -515,6 +515,9 @@ name = "bitflags"
 version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "843867be96c8daad0d758b57df9392b6d8d271134fce549de6ce169ff98a92af"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "block-buffer"
@@ -6882,11 +6885,13 @@ dependencies = [
  "bytemuck",
  "console_error_panic_hook",
  "futures-channel",
+ "keyboard-types",
  "masonry",
  "masonry_core",
  "masonry_imaging",
  "peniko",
  "pollster",
+ "serde",
  "skrifa 0.50.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",

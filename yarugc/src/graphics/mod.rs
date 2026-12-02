@@ -3,11 +3,14 @@
 
 //! Shared scene resolution and GPU reconstruction, before native UI composition.
 
+mod present;
+pub use present::ScenePresenter;
 mod resolve;
 pub use resolve::{FrameReconstruction, ReconstructionError, TemporalTuning};
 
 /// Scene reconstruction, independent of the UI render extent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "settings", derive(serde::Serialize, serde::Deserialize))]
 pub enum Reconstruction {
     /// Render at the output resolution.
     #[default]
@@ -43,6 +46,7 @@ impl Reconstruction {
 
 /// Graphics settings to apply together at a frame boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "settings", derive(serde::Serialize, serde::Deserialize))]
 pub struct GraphicsSettings {
     /// Scene reconstruction.
     pub reconstruction: Reconstruction,

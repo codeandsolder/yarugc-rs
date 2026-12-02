@@ -13,7 +13,7 @@ readme = "README.md"
 [features]
 default = []
 readouts = ["dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
-settings = ["dep:xilem_masonry"]
+settings = ["dep:xilem_masonry", "dep:serde", "dep:keyboard-types"]
 
 [dependencies]
 bytemuck = "1.25.0"
@@ -22,6 +22,8 @@ masonry_imaging.workspace = true
 wgpu.workspace = true
 peniko.workspace = true
 xilem_masonry = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+keyboard-types = { version = "0.8", features = ["serde"], optional = true }
 
 skrifa = { workspace = true, optional = true }
 

@@ -6,19 +6,21 @@
 //! The host supplies supported rendering modes and action definitions. Changes
 //! are staged until the host applies them; a failed apply leaves the draft intact.
 
+mod overlay;
 mod view;
 mod window;
 
 pub use masonry_core::core::keyboard::{Code, Modifiers};
 use masonry_core::core::keyboard::{KeyState, KeyboardEvent};
 use masonry_core::core::{Handled, TextEvent};
+pub use overlay::SettingsOverlay;
 pub use view::{SettingsTheme, settings_view};
 pub use window::SettingsWindow;
 
 pub use crate::graphics::{GraphicsCapabilities, GraphicsSettings, Reconstruction};
 
 /// Physical keyboard shortcut, independent of keyboard layout and lock state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Shortcut {
     code: Code,
     modifiers: Modifiers,
@@ -85,7 +87,7 @@ fn modifier_for(code: Code) -> Modifiers {
 }
 
 /// Host-defined action and its default binding.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Binding {
     /// Stable host action identifier.
     pub id: String,
@@ -96,7 +98,7 @@ pub struct Binding {
 }
 
 /// One atomic settings snapshot.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     /// Graphics configuration.
     pub graphics: GraphicsSettings,
@@ -117,6 +119,26 @@ impl Settings {
             .iter()
             .find(|binding| binding.shortcut.is_some_and(|key| key.matches(event)))
             .map(|binding| binding.id.as_str())
+    }
+
+    /// Reconcile persisted bindings with the current application's action registry.
+    /// Removed actions are discarded and newly introduced actions retain their defaults.
+    pub fn restore(defaults: &Self, saved: Self, capabilities: &GraphicsCapabilities) -> Self {
+        let mut result = defaults.clone();
+        if capabilities.supports(saved.graphics) {
+            result.graphics = saved.graphics;
+        }
+        for binding in &mut result.bindings {
+            if let Some(previous) = saved.bindings.iter().find(|old| old.id == binding.id) {
+                binding.shortcut = previous
+                    .shortcut
+                    .and_then(|key| Shortcut::new(key.code(), key.modifiers()));
+            }
+        }
+        if !result.bindings_valid() {
+            result.bindings.clone_from(&defaults.bindings);
+        }
+        result
     }
 
     /// Check that action IDs and assigned shortcuts are unique.
@@ -171,6 +193,11 @@ impl SettingsEditor {
             apply_requested: None,
             error: None,
         }
+    }
+
+    /// Whether a keyboard shortcut is being captured.
+    pub const fn capturing(&self) -> bool {
+        self.capture.is_some()
     }
 
     /// Current draft, including unapplied edits.

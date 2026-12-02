@@ -146,6 +146,21 @@ impl FrameReconstruction {
         settings: GraphicsSettings,
         tuning: TemporalTuning,
     ) -> Result<Self, ReconstructionError> {
+        Self::with_format(device, output, settings, tuning, Self::COLOR_FORMAT)
+    }
+
+    /// Reconstruct an existing host scene color format. Sampling and render
+    /// writes use the format's normal linear/sRGB conversion.
+    ///
+    /// # Errors
+    /// Invalid extent or temporal settings.
+    pub fn with_format(
+        device: &wgpu::Device,
+        output: [u32; 2],
+        settings: GraphicsSettings,
+        tuning: TemporalTuning,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, ReconstructionError> {
         let limit = device.limits().max_texture_dimension_2d;
         let source = settings
             .scene_extent(output, limit)
@@ -165,9 +180,9 @@ impl FrameReconstruction {
         {
             return Err(ReconstructionError::InvalidTemporalSettings);
         }
-        let scene = Target::new(device, "scene color", source, Self::COLOR_FORMAT);
+        let scene = Target::new(device, "scene color", source, format);
         let resolve = (settings.reconstruction != Reconstruction::Native)
-            .then(|| Resolve::new(device, &scene, source, output, temporal));
+            .then(|| Resolve::new(device, &scene, source, output, temporal, format));
         Ok(Self {
             scene,
             resolve,
@@ -275,6 +290,24 @@ impl FrameReconstruction {
         color
     }
 
+    /// Views of every output image, in the same order as output_index().
+    pub fn output_views(&self) -> impl Iterator<Item = &wgpu::TextureView> {
+        let colors = self
+            .resolve
+            .as_ref()
+            .map_or(&[][..], |r| r.color.as_slice());
+        std::iter::once(&self.scene.view)
+            .filter(move |_| colors.is_empty())
+            .chain(colors.iter().map(|target| &target.view))
+    }
+
+    /// Index of the most recently resolved image.
+    pub fn output_index(&self) -> usize {
+        self.resolve
+            .as_ref()
+            .map_or(0, |r| if r.motion.is_some() { r.next ^ 1 } else { 0 })
+    }
+
     /// Scene texture, for external producers and GPU transfers.
     pub const fn scene_texture(&self) -> &wgpu::Texture {
         &self.scene.texture
@@ -316,17 +349,11 @@ impl Resolve {
         source: [u32; 2],
         output: [u32; 2],
         temporal: bool,
+        format: wgpu::TextureFormat,
     ) -> Self {
         let count = if temporal { 2 } else { 1 };
         let color = (0..count)
-            .map(|_| {
-                Target::new(
-                    device,
-                    "reconstructed scene",
-                    output,
-                    FrameReconstruction::COLOR_FORMAT,
-                )
-            })
+            .map(|_| Target::new(device, "reconstructed scene", output, format))
             .collect::<Vec<_>>();
         let depth = (0..if temporal { 2 } else { 0 })
             .map(|_| {
@@ -398,7 +425,7 @@ impl Resolve {
             })
         };
         let targets = [
-            target(FrameReconstruction::COLOR_FORMAT),
+            target(format),
             target(FrameReconstruction::HISTORY_DEPTH_FORMAT),
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
