@@ -349,17 +349,18 @@ impl Styles {
 
     #[inline]
     /// Updates the style property `name` by modifying its previous value with `create_modifier`.
-    pub fn update_with_modify_style<T: PartialEq>(
+    /// Set `value_changed` when the caller's own modifier parameters have changed.
+    /// The modifier is also rebuilt if an earlier modifier changed the same property.
+    pub fn update_with_modify_style(
         this: &mut Modifier<'_, Self>,
         name: &'static str,
-        prev: T,
-        next: T,
-        create_modifier: impl FnOnce(Option<&CowStr>, T) -> StyleModifier,
+        value_changed: bool,
+        create_modifier: impl FnOnce(Option<&CowStr>) -> StyleModifier,
     ) {
         if this.flags.was_created() {
-            Self::push(this, create_modifier(this.modifier.get_style(name), next));
-        } else if prev != next || this.modifier.was_updated(name) {
-            let new_modifier = create_modifier(this.modifier.get_style(name), next);
+            Self::push(this, create_modifier(this.modifier.get_style(name)));
+        } else if value_changed || this.modifier.was_updated(name) {
+            let new_modifier = create_modifier(this.modifier.get_style(name));
             Self::mutate(this, |modifier| *modifier = new_modifier);
         } else {
             Self::skip(this, 1);
@@ -527,9 +528,8 @@ where
             Styles::update_with_modify_style(
                 &mut styles,
                 "transform",
-                prev.radians,
-                self.radians,
-                rotate_transform_modifier,
+                prev.radians != self.radians,
+                |transform| rotate_transform_modifier(transform, self.radians),
             );
         });
     }
@@ -637,9 +637,8 @@ where
             Styles::update_with_modify_style(
                 styles,
                 "transform",
-                prev.value,
-                self.value,
-                scale_transform_modifier,
+                prev.value != self.value,
+                |transform| scale_transform_modifier(transform, self.value),
             );
         });
     }

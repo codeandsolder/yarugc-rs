@@ -82,19 +82,19 @@ pub enum ChromePresentation {
 
 impl ChromePresentation {
     /// Whether the window is maximized or will restore to maximized bounds.
-    #[must_use]
+    #[must_use = "Inspect the underlying maximized state"]
     pub const fn is_maximized(self) -> bool {
         matches!(self, Self::Maximized | Self::CollapsedMaximized)
     }
 
     /// Whether the embedded window is collapsed to its title bar.
-    #[must_use]
+    #[must_use = "Inspect whether content is collapsed"]
     pub const fn is_minimized(self) -> bool {
         matches!(self, Self::CollapsedNormal | Self::CollapsedMaximized)
     }
 
     /// Set the underlying maximized state while retaining collapse state.
-    #[must_use]
+    #[must_use = "Apply the updated presentation state"]
     pub const fn with_maximized(self, maximized: bool) -> Self {
         match (self.is_minimized(), maximized) {
             (false, false) => Self::Normal,
@@ -105,7 +105,7 @@ impl ChromePresentation {
     }
 
     /// Collapse or expand the window without losing its underlying bounds.
-    #[must_use]
+    #[must_use = "Apply the updated presentation state"]
     pub const fn with_minimized(self, minimized: bool) -> Self {
         match (minimized, self.is_maximized()) {
             (false, false) => Self::Normal,
@@ -987,6 +987,35 @@ impl ToolWindow {
         self.chrome.id()
     }
 
+    fn restore_for_move(&mut self, position: Point, workspace: Size) {
+        if self.state.presentation.is_maximized() {
+            // Restore before moving, keeping the pointer above the restored title strip.
+            let old = self.bounds(workspace);
+            let relative = ((position.x - old.x0) / old.width().max(1.0)).clamp(0.0, 1.0);
+            self.state.presentation = self.state.presentation.with_maximized(false);
+            let restored = self.bounds(workspace);
+            self.normal_bounds = fit_window(
+                Rect::from_origin_size(
+                    Point::new(
+                        restored.width().mul_add(-relative, position.x),
+                        self.metrics.title_height.get().mul_add(-0.5, position.y),
+                    ),
+                    restored.size(),
+                ),
+                self.minimum,
+                workspace,
+            );
+        }
+    }
+
+    fn set_drag_bounds(&mut self, bounds: Rect) {
+        self.normal_bounds = if self.state.presentation.is_minimized() {
+            Rect::from_origin_size(bounds.origin(), self.normal_bounds.size())
+        } else {
+            bounds
+        };
+    }
+
     fn bounds(&self, workspace: Size) -> Rect {
         if self.state.presentation.is_maximized() && !self.state.presentation.is_minimized() {
             return workspace.to_rect();
@@ -1193,24 +1222,7 @@ impl ToolWorkspace {
         };
         match action {
             ChromeAction::BeginMove(position) => {
-                if entry.state.presentation.is_maximized() {
-                    // Restore before moving, keeping the pointer above the restored title strip.
-                    let old = entry.bounds(workspace);
-                    let relative = ((position.x - old.x0) / old.width().max(1.0)).clamp(0.0, 1.0);
-                    entry.state.presentation = entry.state.presentation.with_maximized(false);
-                    let restored = entry.bounds(workspace);
-                    entry.normal_bounds = fit_window(
-                        Rect::from_origin_size(
-                            Point::new(
-                                restored.width().mul_add(-relative, position.x),
-                                entry.metrics.title_height.get().mul_add(-0.5, position.y),
-                            ),
-                            restored.size(),
-                        ),
-                        entry.minimum,
-                        workspace,
-                    );
-                }
+                entry.restore_for_move(position, workspace);
                 this.widget.drag = Some(ToolDrag {
                     window: id,
                     start: position,
@@ -1238,12 +1250,7 @@ impl ToolWorkspace {
                         entry.minimum
                     };
                     let bounds = drag_bounds(drag, position, minimum, workspace);
-                    if entry.state.presentation.is_minimized() {
-                        entry.normal_bounds =
-                            Rect::from_origin_size(bounds.origin(), entry.normal_bounds.size());
-                    } else {
-                        entry.normal_bounds = bounds;
-                    }
+                    entry.set_drag_bounds(bounds);
                     if matches!(action, ChromeAction::EndDrag(_)) {
                         this.widget.drag = None;
                     }
@@ -1251,14 +1258,7 @@ impl ToolWorkspace {
             }
             ChromeAction::CancelDrag => {
                 if let Some(drag) = this.widget.drag.filter(|drag| drag.window == id) {
-                    if entry.state.presentation.is_minimized() {
-                        entry.normal_bounds = Rect::from_origin_size(
-                            drag.original.origin(),
-                            entry.normal_bounds.size(),
-                        );
-                    } else {
-                        entry.normal_bounds = drag.original;
-                    }
+                    entry.set_drag_bounds(drag.original);
                     this.widget.drag = None;
                 }
             }
