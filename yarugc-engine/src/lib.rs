@@ -33,6 +33,8 @@ pub mod profiler;
 pub mod readback;
 /// Scene render attachments and presentation geometry.
 pub mod scene;
+/// Format-derived GPU texture upload and readback layout.
+pub mod texture;
 /// Bounded GPU timestamp queries and asynchronous sample collection.
 pub mod timing;
 /// Direct native GPU trace recording.

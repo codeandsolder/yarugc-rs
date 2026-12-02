@@ -150,22 +150,26 @@ mod tests {
             origin: wgpu::Origin3d { x: 1, y: 1, z: 1 },
             aspect: wgpu::TextureAspect::All,
         };
+        let region = yarugc_engine::texture::TextureRegion::new(source, extent)?;
         let readback = TextureReadback::new(&device, source, extent)?;
         assert!(
             TextureReadback::new(&device, source, wgpu::Extent3d { width: 5, ..extent }).is_err()
         );
+        let strided = wgpu::TexelCopyBufferLayout {
+            offset: 4,
+            bytes_per_row: Some(20),
+            rows_per_image: Some(3),
+        };
         for seed in [0_u8, 48] {
             let pixels = (seed..seed + 48).collect::<Vec<_>>();
-            queue.write_texture(
-                source,
-                &pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(12),
-                    rows_per_image: Some(2),
-                },
-                extent,
-            );
+            // Deliberately omit the padding after the last row of the last layer.
+            let mut packed = vec![255; 96];
+            for (row, expected) in pixels.chunks_exact(12).enumerate() {
+                let offset = 4 + (row / 2 * 3 + row % 2) * 20;
+                packed[offset..offset + 12].copy_from_slice(expected);
+            }
+            assert!(region.write(&queue, &packed[..95], strided).is_err());
+            region.write(&queue, &packed, strided)?;
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             readback.record(&mut encoder);
@@ -176,6 +180,68 @@ mod tests {
                     assert_eq!(actual, expected);
                 }
             })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Vulkan BC texture compression"]
+    fn texture_transfer_preserves_compressed_mip_tail_blocks() -> Result<()> {
+        use yarugc_engine::{readback::TextureReadback, texture::TextureRegion};
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let features = wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            features,
+        ))?;
+        let (device, queue) = pollster::block_on(
+            DeviceRequest {
+                descriptor: wgpu::DeviceDescriptor {
+                    required_features: features,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+            .open(&adapter),
+        )?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("BC3 mip tail fixture"),
+            size: wgpu::Extent3d {
+                width: 8,
+                height: 4,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 4,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bc3RgbaUnorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for level in 0..4 {
+            let region = TextureRegion::full_mip(&texture, level, wgpu::TextureAspect::All)?;
+            let count = u8::try_from(region.layout().dense_bytes()?)?;
+            let bytes = (0..count).collect::<Vec<_>>();
+            assert!(
+                region
+                    .write_dense(&queue, &bytes[..bytes.len() - 1])
+                    .is_err()
+            );
+            region.write_dense(&queue, &bytes)?;
+            let source = wgpu::TexelCopyTextureInfo {
+                mip_level: level,
+                ..texture.as_image_copy()
+            };
+            let readback = TextureReadback::new(&device, source, region.layout().extent())?;
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            readback.record(&mut encoder);
+            queue.submit([encoder.finish()]);
+            let actual = readback.begin()?.wait(&device, |rows| {
+                rows.rows().flatten().copied().collect::<Vec<_>>()
+            })?;
+            assert_eq!(actual, bytes);
         }
         Ok(())
     }
