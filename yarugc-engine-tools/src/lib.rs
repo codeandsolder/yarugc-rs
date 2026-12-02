@@ -121,6 +121,66 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn texture_readback_preserves_subregion_layers_and_reuse() -> Result<()> {
+        use yarugc_engine::readback::TextureReadback;
+        let (device, queue) = vulkan_device()?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("readback fixture"),
+            size: wgpu::Extent3d {
+                width: 10,
+                height: 8,
+                depth_or_array_layers: 3,
+            },
+            mip_level_count: 2,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Uint,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let extent = wgpu::Extent3d {
+            width: 3,
+            height: 2,
+            depth_or_array_layers: 2,
+        };
+        let source = wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 1,
+            origin: wgpu::Origin3d { x: 1, y: 1, z: 1 },
+            aspect: wgpu::TextureAspect::All,
+        };
+        let readback = TextureReadback::new(&device, source, extent)?;
+        assert!(
+            TextureReadback::new(&device, source, wgpu::Extent3d { width: 5, ..extent }).is_err()
+        );
+        for seed in [0_u8, 48] {
+            let pixels = (seed..seed + 48).collect::<Vec<_>>();
+            queue.write_texture(
+                source,
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(12),
+                    rows_per_image: Some(2),
+                },
+                extent,
+            );
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            readback.record(&mut encoder);
+            queue.submit([encoder.finish()]);
+            readback.begin()?.wait(&device, |rows| {
+                assert_eq!(rows.rows().len(), 4);
+                for (actual, expected) in rows.rows().zip(pixels.chunks_exact(12)) {
+                    assert_eq!(actual, expected);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires Vulkan timestamps"]
     fn timestamp_ring_reservations_release_and_preserve_metadata() -> Result<()> {
         use yarugc_engine::timing::{TimestampRing, timestamp_buffers};
