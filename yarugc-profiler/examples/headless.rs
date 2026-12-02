@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use std::{
+    num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -104,12 +105,7 @@ fn encode_application(
     Ok(())
 }
 
-fn verify_frame(
-    capture: &Capture,
-    frame_id: u64,
-    overlay_cpu: Duration,
-    adapter_name: &str,
-) -> Result<()> {
+fn verify_frame(capture: &Capture, frame_id: u64) -> Result<Duration> {
     let history = capture.history();
     let frame = history.frame(frame_id).context("missing host frame")?;
     let GpuFrame::Ready([start, end]) = frame.gpu else {
@@ -140,24 +136,93 @@ fn verify_frame(
             .any(|span| span.name() == "Application simulation"),
         "missing CPU scope"
     );
-    #[expect(
-        clippy::print_stdout,
-        reason = "The executable reports actual device and trace results."
-    )]
-    {
-        println!(
-            "frame {frame_id}: CPU {} ns, GPU {} ns, overlay CPU {:?}, overlay GPU {overlay_gpu} ns, {} GPU scopes, {} retained bytes, adapter {adapter_name}",
-            frame.duration_ns(),
-            end - start,
-            overlay_cpu,
-            spans.len(),
-            history.bytes(),
-        );
+    Ok(Duration::from_nanos(overlay_gpu))
+}
+
+#[derive(Clone, Copy)]
+struct Options {
+    frames: u32,
+    scopes: u32,
+    warmup: u32,
+}
+
+fn options() -> Result<Options> {
+    let mut options = Options {
+        frames: 3,
+        scopes: 1,
+        warmup: 0,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let value = args.next().context("missing option value")?;
+        match flag.as_str() {
+            "--frames" => options.frames = value.parse::<NonZeroU32>()?.get(),
+            "--scopes" => options.scopes = value.parse::<NonZeroU32>()?.get(),
+            "--warmup" => options.warmup = value.parse()?,
+            _ => anyhow::bail!("unknown option: {flag}"),
+        }
     }
-    Ok(())
+    anyhow::ensure!(
+        options.warmup < options.frames,
+        "warmup must be shorter than run"
+    );
+    Ok(options)
+}
+
+fn workload(frame_id: u64, scopes: u32) {
+    puffin::profile_scope!("Application simulation");
+    for i in 0..scopes {
+        puffin::profile_scope!("Simulation task");
+        std::hint::black_box(frame_id.wrapping_add(u64::from(i)));
+    }
+}
+
+#[derive(Debug, Default)]
+struct Measurements {
+    cpu: Vec<Duration>,
+    gpu: Vec<Duration>,
+    peak_rects: u32,
+    peak_glyphs: u32,
+}
+
+impl Measurements {
+    fn record(&mut self, cpu: Duration, gpu: Duration, [rects, glyphs]: [u32; 2]) {
+        self.cpu.push(cpu);
+        self.gpu.push(gpu);
+        self.peak_rects = self.peak_rects.max(rects);
+        self.peak_glyphs = self.peak_glyphs.max(glyphs);
+    }
+
+    fn report(mut self, options: Options, adapter: &str) -> Result<()> {
+        self.cpu.sort_unstable();
+        self.gpu.sort_unstable();
+        let samples = self.cpu.len();
+        anyhow::ensure!(samples > 0, "missing measurement samples");
+        let p50 = samples.div_ceil(2) - 1;
+        let p95 = samples.saturating_mul(95).div_ceil(100) - 1;
+        #[expect(
+            clippy::print_stdout,
+            reason = "The executable reports actual device measurements."
+        )]
+        {
+            println!(
+                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_rects={} peak_glyphs={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?}",
+                options.warmup,
+                options.scopes,
+                self.peak_rects,
+                self.peak_glyphs,
+                self.cpu[p50],
+                self.cpu[p95],
+                self.gpu[p50],
+                self.gpu[p95]
+            );
+        }
+        Ok(())
+    }
 }
 
 fn main() -> Result<()> {
+    let options = options()?;
     let (adapter, device, queue) = device()?;
     let gpu = GpuContext {
         device: &device,
@@ -167,11 +232,9 @@ fn main() -> Result<()> {
     capture.attach_gpu(gpu)?;
     let (mut panel, target) = setup_panel(gpu, &capture)?;
     let adapter_name = adapter.get_info().name;
-    for frame_id in 0..3 {
-        {
-            puffin::profile_scope!("Application simulation");
-            std::hint::black_box(frame_id);
-        }
+    let mut measurements = Measurements::default();
+    for frame_id in 0..u64::from(options.frames) {
+        workload(frame_id, options.scopes);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encode_application(&capture, &mut encoder, &target)?;
         let overlay_started = Instant::now();
@@ -203,18 +266,34 @@ fn main() -> Result<()> {
             timeout: Some(Duration::from_secs(10)),
         })?;
         capture.collect_gpu()?;
-        verify_frame(&capture, frame_id, overlay_cpu, &adapter_name)?;
+        let overlay_gpu = verify_frame(&capture, frame_id)?;
+        if frame_id >= u64::from(options.warmup) {
+            measurements.record(overlay_cpu, overlay_gpu, panel.instance_counts());
+        }
     }
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    measurements.report(options, &adapter_name)?;
+    verify_inspection(gpu, &capture, &mut panel, &target)
+}
+
+fn verify_inspection(
+    gpu: GpuContext<'_>,
+    capture: &Capture,
+    panel: &mut ProfilerPanel,
+    target: &wgpu::TextureView,
+) -> Result<()> {
+    let retained = capture.history().frames().count();
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     panel.encode(
         gpu,
         &mut encoder,
-        &target,
+        target,
         wgpu::LoadOp::Load,
         OverlayMode::Inspection,
     )?;
-    let submission = queue.submit([encoder.finish()]);
-    device.poll(wgpu::PollType::Wait {
+    let submission = gpu.queue.submit([encoder.finish()]);
+    gpu.device.poll(wgpu::PollType::Wait {
         submission_index: Some(submission),
         timeout: Some(Duration::from_secs(10)),
     })?;
@@ -227,7 +306,7 @@ fn main() -> Result<()> {
         "inspection must not publish a trace"
     );
     anyhow::ensure!(
-        capture.history().frames().count() == 3,
+        capture.history().frames().count() == retained,
         "inspection must not manufacture a host frame"
     );
     Ok(())
