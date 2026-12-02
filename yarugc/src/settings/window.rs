@@ -73,13 +73,21 @@ impl SettingsWindow {
         let mut context = ViewCtx::new(Arc::new(SynchronousProxy));
         let view = MasonryRoot::new(settings_view(&editor, theme));
         let (InitialRootWidget(widget), view_state) = view.build(&mut context, &mut editor);
-        let window = CachedWindow::new(widget.new_widget, options, move |signal| {
+        let mut window = CachedWindow::new(widget.new_widget, options, move |signal| {
             if let RenderRootSignal::Action(action, id) = signal {
                 pending.borrow_mut().push_back((action, id));
             } else {
                 signal_sink(signal);
             }
         });
+        let root = window.root();
+        if let Some(widget) = root
+            .get_content_root()
+            .and_then(|root| root.downcast::<xilem_masonry::masonry::widgets::Passthrough>())
+        {
+            let fallback = widget.inner().inner_id();
+            root.set_focus_fallback(Some(fallback));
+        }
         Self {
             window,
             editor,

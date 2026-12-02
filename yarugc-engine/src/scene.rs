@@ -109,10 +109,43 @@ impl SceneAttachments {
         target: &wgpu::TextureView,
         timestamps: Option<(&wgpu::QuerySet, u32)>,
     ) -> wgpu::RenderPass<'a> {
+        self.begin_inner(encoder, target, None, timestamps)
+    }
+
+    /// Begin a single-sample scene pass with an extra motion/depth metadata
+    /// target for temporal reconstruction. The metadata is cleared to zero,
+    /// marking pixels without scene output as having invalid history.
+    ///
+    /// The caller must use single-sample scene attachments and pipelines that
+    /// write the supplied metadata format at fragment output location one.
+    ///
+    /// # Errors
+    /// Rejects multisampling; temporal metadata must not be averaged across
+    /// distinct surfaces.
+    pub fn begin_with_motion<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        motion: &wgpu::TextureView,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) -> Result<wgpu::RenderPass<'a>> {
+        ensure!(
+            self.color.is_none(),
+            "temporal reconstruction requires single-sample scene attachments"
+        );
+        Ok(self.begin_inner(encoder, target, Some(motion), timestamps))
+    }
+
+    fn begin_inner<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        motion: Option<&wgpu::TextureView>,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) -> wgpu::RenderPass<'a> {
         let multisampled = self.color.is_some();
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene camera pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+        let attachments = [
+            Some(wgpu::RenderPassColorAttachment {
                 view: self.color.as_ref().unwrap_or(target),
                 resolve_target: multisampled.then_some(target),
                 depth_slice: None,
@@ -124,7 +157,20 @@ impl SceneAttachments {
                         wgpu::StoreOp::Store
                     },
                 },
-            })],
+            }),
+            motion.map(|view| wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            }),
+        ];
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene camera pass"),
+            color_attachments: &attachments[..if motion.is_some() { 2 } else { 1 }],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth,
                 depth_ops: Some(wgpu::Operations {
