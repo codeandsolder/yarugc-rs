@@ -4,7 +4,7 @@
 //! Live native profiler using real CPU work and asynchronous GPU timestamps.
 
 use std::{
-    num::NonZeroUsize,
+    num::{NonZeroU32, NonZeroUsize},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -88,7 +88,7 @@ impl GpuWork {
                 label: Some("example workload"),
                 timestamp_writes: query
                     .as_ref()
-                    .and_then(|query| query.compute_pass_timestamp_writes()),
+                    .and_then(yarugc_engine::profiler::wgpu_profiler::GpuProfilerQuery::compute_pass_timestamp_writes),
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.binding, &[]);
@@ -109,6 +109,7 @@ struct App {
     gpu: Option<GpuWork>,
     next_frame: Instant,
     error: Option<anyhow::Error>,
+    smoke_remaining: Option<NonZeroU32>,
 }
 
 impl App {
@@ -169,6 +170,42 @@ impl App {
         Ok(())
     }
 
+    fn verify_smoke(&self) -> Result<()> {
+        let history = self.capture.history();
+        let frame = history.live_frame().context("missing captured frame")?;
+        let workers = history
+            .lanes()
+            .iter()
+            .filter(|lane| lane.info().name.starts_with("Worker"))
+            .count();
+        anyhow::ensure!(
+            workers == 4,
+            "expected four distinct worker lanes, got {workers}"
+        );
+        let gpu = history
+            .lanes()
+            .iter()
+            .find(|lane| lane.info().kind == yarugc_engine::profiler::LaneKind::Gpu)
+            .context("missing GPU lane")?;
+        anyhow::ensure!(
+            gpu.visible(0, 0, u64::MAX)
+                .any(|span| span.name() == "Profiler overlay"),
+            "missing native window GPU self-profile"
+        );
+        #[expect(
+            clippy::print_stdout,
+            reason = "The native smoke executable reports actual presentation results."
+        )]
+        {
+            println!(
+                "NATIVE_PROFILER_SMOKE frame={} workers={workers} bytes={}",
+                frame.id,
+                history.bytes()
+            );
+        }
+        Ok(())
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
         self.error = Some(error);
         event_loop.exit();
@@ -177,22 +214,14 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
-            if let Err(error) = self.initialize(event_loop) {
-                self.fail(event_loop, error);
-            }
+        if self.window.is_none()
+            && let Err(error) = self.initialize(event_loop)
+        {
+            self.fail(event_loop, error);
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if matches!(event, WindowEvent::RedrawRequested)
-            && self.window.as_ref().is_some_and(|window| window.id() == id)
-        {
-            if let Err(error) = self.frame() {
-                self.fail(event_loop, error);
-            }
-            return;
-        }
         if let Some(window) = self.window.as_mut().filter(|window| window.id() == id) {
             match window.handle_event(&event) {
                 Ok(WindowAction::Continue) => {}
@@ -204,10 +233,22 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        if now >= self.next_frame {
+        if now >= self.next_frame && self.window.is_some() {
             self.next_frame = now + FRAME;
-            if let Some(window) = &self.window {
-                window.request_redraw();
+            if let Err(error) = self.frame() {
+                self.fail(event_loop, error);
+                return;
+            }
+            if let Some(remaining) = self.smoke_remaining {
+                self.smoke_remaining = NonZeroU32::new(remaining.get() - 1);
+                if self.smoke_remaining.is_none() {
+                    if let Err(error) = self.verify_smoke() {
+                        self.fail(event_loop, error);
+                    } else {
+                        event_loop.exit();
+                    }
+                    return;
+                }
             }
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
@@ -222,8 +263,9 @@ fn cpu_work(iterations: u32) {
     std::hint::black_box(value);
 }
 
-fn history_limits() -> Result<HistoryLimits> {
+fn options() -> Result<(HistoryLimits, Option<NonZeroU32>)> {
     let mut limits = HistoryLimits::default();
+    let mut smoke_frames = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().context("missing profiler option value")?;
@@ -243,15 +285,19 @@ fn history_limits() -> Result<HistoryLimits> {
                     "history duration must be positive"
                 );
             }
+            "--smoke-frames" => {
+                smoke_frames = Some(value.parse::<NonZeroU32>()?);
+            }
             _ => anyhow::bail!("unknown profiler option: {flag}"),
         }
     }
-    Ok(limits)
+    Ok((limits, smoke_frames))
 }
 
 fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
-    let capture = Capture::new(history_limits()?)?;
+    let (limits, smoke_remaining) = options()?;
+    let capture = Capture::new(limits)?;
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::new();
     for index in 0..4_u32 {
@@ -283,6 +329,7 @@ fn main() -> Result<()> {
         gpu: None,
         next_frame: Instant::now(),
         error: None,
+        smoke_remaining,
     };
     let result = event_loop.run_app(&mut app);
     running.store(false, Ordering::Relaxed);
