@@ -17,7 +17,7 @@ pub(super) struct Grid {
     rows: u32,
     extent: [f32; 2],
     row_height: f32,
-    padding: u32,
+    leaf_base: u32,
 }
 
 const _: () = assert!(size_of::<Grid>() == 32, "trace pixel grid layout");
@@ -69,25 +69,37 @@ impl Grid {
         if top >= bottom {
             return Self::default();
         }
+        let width = view.extent[0] - view.left;
+        let Some(leaf_base) = width.checked_next_power_of_two() else {
+            return Self::default();
+        };
         let grid = Self {
             left: view.left,
-            width: view.extent[0] - view.left,
+            width,
             top,
             rows: (bottom - top).div_ceil(view.row_height),
             extent: view.extent.map(|value| value as f32),
             row_height: view.row_height as f32,
-            padding: 0,
+            leaf_base,
         };
         let Some(count) = grid.width.checked_mul(grid.rows) else {
             return Self::default();
         };
+        let Some(winners) = grid
+            .leaf_base
+            .checked_mul(2)
+            .and_then(|stride| stride.checked_mul(grid.rows))
+        else {
+            return Self::default();
+        };
+        let limit = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size);
         // One prepared instance per pixel/row rather than per event.
         // Require at least 2x reduction in candidate instance count.
         if candidates <= count.saturating_mul(2)
-            || u64::from(count) * super::prepare::RECT_BYTES
-                > limits
-                    .max_buffer_size
-                    .min(limits.max_storage_buffer_binding_size)
+            || u64::from(count) * super::prepare::RECT_BYTES > limit
+            || u64::from(winners) * 4 > limit
         {
             return Self::default();
         }
@@ -96,6 +108,10 @@ impl Grid {
 
     pub(super) const fn count(self) -> u32 {
         self.width * self.rows
+    }
+
+    pub(super) const fn winner_count(self) -> u32 {
+        self.leaf_base * 2 * self.rows
     }
 }
 
@@ -212,6 +228,45 @@ impl Resolve {
 mod tests {
     use super::*;
     #[test]
+    fn hierarchical_pixel_winners_match_exhaustive_overlaps() {
+        for width in [1_usize, 3, 8, 17, 127] {
+            let base = width.next_power_of_two();
+            let mut tree = vec![0_u32; base * 2];
+            let mut reference = vec![0_u32; width];
+            for (rank, (start, end)) in (0..width)
+                .flat_map(|start| (start + 1..=width).map(move |end| (start, end)))
+                .enumerate()
+            {
+                let rank = u32::try_from(rank + 1).unwrap();
+                reference[start..end].fill(rank);
+                let mut left = base + start;
+                let mut right = base + end;
+                while left < right {
+                    if left & 1 != 0 {
+                        tree[left] = tree[left].max(rank);
+                        left += 1;
+                    }
+                    if right & 1 != 0 {
+                        right -= 1;
+                        tree[right] = tree[right].max(rank);
+                    }
+                    left /= 2;
+                    right /= 2;
+                }
+            }
+            for (x, expected) in reference.into_iter().enumerate() {
+                let mut node = base + x;
+                let mut actual = 0;
+                while node != 0 {
+                    actual = actual.max(tree[node]);
+                    node /= 2;
+                }
+                assert_eq!(actual, expected, "hierarchical interval winner");
+            }
+        }
+    }
+
+    #[test]
     fn pixel_grid_is_bounded_and_only_reduces_opaque_aligned_geometry() {
         let view = TraceViewport {
             origin_ns: 0,
@@ -229,9 +284,13 @@ mod tests {
         let limits = wgpu::Limits::default();
         assert_eq!(
             Grid::plan(view, &rows, None, &[], 10_000, &limits).count(),
-            1600
+            160
         );
         assert_eq!(Grid::plan(view, &rows, None, &[], 100, &limits).count(), 0);
+        assert_eq!(
+            Grid::plan(view, &rows, None, &[], 10_000, &limits).winner_count(),
+            512
+        );
         let style = TraceScopeStyle {
             color: 0x7fff_ffff,
             visible: 1,

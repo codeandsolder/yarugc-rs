@@ -48,8 +48,22 @@ fn write_rectangle(index: u32, rect: Rectangle) {
     let row = u32((rect.bounds.y - 1.0 - f32(grid.top)) / grid.row_height);
     let first = u32(clamp(ceil(rect.bounds.x - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
     let last = u32(clamp(ceil(rect.bounds.z - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
-    for (var x = first; x < last; x += 1u) {
-        atomicMax(&winners[row * grid.width + x], index + 1u);
+    // The dyadic cover needs at most two nodes per level, even for
+    // a full-width scope. A one-pixel interval touches one leaf.
+    let base = row * grid.leaf_base * 2u;
+    var left = first + grid.leaf_base;
+    var right = last + grid.leaf_base;
+    while left < right {
+        if (left & 1u) != 0u {
+            atomicMax(&winners[base + left], index + 1u);
+            left += 1u;
+        }
+        if (right & 1u) != 0u {
+            right -= 1u;
+            atomicMax(&winners[base + right], index + 1u);
+        }
+        left >>= 1u;
+        right >>= 1u;
     }
 }
 

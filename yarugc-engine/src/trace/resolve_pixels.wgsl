@@ -11,7 +11,13 @@ fn resolve_pixels(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) 
     let index = (group.y * shape.x + group.x) * 64u + worker;
     let grid = output_view.grid;
     if index >= grid.width * grid.rows { return; }
-    let winner = winners[index];
+    let base = (index / grid.width) * grid.leaf_base * 2u;
+    var node = grid.leaf_base + index % grid.width;
+    var winner = 0u;
+    while node != 0u {
+        winner = max(winner, winners[base + node]);
+        node >>= 1u;
+    }
     if winner == 0u {
         output[index] = empty_rectangle();
         return;

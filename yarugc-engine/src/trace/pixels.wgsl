@@ -5,7 +5,7 @@ struct PixelGrid {
     rows: u32,
     extent: vec2f,
     row_height: f32,
-    padding: u32,
+    leaf_base: u32,
 }
 struct LabelView {
     cell_size: vec2f,

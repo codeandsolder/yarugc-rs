@@ -421,25 +421,24 @@ impl Prepared {
             return;
         }
         let resolve = self.resolve.get_or_insert_with(|| Resolve::new(device));
-        let size = u64::from(count);
+        let output_size = u64::from(count) * RECT_BYTES;
+        let winner_size = u64::from(grid.winner_count()) * 4;
         for page in self.pages.iter_mut().take(self.counts.len()) {
-            if page
-                .pixels
-                .as_ref()
-                .is_some_and(|pixels| pixels.winners.size() >= size * 4)
-            {
+            if page.pixels.as_ref().is_some_and(|pixels| {
+                pixels.winners.size() >= winner_size && pixels.output.size() >= output_size
+            }) {
                 continue;
             }
             let winners = allocate(
                 device,
                 "trace screen-space winners",
-                size * 4,
+                winner_size,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             );
             let output = allocate(
                 device,
                 "trace screen-space rectangles",
-                size * RECT_BYTES,
+                output_size,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
             );
             let binding = resolve.bind(device, &self.view, &winners, &page.buffer, &output);
@@ -553,7 +552,11 @@ impl Prepared {
         if self.grid.count() != 0 {
             for page in self.pages.iter().take(self.counts.len()) {
                 let pixels = page.pixels.as_ref().context("missing screen-space page")?;
-                encoder.clear_buffer(&pixels.winners, 0, Some(u64::from(self.grid.count()) * 4));
+                encoder.clear_buffer(
+                    &pixels.winners,
+                    0,
+                    Some(u64::from(self.grid.winner_count()) * 4),
+                );
             }
         }
         self.dispatch(gpu, geometry, encoder, global, alignment)?;
