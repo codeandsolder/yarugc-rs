@@ -126,13 +126,13 @@ impl SceneAttachments {
     }
 
     /// Sampleable single-sample scene depth, if requested at allocation.
-    #[must_use]
+    #[must_use = "Use the retained depth for postprocessing."]
     pub const fn readable_depth(&self) -> Option<&wgpu::TextureView> {
         self.readable_depth.as_ref()
     }
 
     /// Sampleable stencil bits alongside depth, if the retained format has them.
-    #[must_use]
+    #[must_use = "Use the retained stencil for reactive masking."]
     pub const fn readable_stencil(&self) -> Option<&wgpu::TextureView> {
         self.readable_stencil.as_ref()
     }

@@ -170,9 +170,53 @@ fn reconstruction_resolves_and_rejects_stale_history() {
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn depth_reprojection_excludes_reactive_pixels() {
+    verify_depth_reprojection(
+        wgpu::TextureFormat::Depth24PlusStencil8,
+        wgpu::Features::empty(),
+        1.,
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ],
+        1.,
+    );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter supporting floating-point depth-stencil"]
+fn reverse_z_reprojection_excludes_reactive_pixels() {
+    // Inverse infinite reverse-Z projection with unit focal length and near=1.
+    // Stored depth 0.5 represents view depth 2, not an affine depth coordinate.
+    verify_depth_reprojection(
+        wgpu::TextureFormat::Depth32FloatStencil8,
+        wgpu::Features::DEPTH32FLOAT_STENCIL8,
+        0.,
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 0., 1.],
+            [0., 0., -1., 0.],
+        ],
+        2.,
+    );
+}
+
+fn verify_depth_reprojection(
+    format: wgpu::TextureFormat,
+    required_features: wgpu::Features,
+    clear_depth: f32,
+    inverse: [[f32; 4]; 4],
+    expected_depth: f32,
+) {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features,
+        ..Default::default()
+    }))
+    .unwrap();
     let extent = wgpu::Extent3d {
         width: 2,
         height: 1,
@@ -191,7 +235,7 @@ fn depth_reprojection_excludes_reactive_pixels() {
         })
     };
     let depth = texture(
-        wgpu::TextureFormat::Depth24PlusStencil8,
+        format,
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
     );
     let view = depth.create_view(&Default::default());
@@ -239,10 +283,10 @@ fn depth_reprojection_excludes_reactive_pixels() {
             &mut encoder,
             &output.create_view(&Default::default()),
             DepthMotionParams {
-                current_inverse: identity,
+                current_inverse: inverse,
                 previous_from_current: previous,
                 jitter_ndc: [0.; 2],
-                clear_depth: 1.,
+                clear_depth,
                 history_valid: 1.,
             },
         );
@@ -257,7 +301,7 @@ fn depth_reprojection_excludes_reactive_pixels() {
             if mark == 1 {
                 &[0.; 4]
             } else {
-                &[0.125, 0., 1., 1.]
+                &[0.125, 0., expected_depth, expected_depth]
             }
         );
     }

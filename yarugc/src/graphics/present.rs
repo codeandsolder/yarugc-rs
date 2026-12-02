@@ -3,8 +3,9 @@
 
 /// Draw the reconstructed scene into a host-owned presentation attachment.
 ///
-/// Source and destination must have the same physical extent. Texture
-/// sampling and framebuffer encoding follow their respective color formats.
+/// Source and destination use normalized coordinates so a device-limited output
+/// can be presented in a larger viewport. Sampling and framebuffer encoding
+/// follow their respective color formats.
 #[derive(Debug)]
 pub struct ScenePresenter {
     pipeline: wgpu::RenderPipeline,
@@ -13,7 +14,7 @@ pub struct ScenePresenter {
 
 impl ScenePresenter {
     /// Build a fullscreen presentation pipeline on the host device.
-    #[must_use]
+    #[must_use = "Retain the presentation pipeline."]
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene present layout"),
@@ -66,7 +67,7 @@ impl ScenePresenter {
     }
 
     /// Retain the binding until the source texture changes.
-    #[must_use]
+    #[must_use = "Retain the source binding for drawing."]
     pub fn bind(&self, device: &wgpu::Device, source: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("resolved scene"),

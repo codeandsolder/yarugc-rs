@@ -39,7 +39,7 @@ pub struct DepthMotion {
 impl DepthMotion {
     /// Bind readable single-sample depth and stencil aspects. Visible dynamic
     /// fragments must mark the stencil's least significant bit to reject history.
-    #[must_use]
+    #[must_use = "Retain the depth reprojection pipeline."]
     pub fn new(
         device: &wgpu::Device,
         depth: &wgpu::TextureView,

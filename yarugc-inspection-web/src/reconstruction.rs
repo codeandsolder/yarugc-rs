@@ -31,9 +31,12 @@ impl Panel {
         left: u32,
         extent: [u32; 2],
     ) -> Result<Self, JsValue> {
+        let output = graphics
+            .bounded_output(extent, device.limits().max_texture_dimension_2d)
+            .ok_or_else(|| error("invalid reconstruction dimensions"))?;
         let reconstruction = FrameReconstruction::new(
             device,
-            extent,
+            output,
             graphics,
             TemporalTuning {
                 depth_relative_tolerance: 0.001,
@@ -47,16 +50,13 @@ impl Panel {
             .output_views()
             .map(|view| presenter.bind(device, view))
             .collect();
+        let mut viewport = Viewport::letterbox(extent, output);
         #[expect(
             clippy::cast_precision_loss,
             reason = "validated texture extents fit exactly in f32"
         )]
-        let viewport = Viewport {
-            x: left as f32,
-            y: 0.,
-            width: extent[0] as f32,
-            height: extent[1] as f32,
-        };
+        let offset = left as f32;
+        viewport.x += offset;
         Ok(Self {
             reconstruction,
             attachments,

@@ -27,7 +27,7 @@ pub enum Reconstruction {
 
 impl Reconstruction {
     /// Display name without implying a particular vendor implementation.
-    #[must_use]
+    #[must_use = "Display the reconstruction mode name."]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Native => "Native",
@@ -38,7 +38,7 @@ impl Reconstruction {
     }
 
     /// Supported scale percentages (per dimension, not pixel count).
-    #[must_use]
+    #[must_use = "Use the supported scales for the selected mode."]
     pub const fn scales(self) -> &'static [u16] {
         match self {
             Self::Native | Self::TemporalAa => &[100],
@@ -74,8 +74,31 @@ impl Default for GraphicsSettings {
 }
 
 impl GraphicsSettings {
+    /// Fit a requested output into both the output and scaled scene texture limits.
+    ///
+    /// Maintains aspect ratio to the nearest integer pixel. The host can letterbox
+    /// this output while retaining the actual window extent for UI composition.
+    #[must_use = "Allocate the reconstruction output at the returned dimensions."]
+    pub fn bounded_output(self, viewport: [u32; 2], limit: u32) -> Option<[u32; 2]> {
+        if !self.reconstruction.scales().contains(&self.scale_percent) || limit == 0 {
+            return None;
+        }
+        let cap = (u64::from(limit) * 100 / u64::from(self.scale_percent)).min(u64::from(limit));
+        if cap == 0 {
+            return None;
+        }
+        let largest = u64::from(viewport[0].max(viewport[1]).max(1));
+        let output = viewport.map(|extent| {
+            // Products are bounded by u32::MAX squared; the quotient is at most limit.
+            u32::try_from(u64::from(extent) * cap.min(largest) / largest)
+                .unwrap_or(limit)
+                .max(1)
+        });
+        Some(output)
+    }
+
     /// Calculate the actual scene extent, rounding up and rejecting device limits.
-    #[must_use]
+    #[must_use = "Allocate attachments at the calculated scene extent."]
     pub fn scene_extent(self, output: [u32; 2], limit: u32) -> Option<[u32; 2]> {
         if !self.reconstruction.scales().contains(&self.scale_percent) {
             return None;
@@ -112,7 +135,7 @@ impl Default for GraphicsCapabilities {
 
 impl GraphicsCapabilities {
     /// Check the entire combination, including temporal/MSAA exclusivity.
-    #[must_use]
+    #[must_use = "Validate the complete configuration before applying it."]
     pub fn supports(&self, graphics: GraphicsSettings) -> bool {
         self.reconstruction.contains(&graphics.reconstruction)
             && graphics
@@ -135,7 +158,7 @@ impl GraphicsCapabilities {
     ///
     /// Set `motion_vectors` only if the host scene pipelines produce the
     /// reprojection metadata documented by [`FrameReconstruction`].
-    #[must_use]
+    #[must_use = "Advertise the modes supported by the actual device."]
     pub fn from_adapter(
         adapter: &wgpu::Adapter,
         device: &wgpu::Device,
@@ -204,7 +227,7 @@ impl GraphicsCapabilities {
 
 impl GraphicsSettings {
     /// Select a supported surface presentation mode.
-    #[must_use]
+    #[must_use = "Configure the surface with a supported mode."]
     pub fn present_mode(self, surface: &wgpu::SurfaceCapabilities) -> Option<wgpu::PresentMode> {
         if self.vsync {
             return surface

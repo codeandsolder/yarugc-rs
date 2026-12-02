@@ -28,7 +28,7 @@ pub struct Shortcut {
 
 impl Shortcut {
     /// Construct a shortcut, excluding lock state and unidentified keys.
-    #[must_use]
+    #[must_use = "Use the normalized shortcut."]
     pub fn new(code: Code, modifiers: Modifiers) -> Option<Self> {
         if code == Code::Unidentified {
             return None;
@@ -45,19 +45,19 @@ impl Shortcut {
     }
 
     /// Physical key.
-    #[must_use]
+    #[must_use = "Use the shortcut physical key."]
     pub const fn code(self) -> Code {
         self.code
     }
 
     /// Required modifiers.
-    #[must_use]
+    #[must_use = "Use the shortcut modifier mask."]
     pub const fn modifiers(self) -> Modifiers {
         self.modifiers
     }
 
     /// Match a host keyboard event.
-    #[must_use]
+    #[must_use = "Dispatch only matching input."]
     pub fn matches(self, event: &KeyboardEvent) -> bool {
         Self::new(event.code, event.modifiers) == Some(self)
     }
@@ -115,7 +115,7 @@ impl Settings {
     ///
     /// The host owns repeat/held-key policy and should remember which actions it
     /// pressed so releasing a modifier first cannot leave an action stuck.
-    #[must_use]
+    #[must_use = "Dispatch the matched host action."]
     pub fn action_for(&self, event: &KeyboardEvent) -> Option<&str> {
         if event.is_composing {
             return None;
@@ -128,7 +128,7 @@ impl Settings {
 
     /// Reconcile persisted bindings with the current application's action registry.
     /// Removed actions are discarded and newly introduced actions retain their defaults.
-    #[must_use]
+    #[must_use = "Use the reconciled snapshot, not the persisted schema."]
     pub fn restore(defaults: &Self, saved: &Self, capabilities: &GraphicsCapabilities) -> Self {
         let mut result = defaults.clone();
         if capabilities.supports(saved.graphics) {
@@ -148,7 +148,7 @@ impl Settings {
     }
 
     /// Check that action IDs and assigned shortcuts are unique.
-    #[must_use]
+    #[must_use = "Reject conflicting action IDs and shortcuts."]
     pub fn bindings_valid(&self) -> bool {
         self.bindings.iter().enumerate().all(|(i, binding)| {
             !binding.id.is_empty()
@@ -188,7 +188,7 @@ pub struct SettingsEditor {
 
 impl SettingsEditor {
     /// Construct an editor from host defaults and the actual running configuration.
-    #[must_use]
+    #[must_use = "Retain the settings editor."]
     pub fn new(defaults: Settings, applied: Settings, capabilities: GraphicsCapabilities) -> Self {
         Self {
             defaults,
@@ -217,31 +217,31 @@ impl SettingsEditor {
     }
 
     /// Whether a keyboard shortcut is being captured.
-    #[must_use]
+    #[must_use = "Route keyboard events according to capture state."]
     pub const fn capturing(&self) -> bool {
         self.capture.is_some()
     }
 
     /// Current draft, including unapplied edits.
-    #[must_use]
+    #[must_use = "Read the staged configuration."]
     pub const fn draft(&self) -> &Settings {
         &self.draft
     }
 
     /// Last successfully applied configuration.
-    #[must_use]
+    #[must_use = "Use the last accepted configuration."]
     pub const fn applied(&self) -> &Settings {
         &self.applied
     }
 
     /// Whether there are pending edits.
-    #[must_use]
+    #[must_use = "Indicate whether there are unapplied edits."]
     pub fn dirty(&self) -> bool {
         self.draft != self.applied
     }
 
     /// Whether the current draft can be submitted to the host.
-    #[must_use]
+    #[must_use = "Submit only a valid draft."]
     pub fn can_apply(&self) -> bool {
         self.dirty()
             && self.capabilities.supports(self.draft.graphics)

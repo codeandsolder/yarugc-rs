@@ -184,31 +184,31 @@ impl FrameReconstruction {
     }
 
     /// Internal render extent. Use for scene attachments and viewport.
-    #[must_use]
+    #[must_use = "Allocate attachments at the calculated scene extent."]
     pub const fn scene_extent(&self) -> [u32; 2] {
         self.source
     }
 
     /// Output extent; UI should always use this resolution.
-    #[must_use]
+    #[must_use = "Use the actual reconstructed output extent."]
     pub const fn output_extent(&self) -> [u32; 2] {
         self.output
     }
 
     /// Single-sample scene target (MSAA resolves here).
-    #[must_use]
+    #[must_use = "Render the scene to this attachment."]
     pub const fn scene_color(&self) -> &wgpu::TextureView {
         &self.scene.view
     }
 
     /// Temporal motion/depth metadata target, if required by the active mode.
-    #[must_use]
+    #[must_use = "Write metadata when the selected mode requires it."]
     pub fn motion(&self) -> Option<&wgpu::TextureView> {
         Some(&self.resolve.as_ref()?.motion.as_ref()?.view)
     }
 
     /// Subpixel raster jitter in internal pixels, positive right/down.
-    #[must_use]
+    #[must_use = "Apply the offset to the raster projection."]
     pub fn jitter_pixels(&self) -> [f32; 2] {
         self.resolve
             .as_ref()
@@ -298,7 +298,7 @@ impl FrameReconstruction {
     }
 
     /// Index of the most recently resolved image.
-    #[must_use]
+    #[must_use = "Select the completed output binding."]
     pub fn output_index(&self) -> usize {
         self.resolve
             .as_ref()
@@ -306,14 +306,14 @@ impl FrameReconstruction {
     }
 
     /// Scene texture, for external producers and GPU transfers.
-    #[must_use]
+    #[must_use = "Use the scene texture for host rendering or copying."]
     pub const fn scene_texture(&self) -> &wgpu::Texture {
         &self.scene.texture
     }
 
     /// Most recently resolved output texture (native mode aliases scene color).
     /// Call only after a frame has been encoded.
-    #[must_use]
+    #[must_use = "Present or read back the completed output."]
     pub fn output_texture(&self) -> &wgpu::Texture {
         self.resolve.as_ref().map_or(&self.scene.texture, |r| {
             &r.color[if r.motion.is_some() { r.next ^ 1 } else { 0 }].texture

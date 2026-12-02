@@ -103,9 +103,94 @@ impl Scene {
     }
 
     fn invalidate(&mut self) {
-        self.panels.iter_mut().for_each(Panel::invalidate);
+        for panel in &mut self.panels {
+            panel.invalidate();
+        }
         self.settle = 16;
         self.previous_state = None;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PanelFrame {
+    camera: Camera,
+    wireframe: bool,
+    start: usize,
+}
+
+impl Scene {
+    fn encode_panels(
+        &mut self,
+        queue: &wgpu::Queue,
+        meshes: &[Option<InspectionMesh>],
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        frame: PanelFrame,
+    ) -> Result<(), JsValue> {
+        for (i, panel) in self.panels.iter_mut().enumerate() {
+            let index = frame.start + i;
+            let mesh = meshes.get(index).and_then(Option::as_ref);
+            let viewport = panel.render_viewport();
+            if let Some(mesh) = mesh {
+                InspectionRenderer::prepare(
+                    queue,
+                    mesh,
+                    InspectionFrame {
+                        camera: frame.camera,
+                        previous: panel.previous,
+                        aspect: panel.viewport.width / panel.viewport.height,
+                        jitter_ndc: panel.jitter(),
+                        color: PALETTE[index % PALETTE.len()],
+                        wireframe: frame.wireframe,
+                    },
+                )
+                .map_err(error)?;
+            }
+            {
+                let mut pass = if let Some(motion) = panel.reconstruction.motion() {
+                    panel
+                        .attachments
+                        .begin_with_motion(
+                            encoder,
+                            panel.reconstruction.scene_color(),
+                            motion,
+                            None,
+                        )
+                        .map_err(error)?
+                } else {
+                    panel
+                        .attachments
+                        .begin(encoder, panel.reconstruction.scene_color(), None)
+                };
+                if let Some(mesh) = mesh {
+                    self.renderer.draw(&mut pass, mesh, viewport);
+                }
+            }
+            panel.reconstruction.encode(queue, encoder);
+            panel.previous = Some(frame.camera);
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("inspection comparison presentation"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(BACKGROUND),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            for panel in &self.panels {
+                panel.viewport.apply(&mut pass);
+                if let Some(binding) = panel.bindings.get(panel.reconstruction.output_index()) {
+                    self.presenter.draw(&mut pass, binding);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -161,6 +246,37 @@ fn default_settings(capabilities: &GraphicsCapabilities) -> Settings {
     })
     .collect();
     Settings { graphics, bindings }
+}
+
+fn create_scene(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    graphics: GraphicsSettings,
+    extent: [u32; 2],
+    panels: u32,
+) -> Result<Scene, JsValue> {
+    let scene_config = SceneConfig {
+        color: FrameReconstruction::COLOR_FORMAT,
+        depth: wgpu::TextureFormat::Depth24Plus,
+        samples: graphics.samples,
+        clear_color: BACKGROUND,
+        clear_depth: 1.,
+        retain_depth: false,
+    };
+    let mut scene = Scene {
+        renderer: InspectionRenderer::new(device, scene_config, temporal(graphics)),
+        presenter: ScenePresenter::new(device, format),
+        config: scene_config,
+        graphics,
+        panels: Vec::new(),
+        output: extent,
+        active: -1,
+        settle: 16,
+        previous_state: None,
+        previous_wireframe: false,
+    };
+    scene.configure(device, graphics, extent, -1, panels)?;
+    Ok(scene)
 }
 
 /// Create a WebGPU-backed comparison viewport with shared GPU settings.
@@ -219,27 +335,7 @@ pub async fn create_viewport(
             |saved| Settings::restore(&defaults, &saved, &capabilities),
         );
     let graphics = applied.graphics;
-    let scene_config = SceneConfig {
-        color: FrameReconstruction::COLOR_FORMAT,
-        depth: wgpu::TextureFormat::Depth24Plus,
-        samples: graphics.samples,
-        clear_color: BACKGROUND,
-        clear_depth: 1.,
-        retain_depth: false,
-    };
-    let mut scene = Scene {
-        renderer: InspectionRenderer::new(&device, scene_config, temporal(graphics)),
-        presenter: ScenePresenter::new(&device, config.format),
-        config: scene_config,
-        graphics,
-        panels: Vec::new(),
-        output: extent,
-        active: -1,
-        settle: 16,
-        previous_state: None,
-        previous_wireframe: false,
-    };
-    scene.configure(&device, graphics, extent, -1, panels)?;
+    let scene = create_scene(&device, config.format, graphics, extent, panels)?;
     let mut fonts = masonry_core::app::empty_font_context();
     let font: &[u8] =
         include_bytes!("../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
@@ -321,7 +417,7 @@ impl InspectionViewport {
 
     /// Release all uploaded geometry.
     pub fn clear(&mut self) {
-        self.meshes.iter_mut().for_each(|slot| *slot = None);
+        self.meshes.fill_with(|| None);
         self.scene.invalidate();
     }
 
@@ -364,6 +460,7 @@ impl InspectionViewport {
     }
 
     /// Whether the settings modal owns input.
+    #[must_use = "Route host input according to modal visibility."]
     pub fn settings_open(&self) -> bool {
         self.settings_open
     }
@@ -463,6 +560,7 @@ impl InspectionViewport {
     /// Returns true while temporal history is still settling.
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
+    #[must_use = "Request another frame while temporal history settles."]
     pub fn render(
         &mut self,
         width: u32,
@@ -540,72 +638,23 @@ impl InspectionViewport {
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             other => return Err(error(format!("surface acquisition: {other:?}"))),
         };
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        let scene = &mut self.scene;
-        for (i, panel) in scene.panels.iter_mut().enumerate() {
-            let index = start + i;
-            let mesh = self.meshes.get(index).and_then(Option::as_ref);
-            let viewport = panel.render_viewport();
-            if let Some(mesh) = mesh {
-                InspectionRenderer::prepare(
-                    &self.queue,
-                    mesh,
-                    InspectionFrame {
-                        camera,
-                        previous: panel.previous,
-                        aspect: panel.viewport.width / panel.viewport.height,
-                        jitter_ndc: panel.jitter(),
-                        color: PALETTE[index % PALETTE.len()],
-                        wireframe,
-                    },
-                )
-                .map_err(error)?;
-            }
-            {
-                let mut pass = if let Some(motion) = panel.reconstruction.motion() {
-                    panel
-                        .attachments
-                        .begin_with_motion(
-                            &mut encoder,
-                            panel.reconstruction.scene_color(),
-                            motion,
-                            None,
-                        )
-                        .map_err(error)?
-                } else {
-                    panel
-                        .attachments
-                        .begin(&mut encoder, panel.reconstruction.scene_color(), None)
-                };
-                if let Some(mesh) = mesh {
-                    scene.renderer.draw(&mut pass, mesh, viewport);
-                }
-            }
-            panel.reconstruction.encode(&self.queue, &mut encoder);
-            panel.previous = Some(camera);
-        }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("inspection comparison presentation"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            for panel in &scene.panels {
-                panel.viewport.apply(&mut pass);
-                if let Some(binding) = panel.bindings.get(panel.reconstruction.output_index()) {
-                    scene.presenter.draw(&mut pass, binding);
-                }
-            }
-        }
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.scene.encode_panels(
+            &self.queue,
+            &self.meshes,
+            &mut encoder,
+            &view,
+            PanelFrame {
+                camera,
+                wireframe,
+                start,
+            },
+        )?;
         if self.settings_open {
             self.settings.resize(output, scale);
             self.settings
