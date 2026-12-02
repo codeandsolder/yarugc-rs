@@ -6,7 +6,8 @@
 //! Mapping does not allocate another CPU copy. Decode directly from the
 //! mapped bytes, then release the buffer even if the decoder fails.
 
-use std::{io, marker::PhantomData, ops::Range, sync::mpsc};
+use futures_channel::oneshot;
+use std::{io, marker::PhantomData, ops::Range};
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -29,6 +30,17 @@ struct MapLease {
     range: Range<u64>,
 }
 
+impl MapLease {
+    fn decode<R>(self, decode: impl FnOnce(&[u8]) -> R) -> io::Result<R> {
+        let mapped = self
+            .buffer
+            .slice(self.range.clone())
+            .get_mapped_range()
+            .map_err(io::Error::other)?;
+        Ok(decode(&mapped))
+    }
+}
+
 impl Drop for MapLease {
     fn drop(&mut self) {
         self.buffer.unmap();
@@ -38,7 +50,7 @@ impl Drop for MapLease {
 #[derive(Debug)]
 struct InFlight {
     lease: MapLease,
-    receiver: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    receiver: oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
 /// Exclusive asynchronous mapping of an existing staging buffer.
@@ -64,7 +76,7 @@ impl PendingMap {
     }
 
     fn start(buffer: wgpu::Buffer, range: Range<u64>) -> Self {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = oneshot::channel();
         buffer
             .slice(range.clone())
             .map_async(wgpu::MapMode::Read, move |result| {
@@ -88,27 +100,36 @@ impl PendingMap {
     pub fn try_read<R>(&mut self, decode: impl FnOnce(&[u8]) -> R) -> io::Result<Option<R>> {
         let flight = self
             .in_flight
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| invalid("GPU readback already consumed"))?;
         let result = match flight.receiver.try_recv() {
-            Ok(result) => result.map_err(io::Error::other),
-            Err(mpsc::TryRecvError::Empty) => return Ok(None),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err(io::Error::other("GPU readback disconnected"))
-            }
+            Ok(Some(result)) => result.map_err(io::Error::other),
+            Ok(None) => return Ok(None),
+            Err(error) => Err(io::Error::other(error)),
         };
         let flight = self
             .in_flight
             .take()
             .ok_or_else(|| invalid("GPU readback already consumed"))?;
         result?;
-        let mapped = flight
-            .lease
-            .buffer
-            .slice(flight.lease.range.clone())
-            .get_mapped_range()
+        flight.lease.decode(decode).map(Some)
+    }
+
+    /// Await completion without blocking a browser event loop. Native callers
+    /// must continue polling the device from their runtime.
+    ///
+    /// # Errors
+    /// Reports mapping failure, disconnection, or repeated consumption.
+    pub async fn read<R>(mut self, decode: impl FnOnce(&[u8]) -> R + Send) -> io::Result<R> {
+        let InFlight { lease, receiver } = self
+            .in_flight
+            .take()
+            .ok_or_else(|| invalid("GPU readback already consumed"))?;
+        receiver
+            .await
+            .map_err(io::Error::other)?
             .map_err(io::Error::other)?;
-        Ok(Some(decode(&mapped)))
+        lease.decode(decode)
     }
 
     /// Wait for a diagnostic map on native targets, then decode its bytes.

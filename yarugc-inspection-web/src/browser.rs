@@ -1,9 +1,11 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{future_to_promise, js_sys::Promise};
 use yarugc_engine::{
-    inspection::{Camera, InspectionMesh, InspectionRenderer, Orientation},
+    inspection::{Camera, InspectionMesh, InspectionRenderer, Orientation, PickQuery},
     scene::{SceneAttachments, SceneConfig, Viewport},
 };
 
@@ -24,6 +26,7 @@ pub struct InspectionViewport {
     renderer: InspectionRenderer,
     meshes: Vec<Option<InspectionMesh>>,
     orientation: Orientation,
+    selection_epoch: Rc<Cell<u64>>,
 }
 
 fn camera(state: &[f32], orientation: Orientation) -> Result<Camera, JsValue> {
@@ -89,7 +92,7 @@ pub async fn create_viewport(
         clear_depth: 1.,
     };
     let attachments = SceneAttachments::new(&device, extent, scene).map_err(error)?;
-    let renderer = InspectionRenderer::new(&device, scene);
+    let renderer = InspectionRenderer::new(&device, scene).map_err(error)?;
     let meshes = std::iter::repeat_with(|| None)
         .take(panels as usize)
         .collect();
@@ -103,7 +106,15 @@ pub async fn create_viewport(
         renderer,
         meshes,
         orientation: Orientation::IDENTITY,
+        selection_epoch: Rc::new(Cell::new(0)),
     })
+}
+
+impl InspectionViewport {
+    fn invalidate_pick(&self) {
+        self.selection_epoch
+            .set(self.selection_epoch.get().wrapping_add(1));
+    }
 }
 
 #[wasm_bindgen]
@@ -117,6 +128,7 @@ impl InspectionViewport {
             return Err(error("expected nine orientation values"));
         };
         self.orientation = Orientation::from_rows([*first, *second, *third]).map_err(error)?;
+        self.invalidate_pick();
         Ok(())
     }
 
@@ -144,25 +156,35 @@ impl InspectionViewport {
                     .map_err(error)?,
             )
         };
+        self.invalidate_pick();
         Ok(())
     }
 
     /// Release all uploaded geometry.
     pub fn clear(&mut self) {
         self.meshes.iter_mut().for_each(|slot| *slot = None);
+        self.invalidate_pick();
     }
 
     /// Update the selection flags of a panel.
     pub fn select(&mut self, panel: usize, groups: &[u32]) {
+        self.invalidate_pick();
         if let Some(Some(mesh)) = self.meshes.get_mut(panel) {
             mesh.select(&self.queue, groups);
         }
     }
 
-    /// Return the frontmost group at normalized device coordinates.
+    /// Resolve the visible group asynchronously. Zero denotes a miss;
+    /// undefined denotes a superseded selection or replaced geometry.
+    /// The promise owns its staging map and never borrows the viewport across
+    /// the await, so subsequent frames and mesh uploads can continue.
+    ///
     /// # Errors
-    /// Rejects malformed camera state.
-    #[must_use = "The returned group identifies the visible selection."]
+    /// Rejects invalid camera state, panel or GPU mapping failure.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Framebuffer dimensions fit exactly in f32."
+    )]
     pub fn pick(
         &self,
         panel: usize,
@@ -170,13 +192,35 @@ impl InspectionViewport {
         px: f32,
         py: f32,
         state: &[f32],
-    ) -> Result<u32, JsValue> {
+    ) -> Result<Promise, JsValue> {
         let camera = camera(state, self.orientation)?;
-        Ok(self
+        let slot = self
             .meshes
             .get(panel)
-            .and_then(Option::as_ref)
-            .map_or(0, |mesh| mesh.pick(camera, aspect, [px, py])))
+            .ok_or_else(|| error("invalid panel"))?;
+        self.invalidate_pick();
+        let Some(mesh) = slot else {
+            return Ok(Promise::resolve(&JsValue::from(0_u32)));
+        };
+        let height = self.config.height as f32;
+        let query = PickQuery {
+            extent: [(aspect * height).round(), height],
+            ndc: [px, py],
+        };
+        let pending = self
+            .renderer
+            .request_pick(&self.device, &self.queue, mesh, camera, query)
+            .map_err(error)?;
+        let epoch = Rc::clone(&self.selection_epoch);
+        let requested = epoch.get();
+        Ok(future_to_promise(async move {
+            let result = pending.read().await;
+            if epoch.get() == requested {
+                result.map(JsValue::from).map_err(error)
+            } else {
+                Ok(JsValue::UNDEFINED)
+            }
+        }))
     }
 
     /// Present all panels side-by-side, or one panel when active is nonnegative.

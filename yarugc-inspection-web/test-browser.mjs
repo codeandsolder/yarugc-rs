@@ -19,9 +19,31 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         const ids=new Uint32Array([31,32]);
         viewport.set_mesh(0,stream,ids,64);
         const assert=(condition,message)=>{if(!condition)throw Error(message);};
-        assert(viewport.pick(0,1,-.5,-.2,state)===31,"left triangle identity");
-        assert(viewport.pick(0,1,.5,-.2,state)===32,"right triangle identity");
-        assert(viewport.pick(0,1,0,0,state)===0,"miss identity");
+        assert(await viewport.pick(0,1,-.5,-.2,state)===31,"left triangle identity");
+        assert(await viewport.pick(0,1,.5,-.2,state)===32,"right triangle identity");
+        assert(await viewport.pick(0,1,0,0,state)===0,"miss identity");
+        // A pending GPU map must not keep the mutable viewport borrowed.
+        const firstPick=viewport.pick(0,1,-.5,-.2,state);
+        const latestPick=viewport.pick(0,1,.5,-.2,state);
+        viewport.render(256,256,state,false,0);
+        assert(await firstPick===undefined,"superseded GPU pick escaped");
+        assert(await latestPick===32,"latest GPU pick lost");
+        const oldMeshPick=viewport.pick(0,1,-.5,-.2,state);
+        viewport.set_mesh(0,stream,ids,64);
+        assert(await oldMeshPick===undefined,"replaced mesh pick escaped");
+        const priorSelection=viewport.pick(0,1,-.5,-.2,state);
+        viewport.select(0,new Uint32Array([32]));
+        assert(await priorSelection===undefined,"manual selection did not supersede pick");
+        const layered=new Float32Array(4*18);
+        for(const [index,y] of [3,-1,1,-3].entries()){
+            layered.set(stream.subarray(0,18),index*18);
+            for(let vertex=0;vertex<3;vertex++)layered[index*18+vertex*6+1]=y;
+        }
+        viewport.set_mesh(0,layered,new Uint32Array([33,34,35,36]),64);
+        assert(await viewport.pick(0,1,-.5,-.2,state)===35,"depth and clip range");
+        viewport.set_mesh(0,layered,new Uint32Array([36,35,34,33]),64);
+        assert(await viewport.pick(0,1,-.5,-.2,state)===34,"frontmost ID independent of group numbering");
+        viewport.set_mesh(0,stream,ids,64);
         const readback=document.createElement("canvas");
         readback.width=256;readback.height=256;
         const context=readback.getContext("2d",{willReadFrequently:true});
@@ -46,9 +68,9 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         assert(same(both[0],first[0])&&same(both[1],second[1]),"combined group selection");
         assert(same(cleared[0],base[0])&&same(cleared[1],base[1]),"cleared group selection");
         viewport.set_mesh(0,stream,new Uint32Array([32,31]),64);
-        assert(viewport.pick(0,1,-.5,-.2,state)===32,"replacement group identity");
+        assert(await viewport.pick(0,1,-.5,-.2,state)===32,"replacement group identity");
         const replaced=await pixels([32],true);
         assert(replaced[0][0]>replaced[0][2]&&replaced[1][2]>replaced[1][0],"replacement group shading");
     }finally{viewport.free();}
 `});
-console.log("Inspection viewport: actual GPU triangle group selection, picking, replacement and wireframe passed");
+console.log("Inspection viewport: GPU ID/depth picking, stale-query cancellation, triangle group shading, replacement and wireframe passed");

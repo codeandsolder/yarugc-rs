@@ -15,6 +15,7 @@ readme = "README.md"
 bytemuck = { version = "1.23", features = ["derive"] }
 i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "95267eeb936a78d0dca94457a6374709f7dc363e", default-features = false }
 anyhow = "1"
+futures-channel = "0.3"
 wgpu.workspace = true
 web-time.workspace = true
 planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "233d375f8e00db7316eb8cab557d577f7bc87185" }
