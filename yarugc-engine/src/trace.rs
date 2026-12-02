@@ -3,8 +3,8 @@
 
 //! Fixed-record native instrumentation into GPU-owned memory.
 //!
-//! Scope exit writes a 24-byte interval directly into the thread's current
-//! mapped allocation. Frame publication exchanges ownership of buffers,
+//! Scope exit appends a 24-byte interval to a small per-thread write
+//! combiner, flushed into its current mapped allocation. Frame publication exchanges ownership of buffers,
 //! rather than parsing or collecting events on the presentation thread.
 
 mod geometry;

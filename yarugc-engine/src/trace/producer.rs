@@ -40,10 +40,20 @@ impl SealedChunk {
     }
 }
 
+// A small write combiner, not a second trace history. Mapped GPU memory
+// may be write-combined: a locked instruction after every 24-byte write
+// forces a partial write-buffer drain. Six cache lines of contiguous records
+// amortize that cost. The frame boundary flushes the remaining partial batch.
+const WRITE_BATCH_RECORDS: usize = 16;
+
 #[derive(Debug)]
 struct Writer {
     ring: Option<WriteRing>,
     current: Option<HostWriteLease>,
+    pending: [Interval; WRITE_BATCH_RECORDS],
+    pending_len: usize,
+    capacity: usize,
+    remaining: usize,
     sealed: Vec<SealedChunk>,
     epoch: u64,
     max_depth: u32,
@@ -56,6 +66,7 @@ impl Writer {
         if self.epoch == epoch {
             return;
         }
+        self.flush();
         if let Some(lease) = self.current.take()
             && !lease.is_empty()
         {
@@ -73,6 +84,22 @@ impl Writer {
         self.max_depth = 0;
         self.bounds = [u64::MAX, 0];
         self.blocked = false;
+        self.remaining = self.capacity;
+    }
+
+    fn flush(&mut self) {
+        if self.pending_len == 0 {
+            return;
+        }
+        // Every accepted record reserved its place in the exclusive lease
+        // before entering this combiner. No other writer can consume it.
+        assert!(
+            self.current.as_mut().is_some_and(|lease| {
+                lease.append(bytemuck::cast_slice(&self.pending[..self.pending_len]))
+            }),
+            "reserved trace batch must fit its owned lease"
+        );
+        self.pending_len = 0;
     }
 
     fn append(&mut self, record: &Interval) -> bool {
@@ -85,19 +112,20 @@ impl Writer {
                 .as_mut()
                 .and_then(|ring| ring.try_acquire().ok().flatten());
         }
-        let written = self
-            .current
-            .as_mut()
-            .is_some_and(|lease| lease.push(record));
-        if written {
-            self.max_depth = self.max_depth.max(record.depth);
-            self.bounds[0] = self.bounds[0].min(record.start_ns);
-            self.bounds[1] = self.bounds[1].max(record.end_ns);
-        } else {
-            // Do not repeatedly search an exhausted ring for each scope.
+        if self.current.is_none() || self.remaining == 0 {
             self.blocked = true;
+            return false;
         }
-        written
+        self.pending[self.pending_len] = *record;
+        self.pending_len += 1;
+        self.remaining -= 1;
+        if self.pending_len == WRITE_BATCH_RECORDS {
+            self.flush();
+        }
+        self.max_depth = self.max_depth.max(record.depth);
+        self.bounds[0] = self.bounds[0].min(record.start_ns);
+        self.bounds[1] = self.bounds[1].max(record.end_ns);
+        true
     }
 }
 
@@ -136,6 +164,10 @@ impl Lane {
             writer: Mutex::new(Writer {
                 ring: Some(ring),
                 current: None,
+                pending: [<Interval as bytemuck::Zeroable>::zeroed(); WRITE_BATCH_RECORDS],
+                pending_len: 0,
+                capacity: config.records_per_slot.get(),
+                remaining: config.records_per_slot.get(),
                 sealed,
                 epoch,
                 max_depth: 0,
@@ -183,6 +215,7 @@ impl Lane {
     pub(super) fn close(&self) {
         let mut writer = lock(&self.writer);
         writer.current = None;
+        writer.pending_len = 0;
         writer.sealed.clear();
         writer.ring = None;
     }
