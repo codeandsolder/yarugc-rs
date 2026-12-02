@@ -63,7 +63,6 @@
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // TODO: Remove any items listed as "Deferred"
-#![expect(clippy::cast_possible_truncation, reason = "Deferred: Noisy")]
 
 pub use imaging;
 pub use peniko::color::palette;
