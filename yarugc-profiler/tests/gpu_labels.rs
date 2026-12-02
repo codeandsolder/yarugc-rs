@@ -21,7 +21,8 @@ use yarugc_engine::{
     readback::PendingMap,
     trace::{
         FrameBoundary, Interval, RecorderConfig, TraceChunk, TraceGeometry, TraceGlyphRange,
-        TraceHistory, TraceLabelOutput, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
+        TraceHistory, TraceLabelOutput, TraceLabels, TraceLaneRows, TraceScene, TraceScopeStyle,
+        TraceViewport,
     },
 };
 
@@ -240,18 +241,20 @@ impl Labels {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let target = self.batch.begin(&mut encoder, EXTENT)?;
-        self.geometry.encode_labels(
+        self.geometry.encode(
             gpu,
             &mut encoder,
-            &self.ranges,
-            &self.ids,
-            TraceLabelOutput {
-                cells: target.cells,
-                arguments: target.arguments,
-                capacity: target.capacity,
-                cell_size: target.cell_size,
-                color: u32::from_le_bytes(COLOR),
-            },
+            Some(TraceLabels {
+                ranges: &self.ranges,
+                ids: &self.ids,
+                output: TraceLabelOutput {
+                    cells: target.cells,
+                    arguments: target.arguments,
+                    capacity: target.capacity,
+                    cell_size: target.cell_size,
+                    color: u32::from_le_bytes(COLOR),
+                },
+            }),
         )?;
         render(gpu, encoder, |pass| self.batch.draw(pass))
     }

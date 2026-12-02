@@ -105,9 +105,10 @@ fn history(
 
 fn render(
     gpu: GpuContext<'_>,
-    geometry: &TraceGeometry,
+    geometry: &mut TraceGeometry,
     encoder: &mut wgpu::CommandEncoder,
-) -> wgpu::Buffer {
+) -> Result<wgpu::Buffer> {
+    geometry.encode(gpu, encoder, None)?;
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("direct trace pixel target"),
         size: wgpu::Extent3d {
@@ -156,7 +157,7 @@ fn render(
         },
         texture.size(),
     );
-    output
+    Ok(output)
 }
 
 fn pixels(
@@ -269,7 +270,7 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
             gpu: None,
         },
     )?;
-    let output = render(gpu, &geometry, &mut encoder);
+    let output = render(gpu, &mut geometry, &mut encoder)?;
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     assert_eq!(
         pixel(&bytes, 80, 8),
@@ -303,7 +304,7 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
             gpu: None,
         },
     )?;
-    let output = render(gpu, &geometry, &mut encoder);
+    let output = render(gpu, &mut geometry, &mut encoder)?;
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     assert_eq!(pixel(&bytes, 50, 8), red, "pan only changes view uniforms");
     assert_eq!(
@@ -369,7 +370,7 @@ fn combined_pixels(
             gpu: Some(source),
         },
     )?;
-    let output = render(gpu, geometry, &mut encoder);
+    let output = render(gpu, geometry, &mut encoder)?;
     pixels(gpu, encoder, &output, history)
 }
 

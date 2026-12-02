@@ -19,8 +19,8 @@ use yarugc_engine::{
     trace::{
         CaptureOptions, FrameBoundary, GpuPassTimestamps, PendingTraceHit, RecordedTraceHit,
         ScopeInfo, TraceCapture, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHistory,
-        TraceHit, TraceLabelOutput, TraceLaneRows, TracePick, TraceScene, TraceScopeStyle,
-        TraceViewport,
+        TraceHit, TraceLabelOutput, TraceLabels, TraceLaneRows, TracePick, TraceScene,
+        TraceScopeStyle, TraceViewport,
     },
     trace_scope_if,
 };
@@ -101,7 +101,7 @@ pub struct ProfilerPanel {
     storage_generation: u64,
     geometry_revision: u64,
     inspection_revision: u64,
-    needs_labels: bool,
+    needs_geometry: bool,
     text_key: TextKey,
     text_scratch: TextKey,
     label_scratch: String,
@@ -179,7 +179,7 @@ impl ProfilerPanel {
             storage_generation,
             geometry_revision: 0,
             inspection_revision: 0,
-            needs_labels: true,
+            needs_geometry: true,
             text_key: TextKey::default(),
             text_scratch: TextKey::default(),
             label_scratch: String::new(),
@@ -762,7 +762,7 @@ impl ProfilerPanel {
         )?;
         self.prepared = Some((revision, self.view.clone()));
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
-        self.needs_labels = true;
+        self.needs_geometry = true;
         Ok(())
     }
 
@@ -1011,29 +1011,31 @@ impl ProfilerPanel {
         Ok(())
     }
 
-    fn encode_scope_labels(
+    fn encode_trace_geometry(
         &mut self,
         gpu: GpuContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<()> {
-        if !self.needs_labels {
+        if !self.needs_geometry {
             return Ok(());
         }
         let target = self.glyphs.begin(encoder, self.view.extent)?;
-        self.timeline.encode_labels(
+        self.timeline.encode(
             gpu,
             encoder,
-            &self.glyph_ranges,
-            &self.glyph_ids,
-            TraceLabelOutput {
-                cells: target.cells,
-                arguments: target.arguments,
-                capacity: target.capacity,
-                cell_size: target.cell_size,
-                color: u32::from_le_bytes(WHITE),
-            },
+            Some(TraceLabels {
+                ranges: &self.glyph_ranges,
+                ids: &self.glyph_ids,
+                output: TraceLabelOutput {
+                    cells: target.cells,
+                    arguments: target.arguments,
+                    capacity: target.capacity,
+                    cell_size: target.cell_size,
+                    color: u32::from_le_bytes(WHITE),
+                },
+            }),
         )?;
-        self.needs_labels = false;
+        self.needs_geometry = false;
         Ok(())
     }
 
@@ -1086,7 +1088,7 @@ impl ProfilerPanel {
         let capture = self.capture.clone();
         let traced = (mode == OverlayMode::Frame).then_some(&capture);
         TraceCapture::encode_gpu(traced, "Profiler GPU preparation", encoder, |encoder| {
-            self.encode_scope_labels(gpu, encoder)?;
+            self.encode_trace_geometry(gpu, encoder)?;
             self.encode_inspection(gpu, encoder)
         })?;
         if mode == OverlayMode::Frame {

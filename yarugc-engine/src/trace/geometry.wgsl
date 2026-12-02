@@ -69,10 +69,6 @@ fn before(a: vec2u, b: vec2u, signed_clock: bool) -> bool {
     return less(vec2u(a.x, a.y ^ mask), vec2u(b.x, b.y ^ mask));
 }
 
-fn outside() -> Vertex {
-    return Vertex(vec4f(2, 2, 0, 1), vec4f(0));
-}
-
 struct Rectangle {
     bounds: vec4f,
     color: u32,
@@ -117,13 +113,9 @@ fn rectangle(index: u32) -> Rectangle {
 }
 
 @vertex
-fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> Vertex {
-    let rect = rectangle(index);
-    if !rect.visible { return outside(); }
-    let corners = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(0,1), vec2f(1,0), vec2f(1,1));
-    let pixel = mix(rect.bounds.xy, rect.bounds.zw, corners[vertex]);
-    let clip = pixel * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
-    return Vertex(vec4f(clip, 0, 1), unpack4x8unorm(rect.color));
+fn vs(@builtin(vertex_index) vertex: u32, @location(0) bounds: vec4f, @location(1) color: u32) -> Vertex {
+    let corners = array<vec2f, 4>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(1,1));
+    return Vertex(vec4f(mix(bounds.xy, bounds.zw, corners[vertex]), 0, 1), unpack4x8unorm(color));
 }
 
 @fragment
