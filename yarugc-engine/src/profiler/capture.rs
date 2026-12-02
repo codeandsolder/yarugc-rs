@@ -44,6 +44,7 @@ struct Session {
     cpu: RefCell<CpuReader>,
     gpu: RefCell<Option<GpuReader>>,
     gpu_used: Cell<bool>,
+    recording: Cell<bool>,
     awaiting_scope_snapshot: Cell<bool>,
     previous_boundary: Cell<u64>,
     next_frame: Cell<u64>,
@@ -96,6 +97,7 @@ impl Capture {
             cpu: RefCell::new(CpuReader::default()),
             gpu: RefCell::new(None),
             gpu_used: Cell::new(false),
+            recording: Cell::new(true),
             awaiting_scope_snapshot: Cell::new(true),
             previous_boundary: Cell::new(now()),
             next_frame: Cell::new(0),
@@ -105,7 +107,7 @@ impl Capture {
     /// Whether CPU and newly opened GPU scopes are being recorded.
     #[must_use = "Use the recording state."]
     pub fn recording(&self) -> bool {
-        puffin::are_scopes_on()
+        self.0.recording.get()
     }
 
     /// Pause or resume capture. Existing GPU queries are still resolved.
@@ -113,6 +115,7 @@ impl Capture {
         if active && !self.recording() {
             self.0.previous_boundary.set(now());
         }
+        self.0.recording.set(active);
         puffin::set_scopes_on(active);
     }
 
@@ -204,10 +207,10 @@ impl Capture {
 
     /// Resolve queries in an encoder immediately before its submission.
     pub fn resolve_gpu(&self, encoder: &mut wgpu::CommandEncoder) {
-        if self.0.gpu_used.get() {
-            if let Some(gpu) = self.0.gpu.borrow_mut().as_mut() {
-                gpu.profiler.resolve_queries(encoder);
-            }
+        if self.0.gpu_used.get()
+            && let Some(gpu) = self.0.gpu.borrow_mut().as_mut()
+        {
+            gpu.profiler.resolve_queries(encoder);
         }
     }
 
@@ -428,10 +431,10 @@ impl GpuReader {
         self.profiler.end_frame()?;
         // Match upstream's exact overflow policy: discard the newest existing
         // pending frame, preserving the oldest in-flight result.
-        if self.pending.len() == PENDING_GPU_FRAMES {
-            if let Some(dropped) = self.pending.pop_back() {
-                history.discard_gpu(dropped);
-            }
+        if self.pending.len() == PENDING_GPU_FRAMES
+            && let Some(dropped) = self.pending.pop_back()
+        {
+            history.discard_gpu(dropped);
         }
         self.pending.push_back(id);
         Ok(())

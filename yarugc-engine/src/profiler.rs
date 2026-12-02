@@ -128,12 +128,12 @@ impl Span {
     /// Stable category color, packed as little-endian RGBA.
     #[must_use = "Use the scope color."]
     pub fn color(&self) -> u32 {
-        self.label.0.get().map_or(0xff9a9a9a, |data| data.color)
+        self.label.0.get().map_or(0xff9a_9a9a, |data| data.color)
     }
 }
 
 // This is the hot decoded event representation, not a wire format.
-const _: () = assert!(size_of::<Span>() <= 32);
+const _: () = assert!(size_of::<Span>() <= 32, "decoded spans must fit 32 bytes");
 
 /// Retained decoded-history budget, excluding shared metadata, backend working memory and GPU buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

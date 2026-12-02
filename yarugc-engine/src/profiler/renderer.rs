@@ -261,7 +261,7 @@ struct Geometry {
 }
 
 impl Geometry {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
             instances: Vec::new(),
             labels: Vec::new(),
@@ -320,7 +320,7 @@ impl Geometry {
                 view.extent,
                 [
                     x,
-                    (bottom - 2.0 - ratio * (row_height - 4.0)).max(top),
+                    ratio.mul_add(-(row_height - 4.0), bottom - 2.0).max(top),
                     x + 4.0,
                     bottom - 2.0,
                 ],
@@ -329,18 +329,6 @@ impl Geometry {
         }
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
-    )]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "Only clipped viewport-relative nanoseconds and pixel coordinates enter floating-point rendering."
-    )]
     fn prepare(&mut self, history: &History, view: &TimelineView) {
         self.instances.clear();
         self.labels.clear();
@@ -348,8 +336,16 @@ impl Geometry {
         if width <= view.label_width || height == 0 || view.duration == 0 {
             return;
         }
-        let timeline_width = width - view.label_width;
-        let left = view.label_width as f32;
+        self.background(history, view);
+        self.intervals(history, view);
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Physical pixel coordinates enter floating-point rendering."
+    )]
+    fn background(&mut self, history: &History, view: &TimelineView) {
+        let [width, height] = view.extent;
         self.rect(
             view.extent,
             [
@@ -386,6 +382,21 @@ impl Geometry {
                 );
             }
         }
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Only viewport-relative nanoseconds and pixels enter floating-point rendering."
+    )]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Pixel coordinates are clipped before conversion."
+    )]
+    #[expect(clippy::cast_sign_loss, reason = "Pixel coordinates are nonnegative.")]
+    fn intervals(&mut self, history: &History, view: &TimelineView) {
+        let [width, height] = view.extent;
+        let timeline_width = width - view.label_width;
+        let left = view.label_width as f32;
         for row in view.rows(history) {
             let lane = &history.lanes()[row.lane];
             let y = row.y as f32;
