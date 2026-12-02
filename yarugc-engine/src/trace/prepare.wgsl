@@ -29,7 +29,7 @@ struct BlockRange {
 @group(2) @binding(4) var<storage, read_write> arguments: Arguments;
 @group(2) @binding(5) var<uniform> block: BlockRange;
 
-@group(2) @binding(6) var<storage, read_write> rectangles: array<PreparedRect>;
+@group(2) @binding(6) var<storage, read_write> rectangles: array<u32>;
 @group(2) @binding(7) var<storage, read_write> winners: array<atomic<u32>>;
 
 fn write_rectangle(index: u32, rect: Rectangle) {
@@ -37,14 +37,19 @@ fn write_rectangle(index: u32, rect: Rectangle) {
     if grid.width == 0u {
         var result = empty_rectangle();
         if rect.visible { result = project_rectangle(rect.bounds, rect.color, view.extent); }
-        rectangles[index] = result;
+        let offset = index * 5u;
+        rectangles[offset] = bitcast<u32>(result.bounds[0]);
+        rectangles[offset + 1u] = bitcast<u32>(result.bounds[1]);
+        rectangles[offset + 2u] = bitcast<u32>(result.bounds[2]);
+        rectangles[offset + 3u] = bitcast<u32>(result.bounds[3]);
+        rectangles[offset + 4u] = result.color;
         return;
     }
     if !rect.visible { return; }
     // Pixel-center coverage is identical to targeted picking. Last original
     // record wins regardless of compute scheduling. Each page is resolved
     // independently and pages are drawn in original order.
-    rectangles[index].color = rect.color;
+    rectangles[index] = rect.color;
     let row = u32((rect.bounds.y - 1.0 - f32(grid.top)) / grid.row_height);
     let first = u32(clamp(ceil(rect.bounds.x - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
     let last = u32(clamp(ceil(rect.bounds.z - 0.5) - f32(grid.left), 0.0, f32(grid.width)));

@@ -184,7 +184,7 @@ impl Prepared {
                 buffer_entry(3, write, false, 16, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(4, write, false, 16, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(5, uniform, true, 16, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(6, write, false, RECT_BYTES, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(6, write, false, 4, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(7, write, false, 4, wgpu::ShaderStages::COMPUTE),
             ],
         });
@@ -364,12 +364,17 @@ impl Prepared {
         Ok(())
     }
 
-    fn allocate_pages(&mut self, device: &wgpu::Device, draws: &[Draw]) -> Result<()> {
+    fn allocate_pages(&mut self, device: &wgpu::Device, draws: &[Draw], grid: Grid) -> Result<()> {
         let limit = device
             .limits()
             .max_buffer_size
             .min(device.limits().max_storage_buffer_binding_size);
-        let max_records = u32::try_from(limit / RECT_BYTES).unwrap_or(u32::MAX);
+        // The dense pass stores only the packed color of each candidate.
+        // Sparse rectangles consume five words, with the same storage binding.
+        let stride = if grid.count() == 0 { RECT_BYTES } else { 4 };
+        let max_records = u32::try_from(limit / stride)
+            .unwrap_or(u32::MAX)
+            .min(u32::MAX / u32::try_from(stride / 4)?);
         plan_pages(
             draws
                 .iter()
@@ -382,7 +387,7 @@ impl Prepared {
             if self
                 .pages
                 .get(index)
-                .is_some_and(|page| page.buffer.size() >= u64::from(count) * RECT_BYTES)
+                .is_some_and(|page| page.buffer.size() >= u64::from(count) * stride)
             {
                 continue;
             }
@@ -393,8 +398,8 @@ impl Prepared {
             let page = Page {
                 buffer: allocate(
                     device,
-                    "GPU-prepared trace rectangles",
-                    u64::from(capacity) * RECT_BYTES,
+                    "GPU-prepared trace candidates",
+                    u64::from(capacity) * stride,
                     wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
                 ),
                 binding: None,
@@ -524,7 +529,7 @@ impl Prepared {
         encoder: &mut wgpu::CommandEncoder,
         labels: Option<TraceLabels<'_>>,
     ) -> Result<()> {
-        self.allocate_pages(gpu.device, &geometry.draws)?;
+        self.allocate_pages(gpu.device, &geometry.draws, geometry.pixel_grid)?;
         self.allocate_pixels(gpu.device, geometry.pixel_grid);
         if geometry.draws.is_empty() {
             return Ok(());

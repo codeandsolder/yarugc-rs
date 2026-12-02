@@ -157,13 +157,19 @@ const fn buffer_entry(
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DrawLocation {
+    epoch: u64,
+    lane: u32,
+    cpu_bounds: Option<[u64; 2]>,
+}
+
 #[derive(Debug)]
 struct Draw {
     binding: wgpu::BindGroup,
     records: Range<u32>,
     lane_offset: u32,
-    epoch: u64,
-    lane: u32,
+    location: DrawLocation,
 }
 
 /// Prepare and draw retained trace records on the host GPU.
@@ -189,6 +195,7 @@ pub struct TraceGeometry {
     extent: [f32; 2],
     left: f32,
     row_height: f32,
+    cpu_view: Option<TraceViewport>,
 }
 
 impl TraceGeometry {
@@ -246,6 +253,7 @@ impl TraceGeometry {
             extent: [0.0; 2],
             left: 0.0,
             row_height: 0.0,
+            cpu_view: None,
         }
     }
 
@@ -315,6 +323,7 @@ impl TraceGeometry {
         self.draws.clear();
         self.ready = false;
         self.pixel_grid = pixels::Grid::default();
+        self.cpu_view = None;
         let TraceScene {
             history,
             view,
@@ -333,6 +342,7 @@ impl TraceGeometry {
         {
             return Ok(());
         }
+        self.cpu_view = Some(view);
         let width = (view.extent[0] - view.left) as f32;
         let mut uniform = ViewUniform {
             origin: words(view.origin_ns),
@@ -437,8 +447,7 @@ impl TraceGeometry {
         buffer: &wgpu::Buffer,
         records: Range<u32>,
         lane_offset: u32,
-        epoch: u64,
-        lane: u32,
+        location: DrawLocation,
     ) {
         let binding = self.bindings.entry(buffer.clone()).or_insert_with(|| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -454,8 +463,7 @@ impl TraceGeometry {
             binding: binding.clone(),
             records,
             lane_offset,
-            epoch,
-            lane,
+            location,
         });
     }
 
@@ -498,8 +506,11 @@ impl TraceGeometry {
                             .checked_add(block.records)
                             .context("trace instance range overflow")?,
                     lane_offset,
-                    block.epoch,
-                    row.lane,
+                    DrawLocation {
+                        epoch: block.epoch,
+                        lane: row.lane,
+                        cpu_bounds: Some(block.bounds),
+                    },
                 );
             }
         }
@@ -558,8 +569,11 @@ impl TraceGeometry {
                         .checked_add(block.records)
                         .context("GPU trace instance range overflow")?,
                 lane_offset,
-                block.epoch,
-                0,
+                DrawLocation {
+                    epoch: block.epoch,
+                    lane: 0,
+                    cpu_bounds: None,
+                },
             );
             Ok(())
         };

@@ -137,7 +137,7 @@ impl Resolve {
                     compute,
                 ),
                 buffer_entry(1, read, false, 4, compute),
-                buffer_entry(2, read, false, super::prepare::RECT_BYTES, compute),
+                buffer_entry(2, read, false, 4, compute),
                 buffer_entry(3, write, false, super::prepare::RECT_BYTES, compute),
             ],
         });

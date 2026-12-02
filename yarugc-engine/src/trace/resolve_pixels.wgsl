@@ -2,7 +2,7 @@
 // to the original page order, so overlapping opaque bars keep that order.
 @group(0) @binding(0) var<uniform> output_view: LabelView;
 @group(0) @binding(1) var<storage, read> winners: array<u32>;
-@group(0) @binding(2) var<storage, read> candidates: array<PreparedRect>;
+@group(0) @binding(2) var<storage, read> candidates: array<u32>;
 @group(0) @binding(3) var<storage, read_write> output: array<PreparedRect>;
 
 @compute @workgroup_size(64)
@@ -26,5 +26,5 @@ fn resolve_pixels(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) 
     let top = f32(grid.top) + f32(index / grid.width) * grid.row_height;
     let y = top + 1.0;
     let bottom = min(grid.extent.y, max(y, top + grid.row_height - 1.0));
-    output[index] = project_rectangle(vec4f(x, y, x + 1.0, bottom), candidates[winner - 1u].color, grid.extent);
+    output[index] = project_rectangle(vec4f(x, y, x + 1.0, bottom), candidates[winner - 1u], grid.extent);
 }
