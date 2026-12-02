@@ -7,8 +7,8 @@ Embedded native secondary window and reusable GPU-rendered timeline panel on the
 1. Request `TraceCapture::optional_features(&adapter)` when creating the host device. Create a shared `TraceCapture::new(gpu, &adapter, CaptureOptions::default())`.
 2. Instrument CPU work with `yarugc_engine::trace_function!()` and `trace_scope!("label")`. Worker threads may call `trace::prepare_thread()` before measured work to allocate their lane.
 3. Instrument GPU encoder regions with `TraceCapture::encode_gpu`, and pass-boundary queries with `with_gpu_frame` and `GpuPassTimestamps`. The latter also works on devices without arbitrary encoder timestamps.
-4. Create a `ProfilerWindow` using the host device, queue, shared capture and native window target. Route its events separately; use `redraw(OverlayMode::Frame)` for application-frame self-profiling. Inspection redraws do not create new frame epochs. For an embedded panel, call `after_submit` after submitting its encoder.
-5. After application and overlay submissions and CPU scope exit, call `capture.finish_frame()` exactly once per application frame. A small ordered tail submission publishes completed CPU and GPU history. Normal rendering does not wait for or read back timestamp results.
+4. Create a `ProfilerWindow` using the host device, queue, shared capture and native window target. Route its events separately; call `finish_host_frame()` once after application submissions and CPU scope exit. It fuses trace publication into the overlay submission when presented, or publishes the trace alone when presentation is skipped. Inspection redraws do not create new frame epochs.
+5. For an embedded panel, call `capture.submit_frame(encoder)` to submit the final encoder with trace publication, then `panel.after_submit()`. If all commands were already submitted, call `capture.finish_frame()` instead. Do not separately finish a frame handled by the native profiler window. Normal rendering does not wait for or read back timestamp results.
 
 ## Controls
 
@@ -24,4 +24,4 @@ The CPU prepares lane/frame metadata, controls and draw-directory entries, not i
 
 ## Validation
 
-`cargo run -p yarugc-profiler --example headless` exercises real CPU/GPU capture and previous-frame rendering. Release arguments `-- --frames 130 --warmup 10 --scopes 512` measure CPU encode and GPU preparation/render times; only the diagnostic path waits and reads records. `cargo run --release -p yarugc-profiler --example overhead` measures disabled versus enabled capture and handoff on 1, 4 and 16 threads with omission accounting. `cargo run -p yarugc-profiler --example live -- --smoke-frames 30` verifies actual native presentation and four worker lanes.
+`cargo run -p yarugc-profiler --example headless` exercises real CPU/GPU capture and previous-frame rendering. Release arguments `-- --frames 130 --warmup 10 --scopes 512` measure CPU encode, GPU preparation/render and fused submission/handoff times; only the diagnostic path waits and reads records. `cargo run --release -p yarugc-profiler --example overhead` measures disabled versus enabled capture and handoff on 1, 4 and 16 threads with omission accounting. `cargo run -p yarugc-profiler --example live -- --smoke-frames 30` verifies actual native presentation and four worker lanes.

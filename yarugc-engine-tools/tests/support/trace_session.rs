@@ -14,10 +14,7 @@ use yarugc_engine::{
     trace_scope,
 };
 
-fn submit_pass(gpu: GpuContext<'_>, capture: &TraceCapture, label: &'static str) {
-    let mut encoder = gpu
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+fn encode_pass(encoder: &mut wgpu::CommandEncoder, capture: &TraceCapture, label: &'static str) {
     capture.with_gpu_frame(|frame| {
         let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             timestamp_writes: frame
@@ -26,7 +23,6 @@ fn submit_pass(gpu: GpuContext<'_>, capture: &TraceCapture, label: &'static str)
             ..Default::default()
         });
     });
-    gpu.queue.submit([encoder.finish()]);
 }
 
 fn submit_application(gpu: GpuContext<'_>, capture: &TraceCapture) {
@@ -70,11 +66,19 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     let viewer = capture.clone();
     for epoch in 0..5 {
         submit_application(gpu, &capture);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             trace_scope!("overlay CPU");
-            submit_pass(gpu, &viewer, "overlay GPU");
+            encode_pass(&mut encoder, &viewer, "overlay GPU");
         }
-        let boundary = capture.finish_frame()?.ok_or("missing frame boundary")?;
+        let boundary = if epoch % 2 == 0 {
+            let (_, boundary) = capture.submit_frame(encoder)?;
+            boundary
+        } else {
+            queue.submit([encoder.finish()]);
+            capture.finish_frame()?
+        }
+        .ok_or("missing frame boundary")?;
         assert_eq!(
             boundary.epoch, epoch,
             "single host epoch per application and overlay"
@@ -114,9 +118,11 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
         .ok_or("flush last recording epoch")?;
     let revision = capture.revision();
     for _ in 0..3 {
-        submit_pass(gpu, &viewer, "paused pass");
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encode_pass(&mut encoder, &viewer, "paused pass");
+        let (_, boundary) = capture.submit_frame(encoder)?;
         assert!(
-            capture.finish_frame()?.is_none(),
+            boundary.is_none() && capture.finish_frame()?.is_none(),
             "paused host boundaries are no-ops"
         );
     }

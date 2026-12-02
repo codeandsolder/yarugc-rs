@@ -162,9 +162,10 @@ impl App {
             gpu.tick(capture);
         }
         if let Some(window) = &mut self.window {
-            window.redraw(yarugc_profiler::OverlayMode::Frame)?;
+            window.finish_host_frame()?;
+        } else {
+            capture.finish_frame()?;
         }
-        capture.finish_frame()?;
         Ok(())
     }
 

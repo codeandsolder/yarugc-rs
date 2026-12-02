@@ -217,14 +217,22 @@ fn workload(frame_id: u64, scopes: u32) {
 struct Measurements {
     cpu: Vec<Duration>,
     gpu: Vec<Duration>,
+    handoff: Vec<Duration>,
     peak_intervals: u32,
     peak_chrome: u32,
 }
 
 impl Measurements {
-    fn record(&mut self, cpu: Duration, gpu: Duration, [rects, cells]: [u32; 2]) {
+    fn record(
+        &mut self,
+        cpu: Duration,
+        gpu: Duration,
+        handoff: Duration,
+        [rects, cells]: [u32; 2],
+    ) {
         self.cpu.push(cpu);
         self.gpu.push(gpu);
+        self.handoff.push(handoff);
         self.peak_intervals = self.peak_intervals.max(rects);
         self.peak_chrome = self.peak_chrome.max(cells);
     }
@@ -232,6 +240,7 @@ impl Measurements {
     fn report(mut self, options: Options, adapter: &str) -> Result<()> {
         self.cpu.sort_unstable();
         self.gpu.sort_unstable();
+        self.handoff.sort_unstable();
         let samples = self.cpu.len();
         anyhow::ensure!(samples > 0, "missing measurement samples");
         let p50 = samples.div_ceil(2) - 1;
@@ -242,7 +251,7 @@ impl Measurements {
         )]
         {
             println!(
-                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_intervals={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?}",
+                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_intervals={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
                 options.warmup,
                 options.scopes,
                 self.peak_intervals,
@@ -250,7 +259,9 @@ impl Measurements {
                 self.cpu[p50],
                 self.cpu[p95],
                 self.gpu[p50],
-                self.gpu[p95]
+                self.gpu[p95],
+                self.handoff[p50],
+                self.handoff[p95]
             );
         }
         Ok(())
@@ -303,9 +314,14 @@ fn main() -> Result<()> {
                 "profiler must draw interval candidates and chrome"
             );
         }
-        let submission = queue.submit([encoder.finish()]);
+        let boundary_started = Instant::now();
+        let (submission, boundary) = capture.submit_frame(encoder)?;
+        let handoff_time = boundary_started.elapsed();
+        anyhow::ensure!(
+            boundary.is_some_and(|frame| frame.epoch == frame_id),
+            "incorrect fused frame boundary"
+        );
         panel.after_submit()?;
-        capture.finish_frame()?;
         // A blocking wait is used ONLY by this deterministic smoke test.
         device.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
@@ -313,7 +329,12 @@ fn main() -> Result<()> {
         })?;
         let device_time = verify_frame(gpu, &capture, frame_id)?;
         if frame_id >= u64::from(options.warmup) {
-            measurements.record(encoding_time, device_time, panel.candidate_counts());
+            measurements.record(
+                encoding_time,
+                device_time,
+                handoff_time,
+                panel.candidate_counts(),
+            );
         }
     }
     measurements.report(options, &adapter_name)?;

@@ -441,40 +441,69 @@ impl TraceCapture {
         encode(frame.as_mut())
     }
 
-    /// Finish the host frame after all application and viewer submissions.
-    /// The ordinary path never maps GPU timestamps or waits for the device.
+    /// Submit the final host encoder, including the trace frame boundary.
+    ///
+    /// Append timestamp resolution and staged lease copies to already
+    /// recorded application/overlay commands. Publication and remapping
+    /// happen only after submission, preserving queue ordering.
+    /// A paused capture still submits the application's commands.
     ///
     /// # Errors
     /// A frame is inconsistent or an encoder region is left open.
-    pub fn finish_frame(&self) -> Result<Option<FrameBoundary>> {
+    pub fn submit_frame(
+        &self,
+        encoder: wgpu::CommandEncoder,
+    ) -> Result<(wgpu::SubmissionIndex, Option<FrameBoundary>)> {
         let mut state = self.0.state.borrow_mut();
-        if !state.recorder.recording() && !state.flush_pending {
-            return Ok(None);
+        if !state.needs_boundary() {
+            return Ok((self.0.queue.submit([encoder.finish()]), None));
         }
         let gpu = GpuContext {
             device: &self.0.device,
             queue: &self.0.queue,
         };
-        let boundary = state.finish_frame(gpu)?;
-        // Drive asynchronous ownership return; this does not wait for GPU
-        // timestamps or read interval contents.
+        let (submission, boundary) = state.submit_frame(gpu, encoder)?;
+        // Drive asynchronous ownership return, never wait for completion.
         gpu.device.poll(wgpu::PollType::Poll)?;
-        Ok(Some(boundary))
+        Ok((submission, Some(boundary)))
+    }
+
+    /// Finish a host frame whose application commands were already submitted.
+    ///
+    /// Prefer [Self::submit_frame] when a final encoder is available.
+    ///
+    /// # Errors
+    /// A frame is inconsistent or an encoder region is left open.
+    pub fn finish_frame(&self) -> Result<Option<FrameBoundary>> {
+        if !self.0.state.borrow().needs_boundary() {
+            return Ok(None);
+        }
+        let encoder = self
+            .0
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("direct trace frame boundary"),
+            });
+        let (_, boundary) = self.submit_frame(encoder)?;
+        Ok(boundary)
     }
 }
 
 impl State {
-    fn finish_frame(&mut self, gpu: GpuContext<'_>) -> Result<FrameBoundary> {
+    fn needs_boundary(&self) -> bool {
+        self.recorder.recording() || self.flush_pending
+    }
+
+    fn submit_frame(
+        &mut self,
+        gpu: GpuContext<'_>,
+        mut encoder: wgpu::CommandEncoder,
+    ) -> Result<(wgpu::SubmissionIndex, FrameBoundary)> {
         let boundary = self.recorder.finish_frame(&mut self.chunks);
         ensure!(
             boundary.epoch == self.epoch,
             "CPU trace frame epoch mismatch"
         );
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("direct trace frame boundary"),
-            });
         self.history
             .ingest(gpu.device, &mut encoder, boundary, &mut self.chunks)?;
         let resolved = self
@@ -483,7 +512,7 @@ impl State {
             .and_then(GpuTraceRing::resume_frame)
             .map(|frame| frame.resolve(gpu.queue, &mut encoder))
             .transpose()?;
-        gpu.queue.submit([encoder.finish()]);
+        let submission = gpu.queue.submit([encoder.finish()]);
         self.history.retire_after_submit();
         if let Some(resolved) = resolved {
             resolved.publish_after_submit();
@@ -503,6 +532,6 @@ impl State {
         }
         self.flush_pending = false;
         self.revision = self.revision.wrapping_add(1);
-        Ok(boundary)
+        Ok((submission, boundary))
     }
 }
