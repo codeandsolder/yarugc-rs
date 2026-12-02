@@ -1,0 +1,153 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Hardware contract for the shared streaming-memory ownership ring.
+
+use std::num::NonZeroUsize;
+use yarugc_engine::{
+    buffer::{LeasePlacement, PublishedLease, WriteRing},
+    readback::PendingMap,
+};
+
+const SLOT_BYTES: usize = 16;
+
+fn ring(device: &wgpu::Device, placement: LeasePlacement) -> anyhow::Result<WriteRing> {
+    WriteRing::new(
+        device,
+        "lease contract",
+        placement,
+        wgpu::BufferUsages::STORAGE,
+        SLOT_BYTES,
+        NonZeroUsize::new(3).unwrap_or(NonZeroUsize::MIN),
+    )
+}
+
+fn producer(ring: &mut WriteRing, value: u32) -> anyhow::Result<PublishedLease> {
+    let mut lease = ring
+        .try_acquire()?
+        .ok_or_else(|| anyhow::anyhow!("ring exhausted"))?;
+    // This is the ordinary producer hot path. The final byte intentionally
+    // needs copy-word padding. A failed append cannot advance the cursor.
+    assert!(lease.push(&[value, value + 1, value + 2]), "record fits");
+    assert!(lease.append(&[0x5a]), "partial final word fits");
+    assert!(!lease.append(&[0; 4]), "full slot returns backpressure");
+    assert_eq!(lease.len(), 13, "failed append leaves length unchanged");
+    lease
+        .publish()
+        .ok_or_else(|| anyhow::anyhow!("missing published lease"))
+}
+
+fn readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    leases: &[PublishedLease],
+) -> anyhow::Result<Vec<u8>> {
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("lease verification"),
+        size: u64::try_from(SLOT_BYTES * leases.len())?,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    for (index, lease) in leases.iter().enumerate() {
+        lease.copy_to(&mut encoder, &output, u64::try_from(index * SLOT_BYTES)?)?;
+    }
+    queue.submit([encoder.finish()]);
+    Ok(PendingMap::begin(&output, 0..output.size())?.wait(device, <[u8]>::to_vec)?)
+}
+
+fn exercise(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    placement: LeasePlacement,
+) -> anyhow::Result<()> {
+    let mut ring = ring(device, placement)?;
+    assert_eq!(
+        ring.allocated_bytes(),
+        3 * SLOT_BYTES,
+        "fixed allocation budget"
+    );
+    // Discarding an unpublished write does not unmap or lose the slot.
+    {
+        let mut unused = ring
+            .try_acquire()?
+            .ok_or_else(|| anyhow::anyhow!("empty ring"))?;
+        assert!(unused.append(&[0xff; SLOT_BYTES]), "fill discarded slot");
+    }
+    let published = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                (0..3)
+                    .map(|i| producer(&mut ring, i * 10))
+                    .collect::<anyhow::Result<Vec<_>>>()
+            })
+            .join()
+            .map_err(|_| anyhow::anyhow!("producer panicked"))?
+    })?;
+    assert!(
+        ring.try_acquire()?.is_none(),
+        "retained leases cannot be overwritten"
+    );
+    let bytes = readback(device, queue, &published)?;
+    for (index, chunk) in bytes.chunks_exact(SLOT_BYTES).enumerate() {
+        let value = u32::try_from(index)? * 10;
+        assert_eq!(
+            &chunk[..12],
+            bytemuck::bytes_of(&[value, value + 1, value + 2]),
+            "direct mapped records survive submission"
+        );
+        assert_eq!(
+            &chunk[12..],
+            &[0x5a, 0, 0, 0],
+            "copy padding does not expose stale bytes"
+        );
+    }
+    // Shared history can remain GPU-owned over several submissions.
+    assert_eq!(
+        readback(device, queue, &published)?,
+        bytes,
+        "retained buffers remain readable"
+    );
+    for lease in published {
+        lease.retire();
+    }
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let reused = producer(&mut ring, 100)?;
+    let bytes = readback(device, queue, std::slice::from_ref(&reused))?;
+    assert_eq!(
+        &bytes[..12],
+        bytemuck::bytes_of(&[100_u32, 101, 102]),
+        "remapped slot is writable"
+    );
+    reused.retire();
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    assert_eq!(
+        ring.failed_slots(),
+        0,
+        "successful remaps recycle all slots"
+    );
+    // A caller which abandons a published lease without a known last
+    // submission forfeits that slot. It must not be handed to the CPU.
+    drop(producer(&mut ring, 200)?);
+    assert_eq!(ring.failed_slots(), 1, "abandoned device lease quarantined");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn rotating_mapped_memory_ownership() -> anyhow::Result<()> {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::VULKAN;
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: LeasePlacement::optional_features(&adapter),
+        ..Default::default()
+    }))?;
+    exercise(&device, &queue, LeasePlacement::Staging)?;
+    if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
+        exercise(&device, &queue, LeasePlacement::Shared)?;
+    }
+    Ok(())
+}
