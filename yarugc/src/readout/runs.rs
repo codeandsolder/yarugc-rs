@@ -513,3 +513,50 @@ impl TextRunBatch {
         self.count
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn stable_run_cache_survives_batch_reset_and_bounds_admission() -> Result<(), ReadoutError> {
+        let glyphs = GlyphMap::new(BTreeMap::from([('A', 1), ('B', 2), ('?', 3), (' ', 0)]));
+        let mut store = RunStore::default();
+        let range = store.glyph_range(&glyphs, "AB µ", true)?;
+        assert_eq!(
+            store.resident,
+            [1, 2, 0, 3],
+            "fallback and spaces preserve cell indices"
+        );
+        let dynamic = store.glyph_range(&glyphs, "BA", false)?;
+        assert_eq!(
+            dynamic.offset, TRANSIENT,
+            "transient glyphs use their own offset space"
+        );
+        store.push([0.0, 0.0, 50.0, 20.0], range, [255; 4])?;
+        store.push([0.0, 20.0, 50.0, 40.0], dynamic, [255; 4])?;
+        assert_eq!(
+            store.runs.iter().map(|run| run.end).collect::<Vec<_>>(),
+            [4, 6],
+            "cumulative ends are monotonic"
+        );
+        store.begin();
+        let reused = store.glyph_range(&glyphs, "AB µ", true)?;
+        assert_eq!(
+            (range.offset, range.length),
+            (reused.offset, reused.length),
+            "resident range is stable"
+        );
+        assert_eq!(store.resident.len(), 4, "cache hits append no glyph IDs");
+        assert!(store.transient.is_empty(), "batch resets transient glyphs");
+        store.cache_bytes = CACHE_BYTES;
+        let uncached = store.glyph_range(&glyphs, "AAA", true)?;
+        assert_eq!(
+            uncached.offset, TRANSIENT,
+            "full cache streams novel labels without eviction"
+        );
+        assert_eq!(store.cached.len(), 1, "cache admission is bounded");
+        Ok(())
+    }
+}
