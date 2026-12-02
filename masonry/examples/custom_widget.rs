@@ -6,7 +6,6 @@
 
 // On Windows platform, don't show a console when opening the app.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
-#![expect(clippy::cast_possible_truncation, reason = "Deferred: Noisy")]
 
 use masonry::accesskit::{Node, Role};
 use masonry::core::{
@@ -160,7 +159,7 @@ impl Widget for CustomWidget {
         );
 
         // Let's burn some CPU to make a (partially transparent) image buffer
-        let image_data = make_image_data(256, 256);
+        let image_data = make_image_data();
         let image_data = ImageBrush::new(ImageData {
             data: image_data.into(),
             format: ImageFormat::Rgba8,
@@ -213,15 +212,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn make_image_data(width: usize, height: usize) -> Vec<u8> {
-    let mut result = vec![0; width * height * 4];
-    for y in 0..height {
-        for x in 0..width {
-            let ix = (y * width + x) * 4;
-            result[ix] = x as u8;
-            result[ix + 1] = y as u8;
-            result[ix + 2] = !(x as u8);
-            result[ix + 3] = 127;
+// A complete 8-bit coordinate ramp. Iterating byte coordinates directly
+// guarantees the image values without truncating larger pixel indices.
+fn make_image_data() -> Vec<u8> {
+    let mut result = Vec::with_capacity(256 * 256 * 4);
+    for y in u8::MIN..=u8::MAX {
+        for x in u8::MIN..=u8::MAX {
+            result.extend_from_slice(&[x, y, !x, 127]);
         }
     }
     result
@@ -234,6 +231,21 @@ mod tests {
     use masonry_testing::{TestHarness, TestHarnessParams, assert_render_snapshot};
 
     use super::*;
+
+    #[test]
+    fn image_ramp_preserves_every_byte_coordinate() {
+        let data = make_image_data();
+        assert_eq!(
+            data.len(),
+            256 * 256 * 4,
+            "RGBA8 image must have 256 rows and columns"
+        );
+        for (row, y) in data.chunks_exact(256 * 4).zip(u8::MIN..=u8::MAX) {
+            for (pixel, x) in row.chunks_exact(4).zip(u8::MIN..=u8::MAX) {
+                assert_eq!(pixel, [x, y, !x, 127], "incorrect color at {x},{y}");
+            }
+        }
+    }
 
     #[test]
     fn screenshot_test() {
