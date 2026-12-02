@@ -1,0 +1,377 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! GPU-resident rolling history. Only the directory and frame boundaries live
+//! on the CPU; normal rendering never maps or decodes interval records.
+
+use super::{FrameBoundary, Interval, RecorderConfig, TraceChunk};
+use crate::buffer::{LeasePlacement, PublishedLease};
+use anyhow::{Context, Result, ensure};
+use std::{collections::VecDeque, num::NonZeroUsize, time::Duration};
+
+#[derive(Debug)]
+struct Block {
+    epoch: u64,
+    records: u32,
+    max_depth: u32,
+    first_record: u32,
+    shared: Option<PublishedLease>,
+}
+
+impl Block {
+    const fn bytes(&self) -> usize {
+        self.records as usize * size_of::<Interval>()
+    }
+}
+
+#[derive(Debug)]
+struct LaneHistory {
+    device: Option<wgpu::Buffer>,
+    blocks: VecDeque<Block>,
+}
+
+impl LaneHistory {
+    fn new(device: &wgpu::Device, placement: LeasePlacement, capacity: u64) -> Self {
+        Self {
+            device: (placement == LeasePlacement::Staging).then(|| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("resident CPU trace ring"),
+                    size: capacity,
+                    usage: wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                })
+            }),
+            blocks: VecDeque::new(),
+        }
+    }
+
+    fn expire(&mut self, oldest: u64, retired: &mut Vec<PublishedLease>) -> usize {
+        let mut bytes = 0;
+        while self
+            .blocks
+            .front()
+            .is_some_and(|block| block.epoch < oldest)
+        {
+            if let Some(block) = self.blocks.pop_front() {
+                bytes += block.bytes();
+                retired.extend(block.shared);
+            }
+        }
+        bytes
+    }
+
+    fn insert(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        chunk: TraceChunk,
+        first_record: u32,
+        retired: &mut Vec<PublishedLease>,
+    ) -> Result<()> {
+        let insertion = self
+            .blocks
+            .binary_search_by_key(&chunk.epoch, |block| block.epoch);
+        let index = match insertion {
+            Ok(_) => {
+                // A recorder produces at most one chunk per lane per epoch.
+                // Do not overwrite an existing retained block on a duplicate.
+                retired.push(chunk.lease);
+                anyhow::bail!("duplicate trace lane epoch");
+            }
+            Err(index) => index,
+        };
+        let shared = if let Some(buffer) = &self.device {
+            let offset = u64::from(first_record) * size_of::<Interval>() as u64;
+            chunk.lease.copy_to(encoder, buffer, offset)?;
+            retired.push(chunk.lease);
+            None
+        } else {
+            Some(chunk.lease)
+        };
+        self.blocks.insert(
+            index,
+            Block {
+                epoch: chunk.epoch,
+                records: chunk.records,
+                max_depth: chunk.max_depth,
+                first_record,
+                shared,
+            },
+        );
+        Ok(())
+    }
+}
+
+/// A GPU-readable contiguous interval range. Lane identity is implicit;
+/// the shader can use first_record + instance_index for direct vertex pulling.
+#[derive(Clone, Copy, Debug)]
+pub struct TraceBlock<'a> {
+    /// Lane index.
+    pub lane: u32,
+    /// Original recording epoch.
+    pub epoch: u64,
+    /// Maximum nesting depth in this block.
+    pub max_depth: u32,
+    /// Number of valid records.
+    pub records: u32,
+    /// First record within the bound storage buffer.
+    pub first_record: u32,
+    /// GPU-readable storage, either a retained shared lease or the VRAM ring.
+    pub buffer: &'a wgpu::Buffer,
+}
+
+/// Retained interval storage with fixed per-lane circular capacity.
+///
+/// Shared devices retain the original host allocation. Staged devices have
+/// one resident storage buffer per active lane, with epoch-modulo slots.
+/// Neither path performs per-interval CPU work. Metadata remains available
+/// for frame selection, lane layout and GPU dispatch planning.
+#[derive(Debug)]
+pub struct TraceHistory {
+    config: RecorderConfig,
+    retained_frames: NonZeroUsize,
+    duration_ns: u64,
+    lane_bytes: u64,
+    lanes: Vec<Option<LaneHistory>>,
+    frames: VecDeque<FrameBoundary>,
+    retired: Vec<PublishedLease>,
+    bytes: usize,
+    expired_records: u64,
+}
+
+impl TraceHistory {
+    /// Configure bounded storage. Shared rings require at least one producer
+    /// slot and one remapping spare beyond the retained history.
+    ///
+    /// # Errors
+    /// Rejects invalid capacity, index overflow or unsupported device limits.
+    pub fn new(
+        device: &wgpu::Device,
+        config: RecorderConfig,
+        retained_frames: NonZeroUsize,
+        duration: Duration,
+    ) -> Result<Self> {
+        config.validate(device)?;
+        if config.placement == LeasePlacement::Shared {
+            ensure!(
+                retained_frames
+                    .get()
+                    .checked_add(2)
+                    .is_some_and(|count| count <= config.slots_per_lane.get()),
+                "shared trace history needs producer and remap spare slots"
+            );
+        }
+        let records = config
+            .records_per_slot
+            .get()
+            .checked_mul(retained_frames.get())
+            .context("trace history record capacity overflow")?;
+        ensure!(
+            u32::try_from(records).is_ok(),
+            "trace history exceeds GPU index"
+        );
+        let lane_bytes = u64::try_from(
+            records
+                .checked_mul(size_of::<Interval>())
+                .context("trace history lane capacity overflow")?,
+        )?;
+        if config.placement == LeasePlacement::Staging {
+            ensure!(
+                lane_bytes <= device.limits().max_buffer_size
+                    && lane_bytes <= device.limits().max_storage_buffer_binding_size,
+                "resident trace lane exceeds device storage limit"
+            );
+        }
+        let mut lanes = Vec::new();
+        lanes.try_reserve_exact(config.max_lanes.get())?;
+        lanes.resize_with(config.max_lanes.get(), || None);
+        let mut frames = VecDeque::new();
+        frames.try_reserve_exact(retained_frames.get())?;
+        Ok(Self {
+            config,
+            retained_frames,
+            duration_ns: u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX),
+            lane_bytes,
+            lanes,
+            frames,
+            retired: Vec::new(),
+            bytes: 0,
+            expired_records: 0,
+        })
+    }
+
+    /// Logical retained event bytes, excluding unused allocation capacity.
+    #[must_use = "Use logical trace history occupancy"]
+    pub const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Chunks which arrived after their epoch expired.
+    #[must_use = "Report late omitted intervals"]
+    pub const fn expired_records(&self) -> u64 {
+        self.expired_records
+    }
+
+    /// Actual allocated device-local ring bytes, zero for shared memory.
+    #[must_use = "Account for persistent GPU storage"]
+    pub fn device_bytes(&self) -> u64 {
+        self.lanes
+            .iter()
+            .flatten()
+            .filter(|lane| lane.device.is_some())
+            .map(|_| self.lane_bytes)
+            .sum()
+    }
+
+    /// Frame overview metadata, including empty frames.
+    #[must_use = "Use retained frame timing metadata"]
+    pub const fn frames(&self) -> &VecDeque<FrameBoundary> {
+        &self.frames
+    }
+
+    /// Iterate retained blocks without visiting their individual events.
+    pub fn blocks(&self) -> impl Iterator<Item = TraceBlock<'_>> {
+        self.lanes
+            .iter()
+            .enumerate()
+            .filter_map(|(id, lane)| Some((u32::try_from(id).ok()?, lane.as_ref()?)))
+            .flat_map(|(id, lane)| {
+                lane.blocks.iter().filter_map(move |block| {
+                    let buffer = block
+                        .shared
+                        .as_ref()
+                        .map(PublishedLease::buffer)
+                        .or(lane.device.as_ref())?;
+                    Some(TraceBlock {
+                        lane: id,
+                        epoch: block.epoch,
+                        max_depth: block.max_depth,
+                        records: block.records,
+                        first_record: block.first_record,
+                        buffer,
+                    })
+                })
+            })
+    }
+
+    fn expire(&mut self, boundary: FrameBoundary) -> u64 {
+        let oldest_epoch = boundary
+            .epoch
+            .saturating_sub(self.retained_frames.get() as u64 - 1);
+        while self.frames.front().is_some_and(|frame| {
+            frame.epoch < oldest_epoch
+                || boundary.cpu[1].saturating_sub(frame.cpu[1]) > self.duration_ns
+        }) {
+            self.frames.pop_front();
+        }
+        let oldest = self
+            .frames
+            .front()
+            .map_or(boundary.epoch, |frame| frame.epoch);
+        for lane in self.lanes.iter_mut().flatten() {
+            self.bytes -= lane.expire(oldest, &mut self.retired);
+        }
+        oldest
+    }
+
+    fn validate_chunk(&self, chunk: &TraceChunk, boundary: FrameBoundary) -> Result<()> {
+        ensure!(
+            (chunk.lane as usize) < self.lanes.len()
+                && chunk.epoch <= boundary.epoch
+                && chunk.records > 0
+                && (chunk.records as usize) <= self.config.records_per_slot.get()
+                && chunk.lease.len() == u64::from(chunk.records) * size_of::<Interval>() as u64
+                && chunk.lease.placement() == self.config.placement,
+            "trace chunk does not match history layout"
+        );
+        Ok(())
+    }
+
+    fn store(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        chunk: TraceChunk,
+        oldest: u64,
+    ) -> Result<()> {
+        if chunk.epoch < oldest {
+            self.expired_records = self
+                .expired_records
+                .saturating_add(u64::from(chunk.records));
+            self.retired.push(chunk.lease);
+            return Ok(());
+        }
+        let first = if self.config.placement == LeasePlacement::Staging {
+            u32::try_from(
+                (chunk.epoch % self.retained_frames.get() as u64)
+                    * self.config.records_per_slot.get() as u64,
+            )?
+        } else {
+            0
+        };
+        let bytes = chunk.records as usize * size_of::<Interval>();
+        let lane = self.lanes[chunk.lane as usize].get_or_insert_with(|| {
+            LaneHistory::new(device, self.config.placement, self.lane_bytes)
+        });
+        lane.insert(encoder, chunk, first, &mut self.retired)?;
+        self.bytes += bytes;
+        Ok(())
+    }
+
+    /// Advance the directory and ingest newly published chunks. Encode staged
+    /// DMA into the existing frame encoder, before draws that read this data.
+    /// Older chunks may arrive late; expired chunks are retired, never
+    /// allowed to overwrite a newer modulo slot.
+    ///
+    /// # Errors
+    /// Rejects a nonmonotonic frame boundary or inconsistent chunk layout.
+    /// If encoding fails, discard the encoder before retiring pending leases.
+    pub fn ingest(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        boundary: FrameBoundary,
+        chunks: &mut Vec<TraceChunk>,
+    ) -> Result<()> {
+        ensure!(
+            boundary.cpu[0] <= boundary.cpu[1]
+                && self.frames.back().is_none_or(
+                    |frame| frame.epoch < boundary.epoch && frame.cpu[1] <= boundary.cpu[1]
+                ),
+            "nonmonotonic trace frame"
+        );
+        for chunk in chunks.iter() {
+            self.validate_chunk(chunk, boundary)?;
+        }
+        let oldest = self.expire(boundary);
+        self.frames.push_back(boundary);
+        for chunk in chunks.drain(..) {
+            self.store(device, encoder, chunk, oldest)?;
+        }
+        Ok(())
+    }
+
+    /// Remap completed staging sources and expired shared allocations after
+    /// submitting the encoder containing their last use. The normal host
+    /// poll drives callbacks; this method never waits or submits separately.
+    pub fn retire_after_submit(&mut self) {
+        for lease in self.retired.drain(..) {
+            lease.retire();
+        }
+    }
+
+    /// Release all retained shared buffers after their last draw was
+    /// submitted. Reuse the history allocations for another recording.
+    pub fn clear_after_submit(&mut self) {
+        for lane in self.lanes.iter_mut().flatten() {
+            for block in lane.blocks.drain(..) {
+                self.retired.extend(block.shared);
+            }
+        }
+        self.frames.clear();
+        self.bytes = 0;
+        self.expired_records = 0;
+        self.retire_after_submit();
+    }
+}

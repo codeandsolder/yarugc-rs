@@ -7,7 +7,9 @@
 //! mapped allocation. Frame publication exchanges ownership of buffers,
 //! rather than parsing or collecting events on the presentation thread.
 
+mod history;
 mod producer;
+pub use history::{TraceBlock, TraceHistory};
 
 use crate::buffer::{LeasePlacement, PublishedLease};
 use anyhow::{Context, Result, ensure};
@@ -316,7 +318,7 @@ impl TraceRecorder {
     /// Visit newly registered callsites and return the next metadata cursor.
     /// This does not inspect interval records or require GPU readback.
     #[must_use = "Advance the metadata cursor"]
-    pub fn visit_scopes_since(&self, cursor: usize, mut visit: impl FnMut(ScopeInfo)) -> usize {
+    pub fn visit_scopes_since(cursor: usize, mut visit: impl FnMut(ScopeInfo)) -> usize {
         let sites = lock(&SITES);
         for &site in sites.iter().skip(cursor) {
             visit(site);

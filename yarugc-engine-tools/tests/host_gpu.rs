@@ -1,5 +1,6 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
+#![recursion_limit = "256"]
 
 //! Hardware contract for the shared streaming-memory ownership ring.
 
@@ -125,9 +126,7 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
     Ok(())
 }
 
-#[test]
-#[ignore = "requires a working wgpu adapter"]
-fn rotating_mapped_memory_ownership() -> Result<()> {
+fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
@@ -137,6 +136,16 @@ fn rotating_mapped_memory_ownership() -> Result<()> {
         required_features: LeasePlacement::optional_features(&adapter),
         ..Default::default()
     }))?;
+    Ok((adapter, device, queue))
+}
+
+#[path = "support/direct_trace.rs"]
+mod direct_trace;
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn rotating_mapped_memory_ownership() -> Result<()> {
+    let (adapter, device, queue) = device()?;
     exercise(&device, &queue, LeasePlacement::Staging)?;
     if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
         exercise(&device, &queue, LeasePlacement::Shared)?;
