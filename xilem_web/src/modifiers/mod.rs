@@ -225,7 +225,7 @@ mod named_modifier_tests {
         flags.clear();
         state.idx = 0;
         state.mutate(&mut flags, |entry| {
-            *entry = NamedModifier::Set("c".into(), 3)
+            *entry = NamedModifier::Set("c".into(), 3);
         });
         state.delete(&mut flags, 1);
         state.insert(&mut flags, NamedModifier::Set("d".into(), 4));
@@ -242,11 +242,7 @@ mod named_modifier_tests {
             "retain ordered edits"
         );
         assert_eq!(
-            state
-                .updated
-                .keys()
-                .map(|name| name.as_ref())
-                .collect::<Vec<_>>(),
+            state.updated.keys().map(AsRef::as_ref).collect::<Vec<_>>(),
             ["a", "b", "c", "d"],
             "mark old and new names for reconciliation"
         );
