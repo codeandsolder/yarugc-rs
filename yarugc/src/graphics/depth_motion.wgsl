@@ -11,6 +11,7 @@ struct MotionParams {
 
 @group(0) @binding(0) var depth: texture_depth_2d;
 @group(0) @binding(1) var<uniform> params: MotionParams;
+@group(0) @binding(2) var reactive: texture_2d<u32>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -20,7 +21,11 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 
 @fragment
 fn fs(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
-    let z = textureLoad(depth, vec2i(pixel.xy), 0);
+    let coord = vec2i(pixel.xy);
+    // Do not store a valid depth for moving geometry: both this frame's
+    // reprojection and subsequent history samples must reject these pixels.
+    if (textureLoad(reactive, coord, 0).r & 1u) != 0u { return vec4f(0.0); }
+    let z = textureLoad(depth, coord, 0);
     if z == params.clear_depth { return vec4f(0.0); }
     let ndc = pixel.xy / vec2f(textureDimensions(depth)) * vec2f(2.0, -2.0)
         + vec2f(-1.0, 1.0) - params.jitter_ndc;

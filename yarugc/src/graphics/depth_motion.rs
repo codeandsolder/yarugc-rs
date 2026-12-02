@@ -35,8 +35,13 @@ pub struct DepthMotion {
 }
 
 impl DepthMotion {
-    /// Bind a readable, single-sample depth attachment on the host device.
-    pub fn new(device: &wgpu::Device, depth: &wgpu::TextureView) -> Self {
+    /// Bind readable single-sample depth and stencil aspects. Visible dynamic
+    /// fragments must mark the stencil's least significant bit to reject history.
+    pub fn new(
+        device: &wgpu::Device,
+        depth: &wgpu::TextureView,
+        stencil: &wgpu::TextureView,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("depth reprojection"),
             source: wgpu::ShaderSource::Wgsl(include_str!("depth_motion.wgsl").into()),
@@ -82,6 +87,10 @@ impl DepthMotion {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(stencil),
                 },
             ],
         });

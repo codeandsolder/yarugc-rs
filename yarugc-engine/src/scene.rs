@@ -13,7 +13,7 @@ use anyhow::{Result, ensure};
 pub struct SceneConfig {
     /// Resolved color texture format.
     pub color: wgpu::TextureFormat,
-    /// Depth format, including an optional unused stencil aspect.
+    /// Depth format, including an optional stencil aspect.
     pub depth: wgpu::TextureFormat,
     /// Sample count supported by both formats on the device.
     pub samples: u32,
@@ -67,6 +67,8 @@ impl SceneConfig {
 pub struct SceneAttachments {
     color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
+    readable_depth: Option<wgpu::TextureView>,
+    readable_stencil: Option<wgpu::TextureView>,
     config: SceneConfig,
 }
 impl SceneAttachments {
@@ -80,22 +82,20 @@ impl SceneAttachments {
     pub fn new(device: &wgpu::Device, extent: [u32; 2], config: SceneConfig) -> Result<Self> {
         config.validate(extent, device.limits().max_texture_dimension_2d)?;
         let attachment = |label, format, usage| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: extent[0],
-                        height: extent[1],
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: config.samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: extent[0],
+                    height: extent[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: config.samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
         };
         let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let depth_usage = if config.retain_depth {
@@ -103,17 +103,36 @@ impl SceneAttachments {
         } else {
             render
         };
+        let depth = attachment("scene depth", config.depth, depth_usage);
+        let aspect_view = |aspect| {
+            depth.create_view(&wgpu::TextureViewDescriptor {
+                aspect,
+                ..Default::default()
+            })
+        };
         Ok(Self {
-            color: (config.samples > 1)
-                .then(|| attachment("scene multisample color", config.color, render)),
-            depth: attachment("scene depth", config.depth, depth_usage),
+            color: (config.samples > 1).then(|| {
+                attachment("scene multisample color", config.color, render)
+                    .create_view(&Default::default())
+            }),
+            depth: depth.create_view(&Default::default()),
+            readable_depth: config
+                .retain_depth
+                .then(|| aspect_view(wgpu::TextureAspect::DepthOnly)),
+            readable_stencil: (config.retain_depth && config.depth.has_stencil_aspect())
+                .then(|| aspect_view(wgpu::TextureAspect::StencilOnly)),
             config,
         })
     }
 
     /// Sampleable single-sample scene depth, if requested at allocation.
     pub fn readable_depth(&self) -> Option<&wgpu::TextureView> {
-        self.config.retain_depth.then_some(&self.depth)
+        self.readable_depth.as_ref()
+    }
+
+    /// Sampleable stencil bits alongside depth, if the retained format has them.
+    pub fn readable_stencil(&self) -> Option<&wgpu::TextureView> {
+        self.readable_stencil.as_ref()
     }
 
     /// Begin a clear-and-render pass, resolving multisampled color if enabled.
@@ -198,7 +217,18 @@ impl SceneAttachments {
                         wgpu::StoreOp::Discard
                     },
                 }),
-                stencil_ops: None,
+                stencil_ops: self
+                    .config
+                    .depth
+                    .has_stencil_aspect()
+                    .then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: if self.config.retain_depth {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
+                    }),
             }),
             occlusion_query_set: None,
             timestamp_writes: timestamps.map(|(set, start)| wgpu::RenderPassTimestampWrites {
