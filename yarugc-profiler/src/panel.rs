@@ -75,6 +75,7 @@ struct TextKey {
 struct PickRequest {
     point: [u32; 2],
     revision: u64,
+    interaction: u64,
     selecting: bool,
 }
 
@@ -99,6 +100,7 @@ pub struct ProfilerPanel {
     prepared: Option<(u64, TraceView)>,
     storage_generation: u64,
     geometry_revision: u64,
+    inspection_revision: u64,
     needs_labels: bool,
     text_key: TextKey,
     text_scratch: TextKey,
@@ -176,6 +178,7 @@ impl ProfilerPanel {
             prepared: None,
             storage_generation,
             geometry_revision: 0,
+            inspection_revision: 0,
             needs_labels: true,
             text_key: TextKey::default(),
             text_scratch: TextKey::default(),
@@ -224,6 +227,9 @@ impl ProfilerPanel {
         reason = "The validated positive glyph cell size determines physical pixel spacing."
     )]
     pub fn resize(&mut self, extent: [u32; 2]) {
+        if self.view.extent != extent {
+            self.invalidate_inspection();
+        }
         self.view.extent = extent;
         self.view.row_height = (self.text.cell_size()[1].ceil() as u32)
             .saturating_add(6)
@@ -234,7 +240,10 @@ impl ProfilerPanel {
     }
 
     /// Follow the newest interval in each clock domain.
-    pub const fn follow_live(&mut self) {
+    pub fn follow_live(&mut self) {
+        if !self.follow {
+            self.invalidate_inspection();
+        }
         self.follow = true;
     }
 
@@ -246,10 +255,18 @@ impl ProfilerPanel {
     /// Pause or resume capture; pausing also freezes the viewport.
     ///
     /// # Errors
-    /// The timestamp ring cannot resume the next epoch.
+    /// The timestamp ring cannot resume or flush the last epoch.
+    ///
+    /// Call between host submissions, after application scopes have exited.
     pub fn toggle_recording(&mut self) -> Result<()> {
         let record = !self.capture.recording();
         self.capture.set_recording(record)?;
+        if !record {
+            // A stationary game may not produce another host frame. Complete
+            // the already-open epoch once, without recording an inspection redraw.
+            self.capture.finish_frame()?;
+        }
+        self.invalidate_inspection();
         self.follow = record;
         Ok(())
     }
@@ -368,11 +385,14 @@ impl ProfilerPanel {
         self.view
             .filter
             .extend(text.chars().filter(|ch| !ch.is_control()));
+        self.clear_selection();
     }
 
     /// Delete one character from the filter.
     pub fn filter_backspace(&mut self) {
-        self.view.filter.pop();
+        if self.view.filter.pop().is_some() {
+            self.clear_selection();
+        }
     }
 
     /// Complete filter editing, optionally clearing the filter.
@@ -380,6 +400,7 @@ impl ProfilerPanel {
         self.editing_filter = false;
         if clear {
             self.view.filter.clear();
+            self.clear_selection();
         }
     }
 
@@ -387,6 +408,7 @@ impl ProfilerPanel {
     pub fn hover(&mut self, cursor: Option<[u32; 2]>) {
         if self.cursor != cursor {
             self.hover_hit = None;
+            self.last_pick = None;
         }
         self.cursor = cursor;
     }
@@ -395,6 +417,7 @@ impl ProfilerPanel {
     /// every clock domain. Zooming disengages automatic following.
     pub fn zoom(&mut self, x: u32, closer: bool) {
         self.freeze_view();
+        self.invalidate_inspection();
         self.view.frame = None;
         let old = self.view.duration;
         let new = if closer {
@@ -418,6 +441,7 @@ impl ProfilerPanel {
     /// Pan the timeline by a signed physical-pixel drag.
     pub fn pan(&mut self, pixels: i64) {
         self.freeze_view();
+        self.invalidate_inspection();
         self.view.frame = None;
         let width = self.view.extent[0]
             .saturating_sub(self.view.label_width)
@@ -431,6 +455,7 @@ impl ProfilerPanel {
 
     /// Scroll the flattened nesting rows.
     pub fn scroll_rows(&mut self, rows: i32) {
+        let previous = self.view.first_row;
         if rows >= 0 {
             self.view.first_row = self
                 .view
@@ -443,6 +468,9 @@ impl ProfilerPanel {
                 .saturating_sub(usize::try_from(rows.unsigned_abs()).unwrap_or(usize::MAX));
         }
         self.clamp_scroll();
+        if previous != self.view.first_row {
+            self.invalidate_inspection();
+        }
     }
 
     fn clamp_scroll(&mut self) {
@@ -453,11 +481,16 @@ impl ProfilerPanel {
         );
     }
 
-    fn clear_selection(&mut self) {
-        self.selected = None;
+    fn invalidate_inspection(&mut self) {
+        self.inspection_revision = self.inspection_revision.wrapping_add(1);
         self.select_at = None;
         self.hover_hit = None;
         self.last_pick = None;
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected = None;
+        self.invalidate_inspection();
     }
 
     /// Click a lane header or request targeted GPU event inspection.
@@ -486,12 +519,12 @@ impl ProfilerPanel {
                     self.view.collapsed.insert(lane);
                 }
                 self.clamp_scroll();
+                self.invalidate_inspection();
             }
         } else if y >= self.view.header_height {
             self.freeze_view();
-            self.selected = None;
+            self.clear_selection();
             self.select_at = Some(point);
-            self.last_pick = None;
         }
     }
 
@@ -568,6 +601,18 @@ impl ProfilerPanel {
 
     fn update_view(&mut self) {
         let history = self.capture.history();
+        if self
+            .selected
+            .is_some_and(|hit| history.frame(hit.epoch).is_none())
+        {
+            self.selected = None;
+        }
+        if self
+            .hover_hit
+            .is_some_and(|hit| history.frame(hit.epoch).is_none())
+        {
+            self.hover_hit = None;
+        }
         if self.follow {
             if let Some(frame) = history.frames().back().copied() {
                 self.view.select(frame);
@@ -731,13 +776,19 @@ impl ProfilerPanel {
         if let Some((request, pending)) = &mut self.pending_pick {
             device.poll(wgpu::PollType::Poll)?;
             if let TracePick::Ready(hit) = pending.try_take()? {
-                if request.selecting {
-                    if self.select_at == Some(request.point) {
-                        self.selected = hit;
-                        self.select_at = None;
+                if request.interaction == self.inspection_revision {
+                    let retained =
+                        hit.filter(|hit| self.capture.history().frame(hit.epoch).is_some());
+                    if request.selecting {
+                        if self.select_at == Some(request.point) {
+                            self.selected = retained;
+                            self.select_at = None;
+                        }
+                    } else if self.cursor == Some(request.point) {
+                        // Live hover intentionally reports the last submitted
+                        // view, not a fictional hit on the not-yet-drawn frame.
+                        self.hover_hit = retained;
                     }
-                } else if self.cursor == Some(request.point) {
-                    self.hover_hit = hit;
                 }
                 self.pending_pick = None;
             }
@@ -1004,6 +1055,7 @@ impl ProfilerPanel {
         let request = PickRequest {
             point,
             revision: self.geometry_revision,
+            interaction: self.inspection_revision,
             selecting,
         };
         if self.last_pick != Some(request) {
