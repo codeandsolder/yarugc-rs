@@ -19,6 +19,33 @@ use crate::AlphaMode;
 ))]
 use cache::RendererCache;
 
+/// Execute a fullscreen triangle into a single color attachment, replacing
+/// its contents. The caller owns the shader, pipeline, and resource bindings.
+pub fn fullscreen_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    label: &str,
+    target: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    bind: &wgpu::BindGroup,
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind, &[]);
+    pass.draw(0..3, 0..1);
+}
+
 /// GPU target that Masonry content should be rendered into.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderTarget<'a> {
