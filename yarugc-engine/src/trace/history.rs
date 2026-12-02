@@ -73,14 +73,10 @@ impl LaneHistory {
         let insertion = self
             .blocks
             .binary_search_by_key(&chunk.epoch, |block| block.epoch);
-        let index = match insertion {
-            Ok(_) => {
-                // A recorder produces at most one chunk per lane per epoch.
-                // Do not overwrite an existing retained block on a duplicate.
-                retired.push(chunk.lease);
-                anyhow::bail!("duplicate trace lane epoch");
-            }
-            Err(index) => index,
+        let Err(index) = insertion else {
+            // Do not overwrite an existing retained block on a duplicate.
+            retired.push(chunk.lease);
+            anyhow::bail!("duplicate trace lane epoch");
         };
         let shared = if let Some(buffer) = &self.device {
             let offset = u64::from(first_record) * size_of::<Interval>() as u64;
@@ -106,7 +102,7 @@ impl LaneHistory {
 }
 
 /// A GPU-readable contiguous interval range. Lane identity is implicit;
-/// the shader can use first_record + instance_index for direct vertex pulling.
+/// the shader can use `first_record + instance_index` for direct vertex pulling.
 #[derive(Clone, Copy, Debug)]
 pub struct TraceBlock<'a> {
     /// Lane index.

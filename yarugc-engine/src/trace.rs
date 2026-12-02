@@ -87,6 +87,7 @@ fn register_site(name: &'static str, file: &'static str, line: u32) -> Option<u3
         file,
         line,
     });
+    drop(sites);
     Some(id)
 }
 
@@ -234,6 +235,7 @@ impl Shared {
             return None;
         }
         lanes.push(Arc::clone(&lane));
+        drop(lanes);
         Some(lane)
     }
 }
@@ -279,6 +281,7 @@ impl TraceRecorder {
         let previous_boundary = now_ns();
         *current = Some(Arc::downgrade(&shared));
         ACTIVE_TOKEN.store(token, Ordering::Release);
+        drop(current);
         Ok(Self {
             shared,
             previous_boundary,

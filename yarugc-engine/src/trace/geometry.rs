@@ -73,10 +73,10 @@ const _: () = assert!(size_of::<ViewUniform>() == 48, "trace viewport layout");
 const _: () = assert!(size_of::<LaneUniform>() == 16, "trace lane layout");
 
 const fn words(value: u64) -> [u32; 2] {
-    let [a, b, c, d, e, f, g, h] = value.to_le_bytes();
+    let bytes = value.to_le_bytes();
     [
-        u32::from_le_bytes([a, b, c, d]),
-        u32::from_le_bytes([e, f, g, h]),
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
     ]
 }
 
@@ -105,8 +105,9 @@ struct Draw {
     lane_offset: u32,
 }
 
-/// Draw retained trace records directly in the host render pass. The CPU
-/// visits only visible block descriptors and lane layout; it never calculates
+/// Draw retained trace records directly in the host render pass.
+///
+/// The CPU visits only visible block descriptors and lane layout; it never calculates
 /// a rectangle per interval. Bindings are cached for the fixed buffer rings.
 #[derive(Debug)]
 pub struct TraceGeometry {
