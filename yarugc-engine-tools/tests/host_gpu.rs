@@ -1,5 +1,6 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
+#![recursion_limit = "256"]
 
 //! Hardware contract for the shared streaming-memory ownership ring.
 

@@ -160,7 +160,7 @@ impl WriteRing {
 
     /// Actual bounded buffer capacity (excluding driver allocation overhead).
     #[must_use = "Account for the ring allocation"]
-    pub fn allocated_bytes(&self) -> usize {
+    pub const fn allocated_bytes(&self) -> usize {
         self.capacity * self.slots.len()
     }
 
@@ -268,11 +268,11 @@ impl HostWriteLease {
         if self.is_empty() {
             return None;
         }
-        let mut view = self.view.take()?;
         // Ring capacity is copy-aligned and bounds were checked by append.
         let aligned = self
             .written
-            .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT as usize);
+            .next_multiple_of(usize::try_from(wgpu::COPY_BUFFER_ALIGNMENT).ok()?);
+        let mut view = self.view.take()?;
         if aligned != self.written {
             view.slice(self.written..aligned)
                 .copy_from_slice(&[0; 3][..aligned - self.written]);
