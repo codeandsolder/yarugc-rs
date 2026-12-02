@@ -73,7 +73,7 @@ fn frame(
     });
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().unwrap();
     data.chunks_exact(stride as usize)
         .flat_map(|row| {
             row[..output.width() as usize * 8]

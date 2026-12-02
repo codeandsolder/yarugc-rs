@@ -12,6 +12,7 @@ use xilem_masonry::core::{
     DynMessage, MessageCtx, MessageResult, ProxyError, RawProxy, SendMessage, View, ViewId,
     ViewPathTracker,
 };
+use xilem_masonry::masonry::widgets::Passthrough;
 use xilem_masonry::{InitialRootWidget, MasonryRoot, ViewCtx};
 
 use crate::CachedWindow;
@@ -83,7 +84,7 @@ impl SettingsWindow {
         let root = window.root();
         if let Some(widget) = root
             .get_content_root()
-            .and_then(|root| root.downcast::<xilem_masonry::masonry::widgets::Passthrough>())
+            .and_then(|root| root.downcast::<Passthrough>())
         {
             let fallback = widget.inner().inner_id();
             root.set_focus_fallback(Some(fallback));
