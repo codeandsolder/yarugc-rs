@@ -353,6 +353,9 @@ impl ProfilerWindow {
                 Key::Character(c) if c.eq_ignore_ascii_case("f") => {
                     self.panel.follow_live();
                 }
+                Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                    self.panel.fit_history();
+                }
                 Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
                 Key::Character(c) if c.eq_ignore_ascii_case("b") => {
                     self.panel.begin_budget();

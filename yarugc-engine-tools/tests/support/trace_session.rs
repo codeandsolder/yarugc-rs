@@ -112,10 +112,33 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     }
     device.poll(wgpu::PollType::wait_indefinitely())?;
     assert_eq!(capture.history().frames().len(), 3, "bounded frame count");
+    // The final paused boundary must publish both a full combiner batch
+    // and its partial tail from a worker which has already exited.
+    std::thread::scope(|threads| {
+        threads
+            .spawn(|| {
+                for index in 0..37 {
+                    trace_scope!("last worker frame");
+                    std::hint::black_box(index);
+                }
+            })
+            .join()
+            .map_err(|_| "last trace worker panicked")
+    })?;
     capture.set_recording(false)?;
     let flushed = capture
         .finish_frame()?
         .ok_or("flush last recording epoch")?;
+    assert_eq!(
+        capture
+            .history()
+            .blocks()
+            .filter(|block| block.epoch == flushed.epoch)
+            .map(|block| block.records)
+            .sum::<u32>(),
+        37,
+        "paused boundary drains completed worker records exactly once"
+    );
     let revision = capture.revision();
     for _ in 0..3 {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
