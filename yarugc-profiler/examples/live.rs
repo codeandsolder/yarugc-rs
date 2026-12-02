@@ -21,8 +21,11 @@ use winit::{
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
+#[path = "support/adapter.rs"]
+mod adapter;
 mod support;
 use yarugc_engine::{
+    device::NativeInstance,
     gpu_work::GpuContext,
     trace::{CaptureOptions, GpuPassTimestamps, TraceCapture},
     trace_scope,
@@ -99,6 +102,7 @@ impl GpuWork {
 struct App {
     capture: Option<TraceCapture>,
     options: CaptureOptions,
+    adapter_name: Option<String>,
     window: Option<ProfilerWindow>,
     gpu: Option<GpuWork>,
     next_frame: Instant,
@@ -115,12 +119,14 @@ impl App {
                     .with_inner_size(winit::dpi::LogicalSize::new(1360, 720)),
             )?,
         );
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))?;
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let surface = instance.instance().create_surface(window.clone())?;
+        let adapter = adapter::select(
+            &instance,
+            self.adapter_name.as_deref(),
+            Some(&surface),
+            wgpu::Features::TIMESTAMP_QUERY,
+        )?;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_features: TraceCapture::optional_features(&adapter),
@@ -269,9 +275,10 @@ fn cpu_work(iterations: u32) {
     std::hint::black_box(value);
 }
 
-fn options() -> Result<(CaptureOptions, Option<NonZeroU32>)> {
+fn options() -> Result<(CaptureOptions, Option<NonZeroU32>, Option<String>)> {
     let mut limits = CaptureOptions::default();
     let mut smoke_frames = None;
+    let mut adapter_name = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().context("missing profiler option value")?;
@@ -294,18 +301,19 @@ fn options() -> Result<(CaptureOptions, Option<NonZeroU32>)> {
             "--history-frames" => {
                 limits.frames = value.parse()?;
             }
+            "--adapter" => adapter_name = Some(value),
             "--smoke-frames" => {
                 smoke_frames = Some(value.parse::<NonZeroU32>()?);
             }
             _ => anyhow::bail!("unknown profiler option: {flag}"),
         }
     }
-    Ok((limits, smoke_frames))
+    Ok((limits, smoke_frames, adapter_name))
 }
 
 fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
-    let (limits, smoke_remaining) = options()?;
+    let (limits, smoke_remaining, adapter_name) = options()?;
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::new();
     for index in 0..4_u32 {
@@ -334,6 +342,7 @@ fn main() -> Result<()> {
     let mut app = App {
         capture: None,
         options: limits,
+        adapter_name,
         window: None,
         gpu: None,
         next_frame: Instant::now(),
