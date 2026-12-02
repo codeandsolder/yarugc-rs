@@ -15,6 +15,10 @@ struct Rect {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "Shared profiler internals must stay crate-visible; public declarations conflict with unreachable_pub."
+)]
 pub(crate) struct Chrome {
     pipeline: wgpu::RenderPipeline,
     buffer: ResidentBuffer,
