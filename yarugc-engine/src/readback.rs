@@ -6,6 +6,9 @@
 //! Mapping does not allocate another CPU copy. Decode directly from the
 //! mapped bytes, then release the buffer even if the decoder fails.
 
+mod texture;
+pub use texture::{PendingTextureReadback, TextureReadback, TextureRows};
+
 use std::{io, marker::PhantomData, ops::Range, sync::mpsc};
 
 fn invalid(message: &'static str) -> io::Error {
