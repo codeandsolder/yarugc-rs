@@ -42,7 +42,7 @@ impl<'v, 's, T> VecSplice<'v, 's, T> {
     }
 
     pub fn peek(&self) -> Option<&T> {
-        self.v.get(self.ix).or(self.scratch.last())
+        self.v.get(self.ix).or_else(|| self.scratch.last())
     }
 
     pub fn mutate(&mut self) -> Option<&mut T> {
