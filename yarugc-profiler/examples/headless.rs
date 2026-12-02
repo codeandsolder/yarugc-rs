@@ -125,7 +125,7 @@ fn verify_frame(capture: &Capture, frame_id: u64) -> Result<Duration> {
         .iter()
         .find(|span| span.name() == "Profiler overlay")
         .context("missing profiler self-query")?;
-    let overlay_gpu = overlay.end.saturating_sub(overlay.start);
+    let device_time = overlay.end.saturating_sub(overlay.start);
     let cpu = history
         .lanes()
         .iter()
@@ -136,7 +136,7 @@ fn verify_frame(capture: &Capture, frame_id: u64) -> Result<Duration> {
             .any(|span| span.name() == "Application simulation"),
         "missing CPU scope"
     );
-    Ok(Duration::from_nanos(overlay_gpu))
+    Ok(Duration::from_nanos(device_time))
 }
 
 #[derive(Clone, Copy)]
@@ -245,7 +245,7 @@ fn main() -> Result<()> {
             wgpu::LoadOp::Load,
             OverlayMode::Frame,
         )?;
-        let overlay_cpu = overlay_started.elapsed();
+        let encoding_time = overlay_started.elapsed();
         if frame_id > 0 {
             anyhow::ensure!(
                 panel.view().frame == Some(frame_id - 1),
@@ -266,9 +266,9 @@ fn main() -> Result<()> {
             timeout: Some(Duration::from_secs(10)),
         })?;
         capture.collect_gpu()?;
-        let overlay_gpu = verify_frame(&capture, frame_id)?;
+        let device_time = verify_frame(&capture, frame_id)?;
         if frame_id >= u64::from(options.warmup) {
-            measurements.record(overlay_cpu, overlay_gpu, panel.instance_counts());
+            measurements.record(encoding_time, device_time, panel.instance_counts());
         }
     }
     measurements.report(options, &adapter_name)?;

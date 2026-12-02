@@ -39,4 +39,7 @@ The timeline has sorted nesting rows, viewport clipping, indexed jumps over subp
 
 ## Validation tools
 
+The native demo accepts `--smoke-frames 30` to validate actual swapchain presentation, four worker lanes, and captured overlay GPU queries, then exit. Run on a real graphics session (Wayland/X11 with supported presentation); Xvfb without DRI3 cannot present Vulkan.
+
+
 `cargo run -p yarugc-profiler --example headless` exercises real CPU and GPU scopes, the actual atlas/timeline pipelines and previous-frame self-capture on Vulkan without a window. Add `-- --frames 130 --warmup 10 --scopes 512` in release mode for steady-state CPU encode and isolated GPU pass p50/p95 with real captured intervals and peak instance counts. The benchmark intentionally waits for timestamp completion; normal rendering does not. `cargo run --release -p yarugc-profiler --example overhead` measures disabled versus enabled capture and collector overhead on 1, 4 and 16 threads.

@@ -83,11 +83,9 @@ fn main() -> Result<()> {
             )]
             {
                 println!(
-                    "{threads} threads, {scopes_per_frame} scopes/frame: disabled work {:?}, enabled work {:?}, capture work delta {:?}/frame, collector delta {:?}/frame, {} retained bytes",
+                    "{threads} threads, {scopes_per_frame} scopes/frame: disabled work {:?}, enabled work {:?}, capture work delta {work_delta:?}/frame, collector delta {collect_delta:?}/frame, {} retained bytes",
                     disabled.work / FRAMES,
                     enabled.work / FRAMES,
-                    work_delta,
-                    collect_delta,
                     enabled.bytes
                 );
             }
