@@ -186,7 +186,7 @@ mod tests {
     /// `DynMessage`'s debug should pass through the debug implementation of
     /// the contained item.
     fn message_debug() {
-        let message = DynMessage::new(MyMessage("".to_string()));
+        let message = DynMessage::new(MyMessage(String::new()));
         let debug_result = format!("{message:?}");
 
         assert!(debug_result.contains("A present message"));

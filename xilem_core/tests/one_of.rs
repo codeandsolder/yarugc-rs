@@ -11,11 +11,11 @@ use xilem_core::{DynMessage, MessageResult, Mut, View, ViewId};
 mod common;
 use common::*;
 
-fn record_ops_0(id: u32) -> OperationView<0> {
+const fn record_ops_0(id: u32) -> OperationView<0> {
     OperationView(id)
 }
 
-fn record_ops_1(id: u32) -> OperationView<1> {
+const fn record_ops_1(id: u32) -> OperationView<1> {
     OperationView(id)
 }
 
@@ -53,8 +53,7 @@ impl
         >,
     ) -> Self::OneOfElement {
         match elem {
-            OneOf::A(e) => e,
-            OneOf::B(e) => e,
+            OneOf::A(e) | OneOf::B(e) => e,
             _ => unreachable!(),
         }
     }

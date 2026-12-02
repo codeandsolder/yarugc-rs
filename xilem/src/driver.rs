@@ -447,7 +447,7 @@ mod tests {
         let id = WindowId::next();
         let (driver, windows) = MasonryDriver::new(
             (),
-            move |_: &mut ()| {
+            move |(): &mut ()| {
                 [
                     crate::window(id, "First", crate::view::label("first")),
                     crate::window(id, "Second", crate::view::label("second")),

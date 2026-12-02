@@ -20,9 +20,10 @@ impl ViewPathTracker for TestCtx {
         self.0.push(id);
     }
     fn pop_id(&mut self) {
-        self.0
-            .pop()
-            .expect("Each pop_id should have a matching push_id");
+        assert!(
+            self.0.pop().is_some(),
+            "Each pop_id should have a matching push_id"
+        );
     }
     fn view_path(&mut self) -> &[ViewId] {
         &self.0
@@ -74,13 +75,9 @@ impl ViewElement for TestElement {
 /// The const generic parameter is used for testing `AnyView`
 pub(super) struct OperationView<const N: u32>(pub(super) u32);
 
-#[expect(
-    clippy::manual_non_exhaustive,
-    reason = "Unlike `#[non_exhaustive]`, this patterns stops the crate's tests from constructing this."
-)]
+#[derive(Debug)]
 pub(super) struct Action {
-    pub(super) id: u32,
-    _priv: (),
+    id: u32,
 }
 
 pub(super) struct SequenceView<Seq> {
@@ -88,7 +85,7 @@ pub(super) struct SequenceView<Seq> {
     seq: Seq,
 }
 
-pub(super) fn sequence<Seq>(id: u32, seq: Seq) -> SequenceView<Seq>
+pub(super) const fn sequence<Seq>(id: u32, seq: Seq) -> SequenceView<Seq>
 where
     Seq: ViewSequence<(), Action, TestCtx, TestElement>,
 {
@@ -137,8 +134,11 @@ where
             from: prev.id,
             to: self.id,
         });
+        let Some(children) = element.children.as_mut() else {
+            unreachable!("Sequence lifecycle requires child storage initialized by build");
+        };
         let mut elements = SeqTracker {
-            inner: element.children.as_mut().unwrap(),
+            inner: children,
             ix: 0,
             scratch: &mut view_state.1,
         };
@@ -158,8 +158,11 @@ where
             "Lifecycle must run at the element's recorded path"
         );
         element.operations.push(Operation::Teardown(self.id));
+        let Some(children) = element.children.as_mut() else {
+            unreachable!("Sequence lifecycle requires child storage initialized by build");
+        };
         let mut elements = SeqTracker {
-            inner: element.children.as_mut().unwrap(),
+            inner: children,
             ix: 0,
             scratch: &mut view_state.1,
         };
@@ -173,8 +176,11 @@ where
         element: Mut<'_, Self::Element>,
         app_state: &mut (),
     ) -> MessageResult<Action> {
+        let Some(children) = element.children.as_mut() else {
+            unreachable!("Sequence lifecycle requires child storage initialized by build");
+        };
         let mut elements = SeqTracker {
-            inner: element.children.as_mut().unwrap(),
+            inner: children,
             ix: 0,
             scratch: &mut view_state.1,
         };
@@ -189,7 +195,7 @@ impl<const N: u32> View<(), Action, TestCtx> for OperationView<N> {
 
     type ViewState = ();
 
-    fn build(&self, ctx: &mut TestCtx, _: &mut ()) -> (Self::Element, Self::ViewState) {
+    fn build(&self, ctx: &mut TestCtx, (): &mut ()) -> (Self::Element, Self::ViewState) {
         (
             TestElement {
                 operations: vec![Operation::Build(self.0)],
@@ -203,10 +209,10 @@ impl<const N: u32> View<(), Action, TestCtx> for OperationView<N> {
     fn rebuild(
         &self,
         prev: &Self,
-        _: &mut Self::ViewState,
+        (): &mut Self::ViewState,
         ctx: &mut TestCtx,
         element: Mut<'_, Self::Element>,
-        _: &mut (),
+        (): &mut (),
     ) {
         assert_eq!(
             &*element.view_path,
@@ -221,7 +227,7 @@ impl<const N: u32> View<(), Action, TestCtx> for OperationView<N> {
 
     fn teardown(
         &self,
-        _: &mut Self::ViewState,
+        (): &mut Self::ViewState,
         ctx: &mut TestCtx,
         element: Mut<'_, Self::Element>,
     ) {
@@ -235,16 +241,13 @@ impl<const N: u32> View<(), Action, TestCtx> for OperationView<N> {
 
     fn message(
         &self,
-        _: &mut Self::ViewState,
+        (): &mut Self::ViewState,
         _: &mut MessageCtx,
         _: Mut<'_, Self::Element>,
-        _: &mut (),
+        (): &mut (),
     ) -> MessageResult<Action> {
         // If we get an `Action` value, we know it came from here
-        MessageResult::Action(Action {
-            _priv: (),
-            id: self.0,
-        })
+        MessageResult::Action(Action { id: self.0 })
     }
 }
 
@@ -269,8 +272,8 @@ impl AnyElement<Self, TestCtx> for TestElement {
             1,
             "Replacement must be a freshly built child"
         );
-        let Operation::Build(child_id) = child.operations.first().unwrap() else {
-            panic!()
+        let [Operation::Build(child_id)] = child.operations.as_slice() else {
+            unreachable!("Replacement must have exactly one build operation");
         };
         assert_ne!(
             child.view_path, this.view_path,
@@ -304,10 +307,11 @@ pub(super) struct SeqTracker<'a> {
 
 #[track_caller]
 pub(super) fn assert_action(result: MessageResult<Action>, id: u32) {
-    let MessageResult::Action(inner) = result else {
-        panic!()
-    };
-    assert_eq!(inner.id, id, "Action must originate from the expected view");
+    let result = result.map(|inner| inner.id);
+    assert!(
+        matches!(result, MessageResult::Action(actual) if actual == id),
+        "Expected action from view {id}, received {result:?}"
+    );
 }
 
 impl ElementSplice<TestElement> for SeqTracker<'_> {

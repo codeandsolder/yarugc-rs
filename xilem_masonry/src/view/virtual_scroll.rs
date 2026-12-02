@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn growing_and_jumping_in_one_rebuild_uses_new_length() {
         let mut ctx = view_context();
-        let component = |_: &mut (), _| spinner();
+        let component = |(): &mut (), _| spinner();
         let original = virtual_scroll::<_, (), _, _>(1, component);
         let grown = virtual_scroll::<_, (), _, _>(100, component).jump_to(Some(80));
         let (pod, mut state) = original.build(&mut ctx, &mut ());
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn shrink_regrow_rejects_messages_from_retired_generation() {
         let mut ctx = view_context();
-        let component = |_: &mut (), _| spinner();
+        let component = |(): &mut (), _| spinner();
         let original = virtual_scroll::<_, (), _, _>(3, component);
         let smaller = virtual_scroll::<_, (), _, _>(1, component);
         let (pod, mut state) = original.build(&mut ctx, &mut ());

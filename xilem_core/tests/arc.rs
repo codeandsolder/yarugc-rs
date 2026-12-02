@@ -9,12 +9,12 @@
 
 use std::sync::Arc;
 
-use xilem_core::{DynMessage, MessageResult, View};
+use xilem_core::{DynMessage, View};
 
 mod common;
 use common::*;
 
-fn record_ops(id: u32) -> OperationView<0> {
+const fn record_ops(id: u32) -> OperationView<0> {
     OperationView(id)
 }
 
@@ -25,7 +25,7 @@ fn arc_no_path() {
     let mut ctx = TestCtx::default();
     let (element, _) = view1.build(&mut ctx, &mut ());
     ctx.assert_empty();
-    assert!(element.view_path.is_empty());
+    assert_eq!(element.view_path, []);
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn box_no_path() {
     let mut ctx = TestCtx::default();
     let (element, ()) = view1.build(&mut ctx, &mut ());
     ctx.assert_empty();
-    assert!(element.view_path.is_empty());
+    assert_eq!(element.view_path, []);
 }
 
 #[test]
@@ -182,9 +182,6 @@ fn box_passthrough_message() {
 
     ctx.with_message_context(element.view_path.clone(), DynMessage::new(()), |ctx| {
         let result = view1.message(&mut state, ctx, &mut element, &mut ());
-        let MessageResult::Action(inner) = result else {
-            panic!()
-        };
-        assert_eq!(inner.id, 0);
+        assert_action(result, 0);
     });
 }

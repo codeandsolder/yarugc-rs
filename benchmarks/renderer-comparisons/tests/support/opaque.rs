@@ -478,7 +478,7 @@ impl Experiment {
                     enc.write_timestamp(&timer.query, f * 2);
                     match kind {
                         "transparent_full_layer" => {
-                            tiles(&mut clear_pass(&mut enc, alpha_panel), &p.alpha, ab, COUNT)?
+                            tiles(&mut clear_pass(&mut enc, alpha_panel), &p.alpha, ab, COUNT)?;
                         }
                         "opaque_full_panel" => tiles(
                             &mut clear_pass(&mut enc, opaque_panel),
@@ -487,7 +487,7 @@ impl Experiment {
                             COUNT,
                         )?,
                         "mixed_full_panel" => {
-                            tiles(&mut clear_pass(&mut enc, opaque_panel), &p.mixed, ab, COUNT)?
+                            tiles(&mut clear_pass(&mut enc, opaque_panel), &p.mixed, ab, COUNT)?;
                         }
                         "mixed_changed_cells" => tiles(
                             &mut pass(&mut enc, opaque_panel, wgpu::LoadOp::Load),
