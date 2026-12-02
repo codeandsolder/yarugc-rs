@@ -181,7 +181,7 @@ impl Pagination {
 impl Pagination {
     /// Returns the list of page indices that the pagination buttons are associated with.
     fn derive_button_pages(&self) -> Vec<usize> {
-        let button_count = self.page_count.min(self.buttons_total as usize);
+        let button_count = self.page_count.min(usize::from(self.buttons_total));
         let mut button_pages = Vec::with_capacity(button_count);
 
         // There are at least button_count distinct pages within button_count - 1

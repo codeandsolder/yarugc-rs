@@ -16,7 +16,7 @@ use crate::core::{
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Size};
 use crate::layout::{LayoutSize, LenReq, Length, SizeDef};
-use crate::peniko::{Color, Gradient};
+use crate::peniko::Color;
 use crate::properties::{BarColor, BorderColor, BorderWidth, CornerRadius, LineBreaking};
 use crate::theme;
 use crate::widgets::Label;
@@ -213,12 +213,13 @@ impl Widget for ProgressBar {
                 let bounds = bg_rect.rect();
                 let bar_color = props.get::<BarColor>(cache).0;
                 // Paint with a gradient so we get a straight line slice of the rounded rect.
-                let gradient = Gradient::new_linear((bounds.x0, 0.), (bounds.x1, 0.)).with_stops([
-                    (0., bar_color),
-                    (progress as f32, bar_color),
-                    (progress as f32, Color::TRANSPARENT),
-                    (1., Color::TRANSPARENT),
-                ]);
+                let gradient = super::split_gradient(
+                    (bounds.x0, 0.),
+                    (bounds.x1, 0.),
+                    progress,
+                    bar_color,
+                    Color::TRANSPARENT,
+                );
 
                 // Currently bg_rect() gives a rect without borders, so we can use it.
                 // However in the future when bg_rect() gets expanded to include borders,
