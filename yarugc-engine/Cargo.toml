@@ -13,7 +13,7 @@ readme = "README.md"
 
 [dependencies]
 bytemuck = { version = "1.23", features = ["derive"] }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "f5e0a231d37e74073d02fb883bf573a344f60af8", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "36b9c53d761c4de3490f57121cd7d0c8f0b93fa4", default-features = false }
 anyhow = "1"
 wgpu.workspace = true
 web-time.workspace = true
