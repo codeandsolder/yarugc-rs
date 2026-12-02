@@ -330,7 +330,7 @@ mod tests {
             let actual: Vec<_> = children
                 .iter()
                 .filter(|child| !child.ctx().is_stashed())
-                .map(|child| child.id())
+                .map(masonry_core::core::WidgetRef::id)
                 .collect();
             assert_eq!(actual, visible);
         };

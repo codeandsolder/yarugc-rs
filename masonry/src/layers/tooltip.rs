@@ -11,6 +11,7 @@ use crate::core::{
 use crate::layout::UnitPoint;
 
 /// A [`Layer`] representing a simple tooltip showing some content until the mouse moves.
+#[derive(Debug)]
 pub struct Tooltip {
     child: WidgetPod<dyn Widget>,
 }

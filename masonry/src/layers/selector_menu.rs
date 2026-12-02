@@ -18,6 +18,7 @@ use crate::properties::Gap;
 use crate::widgets::{ScrollBar, ScrollBarMoved, Selector, SelectorItem};
 
 /// A [`Layer`] representing a list of options for a [`Selector`] widget.
+#[derive(Debug)]
 pub struct SelectorMenu {
     creator: WidgetId,
     children: Vec<WidgetPod<SelectorItem>>,

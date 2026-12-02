@@ -164,10 +164,6 @@ fn parse_lit_str_raw(mut s: &str) -> Option<(Box<str>, Box<str>)> {
 // End of syn-derived code.
 // ---------------------------------------------------------------------------
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "The proc-macro crate requires non-macro helpers to remain internal; unreachable_pub rejects unrestricted visibility."
-)]
 pub(super) fn parse_string_literal(input: TokenStream) -> Result<(String, Span), TokenStream> {
     let mut iter = input.into_iter();
     // Must have exactly one token

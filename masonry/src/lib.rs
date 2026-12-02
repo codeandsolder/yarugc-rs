@@ -194,7 +194,6 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // TODO: Remove any items listed as "Deferred"
 #![expect(clippy::cast_possible_truncation, reason = "Deferred: Noisy")]
-#![expect(clippy::single_match, reason = "General policy not decided")]
 
 // TODO - re-add #[doc(hidden)]
 pub mod doc;

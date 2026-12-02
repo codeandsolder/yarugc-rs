@@ -76,7 +76,10 @@ impl Attributes {
                 remove_attribute(element, &name);
             }
         }
-        debug_assert!(modifier.updated.is_empty());
+        debug_assert!(
+            modifier.updated.is_empty(),
+            "attribute reconciliation must consume every dirty key"
+        );
     }
 
     #[inline]
@@ -212,7 +215,7 @@ fn html_input_attr_assertions(element: &web_sys::Element, name: &str) {
     debug_assert!(
         !(element.is_instance_of::<web_sys::HtmlInputElement>() && name == "disabled"),
         "Using `disabled` as attribute on an input element is not supported, \
-         use the `el.checked()` modifier instead."
+         use the `el.disabled()` modifier instead."
     );
 }
 

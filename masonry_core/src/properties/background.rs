@@ -13,10 +13,11 @@ use crate::properties::types::Gradient;
 impl<W: Widget> UsesProperty<Background> for W {}
 
 /// The background color/gradient of a widget.
-#[expect(missing_docs, reason = "field names are self-descriptive")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Background {
+    /// A solid color, including its alpha channel.
     Color(AlphaColor<Srgb>),
+    /// A gradient resolved against the widget's painting rectangle.
     Gradient(Gradient),
 }
 

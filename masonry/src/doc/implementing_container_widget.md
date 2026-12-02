@@ -31,6 +31,7 @@ As an example, let's write a `VerticalStack` widget, which lays out its children
 ```rust,ignore
 use masonry::core::{Widget, WidgetPod};
 
+#[derive(Debug)]
 pub struct VerticalStack {
     children: Vec<WidgetPod<dyn Widget>>,
     gap: f64,

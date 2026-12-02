@@ -260,8 +260,8 @@ mod tests {
                     text_layout.set_alignment(Alignment::Start, AlignmentOptions::default());
                     text_layout.break_all_lines(None);
                     let scale = Affine::scale_non_uniform(
-                        size.width / text_layout.width() as f64,
-                        size.height / text_layout.height() as f64,
+                        size.width / f64::from(text_layout.width()),
+                        size.height / f64::from(text_layout.height()),
                     );
                     render_text(
                         &mut painter,

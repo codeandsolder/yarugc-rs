@@ -130,7 +130,6 @@ where
 pub struct DomChildrenSplice<'a, 'b, 'c, 'd> {
     scratch: &'a mut AppendVec<AnyPod>,
     children: VecSplice<'b, 'c, AnyPod>,
-    ix: usize,
     parent: &'d web_sys::Node,
     fragment: Rc<web_sys::DocumentFragment>,
     parent_was_removed: bool,
@@ -150,7 +149,6 @@ impl<'a, 'b, 'c, 'd> DomChildrenSplice<'a, 'b, 'c, 'd> {
         Self {
             scratch,
             children: VecSplice::new(children, vec_splice_scratch),
-            ix: 0,
             parent,
             fragment,
             parent_was_removed: parent_was_deleted,
@@ -172,13 +170,12 @@ impl ElementSplice<AnyPod> for DomChildrenSplice<'_, '_, '_, '_> {
                         .unwrap_throw();
                 }
                 self.children.insert(element);
-                self.ix += 1;
             }
             if add_dom_children_to_parent {
                 self.parent
                     .insert_before(
                         self.fragment.as_ref(),
-                        self.children.next_mut().map(|p| p.node.as_ref()),
+                        self.children.peek().map(|p| p.node.as_ref()),
                     )
                     .unwrap_throw();
             }
@@ -190,10 +187,9 @@ impl ElementSplice<AnyPod> for DomChildrenSplice<'_, '_, '_, '_> {
         self.parent
             .insert_before(
                 element.node.as_ref(),
-                self.children.next_mut().map(|p| p.node.as_ref()),
+                self.children.peek().map(|p| p.node.as_ref()),
             )
             .unwrap_throw();
-        self.ix += 1;
         self.children.insert(element);
     }
 
@@ -202,18 +198,15 @@ impl ElementSplice<AnyPod> for DomChildrenSplice<'_, '_, '_, '_> {
             .children
             .mutate()
             .expect_throw("Element splice mutated beyond remaining children");
-        let ret = f(child.as_mut(self.parent, self.parent_was_removed));
-        self.ix += 1;
-        ret
+        f(child.as_mut(self.parent, self.parent_was_removed))
     }
 
     fn skip(&mut self, n: usize) {
         self.children.skip(n);
-        self.ix += n;
     }
 
     fn index(&self) -> usize {
-        self.ix
+        self.children.index()
     }
 
     fn delete<R>(&mut self, f: impl FnOnce(Mut<'_, AnyPod>) -> R) -> R {
@@ -304,6 +297,7 @@ pub(crate) fn rebuild_element<State, Action, Element>(
         &mut dom_children_splice,
         app_state,
     );
+    drop(dom_children_splice);
     drop(element);
 }
 
@@ -327,6 +321,7 @@ pub(crate) fn teardown_element<State, Action, Element>(
         ctx.is_hydrating(),
     );
     children.dyn_seq_teardown(&mut state.seq_state, ctx, &mut dom_children_splice);
+    drop(dom_children_splice);
     drop(element);
 }
 
@@ -360,6 +355,7 @@ where
         &mut dom_children_splice,
         app_state,
     );
+    drop(dom_children_splice);
     drop(element);
     result
 }

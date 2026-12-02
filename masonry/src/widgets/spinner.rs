@@ -88,11 +88,8 @@ impl Widget for Spinner {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::WidgetAdded => {
-                ctx.request_anim_frame();
-            }
-            _ => (),
+        if matches!(event, Update::WidgetAdded) {
+            ctx.request_anim_frame();
         }
     }
 

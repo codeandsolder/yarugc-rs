@@ -22,16 +22,34 @@ use crate::testing::{
 use crate::theme::test_property_set;
 use crate::widgets::{Button, ButtonPress, Flex, SizedBox, TextArea};
 
+fn is_pointer_down(record: &Record) -> bool {
+    matches!(record, Record::PointerEvent(PointerEvent::Down { .. }))
+}
+
+fn is_keyboard_event(record: &Record) -> bool {
+    matches!(record, Record::TextEvent(TextEvent::Keyboard(_)))
+}
+
+fn is_access_click(record: &Record) -> bool {
+    matches!(
+        record,
+        Record::AccessEvent(AccessEvent {
+            action: accesskit::Action::Click,
+            data: None
+        })
+    )
+}
+
 // POINTER EVENTS
 
 fn create_capture_target() -> ModularWidget<()> {
     ModularWidget::new(())
-        .pointer_event_fn(|_, ctx, _, event| {
+        .pointer_event_fn(|(), ctx, _, event| {
             if matches!(event, PointerEvent::Down { .. }) {
                 ctx.capture_pointer();
             }
         })
-        .measure_fn(|_, _, _, _, _, _| 10.px())
+        .measure_fn(|(), _, _, _, _, _| 10.px())
 }
 
 #[test]
@@ -60,7 +78,7 @@ fn pointer_event_bubbling() {
 
     let button = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| 20.px())
+            .measure_fn(|(), _, _, _, _, _| 20.px())
             .record(),
     )
     .with_tag(button_tag);
@@ -74,20 +92,16 @@ fn pointer_event_bubbling() {
     harness.flush_records_of(button_tag).unwrap();
     harness.mouse_click_on(button_id, None).unwrap();
 
-    fn is_pointer_down(record: Record) -> bool {
-        matches!(record, Record::PointerEvent(PointerEvent::Down { .. }))
-    }
-
     assert_any(
-        harness.take_records_of(button_tag).unwrap(),
+        &harness.take_records_of(button_tag).unwrap(),
         is_pointer_down,
     );
     assert_any(
-        harness.take_records_of(parent_tag).unwrap(),
+        &harness.take_records_of(parent_tag).unwrap(),
         is_pointer_down,
     );
     assert_any(
-        harness.take_records_of(grandparent_tag).unwrap(),
+        &harness.take_records_of(grandparent_tag).unwrap(),
         is_pointer_down,
     );
 }
@@ -287,7 +301,7 @@ fn pointer_capture_suppresses_neighbors() {
 #[test]
 fn try_capture_pointer_on_pointer_move() {
     let widget = ModularWidget::new(())
-        .pointer_event_fn(|_, ctx, _, _event| {
+        .pointer_event_fn(|(), ctx, _, _event| {
             ctx.capture_pointer();
         })
         .prepare();
@@ -304,7 +318,7 @@ fn try_capture_pointer_on_pointer_move() {
 fn try_capture_pointer_on_text_event() {
     let widget = ModularWidget::new(())
         .accepts_focus(true)
-        .text_event_fn(|_, ctx, _, _event| {
+        .text_event_fn(|(), ctx, _, _event| {
             ctx.capture_pointer();
         })
         .prepare();
@@ -415,7 +429,7 @@ fn pointer_move(pos: impl Into<Point>, id: u64) -> PointerEvent {
 
 // TODO - Implement multi-pointer hover
 #[test]
-#[ignore]
+#[ignore = "Multi-pointer hover is not implemented"]
 fn multi_pointers_hover() {
     let button_1_tag = WidgetTag::named("button_1");
     let button_2_tag = WidgetTag::named("button_2");
@@ -546,20 +560,16 @@ fn text_event_bubbling() {
     harness.focus_on(Some(target_id));
     harness.process_text_event(&TextEvent::key_down(Key::Character("A".into())));
 
-    fn is_keyboard_event(record: Record) -> bool {
-        matches!(record, Record::TextEvent(TextEvent::Keyboard(_)))
-    }
-
     assert_any(
-        harness.take_records_of(target_tag).unwrap(),
+        &harness.take_records_of(target_tag).unwrap(),
         is_keyboard_event,
     );
     assert_any(
-        harness.take_records_of(parent_tag).unwrap(),
+        &harness.take_records_of(parent_tag).unwrap(),
         is_keyboard_event,
     );
     assert_any(
-        harness.take_records_of(grandparent_tag).unwrap(),
+        &harness.take_records_of(grandparent_tag).unwrap(),
         is_keyboard_event,
     );
 }
@@ -666,26 +676,16 @@ fn access_event_bubbling() {
         data: None,
     });
 
-    fn is_access_click(record: Record) -> bool {
-        matches!(
-            record,
-            Record::AccessEvent(AccessEvent {
-                action: accesskit::Action::Click,
-                data: None
-            })
-        )
-    }
-
     assert_any(
-        harness.take_records_of(target_tag).unwrap(),
+        &harness.take_records_of(target_tag).unwrap(),
         is_access_click,
     );
     assert_any(
-        harness.take_records_of(parent_tag).unwrap(),
+        &harness.take_records_of(parent_tag).unwrap(),
         is_access_click,
     );
     assert_any(
-        harness.take_records_of(grandparent_tag).unwrap(),
+        &harness.take_records_of(grandparent_tag).unwrap(),
         is_access_click,
     );
 }
@@ -736,12 +736,12 @@ fn accessibility_focus() {
 
 #[test]
 fn downcast_untyped_action() {
-    let target_tag = WidgetTag::named("arbitrary_submitter");
-
     #[derive(Debug)]
     struct ArbitraryAction;
 
-    let arbitrary_submitter = ModularWidget::new(()).pointer_event_fn(|_, ctx, _, _| {
+    let target_tag = WidgetTag::named("arbitrary_submitter");
+
+    let arbitrary_submitter = ModularWidget::new(()).pointer_event_fn(|(), ctx, _, _| {
         ctx.submit_untyped_action(Box::new(ArbitraryAction));
     });
 

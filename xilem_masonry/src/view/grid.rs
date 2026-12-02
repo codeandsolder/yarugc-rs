@@ -44,7 +44,7 @@ pub use masonry::widgets::{GridParams, GridTrackSize};
 /// .gap(GRID_GAP)
 /// # ;
 /// ```
-/// Also see Calculator example [here](https://github.com/linebender/xilem/blob/main/xilem/examples/calc.rs) to learn more about grid layout.
+/// Also see Calculator example [here](https://github.com/codeandsolder/yarugc-rs/blob/main/xilem/examples/shared/calc.rs) to learn more about grid layout.
 pub fn grid<State: 'static, Action, Seq: GridSequence<State, Action>>(
     sequence: Seq,
 ) -> Grid<Seq, (), (), State, Action> {

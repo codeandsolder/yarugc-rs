@@ -51,9 +51,7 @@
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // TODO: Remove any items listed as "Deferred"
-#![cfg_attr(test, expect(clippy::print_stdout, reason = "Deferred: Noisy"))]
 #![expect(missing_debug_implementations, reason = "Deferred: Noisy")]
-#![expect(clippy::missing_assert_message, reason = "Deferred: Noisy")]
 #![expect(missing_docs, reason = "We have many as-yet undocumented items")]
 #![expect(unreachable_pub, reason = "Potentially controversial code style")]
 #![expect(
@@ -98,10 +96,6 @@ macro_rules! forward_view_lifecycle {
 }
 
 mod after_update;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Message dispatch is shared only within the backend"
-)]
 mod app;
 mod attribute_value;
 mod context;
@@ -112,10 +106,6 @@ mod pod;
 mod pointer;
 mod templated;
 mod text;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Splice implementation is internal to the web backend"
-)]
 mod vec_splice;
 mod vecmap;
 

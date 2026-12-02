@@ -75,7 +75,8 @@ fn request_paint() {
 
 #[test]
 fn paint_order() {
-    const SQUARE_SIZE: f64 = 30.;
+    const SQUARE_PIXELS: u16 = 30;
+    const SQUARE_SIZE: f64 = SQUARE_PIXELS as f64;
     const SQUARE_LENGTH: Length = crate::layout::length!(SQUARE_SIZE);
     let child1 = NewWidget::new(SizedBox::empty().width(SQUARE_LENGTH).height(SQUARE_LENGTH))
         .with_props(Background::Color(RED));
@@ -113,7 +114,7 @@ fn paint_order() {
     let mut harness = TestHarness::create_with_size(
         test_property_set(),
         grandparent,
-        (SQUARE_SIZE as u32 * 3, SQUARE_SIZE as u32 * 3),
+        (u32::from(SQUARE_PIXELS) * 3, u32::from(SQUARE_PIXELS) * 3),
     );
 
     // The resulting image should have, from background to foreground:
@@ -126,21 +127,22 @@ fn paint_order() {
 
 #[test]
 fn paint_clipping() {
-    const SQUARE_SIZE: f64 = 80.;
+    const SQUARE_PIXELS: u16 = 80;
+    const SQUARE_SIZE: f64 = SQUARE_PIXELS as f64;
 
     let circle = Circle::new((SQUARE_SIZE / 2., SQUARE_SIZE / 2.), SQUARE_SIZE * 0.60);
 
     let parent = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| SQUARE_SIZE.px())
-            .layout_fn(|_, ctx, _, size| {
+            .measure_fn(|(), _, _, _, _, _| SQUARE_SIZE.px())
+            .layout_fn(|(), ctx, _, size| {
                 ctx.set_clip_path(size.to_rect());
             })
-            .paint_fn(move |_, ctx, _, scene| {
+            .paint_fn(move |(), ctx, _, scene| {
                 scene.fill(ctx.content_box(), Color::WHITE).draw();
                 scene.fill(circle, RED).draw();
             })
-            .post_paint_fn(move |_, _, _, painter| {
+            .post_paint_fn(move |(), _, _, painter| {
                 let style = Stroke {
                     width: 4.0,
                     dash_pattern: Dashes::from_slice(&[12.0, 12.0]),
@@ -158,7 +160,7 @@ fn paint_clipping() {
     let mut harness = TestHarness::create_with_size(
         test_property_set(),
         parent,
-        (SQUARE_SIZE as u32 * 2, SQUARE_SIZE as u32 * 2),
+        (u32::from(SQUARE_PIXELS) * 2, u32::from(SQUARE_PIXELS) * 2),
     );
 
     // The red circle should be clipped by the square.
@@ -169,8 +171,8 @@ fn paint_clipping() {
 fn make_layer_split_tree(isolate_trailing_box: bool) -> NewWidget<impl Widget> {
     let leading = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| 20.px())
-            .paint_fn(|_, ctx, _, scene| {
+            .measure_fn(|(), _, _, _, _, _| 20.px())
+            .paint_fn(|(), ctx, _, scene| {
                 scene.fill(ctx.content_box(), RED).draw();
             }),
     );
@@ -194,25 +196,25 @@ fn make_layer_split_tree(isolate_trailing_box: bool) -> NewWidget<impl Widget> {
 fn make_external_placeholder_tree() -> NewWidget<impl Widget> {
     let leading = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| 20.px())
-            .paint_fn(|_, ctx, _, scene| {
+            .measure_fn(|(), _, _, _, _, _| 20.px())
+            .paint_fn(|(), ctx, _, scene| {
                 scene.fill(ctx.content_box(), RED).draw();
             }),
     );
     let placeholder = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| 20.px())
-            .layout_fn(|_, ctx, _, size| {
+            .measure_fn(|(), _, _, _, _, _| 20.px())
+            .layout_fn(|(), ctx, _, size| {
                 ctx.set_clip_path(size.to_rect());
             })
-            .paint_fn(|_, ctx, _, _scene| {
+            .paint_fn(|(), ctx, _, _scene| {
                 ctx.set_paint_layer_mode(PaintLayerMode::External);
             }),
     );
     let trailing = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| 20.px())
-            .paint_fn(|_, ctx, _, scene| {
+            .measure_fn(|(), _, _, _, _, _| 20.px())
+            .paint_fn(|(), ctx, _, scene| {
                 scene.fill(ctx.content_box(), BLUE).draw();
             }),
     );

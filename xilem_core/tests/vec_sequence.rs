@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use xilem_core::{DynMessage, MessageResult, View};
 
-fn record_ops(id: u32) -> OperationView<0> {
+const fn record_ops(id: u32) -> OperationView<0> {
     OperationView(id)
 }
 
@@ -189,10 +189,10 @@ fn normal_messages() {
     assert!(seq_children.deleted.is_empty());
     assert_eq!(seq_children.active.len(), 2);
     let first_child = &seq_children.active[0];
-    let first_path = first_child.view_path.to_vec();
+    let first_path = first_child.view_path.clone();
 
     let second_child = &seq_children.active[1];
-    let second_path = second_child.view_path.to_vec();
+    let second_path = second_child.view_path.clone();
 
     ctx.with_message_context(first_path.clone(), DynMessage::new(()), |ctx| {
         let result = view.message(&mut state, ctx, &mut element, &mut ());
@@ -230,7 +230,7 @@ fn stale_messages() {
     assert!(seq_children.deleted.is_empty());
     assert_eq!(seq_children.active.len(), 1);
     let first_child = seq_children.active.first().unwrap();
-    let first_path = first_child.view_path.to_vec();
+    let first_path = first_child.view_path.clone();
 
     ctx.with_message_context(first_path.clone(), DynMessage::new(()), |ctx| {
         let result = view.message(&mut state, ctx, &mut element, &mut ());
@@ -285,14 +285,9 @@ fn partial_regrowth_never_revives_removed_generations() {
             ));
         });
     }
-    let new_paths: Vec<_> = element
-        .children
-        .as_ref()
-        .unwrap()
-        .active
-        .iter()
-        .map(|child| child.view_path.clone())
-        .collect();
+    let children = &element.children.as_ref().unwrap().active;
+    assert_eq!(children.len(), 3);
+    let new_paths: [_; 3] = std::array::from_fn(|i| children[i].view_path.clone());
     for (path, action) in new_paths.into_iter().zip(4..=6) {
         ctx.with_message_context(path, DynMessage::new(()), |ctx| {
             assert_action(full.message(&mut state, ctx, &mut element, &mut ()), action);

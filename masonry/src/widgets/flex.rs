@@ -1255,9 +1255,10 @@ mod tests {
     fn test_main_axis_alignment_spacing() {
         let apply_align = |align, extra, child_count| {
             let (space_before, space_between) = get_spacing(align, extra, child_count);
-            let space_after = extra
-                - space_before
-                - space_between * crate::layout_count(child_count.saturating_sub(1));
+            let space_after = (-space_between).mul_add(
+                crate::layout_count(child_count.saturating_sub(1)),
+                extra - space_before,
+            );
             (space_before, space_between, space_after)
         };
 
@@ -1561,6 +1562,25 @@ mod tests {
         );
     }
 
+    fn set_root_baseline(harness: &mut TestHarness<Flex>, alignment: CrossAxisAlignment) {
+        harness
+            .edit_root_widget(|mut root| Flex::set_cross_axis_alignment(&mut root, alignment))
+            .unwrap();
+    }
+
+    fn set_child_baseline(
+        harness: &mut TestHarness<Flex>,
+        tag: WidgetTag<Flex>,
+        index: usize,
+        alignment: CrossAxisAlignment,
+    ) {
+        harness
+            .edit_widget(tag, |mut flex| {
+                Flex::set_params(&mut flex, index, alignment).unwrap();
+            })
+            .unwrap();
+    }
+
     #[test]
     fn flex_row_baselines() {
         let props = |top, bottom| {
@@ -1627,14 +1647,13 @@ mod tests {
             .with_props((Gap::new(0.px()), Padding::all(20.px())));
 
         let mut harness = TestHarness::create_with_size(test_property_set(), root, (240, 240));
+        check_baseline_snapshots(&mut harness, flex_tag);
+    }
 
+    fn check_baseline_snapshots(harness: &mut TestHarness<Flex>, flex_tag: WidgetTag<Flex>) {
         assert_render_snapshot!(harness, "flex_row_baselines_four_center_and_first");
 
-        harness
-            .edit_root_widget(|mut root| {
-                Flex::set_cross_axis_alignment(&mut root, CrossAxisAlignment::LastBaseline);
-            })
-            .unwrap();
+        set_root_baseline(harness, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_four_center_and_last");
 
         harness
@@ -1647,67 +1666,31 @@ mod tests {
             .unwrap();
         assert_render_snapshot!(harness, "flex_row_baselines_four_first_and_last");
 
-        harness
-            .edit_root_widget(|mut root| {
-                Flex::set_cross_axis_alignment(&mut root, CrossAxisAlignment::FirstBaseline);
-            })
-            .unwrap();
+        set_root_baseline(harness, CrossAxisAlignment::FirstBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_four_first_and_first");
 
-        harness
-            .edit_widget(flex_tag, |mut flex| {
-                Flex::set_params(&mut flex, 4, CrossAxisAlignment::LastBaseline).unwrap();
-            })
-            .unwrap();
+        set_child_baseline(harness, flex_tag, 4, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_three_first_one_last_and_first");
 
-        harness
-            .edit_root_widget(|mut root| {
-                Flex::set_cross_axis_alignment(&mut root, CrossAxisAlignment::LastBaseline);
-            })
-            .unwrap();
+        set_root_baseline(harness, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_three_first_one_last_and_last");
 
-        harness
-            .edit_widget(flex_tag, |mut flex| {
-                Flex::set_params(&mut flex, 3, CrossAxisAlignment::LastBaseline).unwrap();
-            })
-            .unwrap();
+        set_child_baseline(harness, flex_tag, 3, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_two_first_two_last_and_last");
 
-        harness
-            .edit_root_widget(|mut root| {
-                Flex::set_cross_axis_alignment(&mut root, CrossAxisAlignment::FirstBaseline);
-            })
-            .unwrap();
+        set_root_baseline(harness, CrossAxisAlignment::FirstBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_two_first_two_last_and_first");
 
-        harness
-            .edit_widget(flex_tag, |mut flex| {
-                Flex::set_params(&mut flex, 2, CrossAxisAlignment::LastBaseline).unwrap();
-            })
-            .unwrap();
+        set_child_baseline(harness, flex_tag, 2, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_one_first_three_last_and_first");
 
-        harness
-            .edit_root_widget(|mut root| {
-                Flex::set_cross_axis_alignment(&mut root, CrossAxisAlignment::LastBaseline);
-            })
-            .unwrap();
+        set_root_baseline(harness, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_one_first_three_last_and_last");
 
-        harness
-            .edit_widget(flex_tag, |mut flex| {
-                Flex::set_params(&mut flex, 1, CrossAxisAlignment::LastBaseline).unwrap();
-            })
-            .unwrap();
+        set_child_baseline(harness, flex_tag, 1, CrossAxisAlignment::LastBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_four_last_and_last");
 
-        harness
-            .edit_root_widget(|mut root| {
-                Flex::set_cross_axis_alignment(&mut root, CrossAxisAlignment::FirstBaseline);
-            })
-            .unwrap();
+        set_root_baseline(harness, CrossAxisAlignment::FirstBaseline);
         assert_render_snapshot!(harness, "flex_row_baselines_four_last_and_first");
     }
 
@@ -1749,13 +1732,13 @@ mod tests {
         let mut first = Flex::row().main_axis_alignment(MainAxisAlignment::Center);
         for i in 0..21 {
             first = first.with(
-                child(1. + i as f64 * 0.1, 1.),
+                child(f64::from(i).mul_add(0.1, 1.0), 1.),
                 CrossAxisAlignment::FirstBaseline,
             );
         }
         for i in 0..21 {
             first = first.with(
-                child(2., 1. + i as f64 * 0.1),
+                child(2., f64::from(i).mul_add(0.1, 1.0)),
                 CrossAxisAlignment::FirstBaseline,
             );
         }
@@ -1763,13 +1746,13 @@ mod tests {
         let mut last = Flex::row().main_axis_alignment(MainAxisAlignment::Center);
         for i in 0..21 {
             last = last.with(
-                child(1. + i as f64 * 0.1, 1.),
+                child(f64::from(i).mul_add(0.1, 1.0), 1.),
                 CrossAxisAlignment::LastBaseline,
             );
         }
         for i in 0..21 {
             last = last.with(
-                child(2., 1. + i as f64 * 0.1),
+                child(2., f64::from(i).mul_add(0.1, 1.0)),
                 CrossAxisAlignment::LastBaseline,
             );
         }

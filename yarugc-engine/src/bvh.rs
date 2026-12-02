@@ -2,10 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Shared immutable pre-order spatial hierarchy with stackless escape links.
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared BVH internals are crate-visible; unreachable_pub rejects public declarations in this internal module."
-)]
 use std::io;
 
 const LEAF_ITEMS: usize = 8;

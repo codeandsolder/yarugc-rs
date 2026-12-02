@@ -60,10 +60,6 @@ mod error;
 mod harness;
 mod modular_widget;
 mod recorder_widget;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal snapshot helpers must not become public API under unreachable_pub."
-)]
 mod screenshots;
 mod wrapper_widget;
 

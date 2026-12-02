@@ -354,10 +354,9 @@ impl<State: 'static, Action: 'static> View<State, Action, ViewCtx> for TextInput
         _: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        debug_assert!(
-            message.remaining_path().is_empty(),
-            "id path should be empty in TextInput::message"
-        );
+        if !message.remaining_path().is_empty() {
+            return MessageResult::Stale;
+        }
         let Some(action) = message.take_message::<TextAction>() else {
             tracing::error!(?message, "Wrong message type in TextInput::message");
             return MessageResult::Stale;

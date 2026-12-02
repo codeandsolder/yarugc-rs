@@ -25,11 +25,10 @@ pub(super) trait DemoPage {
 
     fn on_action(
         &mut self,
-        render_root: &mut RenderRoot,
-        action: &ErasedAction,
-        widget_id: WidgetId,
+        _render_root: &mut RenderRoot,
+        _action: &ErasedAction,
+        _widget_id: WidgetId,
     ) -> Handled {
-        #![expect(unused_variables, reason = "Default impl")]
         Handled::No
     }
 }

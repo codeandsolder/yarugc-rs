@@ -1,11 +1,6 @@
 // Copyright 2025 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-#![expect(
-    missing_debug_implementations,
-    reason = "Widgets are not expected to implement Debug"
-)]
-
 use masonry_core::accesskit::{Node, Role};
 use masonry_core::core::{
     AccessCtx, FromDynWidget, NewWidget, NoAction, PropertiesRef, Widget, WidgetMut, WidgetPod,
@@ -13,6 +8,7 @@ use masonry_core::core::{
 use masonry_core::layout::UnitPoint;
 
 /// A basic wrapper widget that can replace its child.
+#[derive(Debug)]
 pub struct WrapperWidget {
     child: WidgetPod<dyn Widget>,
 }

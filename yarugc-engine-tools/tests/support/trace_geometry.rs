@@ -466,40 +466,7 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
         "batch both original blocks without copying their records"
     );
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
-    for depth in 0..2_u32 {
-        for x in 0..8_u32 {
-            // Generated event starts are whole pixel coordinates; the short
-            // interval is expanded to one pixel, just as in rectangle().
-            let timestamp = ORIGIN + u64::from(x) * 100 + 50;
-            let expected = records.iter().enumerate().rev().find(|(_, event)| {
-                let end = event.end_ns.max(event.start_ns + 100);
-                event.depth == depth
-                    && event.scope_id != 2
-                    && event.start_ns <= timestamp
-                    && timestamp < end
-            });
-            let color = expected.map_or(0xff00_0000, |(_, event)| {
-                styles[event.scope_id as usize].color
-            });
-            assert_eq!(
-                pixel(&bytes, (248 + x) as usize, (8 + 16 * depth) as usize),
-                color.to_le_bytes(),
-                "last opaque interval wins at each pixel"
-            );
-            let hit = pick(gpu, &mut geometry, [248 + x, 8 + 16 * depth])?;
-            assert_eq!(
-                hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
-                expected.map(|(index, event)| (
-                    u64::from(index >= 255),
-                    [event.start_ns, event.end_ns],
-                    event.scope_id
-                )),
-                "reduced pixels still select exact original interval"
-            );
-        }
-    }
-    assert_eq!(pixel(&bytes, 247, 8), [0, 0, 0, 255], "lane label excluded");
-    assert_eq!(pixel(&bytes, 250, 16), [0, 0, 0, 255], "row gap preserved");
+    verify_dense_pixels(gpu, &mut geometry, &bytes, &records, &styles)?;
     // A zoomed viewport naturally switches back to exact rectangle drawing.
     let mut encoder = gpu
         .device
@@ -523,6 +490,50 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     let _bytes = pixels(gpu, encoder, &output, &mut history)?;
     history.clear_after_submit();
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(())
+}
+
+fn verify_dense_pixels(
+    gpu: GpuContext<'_>,
+    geometry: &mut TraceGeometry,
+    bytes: &[u8],
+    records: &[Interval],
+    styles: &[TraceScopeStyle],
+) -> Result<()> {
+    for depth in 0..2_u32 {
+        for x in 0..8_u32 {
+            // Generated event starts are whole pixel coordinates; the short
+            // interval is expanded to one pixel, just as in rectangle().
+            let timestamp = ORIGIN + u64::from(x) * 100 + 50;
+            let expected = records.iter().enumerate().rev().find(|(_, event)| {
+                let end = event.end_ns.max(event.start_ns + 100);
+                event.depth == depth
+                    && event.scope_id != 2
+                    && event.start_ns <= timestamp
+                    && timestamp < end
+            });
+            let color = expected.map_or(0xff00_0000, |(_, event)| {
+                styles[event.scope_id as usize].color
+            });
+            assert_eq!(
+                pixel(bytes, (248 + x) as usize, (8 + 16 * depth) as usize),
+                color.to_le_bytes(),
+                "last opaque interval wins at each pixel"
+            );
+            let hit = pick(gpu, geometry, [248 + x, 8 + 16 * depth])?;
+            assert_eq!(
+                hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
+                expected.map(|(index, event)| (
+                    u64::from(index >= 255),
+                    [event.start_ns, event.end_ns],
+                    event.scope_id
+                )),
+                "reduced pixels still select exact original interval"
+            );
+        }
+    }
+    assert_eq!(pixel(bytes, 247, 8), [0, 0, 0, 255], "lane label excluded");
+    assert_eq!(pixel(bytes, 250, 16), [0, 0, 0, 255], "row gap preserved");
     Ok(())
 }
 
@@ -653,39 +664,15 @@ fn combined_cpu_gpu_geometry_pixels() -> Result<()> {
         count: 2,
         top: 32,
     };
-    let bytes = combined_pixels(gpu, &mut geometry, &mut history, source, &styles)?;
-    assert_eq!(
-        pixel(&bytes, 80, 8),
-        yellow,
-        "CPU intervals drawn with shared metadata"
-    );
-    assert_eq!(
-        pixel(&bytes, 32, 40),
-        yellow,
-        "GPU anchor loaded directly from summary"
-    );
-    assert_eq!(
-        pixel(&bytes, 16, 40),
-        black,
-        "GPU lane label region not overwritten"
-    );
-    let hit = pick(gpu, &mut geometry, [32, 40])?.ok_or("missing GPU interval")?;
-    assert_eq!(
-        (hit.epoch, hit.clock),
-        (latest.epoch, 1),
-        "GPU clock identity"
-    );
     let start = latest.first_record as usize;
-    assert!(
-        records[start..start + latest.records as usize]
-            .iter()
-            .any(|event| {
-                [event.start_tick, event.end_tick] == hit.timestamps
-                    && event.scope_id == hit.scope_id
-                    && event.depth == hit.depth
-            }),
-        "targeted result is an exact native query pair"
-    );
+    verify_combined_pixels(
+        gpu,
+        &mut geometry,
+        &mut history,
+        source,
+        &styles,
+        &records[start..start + latest.records as usize],
+    )?;
     let bytes = combined_pixels(
         gpu,
         &mut geometry,
@@ -711,5 +698,46 @@ fn combined_cpu_gpu_geometry_pixels() -> Result<()> {
     assert_eq!(pixel(&bytes, 32, 40), black, "GPU filter uses same styles");
     history.clear_after_submit();
     device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(())
+}
+
+fn verify_combined_pixels(
+    gpu: GpuContext<'_>,
+    geometry: &mut TraceGeometry,
+    history: &mut TraceHistory,
+    source: TraceGpuView<'_>,
+    styles: &[TraceScopeStyle],
+    records: &[yarugc_engine::trace::GpuInterval],
+) -> Result<()> {
+    let bytes = combined_pixels(gpu, geometry, history, source, styles)?;
+    assert_eq!(
+        pixel(&bytes, 80, 8),
+        [255, 255, 0, 255],
+        "CPU intervals drawn with shared metadata"
+    );
+    assert_eq!(
+        pixel(&bytes, 32, 40),
+        [255, 255, 0, 255],
+        "GPU anchor loaded directly from summary"
+    );
+    assert_eq!(
+        pixel(&bytes, 16, 40),
+        [0, 0, 0, 255],
+        "GPU lane label region not overwritten"
+    );
+    let hit = pick(gpu, geometry, [32, 40])?.ok_or("missing GPU interval")?;
+    assert_eq!(
+        (hit.epoch, hit.clock),
+        (source.anchor_epoch, 1),
+        "GPU clock identity"
+    );
+    assert!(
+        records.iter().any(|event| {
+            [event.start_tick, event.end_tick] == hit.timestamps
+                && event.scope_id == hit.scope_id
+                && event.depth == hit.depth
+        }),
+        "targeted result is an exact native query pair"
+    );
     Ok(())
 }

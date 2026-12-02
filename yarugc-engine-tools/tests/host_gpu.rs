@@ -83,7 +83,12 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
         "retained leases cannot be overwritten"
     );
     let bytes = readback(device, queue, &published)?;
-    for (index, chunk) in bytes.chunks_exact(SLOT_BYTES).enumerate() {
+    let (slots, remainder) = bytes.as_chunks::<SLOT_BYTES>();
+    assert!(
+        remainder.is_empty(),
+        "readback contains only complete slots"
+    );
+    for (index, chunk) in slots.iter().enumerate() {
         let value = u32::try_from(index)? * 10;
         assert_eq!(
             &chunk[..12],
