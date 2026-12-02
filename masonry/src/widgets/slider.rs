@@ -639,13 +639,13 @@ impl Widget for Slider {
         if track_thickness > 0.0 {
             let track_rect = Rect::new(0., track_y, size.width, track_y + track_thickness)
                 .to_rounded_rect(track_thickness / 2.);
-            let fraction = (center.x / size.width).clamp(0.0, 1.0) as f32;
-            let gradient = peniko::Gradient::new_linear((0., 0.), (size.width, 0.)).with_stops([
-                (0., track_color.active),
-                (fraction, track_color.active),
-                (fraction, track_color.inactive),
-                (1., track_color.inactive),
-            ]);
+            let gradient = super::split_gradient(
+                (0., 0.),
+                (size.width, 0.),
+                center.x / size.width,
+                track_color.active,
+                track_color.inactive,
+            );
             painter.fill(track_rect, &gradient).draw();
         }
 

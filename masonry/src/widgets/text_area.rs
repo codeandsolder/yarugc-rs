@@ -873,19 +873,23 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
                 state,
                 ..
             }) => {
-                let cursor_pos = ctx.local_position(state.position);
+                let Some((x, y)) =
+                    super::text_layout::parley_point(ctx.local_position(state.position))
+                else {
+                    return;
+                };
                 let (fctx, lctx) = ctx.text_contexts();
                 let mut drv = self.editor.driver(fctx, lctx);
                 match state.count {
-                    2 => drv.select_word_at_point(cursor_pos.x as f32, cursor_pos.y as f32),
+                    2 => drv.select_word_at_point(x, y),
                     3 => {
-                        drv.select_hard_line_at_point(cursor_pos.x as f32, cursor_pos.y as f32);
+                        drv.select_hard_line_at_point(x, y);
                     }
                     _ => {
                         if state.modifiers.shift() {
-                            drv.shift_click_extension(cursor_pos.x as f32, cursor_pos.y as f32);
+                            drv.shift_click_extension(x, y);
                         } else {
-                            drv.move_to_point(cursor_pos.x as f32, cursor_pos.y as f32);
+                            drv.move_to_point(x, y);
                         }
                     }
                 }
@@ -899,11 +903,15 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
                 ctx.capture_pointer();
             }
             PointerEvent::Move(PointerUpdate { current, .. }) if ctx.is_active() => {
-                let cursor_pos = ctx.local_position(current.position);
+                let Some((x, y)) =
+                    super::text_layout::parley_point(ctx.local_position(current.position))
+                else {
+                    return;
+                };
                 let (fctx, lctx) = ctx.text_contexts();
                 self.editor
                     .driver(fctx, lctx)
-                    .extend_selection_to_point(cursor_pos.x as f32, cursor_pos.y as f32);
+                    .extend_selection_to_point(x, y);
                 let new_generation = self.editor.generation();
                 if new_generation != self.rendered_generation {
                     ctx.request_render();
@@ -1053,7 +1061,7 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
         // so we hardcode the assumption that inline axis is horizontal.
         let inline = Axis::Horizontal;
 
-        let inline_space = size.get_coord(inline) as f32;
+        let inline_space = super::text_layout::parley_width(size.get_coord(inline));
 
         let max_advance = if self.word_wrap {
             Some(inline_space)

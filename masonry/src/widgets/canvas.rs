@@ -264,7 +264,9 @@ mod tests {
                     text_layout_builder.push_default(StyleProperty::FontFamily(
                         FontFamily::Single(FontFamilyName::Generic(GenericFamily::Serif)),
                     ));
-                    text_layout_builder.push_default(StyleProperty::FontSize(size.height as f32));
+                    text_layout_builder.push_default(StyleProperty::FontSize(
+                        crate::widgets::text_layout::parley_width(size.height),
+                    ));
                     let mut text_layout = text_layout_builder.build("Canvas");
                     text_layout.set_alignment(Alignment::Start, AlignmentOptions::default());
                     text_layout.break_all_lines(None);

@@ -183,7 +183,8 @@ const fn ticks_as_float(ticks: i64) -> f64 {
 
 #[expect(
     clippy::cast_sign_loss,
-    reason = "The saturating conversion follows a positive count check"
+    clippy::cast_possible_truncation,
+    reason = "Ceil the positive count and saturate at u64::MAX; NaN and negative counts are zero"
 )]
 fn nonnegative_steps(value: f64) -> u64 {
     if value.is_nan() || value <= 0. {
@@ -534,6 +535,10 @@ macro_rules! impl_steppable_float {
     };
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "StepInput<f32> rounds widened grid arithmetic to the selected value type"
+)]
 const fn narrow_step_float(value: f64) -> f32 {
     value as f32
 }
@@ -852,6 +857,10 @@ impl<T: Steppable> StepInput<T> {
 // --- MARK: METHODS
 impl<T: Steppable> StepInput<T> {
     fn handle_pointer_move(&mut self, ctx: &mut EventCtx<'_>, state: &PointerState) {
+        let pos = state.logical_point();
+        if !pos.is_finite() {
+            return;
+        }
         // If we're hovered, highlight the correct side's button.
         if ctx.is_hovered() {
             let content_box_center_x = ctx.content_box().center().x;
@@ -873,7 +882,6 @@ impl<T: Steppable> StepInput<T> {
 
         // We do slide math in logical pixels, because we don't want
         // the scale factor (i.e. high DPI screens) to affect the speed.
-        let pos = state.logical_point();
         let distance = (pos - drag_start).x;
 
         // Determine the movement delta since the last slide update.
@@ -891,8 +899,12 @@ impl<T: Steppable> StepInput<T> {
         };
 
         // Calculate the steps delta that this latest movement results in.
-        let (steps, drift) = Self::steps(distance);
-        let (steps_last, _) = Self::steps(distance_last);
+        let (Some((steps, drift)), Some((steps_last, _))) =
+            (Self::steps(distance), Self::steps(distance_last))
+        else {
+            // Invalid or unrepresentable movement must not poison the drag origin.
+            return;
+        };
         let steps_delta = steps.saturating_sub(steps_last);
 
         let mut ticks_per_step = TICKS_PER_STEP;
@@ -1012,7 +1024,7 @@ impl<T: Steppable> StepInput<T> {
     /// Returns the `steps` as negative ticks.
     fn steps_to_negative_ticks(steps: u64) -> i64 {
         steps
-            .checked_mul(TICKS_PER_STEP as u64)
+            .checked_mul(TICKS_PER_STEP.cast_unsigned())
             .map_or(i64::MIN, |t| {
                 if t >= i64::MIN.cast_unsigned() {
                     i64::MIN
@@ -1272,7 +1284,14 @@ impl<T: Steppable> StepInput<T> {
     /// negative drift means that more than `distance` was used.
     ///
     /// We use distance based gearing. The bigger the distance, the faster the steps will grow.
-    fn steps(distance: f64) -> (i64, f64) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The signed step count is rounded to an integer and checked against the exact i64 domain"
+    )]
+    fn steps(distance: f64) -> Option<(i64, f64)> {
+        if !distance.is_finite() {
+            return None;
+        }
         let direction = distance.signum();
         let distance = distance.abs();
 
@@ -1292,8 +1311,14 @@ impl<T: Steppable> StepInput<T> {
         let steps = steps_raw.round();
         let drift = (steps_raw - steps) * ratio.recip();
 
-        // Return the steps with the correct direction
-        ((steps * direction) as i64, drift * direction)
+        // The positive limit is exclusive: i64::MAX rounds to 2^63 as f64.
+        // Do not accept saturated counts paired with an unrelated drift.
+        let signed_steps = steps * direction;
+        let lower = ticks_as_float(i64::MIN);
+        if !drift.is_finite() || signed_steps < lower || signed_steps >= -lower {
+            return None;
+        }
+        Some((signed_steps as i64, drift * direction))
     }
 
     /// Returns the distance covered by the given `steps`.
@@ -1469,8 +1494,11 @@ impl<T: Steppable> Widget for StepInput<T> {
                 // TODO: Once we get editable input support,
                 //       stop starting the slide from the edit area.
 
-                self.finish_slide();
                 let pos = pbe.state.logical_point();
+                if !pos.is_finite() {
+                    return;
+                }
+                self.finish_slide();
                 self.drag_start = Some(pos);
                 ctx.capture_pointer();
                 ctx.request_focus();
@@ -1495,6 +1523,15 @@ impl<T: Steppable> Widget for StepInput<T> {
                     && pbe.button.is_none_or(|btn| btn == PointerButton::Primary) =>
             {
                 ctx.set_handled();
+                if !pbe.state.logical_point().is_finite()
+                    || self.drag_start.is_some_and(|start| {
+                        Self::steps(pbe.state.logical_point().x - start.x).is_none()
+                    })
+                {
+                    self.finish_slide();
+                    ctx.request_paint_only();
+                    return;
+                }
                 self.handle_pointer_move(ctx, &pbe.state);
                 // Regular click handling happens only if:
                 // * There is no slide in progress
@@ -1884,6 +1921,10 @@ impl<T: Steppable> StepInput<T> {
         painter.stroke(plus_v, &style, *plus_color).draw();
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The normalized visual speed determines f32 color opacity"
+    )]
     fn paint_speed_lines(&self, painter: &mut Painter<'_>, geometry: SpeedLineGeometry) {
         let SpeedLineGeometry {
             size,
@@ -1955,10 +1996,11 @@ impl<T: Steppable> StepInput<T> {
         );
 
         // Outer lines only go up to 80% opacity based on speed.
-        let style1_gradient_max = speed as f32 * 0.8;
+        let speed_alpha = speed as f32;
+        let style1_gradient_max = speed_alpha * 0.8;
         let style1_gradient = Gradient::new_linear((style1_x_start, 0.), (style1_x_end, 0.));
         // Inner lines go up to 100% opacity based on speed.
-        let style2_gradient_max = speed as f32;
+        let style2_gradient_max = speed_alpha;
         let style2_gradient = Gradient::new_linear((style2_x_start, 0.), (style2_x_end, 0.));
 
         // Create the gradients.
@@ -2024,6 +2066,10 @@ impl<T: Steppable> StepInput<T> {
     }
 
     // Paint controls in the flow style.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The radial gradient radius is saturated to the finite f32 paint domain"
+    )]
     fn paint_flow(
         &self,
         ctx: &mut PaintCtx<'_>,
@@ -2081,7 +2127,7 @@ impl<T: Steppable> StepInput<T> {
         // Radial gradient located at the tip of the arrow.
         // As the speed grows, more of the arrow will start glowing, spreading from its tip.
         let gradient = sliding.then(|| {
-            let radius = (1.5 * speed * arrow_height).max(1.) as f32;
+            let radius = (1.5 * speed * arrow_height).clamp(1., f64::from(f32::MAX)) as f32;
             let gradient = Gradient::new_radial(arrow_tip, radius);
             if backward {
                 gradient.with_stops([color_heat.0, color_backward.0])
@@ -2265,11 +2311,11 @@ mod tests {
         // These constants must match watch the function returns
         assert_eq!(
             GEAR_1_END_STEPS,
-            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_1_END).0).unwrap())
+            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_1_END).unwrap().0).unwrap())
         );
         assert_eq!(
             GEAR_2_END_STEPS,
-            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_2_END).0).unwrap())
+            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_2_END).unwrap().0).unwrap())
         );
     }
 
@@ -2756,7 +2802,7 @@ mod tests {
             let direction = steps.signum();
             let steps = steps.abs();
 
-            let expected_steps = (steps.round() * direction) as i64;
+            let expected_steps = steps.round() * direction;
             let expected_drift = if steps > GEAR_2_END_STEPS {
                 (steps - steps.round()) / GEAR_3_RATIO
             } else if steps > GEAR_1_END_STEPS {
@@ -2766,10 +2812,11 @@ mod tests {
             } * direction;
 
             // Make sure the steps function meets expectations
-            let result = StepInput::<u64>::steps(distance);
+            let result = StepInput::<u64>::steps(distance).unwrap();
 
             assert!(
-                result.0 == expected_steps && (result.1 - expected_drift).abs() <= 1e-10,
+                (ticks_as_float(result.0) - expected_steps).abs() < 0.5
+                    && (result.1 - expected_drift).abs() <= 1e-10,
                 "assert_sync({}) => \
 				for {distance} expected ({expected_steps}, {expected_drift}), got {result:?}",
                 steps * direction,
@@ -2813,6 +2860,28 @@ mod tests {
         for steps in test_steps {
             assert_sync(steps);
             assert_sync(-steps);
+        }
+    }
+
+    #[test]
+    fn invalid_drag_distances_do_not_produce_saturated_steps_or_nonfinite_drift() {
+        for distance in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            -f64::MAX,
+            1e20,
+            -1e20,
+        ] {
+            assert!(
+                StepInput::<u64>::steps(distance).is_none(),
+                "invalid or unrepresentable movement: {distance}"
+            );
+        }
+        for distance in [0.0, -1.0, GEAR_1_END, -GEAR_2_END] {
+            let (_, drift) = StepInput::<u64>::steps(distance).unwrap();
+            assert!(drift.is_finite(), "valid movement retains finite drift");
         }
     }
 

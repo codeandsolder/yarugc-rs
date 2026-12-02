@@ -79,6 +79,10 @@ impl AnimatedF32 {
 
     /// Returns the current value.
     #[must_use = "Use the interpolated value."]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Round the f64 interpolation accumulator only when returning the f32 animation value"
+    )]
     pub const fn value(&self) -> f32 {
         self.current as f32
     }

@@ -363,7 +363,7 @@ impl Grid {
                 let span = child.span(axis);
 
                 let start_track = pos;
-                let end_track = start_track + span as usize;
+                let end_track = start_track + usize::from(span);
 
                 // if a child spans multiple tracks and any of those is a fractional track, skip this step.
                 // any computation involving fractional tracks are done in a separate step at the end.
@@ -963,8 +963,8 @@ impl Widget for Grid {
             let Some((col, row)) = child.cell else {
                 continue;
             };
-            let width = child.params.width as usize;
-            let height = child.params.height as usize;
+            let width = usize::from(child.params.width);
+            let height = usize::from(child.params.height);
 
             if col + width > self.columns.len() || row + height > self.rows.len() {
                 continue;
