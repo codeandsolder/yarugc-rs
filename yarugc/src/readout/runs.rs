@@ -35,6 +35,8 @@ struct Viewport {
     resident_cells: u32,
 }
 
+const _: () = assert!(size_of::<Viewport>() == 32, "WGSL text viewport layout");
+
 #[derive(Clone, Copy, Debug)]
 struct GlyphRange {
     offset: u32,
@@ -146,7 +148,9 @@ impl<T: bytemuck::Pod + PartialEq> Storage<T> {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         })
     }
@@ -183,9 +187,25 @@ impl<T: bytemuck::Pod + PartialEq> Storage<T> {
     ) -> bool {
         let grew = capacity > self.buffer.size();
         if grew {
-            self.buffer = Self::allocate(device, self.label, capacity);
+            let replacement = Self::allocate(device, self.label, capacity);
+            if self.prefix != 0 {
+                // Already published labels remain on the device, including
+                // when the buffer grows. Submit before writing the new tail.
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("preserve resident text glyphs"),
+                });
+                encoder.copy_buffer_to_buffer(
+                    &self.buffer,
+                    0,
+                    &replacement,
+                    0,
+                    (self.prefix * size_of::<T>()) as u64,
+                );
+                queue.submit([encoder.finish()]);
+            }
+            self.buffer = replacement;
         }
-        let prefix_start = if grew { 0 } else { self.prefix };
+        let prefix_start = self.prefix;
         if prefix_start < prefix.len() {
             queue.write_buffer(
                 &self.buffer,
@@ -251,7 +271,7 @@ pub struct TextRunBatch {
     count: u32,
 }
 
-fn buffer_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
+const fn buffer_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::VERTEX,
@@ -298,6 +318,12 @@ impl ReadoutRenderer {
     /// Reports an unsupported atlas binding configuration.
     pub fn text_runs(&self, format: wgpu::TextureFormat) -> Result<TextRunBatch, ReadoutError> {
         let device = &self.device;
+        // The shared atlas layout has two vertex storage bindings and the
+        // text run layout uses two more. Reject insufficient device limits
+        // before asking wgpu to create the layout.
+        if device.limits().max_storage_buffers_per_shader_stage < 4 {
+            return Err(ReadoutError::InvalidExtent);
+        }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("GPU text run layout"),
             entries: &[
@@ -529,7 +555,7 @@ mod tests {
             [1, 2, 0, 3],
             "fallback and spaces preserve cell indices"
         );
-        let dynamic = store.glyph_range(&glyphs, "BA", false)?;
+        let dynamic = store.glyph_range(&glyphs, "BB", false)?;
         assert_eq!(
             dynamic.offset, TRANSIENT,
             "transient glyphs use their own offset space"

@@ -182,15 +182,15 @@ struct Measurements {
     cpu: Vec<Duration>,
     gpu: Vec<Duration>,
     peak_rects: u32,
-    peak_glyphs: u32,
+    peak_cells: u32,
 }
 
 impl Measurements {
-    fn record(&mut self, cpu: Duration, gpu: Duration, [rects, glyphs]: [u32; 2]) {
+    fn record(&mut self, cpu: Duration, gpu: Duration, [rects, cells]: [u32; 2]) {
         self.cpu.push(cpu);
         self.gpu.push(gpu);
         self.peak_rects = self.peak_rects.max(rects);
-        self.peak_glyphs = self.peak_glyphs.max(glyphs);
+        self.peak_cells = self.peak_cells.max(cells);
     }
 
     fn report(mut self, options: Options, adapter: &str) -> Result<()> {
@@ -206,11 +206,11 @@ impl Measurements {
         )]
         {
             println!(
-                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_rects={} peak_glyphs={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?}",
+                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_rects={} peak_cells={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?}",
                 options.warmup,
                 options.scopes,
                 self.peak_rects,
-                self.peak_glyphs,
+                self.peak_cells,
                 self.cpu[p50],
                 self.cpu[p95],
                 self.gpu[p50],
@@ -251,10 +251,10 @@ fn main() -> Result<()> {
                 panel.view().frame == Some(frame_id - 1),
                 "viewer must show previous completed frame"
             );
-            let [rects, glyphs] = panel.instance_counts();
+            let [rects, cells] = panel.instance_counts();
             anyhow::ensure!(
-                rects > 0 && glyphs > 0,
-                "profiler must draw rectangles and glyphs"
+                rects > 0 && cells > 0,
+                "profiler must draw rectangles and candidate glyph cells"
             );
         }
         capture.resolve_gpu(&mut encoder);

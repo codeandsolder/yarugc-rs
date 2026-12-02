@@ -465,7 +465,7 @@ pub(super) async fn exercise_text_runs(device: &wgpu::Device, queue: &wgpu::Queu
     runs.text(third, "A B", white).unwrap();
     let expected = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
     assert!(
-        expected.chunks_exact(4).any(|p| p[0] > 0),
+        expected.as_chunks::<4>().0.iter().any(|p| p[0] > 0),
         "actual glyphs must be painted"
     );
     runs.begin(EXTENT);
@@ -516,7 +516,11 @@ pub(super) async fn exercise_text_runs(device: &wgpu::Device, queue: &wgpu::Queu
     runs.begin(EXTENT);
     let empty = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
     assert!(
-        empty.chunks_exact(4).all(|p| p == [0, 0, 255, 255]),
+        empty
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 0, 255, 255]),
         "empty batch must not draw stale cells"
     );
 }

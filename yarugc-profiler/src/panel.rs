@@ -25,6 +25,7 @@ const WHITE: [u8; 4] = [231, 238, 247, 255];
 const MUTED: [u8; 4] = [155, 175, 198, 255];
 const ACCENT: [u8; 4] = [112, 208, 236, 255];
 const INITIAL_DURATION: u64 = 100_000_000;
+const CONTROLS: &str = "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds";
 
 /// Distinguish application-frame self-profiling from standalone inspection.
 /// Inspection redraws must not add timestamps to a future game frame.
@@ -630,7 +631,7 @@ impl ProfilerPanel {
                     span.location()
                 )?;
             } else {
-                key.detail.push_str("Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds");
+                key.detail.push_str(CONTROLS);
             }
         }
         Ok(())
@@ -648,11 +649,12 @@ impl ProfilerPanel {
         self.text.begin(self.view.extent);
         self.text
             .text([8.0, 0.0, w - 8.0, row_height], &key.status, ACCENT)?;
-        self.text.text(
-            [8.0, row_height, w - 8.0, row_height * 2.0],
-            &key.detail,
-            WHITE,
-        )?;
+        let detail_bounds = [8.0, row_height, w - 8.0, row_height * 2.0];
+        if key.detail == CONTROLS {
+            self.text.cached_text(detail_bounds, CONTROLS, WHITE)?;
+        } else {
+            self.text.text(detail_bounds, &key.detail, WHITE)?;
+        }
         self.text.cached_text(
             [
                 8.0,
@@ -781,7 +783,7 @@ impl ProfilerPanel {
         self.text.draw(pass);
     }
 
-    /// Number of submitted timeline and glyph instances.
+    /// Submitted rectangle instances and candidate glyph cells.
     #[must_use = "Use the instance counts result."]
     pub const fn instance_counts(&self) -> [u32; 2] {
         [self.timeline.instance_count(), self.text.cell_count()]

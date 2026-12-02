@@ -15,7 +15,7 @@ default = []
 readouts = ["dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
 
 [dependencies]
-bytemuck = "1.25.0"
+bytemuck = { version = "1.25.0", features = ["derive"] }
 masonry_core.workspace = true
 masonry_imaging.workspace = true
 wgpu.workspace = true
