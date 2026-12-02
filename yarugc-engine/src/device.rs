@@ -59,6 +59,13 @@ impl<'a> DeviceRequest<'a> {
     ///
     /// # Errors
     /// Returns unmet required capabilities or device creation failure.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::future_not_send,
+            reason = "WebGPU device creation awaits a browser-local WGPU future"
+        )
+    )]
     pub async fn open(&self, adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
         let descriptor = self.resolve(adapter.features(), &adapter.limits())?;
         Ok(adapter.request_device(&descriptor).await?)
