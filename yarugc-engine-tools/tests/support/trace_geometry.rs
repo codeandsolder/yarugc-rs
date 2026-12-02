@@ -14,8 +14,8 @@ use yarugc_engine::{
     readback::PendingMap,
     trace::{
         FrameBoundary, GpuTraceRing, Interval, RecorderConfig, TraceChunk, TraceGeometry,
-        TraceGpuView, TraceHistory, TraceHit, TraceLaneRows, TraceScene, TraceScopeStyle,
-        TraceViewport,
+        TraceGpuView, TraceHistory, TraceHit, TraceLaneRows, TracePick, TraceScene,
+        TraceScopeStyle, TraceViewport,
     },
 };
 
@@ -188,9 +188,10 @@ fn pick(
     let mut pending = result.begin()?;
     // Only the diagnostic waits; the native view uses nonblocking probes.
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok(pending
-        .try_take()?
-        .ok_or("unfinished targeted inspection")?)
+    match pending.try_take()? {
+        TracePick::Ready(hit) => Ok(hit),
+        TracePick::Pending => Err("unfinished targeted inspection".into()),
+    }
 }
 
 fn check_cpu_hits(gpu: GpuContext<'_>, geometry: &mut TraceGeometry) -> Result<()> {

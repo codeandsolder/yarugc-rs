@@ -24,7 +24,7 @@ pub(super) struct Chrome {
 
 impl Chrome {
     #[must_use = "Use the new result."]
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("profiler timeline"),
             source: wgpu::ShaderSource::Wgsl(include_str!("chrome.wgsl").into()),
@@ -195,7 +195,7 @@ impl Chrome {
     }
 
     /// Encode the entire visible timeline into an existing render pass.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.count != 0 {
             pass.set_pipeline(&self.pipeline);
             pass.set_vertex_buffer(0, self.buffer.buffer().slice(..));

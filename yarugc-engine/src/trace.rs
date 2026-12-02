@@ -15,7 +15,7 @@ pub use gpu::{
 mod history;
 pub use geometry::{
     PendingTraceHit, RecordedTraceHit, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHit,
-    TraceLabelOutput, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
+    TraceLabelOutput, TraceLaneRows, TracePick, TraceScene, TraceScopeStyle, TraceViewport,
 };
 mod producer;
 mod session;
@@ -497,7 +497,7 @@ macro_rules! trace_scope_if {
 macro_rules! trace_function {
     () => {
         let _yarugc_trace_scope = {
-            fn __yarugc_trace_marker() {}
+            const fn __yarugc_trace_marker() {}
             static SITE: $crate::trace::ScopeSite = $crate::trace::ScopeSite::new();
             SITE.enter(
                 || {

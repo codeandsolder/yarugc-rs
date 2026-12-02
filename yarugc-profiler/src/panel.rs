@@ -19,7 +19,8 @@ use yarugc_engine::{
     trace::{
         CaptureOptions, FrameBoundary, GpuPassTimestamps, PendingTraceHit, RecordedTraceHit,
         ScopeInfo, TraceCapture, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHistory,
-        TraceHit, TraceLabelOutput, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
+        TraceHit, TraceLabelOutput, TraceLaneRows, TracePick, TraceScene, TraceScopeStyle,
+        TraceViewport,
     },
     trace_scope_if,
 };
@@ -729,7 +730,7 @@ impl ProfilerPanel {
     fn collect_inspection(&mut self, device: &wgpu::Device) -> Result<()> {
         if let Some((request, pending)) = &mut self.pending_pick {
             device.poll(wgpu::PollType::Poll)?;
-            if let Some(hit) = pending.try_take()? {
+            if let TracePick::Ready(hit) = pending.try_take()? {
                 if request.selecting {
                     if self.select_at == Some(request.point) {
                         self.selected = hit;

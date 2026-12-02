@@ -6,7 +6,6 @@
 use super::{LaneUniform, TraceGeometry, buffer_entry, words};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext, readback::PendingMap};
 use anyhow::{Context, Result, ensure};
-use std::num::NonZeroU64;
 
 /// Exact selected interval, in its original CPU nanosecond or GPU tick domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -55,17 +54,28 @@ impl RecordedTraceHit {
     }
 }
 
+/// Result of a nonblocking inspection probe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TracePick {
+    /// Mapping has not completed yet.
+    Pending,
+    /// Mapping completed, with an optional hit at the requested pixel.
+    Ready(Option<TraceHit>),
+}
+
 impl PendingTraceHit {
-    /// Probe the selected interval. Outer None means still pending; inner
-    /// None means the pixel contained no visible interval.
+    /// Probe the selected interval without waiting for the GPU.
     ///
     /// # Errors
     /// Mapping failed or the result was already consumed.
-    pub fn try_take(&mut self) -> Result<Option<Option<TraceHit>>> {
-        Ok(self.map.try_read(|bytes| {
-            let hit: TraceHit = bytemuck::pod_read_unaligned(bytes);
-            (hit.found != 0).then_some(hit)
-        })?)
+    pub fn try_take(&mut self) -> Result<TracePick> {
+        Ok(self
+            .map
+            .try_read(|bytes| {
+                let hit: TraceHit = bytemuck::pod_read_unaligned(bytes);
+                TracePick::Ready((hit.found != 0).then_some(hit))
+            })?
+            .unwrap_or(TracePick::Pending))
     }
 }
 
@@ -112,34 +122,17 @@ impl Picker {
                 ),
             ],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("trace inspection"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("../geometry.wgsl"),
-                    "\n",
-                    include_str!("../pick.wgsl")
-                )
-                .into(),
+        let pipeline = geometry.compute_pipeline(
+            device,
+            &layout,
+            "trace inspection",
+            concat!(
+                include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../pick.wgsl")
             ),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("trace inspection pipeline layout"),
-            bind_group_layouts: &[
-                Some(&geometry.global_layout),
-                Some(&geometry.interval_layout),
-                Some(&layout),
-            ],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("trace inspection"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("pick_interval"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
+            "pick_interval",
+        );
         let result = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trace inspection result"),
             size: size_of::<TraceHit>() as u64,
@@ -189,7 +182,9 @@ impl Picker {
             let row: LaneUniform = bytemuck::pod_read_unaligned(
                 &geometry.lane_bytes[offset..offset + size_of::<LaneUniform>()],
             );
-            if point[1] < row.top || point[1] >= row.top + row.count as f32 * geometry.row_height {
+            if point[1] < row.top
+                || point[1] >= (row.count as f32).mul_add(geometry.row_height, row.top)
+            {
                 continue;
             }
             let params = PickParams {
@@ -225,14 +220,7 @@ impl Picker {
                 label: Some("trace inspection binding"),
                 layout: &self.layout,
                 entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: self.params.buffer(),
-                            offset: 0,
-                            size: NonZeroU64::new(size_of::<PickParams>() as u64),
-                        }),
-                    },
+                    super::uniform_binding::<PickParams>(0, self.params.buffer()),
                     wgpu::BindGroupEntry {
                         binding: 1,
                         resource: self.result.as_entire_binding(),

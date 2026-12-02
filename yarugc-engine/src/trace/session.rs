@@ -423,7 +423,7 @@ impl TraceCapture {
                 .as_mut()
                 .and_then(GpuTraceRing::resume_frame)
         {
-            frame.end_region(region, encoder);
+            frame.end_region(&region, encoder);
         }
         result
     }

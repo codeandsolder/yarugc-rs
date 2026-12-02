@@ -6,7 +6,7 @@
 mod labels;
 mod pick;
 pub use labels::{TraceGlyphRange, TraceLabelOutput};
-pub use pick::{PendingTraceHit, RecordedTraceHit, TraceHit};
+pub use pick::{PendingTraceHit, RecordedTraceHit, TraceHit, TracePick};
 
 use super::{GpuTraceRing, TraceHistory};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
@@ -124,6 +124,17 @@ const fn words(value: u64) -> [u32; 2] {
         u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
         u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
     ]
+}
+
+fn uniform_binding<T>(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer,
+            offset: 0,
+            size: NonZeroU64::new(size_of::<T>() as u64),
+        }),
+    }
 }
 
 const fn buffer_entry(
@@ -365,6 +376,37 @@ impl TraceGeometry {
         Ok(())
     }
 
+    fn compute_pipeline(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        label: &'static str,
+        source: &'static str,
+        entry: &'static str,
+    ) -> wgpu::ComputePipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[
+                Some(&self.global_layout),
+                Some(&self.interval_layout),
+                Some(layout),
+            ],
+            immediate_size: 0,
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some(entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        })
+    }
+
     fn set_row(&mut self, offset: usize, row: LaneUniform) -> Result<u32> {
         self.lane_bytes[offset..offset + size_of::<LaneUniform>()]
             .copy_from_slice(bytemuck::bytes_of(&row));
@@ -543,14 +585,7 @@ impl TraceGeometry {
                             binding: 0,
                             resource: self.viewport.as_entire_binding(),
                         },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: self.lanes.buffer(),
-                                offset: 0,
-                                size: NonZeroU64::new(size_of::<LaneUniform>() as u64),
-                            }),
-                        },
+                        uniform_binding::<LaneUniform>(1, self.lanes.buffer()),
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {

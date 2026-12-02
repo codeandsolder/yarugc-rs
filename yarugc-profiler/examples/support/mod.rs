@@ -10,7 +10,7 @@ use yarugc_engine::{
     trace::{GpuInterval, TraceCapture, scope_info},
 };
 
-pub fn gpu_intervals(
+pub(super) fn gpu_intervals(
     gpu: GpuContext<'_>,
     capture: &TraceCapture,
     epoch: u64,
@@ -54,7 +54,7 @@ pub fn gpu_intervals(
     )
 }
 
-pub fn named_interval(intervals: &[GpuInterval], name: &str) -> Option<GpuInterval> {
+pub(super) fn named_interval(intervals: &[GpuInterval], name: &str) -> Option<GpuInterval> {
     intervals
         .iter()
         .copied()

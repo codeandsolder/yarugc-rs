@@ -700,20 +700,29 @@ mod tests {
         let pool = Arc::new(SharedCompute::new().unwrap());
         let owner = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
         let (wake_tx, wake_rx) = mpsc::channel();
         pool.set_completion_waker(Arc::new(move || {
             let _ = wake_tx.send(());
         }))
         .unwrap();
+        let mut first = true;
         let ticket = pool
             .submit_resumable(&owner, WorkClass::Terrain, 1.0, move |_| {
                 tx.send(()).unwrap();
+                // Cancellation is cooperative. Hold the first slice until
+                // the test has cancelled it, rather than racing the automatic
+                // dispatcher after an already-completed slice.
+                if std::mem::take(&mut first) {
+                    gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
                 true
             })
             .unwrap();
-        wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         ticket.cancel().unwrap();
+        release.send(()).unwrap();
+        wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         pool.pump().unwrap();
         assert!(
             rx.recv_timeout(Duration::from_millis(30)).is_err(),

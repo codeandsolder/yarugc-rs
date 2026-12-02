@@ -102,34 +102,17 @@ impl Labels {
                 buffer_entry(5, uniform, true, 16, wgpu::ShaderStages::COMPUTE),
             ],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("trace GPU labels"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("../geometry.wgsl"),
-                    "\n",
-                    include_str!("../labels.wgsl")
-                )
-                .into(),
+        let pipeline = geometry.compute_pipeline(
+            device,
+            &layout,
+            "trace GPU labels",
+            concat!(
+                include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../labels.wgsl")
             ),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("trace labels pipeline layout"),
-            bind_group_layouts: &[
-                Some(&geometry.global_layout),
-                Some(&geometry.interval_layout),
-                Some(&layout),
-            ],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("trace GPU labels"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("label_cells"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
+            "label_cells",
+        );
         let view = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("trace glyph dimensions"),
             contents: bytemuck::bytes_of(&<LabelView as bytemuck::Zeroable>::zeroed()),
@@ -207,14 +190,7 @@ impl Labels {
                     binding: 4,
                     resource: output.arguments.as_entire_binding(),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: self.blocks.buffer(),
-                        offset: 0,
-                        size: NonZeroU64::new(size_of::<BlockRange>() as u64),
-                    }),
-                },
+                super::uniform_binding::<BlockRange>(5, self.blocks.buffer()),
             ],
         });
         self.binding = Some(Binding {

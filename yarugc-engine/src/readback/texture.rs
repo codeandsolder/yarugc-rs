@@ -57,7 +57,7 @@ impl RowLayout {
         })
     }
 
-    fn rows(self, bytes: &[u8]) -> TextureRows<'_> {
+    const fn rows(self, bytes: &[u8]) -> TextureRows<'_> {
         TextureRows {
             bytes,
             layout: self,
@@ -83,6 +83,7 @@ impl TextureRows<'_> {
 }
 
 /// A reusable texture-to-host staging allocation for one source subresource region.
+///
 /// The caller controls submission ordering, and must finish or drop any map before
 /// recording another copy into this allocation.
 #[derive(Debug)]

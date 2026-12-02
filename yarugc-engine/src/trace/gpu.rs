@@ -375,7 +375,7 @@ impl<'a> GpuTraceFrame<'a> {
         Some(region)
     }
 
-    pub(super) fn end_region(&mut self, region: Region, encoder: &mut wgpu::CommandEncoder) {
+    pub(super) fn end_region(&mut self, region: &Region, encoder: &mut wgpu::CommandEncoder) {
         if let Some(active) = &mut self.ring.active
             && active.epoch == region.epoch
             && active.depth == region.depth + 1
@@ -397,7 +397,7 @@ impl<'a> GpuTraceFrame<'a> {
         let region = self.begin_region(label, encoder);
         let result = encode(self, encoder);
         if let Some(region) = region {
-            self.end_region(region, encoder);
+            self.end_region(&region, encoder);
         }
         result
     }
