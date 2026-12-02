@@ -61,32 +61,85 @@ mod tests {
         },
     };
 
+    use yarugc_engine::device::{
+        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+    };
+
     fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        Ok(pollster::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor::default()),
-        )?)
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        Ok(pollster::block_on(DeviceRequest::default().open(&adapter))?)
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn native_adapter_and_device_requirements_are_enforced() -> Result<()> {
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        let info = adapter.get_info();
+        let named = pollster::block_on(instance.select(
+            AdapterSelection::Name(&info.name),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        assert_eq!(named.get_info().name, info.name);
+        assert!(
+            pollster::block_on(instance.select(
+                AdapterSelection::Name(""),
+                None,
+                wgpu::Features::empty()
+            ))
+            .is_err()
+        );
+        let request = DeviceRequest {
+            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            maximum_buffer_capacity: true,
+            ..Default::default()
+        };
+        let (device, _) = pollster::block_on(request.open(&adapter))?;
+        assert_eq!(
+            device.limits().max_buffer_size,
+            adapter.limits().max_buffer_size
+        );
+        assert_eq!(
+            device.limits().max_storage_buffer_binding_size,
+            adapter.limits().max_storage_buffer_binding_size
+        );
+        assert_eq!(
+            device.features().contains(ENCODER_TIMESTAMPS),
+            adapter.features().contains(ENCODER_TIMESTAMPS)
+        );
+        Ok(())
     }
 
     #[test]
     #[ignore = "requires Vulkan timestamps"]
     fn timestamp_ring_reservations_release_and_preserve_metadata() -> Result<()> {
         use yarugc_engine::timing::{TimestampRing, timestamp_buffers};
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::TIMESTAMP_QUERY
-                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            ENCODER_TIMESTAMPS,
+        ))?;
+        let (device, queue) = pollster::block_on(
+            DeviceRequest {
+                descriptor: wgpu::DeviceDescriptor {
+                    required_features: ENCODER_TIMESTAMPS,
+                    ..Default::default()
+                },
                 ..Default::default()
-            }))?;
+            }
+            .open(&adapter),
+        )?;
         assert!(
             timestamp_buffers(&device, 0, "invalid").is_err(),
             "zero queries rejected"

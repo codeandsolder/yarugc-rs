@@ -17,6 +17,8 @@ mod kernel;
 pub mod buffer;
 
 pub(crate) mod bvh;
+/// Shared adapter selection and device capability negotiation.
+pub mod device;
 /// Resident indexed geometry and indirect cluster visibility.
 pub mod geometry;
 /// Selectable engineering inspection geometry.

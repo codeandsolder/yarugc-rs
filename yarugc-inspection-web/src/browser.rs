@@ -68,8 +68,8 @@ pub async fn create_viewport(
         })
         .await
         .map_err(error)?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+    let (device, queue) = yarugc_engine::device::DeviceRequest::default()
+        .open(&adapter)
         .await
         .map_err(error)?;
     let config = surface

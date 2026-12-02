@@ -387,30 +387,25 @@ fn benchmark(
 }
 
 fn main() -> Result<()> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(descriptor);
+    use yarugc_engine::device::{
+        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+    };
+    let instance = NativeInstance::new(wgpu::Backends::VULKAN);
     let packed_only = std::env::args().any(|arg| arg == "--packed-only");
-    let adapter = if let Some(name) = std::env::args().skip(1).find(|arg| arg != "--packed-only") {
-        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
-            .into_iter()
-            .find(|adapter| adapter.get_info().name.contains(&name))
-            .ok_or_else(|| io::Error::other(format!("adapter not found: {name}")))?
-    } else {
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?
-    };
+    let name = std::env::args().skip(1).find(|arg| arg != "--packed-only");
+    let selection = name.as_deref().map_or(
+        AdapterSelection::Power(wgpu::PowerPreference::None),
+        AdapterSelection::Name,
+    );
+    let adapter = pollster::block_on(instance.select(selection, None, wgpu::Features::empty()))?;
     println!("MESH_GPU adapter={}", adapter.get_info().name);
-    let optional =
-        wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-    let required_features = if adapter.features().contains(optional) {
-        optional
-    } else {
-        wgpu::Features::empty()
-    };
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features,
-        ..Default::default()
-    }))?;
+    let (device, queue) = pollster::block_on(
+        DeviceRequest {
+            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            ..Default::default()
+        }
+        .open(&adapter),
+    )?;
     if packed_only {
         packed::check(&device, &queue, &geometry()?)
     } else {
