@@ -149,16 +149,6 @@ struct GpuTiming {
     render: Duration,
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Relative GPU duration uses the hardware timestamp period."
-)]
-fn tick_duration(ticks: u64, period: f32) -> Result<Duration> {
-    Ok(Duration::try_from_secs_f64(
-        ticks as f64 * f64::from(period) * 1.0e-9,
-    )?)
-}
-
 fn verify_frame(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> Result<GpuTiming> {
     anyhow::ensure!(
         capture
@@ -180,11 +170,11 @@ fn verify_frame(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> R
     let period = capture
         .gpu_history()
         .context("missing timestamp period")?
-        .period_ns();
+        .period();
     verify_cpu(gpu, capture, frame_id)?;
     Ok(GpuTiming {
-        prepare: tick_duration(preparation, period)?,
-        render: tick_duration(overlay.end_tick.saturating_sub(overlay.start_tick), period)?,
+        prepare: period.duration(preparation)?,
+        render: period.duration(overlay.end_tick.saturating_sub(overlay.start_tick))?,
     })
 }
 

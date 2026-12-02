@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Regression coverage for identity-aware sequence replacement.
-mod common;
-
-use common::*;
+use crate::common::*;
 use xilem_core::{DynMessage, MessageResult, View, reset_on_key};
 
 #[test]

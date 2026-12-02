@@ -3,13 +3,12 @@
 
 //! Tests for the behaviour of [`OneOf2<A, B>`] where `A` and `B` is a view.
 //!
-//! This is an integration test so that it can use the infrastructure in [`common`].
+//! This is an integration test so that it can use the infrastructure in [`crate::common`].
 
 use xilem_core::one_of::{OneOf, OneOf2, OneOfCtx, PhantomElementCtx};
 use xilem_core::{DynMessage, MessageResult, Mut, View, ViewId};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 const fn record_ops_0(id: u32) -> OperationView<0> {
     OperationView(id)
