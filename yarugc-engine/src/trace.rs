@@ -8,6 +8,8 @@
 //! rather than parsing or collecting events on the presentation thread.
 
 mod geometry;
+mod gpu;
+pub use gpu::{GpuInterval, GpuTraceBlock, GpuTraceFrame, GpuTraceRing, ResolvedGpuTrace};
 mod history;
 pub use geometry::{TraceGeometry, TraceLaneRows, TraceScopeStyle, TraceViewport};
 mod producer;
