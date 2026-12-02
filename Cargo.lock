@@ -2002,7 +2002,7 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=28b134a6bf56d827d12c647f2d56d5f61c7190b5#28b134a6bf56d827d12c647f2d56d5f61c7190b5"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=a6291e835d2726e61a2fb6448f630a2aded67def#a6291e835d2726e61a2fb6448f630a2aded67def"
 dependencies = [
  "lorax-rs",
 ]
@@ -2728,7 +2728,7 @@ dependencies = [
 [[package]]
 name = "lorax-rs"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/lorax-rs?rev=08a23a9296ab33d69083f497705332de60f2b2ae#08a23a9296ab33d69083f497705332de60f2b2ae"
+source = "git+https://github.com/codeandsolder/lorax-rs?rev=15a9484d8ceadad2726ffd66cab2129752b19757#15a9484d8ceadad2726ffd66cab2129752b19757"
 
 [[package]]
 name = "lru"
