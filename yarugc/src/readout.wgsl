@@ -104,9 +104,33 @@ fn vs_run(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u3
     let base = select(0u, run_view.resident_cells, (run.offset & 0x80000000u) != 0u);
     let id = run_ids[base + offset];
     if id == 0u { return empty_cell(); }
+    return positioned_cell(vertex, position, id, run.color, run_view.scale_cell);
+}
+
+// Both run-based and GPU-generated glyphs use exactly the same geometry,
+// atlas offset and coverage path.
+fn positioned_cell(vertex: u32, position: vec2f, id: u32, color: u32, scale_cell: vec4f) -> VertexOut {
+    if id == 0u || id >= arrayLength(&glyph_table) { return empty_cell(); }
     let glyph = glyph_table[id];
     let corners = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(0,1), vec2f(0,1), vec2f(1,0), vec2f(1,1));
-    let local = corners[vertex] * cell;
-    let clip = (position + local) * run_view.scale_cell.xy + vec2f(-1, 1);
-    return VertexOut(vec4f(clip, 0, 1), local - glyph.offset, glyph.origin, glyph.extent, glyph.page, unpack4x8unorm(run.color));
+    let local = corners[vertex] * scale_cell.zw;
+    let clip = (position + local) * scale_cell.xy + vec2f(-1, 1);
+    return VertexOut(vec4f(clip, 0, 1), local - glyph.offset, glyph.origin, glyph.extent, glyph.page, unpack4x8unorm(color));
+}
+
+struct GeneratedCell {
+    position: vec2f,
+    glyph: u32,
+    color: u32,
+}
+
+// Separate group numbering is unnecessary: the entry point statically
+// accesses only its own binding set. Share the existing atlas group.
+@group(1) @binding(0) var<uniform> generated_view: vec4f;
+@group(1) @binding(1) var<storage, read> generated_cells: array<GeneratedCell>;
+
+@vertex
+fn vs_generated(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> VertexOut {
+    let cell = generated_cells[index];
+    return positioned_cell(vertex, cell.position, cell.glyph, cell.color, generated_view);
 }

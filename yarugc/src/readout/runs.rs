@@ -271,7 +271,10 @@ pub struct TextRunBatch {
     count: u32,
 }
 
-const fn buffer_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
+pub(super) const fn buffer_entry(
+    binding: u32,
+    ty: wgpu::BufferBindingType,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::VERTEX,
@@ -337,7 +340,7 @@ impl ReadoutRenderer {
             contents: bytemuck::bytes_of(&Viewport::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let pipeline = self.run_pipeline(format, &layout);
+        let pipeline = self.text_pipeline(format, &layout, "vs_run");
         let runs = Storage::new(device, "text run descriptors");
         let ids = Storage::new(device, "resident and transient text glyph IDs");
         let binding = run_binding(device, &layout, &viewport, &runs.buffer, &ids.buffer);
@@ -363,10 +366,11 @@ impl ReadoutRenderer {
         })
     }
 
-    fn run_pipeline(
+    pub(super) fn text_pipeline(
         &self,
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
+        entry: &str,
     ) -> wgpu::RenderPipeline {
         let pipeline_layout = self
             .device
@@ -381,7 +385,7 @@ impl ReadoutRenderer {
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &self.shader,
-                    entry_point: Some("vs_run"),
+                    entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &[],
                 },

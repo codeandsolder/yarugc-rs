@@ -3,6 +3,9 @@
 
 //! Direct GPU vertex pulling from the retained CPU trace buffers.
 
+mod labels;
+pub use labels::{TraceGlyphRange, TraceLabelOutput};
+
 use super::{GpuTraceRing, TraceHistory};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
@@ -129,7 +132,7 @@ const fn buffer_entry(
 ) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX,
+        visibility: wgpu::ShaderStages::VERTEX.union(wgpu::ShaderStages::COMPUTE),
         ty: wgpu::BindingType::Buffer {
             ty,
             has_dynamic_offset: dynamic,
@@ -162,6 +165,7 @@ pub struct TraceGeometry {
     bindings: HashMap<wgpu::Buffer, wgpu::BindGroup>,
     lane_bytes: Vec<u8>,
     draws: Vec<Draw>,
+    labels: Option<labels::Labels>,
 }
 
 impl TraceGeometry {
@@ -204,6 +208,7 @@ impl TraceGeometry {
             bindings: HashMap::new(),
             lane_bytes: Vec::new(),
             draws: Vec::new(),
+            labels: None,
         }
     }
 
@@ -253,6 +258,7 @@ impl TraceGeometry {
     pub fn reset(&mut self) {
         self.draws.clear();
         self.bindings.clear();
+        self.labels = None;
     }
 
     /// Prepare a viewport and its lane-level draw directory. Call after
@@ -523,6 +529,33 @@ impl TraceGeometry {
                 }));
         }
         Ok(())
+    }
+
+    /// Generate glyph cells from precisely the same visible interval blocks
+    /// as the bars. The host supplies only retained callsite metadata and
+    /// a bounded shared-atlas output; no event readback or CPU label geometry.
+    /// Both metadata tables are append-only until `reset` is called.
+    ///
+    /// # Errors
+    /// Device limits, invalid output or buffer allocation failure.
+    pub fn encode_labels(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        ranges: &[TraceGlyphRange],
+        ids: &[u32],
+        output: TraceLabelOutput<'_>,
+    ) -> Result<()> {
+        if self.draws.is_empty() {
+            return Ok(());
+        }
+        let mut labels = self
+            .labels
+            .take()
+            .unwrap_or_else(|| labels::Labels::new(gpu.device, self));
+        let result = labels.encode(gpu, self, encoder, ranges, ids, output);
+        self.labels = Some(labels);
+        result
     }
 
     /// Draw GPU-positioned intervals into the host's existing render pass.

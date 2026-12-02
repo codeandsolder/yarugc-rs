@@ -14,7 +14,8 @@ pub use gpu::{
 };
 mod history;
 pub use geometry::{
-    TraceGeometry, TraceGpuView, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
+    TraceGeometry, TraceGlyphRange, TraceGpuView, TraceLabelOutput, TraceLaneRows, TraceScene,
+    TraceScopeStyle, TraceViewport,
 };
 mod producer;
 pub use history::{TraceBlock, TraceHistory};
