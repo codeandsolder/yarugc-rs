@@ -8,11 +8,11 @@ pub(crate) struct VecSplice<'v, 's, T> {
 }
 
 impl<'v, 's, T> VecSplice<'v, 's, T> {
-    pub const fn new(v: &'v mut Vec<T>, scratch: &'s mut Vec<T>) -> Self {
+    pub(crate) const fn new(v: &'v mut Vec<T>, scratch: &'s mut Vec<T>) -> Self {
         Self { v, scratch, ix: 0 }
     }
 
-    pub fn skip(&mut self, n: usize) {
+    pub(crate) fn skip(&mut self, n: usize) {
         let Some(new_ix) = self.ix.checked_add(n) else {
             wasm_bindgen::throw_str("Splice index overflow");
         };
@@ -26,26 +26,26 @@ impl<'v, 's, T> VecSplice<'v, 's, T> {
         self.ix = new_ix;
     }
 
-    pub const fn index(&self) -> usize {
+    pub(crate) const fn index(&self) -> usize {
         self.ix
     }
 
-    pub fn delete_next(&mut self) -> Option<T> {
+    pub(crate) fn delete_next(&mut self) -> Option<T> {
         self.clear_tail();
         self.scratch.pop()
     }
 
-    pub fn insert(&mut self, value: T) {
+    pub(crate) fn insert(&mut self, value: T) {
         self.clear_tail();
         self.v.push(value);
         self.ix += 1;
     }
 
-    pub fn peek(&self) -> Option<&T> {
+    pub(crate) fn peek(&self) -> Option<&T> {
         self.v.get(self.ix).or_else(|| self.scratch.last())
     }
 
-    pub fn mutate(&mut self) -> Option<&mut T> {
+    pub(crate) fn mutate(&mut self) -> Option<&mut T> {
         if self.v.len() == self.ix {
             self.v.push(self.scratch.pop()?);
         }
