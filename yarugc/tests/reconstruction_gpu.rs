@@ -4,7 +4,10 @@
 //! Read back actual GPU reconstruction results on hosts with a wgpu adapter.
 #![cfg(not(target_arch = "wasm32"))]
 
-use yarugc::graphics::{FrameReconstruction, GraphicsSettings, Reconstruction, TemporalTuning};
+use yarugc::graphics::{
+    DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, Reconstruction,
+    TemporalTuning,
+};
 
 fn frame(
     device: &wgpu::Device,
@@ -46,7 +49,20 @@ fn frame(
     }
     reconstruction.encode(queue, &mut encoder);
     let output = reconstruction.output_texture();
-    let stride = (output.width() * 8).div_ceil(256) * 256;
+    readback(device, queue, encoder, output, 8)
+        .chunks_exact(8)
+        .map(|pixel| u16::from_le_bytes([pixel[0], pixel[1]]))
+        .collect()
+}
+
+fn readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    output: &wgpu::Texture,
+    bytes_per_pixel: u32,
+) -> Vec<u8> {
+    let stride = (output.width() * bytes_per_pixel).div_ceil(256) * 256;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("reconstruction readback"),
         size: u64::from(stride) * u64::from(output.height()),
@@ -76,9 +92,9 @@ fn frame(
     let data = slice.get_mapped_range().unwrap();
     data.chunks_exact(stride as usize)
         .flat_map(|row| {
-            row[..output.width() as usize * 8]
-                .chunks_exact(8)
-                .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            row[..(output.width() * bytes_per_pixel) as usize]
+                .iter()
+                .copied()
         })
         .collect()
 }
@@ -149,4 +165,100 @@ fn reconstruction_resolves_and_rejects_stale_history() {
         ),
         [0x3c00; 9]
     );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn depth_reprojection_excludes_reactive_pixels() {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let extent = wgpu::Extent3d {
+        width: 2,
+        height: 1,
+        depth_or_array_layers: 1,
+    };
+    let texture = |format, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let depth = texture(
+        wgpu::TextureFormat::Depth24PlusStencil8,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+    );
+    let view = depth.create_view(&Default::default());
+    let aspect = |aspect| {
+        depth.create_view(&wgpu::TextureViewDescriptor {
+            aspect,
+            ..Default::default()
+        })
+    };
+    let motion = DepthMotion::new(
+        &device,
+        &aspect(wgpu::TextureAspect::DepthOnly),
+        &aspect(wgpu::TextureAspect::StencilOnly),
+    );
+    let output = texture(
+        FrameReconstruction::MOTION_FORMAT,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let identity = [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    let mut previous = identity;
+    previous[3][0] = 0.25;
+    for mark in [0, 1, 2] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.5),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(mark),
+                    store: wgpu::StoreOp::Store,
+                }),
+            }),
+            ..Default::default()
+        }));
+        motion.encode(
+            &queue,
+            &mut encoder,
+            &output.create_view(&Default::default()),
+            DepthMotionParams {
+                current_inverse: identity,
+                previous_from_current: previous,
+                jitter_ndc: [0.; 2],
+                clear_depth: 1.,
+                history_valid: 1.,
+            },
+        );
+        let bytes = readback(&device, &queue, encoder, &output, 16);
+        let result: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        // Only bit zero controls reactivity. The other stencil bits remain available to the host.
+        assert_eq!(
+            &result[..4],
+            if mark == 1 {
+                &[0.; 4]
+            } else {
+                &[0.125, 0., 1., 1.]
+            }
+        );
+    }
 }
