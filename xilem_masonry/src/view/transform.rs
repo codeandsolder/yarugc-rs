@@ -84,14 +84,12 @@ impl<V, State, Action> Transformed<V, State, Action> {
     }
 }
 
+pub use private::TransformedState;
+
 mod private {
     use masonry::kurbo::Affine;
 
     /// The View state for the [Transformed](super::Transformed)
-    #[expect(
-        unnameable_types,
-        reason = "This type has no public API, and is only public due to trait visibility rules"
-    )]
     pub struct TransformedState<ChildState> {
         pub(super) child: ChildState,
         pub(super) previous_transform: Affine,

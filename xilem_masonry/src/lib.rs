@@ -45,6 +45,7 @@ mod test_support;
 
 pub use any_view::AnyWidgetView;
 pub use masonry_root::{InitialRootWidget, MasonryRoot};
+pub use one_of::OneOfWidget;
 pub use pod::Pod;
 pub use view_ctx::ViewCtx;
 pub use widget_view::{WidgetView, WidgetViewSequence};

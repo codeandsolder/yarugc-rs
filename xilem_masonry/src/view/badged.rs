@@ -91,11 +91,7 @@ const BADGED_BADGE_VIEW_ID: ViewId = ViewId::new(0x0c3f_7b7a);
 
 mod hidden {
     use super::OptionalChildState;
-    #[doc(hidden)]
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
+    /// Retained content and optional badge state for [`super::Badged`].
     pub struct BadgedState<ContentState, BadgeState> {
         pub(crate) content: ContentState,
         pub(crate) badge: OptionalChildState<BadgeState>,
@@ -111,7 +107,7 @@ mod hidden {
     }
 }
 
-use hidden::BadgedState;
+pub use hidden::BadgedState;
 
 impl<Content, BadgeV, State, Action> ViewMarker for Badged<Content, BadgeV, State, Action> {}
 impl<Content, BadgeV, State, Action> View<State, Action, ViewCtx>

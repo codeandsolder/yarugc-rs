@@ -119,10 +119,7 @@ impl crate::core::one_of::PhantomElementCtx for ViewCtx {
     type PhantomElement = Pod<dyn Widget>;
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+/// Widget element used by the statically typed alternatives in [`xilem_core::one_of`].
 pub enum OneOfWidget<
     A: Widget + ?Sized,
     B: Widget + ?Sized,

@@ -182,6 +182,8 @@ impl<State, Action, ChildrenViews, F, G> VirtualScroll<State, Action, ChildrenVi
     }
 }
 
+pub use private::VirtualScrollState;
+
 mod private {
     use std::{collections::BTreeMap, ops::Range};
 
@@ -194,10 +196,7 @@ mod private {
         MessageResult::Nop
     }
 
-    #[expect(
-        unnameable_types,
-        reason = "Not meaningful public API; required to be public due to design of View trait"
-    )]
+    /// Retained children, outstanding fetch and routing generations for virtual scrolling.
     pub struct VirtualScrollState<View, State> {
         pub(super) pending_action: Option<widgets::VirtualScrollFetchAction>,
         pub(super) children: BTreeMap<usize, ChildState<View, State>>,

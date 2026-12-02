@@ -77,10 +77,7 @@ where
     }
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+/// Retained view and child state for [`Memoize`].
 #[derive(Debug)]
 pub struct MemoizeState<V, VState> {
     view: V,

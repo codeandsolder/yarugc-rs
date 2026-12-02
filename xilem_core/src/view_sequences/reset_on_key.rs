@@ -25,10 +25,7 @@ pub const fn reset_on_key<Key, Seq>(key: Key, seq: Seq) -> ResetOnKey<Key, Seq> 
     ResetOnKey { key, seq }
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+/// Retained child sequence and routing generation for [`ResetOnKey`].
 #[derive(Debug)]
 pub struct ResetOnKeyState<S> {
     inner: S,

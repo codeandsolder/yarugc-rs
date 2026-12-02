@@ -480,6 +480,7 @@ macro_rules! image_view_lifecycle {
 }
 
 mod optional_child;
+pub use optional_child::OptionalChildState;
 
 // Declare and re-export each public view in one place, including its feature gate.
 macro_rules! export_views {

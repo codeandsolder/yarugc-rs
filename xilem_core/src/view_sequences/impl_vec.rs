@@ -11,11 +11,6 @@ use crate::{
 /// The state used to implement `ViewSequence` for `Vec<impl ViewSequence>`
 ///
 /// Each vector child has two routing segments: its index and a full-width generation.
-#[doc(hidden)]
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
 #[derive(Debug)]
 pub struct VecViewState<InnerState> {
     // We use two vectors here because the `inner_states` is the

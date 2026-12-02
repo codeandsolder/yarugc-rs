@@ -8,11 +8,6 @@ use crate::core::{MessageCtx, MessageResult, ViewId, ViewPathTracker};
 use crate::{ViewCtx, WidgetView};
 
 /// State for a dynamically present child, including its incarnation in the routing path.
-#[doc(hidden)]
-#[expect(
-    unnameable_types,
-    reason = "Associated view state is an implementation detail."
-)]
 pub struct OptionalChildState<T> {
     state: Option<T>,
     generation: u64,

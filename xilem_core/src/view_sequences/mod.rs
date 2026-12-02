@@ -10,3 +10,7 @@ mod without_elements;
 
 pub use self::reset_on_key::{ResetOnKey, reset_on_key};
 pub use self::without_elements::{WithoutElements, without_elements};
+
+pub use self::impl_option::OptionSeqState;
+pub use self::impl_vec::VecViewState;
+pub use self::reset_on_key::ResetOnKeyState;

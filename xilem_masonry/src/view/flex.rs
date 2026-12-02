@@ -165,11 +165,7 @@ mod hidden {
     use crate::core::View;
     use crate::{AnyWidgetView, ViewCtx};
 
-    #[doc(hidden)]
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
+    /// Retained state and routing generation for a type-erased flex child.
     pub struct AnyFlexChildState<State: 'static, Action: 'static> {
         /// Just the optional view state of the flex item view
         #[expect(
@@ -198,7 +194,7 @@ mod hidden {
     }
 }
 
-use hidden::AnyFlexChildState;
+pub use hidden::AnyFlexChildState;
 
 impl<Seq, State, Action> ViewMarker for Flex<Seq, State, Action> {}
 impl<State, Action, Seq> View<State, Action, ViewCtx> for Flex<Seq, State, Action>

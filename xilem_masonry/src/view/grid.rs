@@ -117,7 +117,7 @@ mod hidden {
     #[doc(hidden)]
     #[expect(
         unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
+        reason = "The supported grid track compositions form a sealed set; arbitrary iterators use the explicit clone-tracks adapter."
     )]
     pub trait GridTracks {
         fn to_tracks(&self) -> impl Iterator<Item = GridTrackSize>;

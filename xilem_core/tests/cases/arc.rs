@@ -31,7 +31,8 @@ fn arc_no_path() {
 fn same_arc_skip_rebuild() {
     let view1 = Arc::new(record_ops(0));
     let mut ctx = TestCtx::default();
-    let (mut element, mut state) = view1.build(&mut ctx, &mut ());
+    let (mut element, mut state): (_, xilem_core::state::SharedViewState<()>) =
+        view1.build(&mut ctx, &mut ());
     ctx.assert_empty();
     assert_eq!(element.operations, &[Operation::Build(0)]);
 

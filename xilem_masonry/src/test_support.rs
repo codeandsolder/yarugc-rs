@@ -86,7 +86,7 @@ fn view_diagnostics_support_opaque_app_state_and_callbacks() {
 #[test]
 fn view_context_debug_reports_routing_and_change_counts() {
     let mut ctx = view_context();
-    let widget = masonry::core::WidgetId::next();
+    let widget = masonry::core::NewWidget::new(masonry::widgets::SizedBox::empty()).id();
     ctx.record_action_source(widget);
     ctx.mark_transform_changed(widget);
     let debug = format!("{ctx:?}");
@@ -97,5 +97,18 @@ fn view_context_debug_reports_routing_and_change_counts() {
     assert!(
         debug.contains("changed_transforms: 1"),
         "show pending transform changes"
+    );
+}
+
+#[test]
+fn transformed_state_has_a_nameable_lifecycle_type() {
+    use crate::core::View;
+
+    let view = crate::view::transformed::<_, (), ()>(crate::view::label("child"));
+    let (_, state): (_, crate::view::TransformedState<()>) =
+        view.build(&mut view_context(), &mut ());
+    assert!(
+        format!("{state:?}").contains("previous_transform:"),
+        "named retained state exposes transform diagnostics"
     );
 }

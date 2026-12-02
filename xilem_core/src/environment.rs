@@ -131,10 +131,6 @@ pub struct Provides<State, Action, Res: Resource, InitialContext, ChildView> {
 
 /// Retained state of a resource provider.
 #[derive(Debug)]
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
 pub struct ProvidesState<ChildState> {
     child_state: ChildState,
     resource: Option<Box<dyn AnyDebug>>,
@@ -257,10 +253,6 @@ pub struct WithContext<State, Action, Res: Resource, Child, ChildView> {
 
 /// Retained state of a resource-consuming view.
 #[derive(Debug)]
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
 pub struct WithContextState<ChildState, ChildView> {
     prev: ChildView,
     child_state: ChildState,
