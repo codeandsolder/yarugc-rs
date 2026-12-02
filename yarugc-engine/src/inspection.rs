@@ -632,7 +632,7 @@ mod tests {
                 .filter_map(|(i, (a, b))| (a != b).then_some(i));
             let exact = dirty
                 .next()
-                .map(|first| first..=dirty.last().unwrap_or(first));
+                .map(|first| first..=dirty.next_back().unwrap_or(first));
             assert_eq!(changed, exact);
         }
     }
