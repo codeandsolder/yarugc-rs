@@ -134,15 +134,18 @@ impl Settings {
         if capabilities.supports(saved.graphics) {
             result.graphics = saved.graphics;
         }
+        // Preserve the user's explicit bindings before assigning newly added
+        // default actions. A default collision must not erase unrelated edits.
+        let mut occupied = Vec::new();
         for binding in &mut result.bindings {
             if let Some(previous) = saved.bindings.iter().find(|old| old.id == binding.id) {
-                binding.shortcut = previous
-                    .shortcut
-                    .and_then(|key| Shortcut::new(key.code(), key.modifiers()));
+                binding.shortcut = unique_shortcut(previous.shortcut, &mut occupied);
             }
         }
-        if !result.bindings_valid() {
-            result.bindings.clone_from(&defaults.bindings);
+        for binding in &mut result.bindings {
+            if !saved.bindings.iter().any(|old| old.id == binding.id) {
+                binding.shortcut = unique_shortcut(binding.shortcut, &mut occupied);
+            }
         }
         result
     }
@@ -158,6 +161,15 @@ impl Settings {
                 })
         })
     }
+}
+
+fn unique_shortcut(shortcut: Option<Shortcut>, occupied: &mut Vec<Shortcut>) -> Option<Shortcut> {
+    let shortcut = shortcut.and_then(|key| Shortcut::new(key.code(), key.modifiers()))?;
+    if occupied.contains(&shortcut) {
+        return None;
+    }
+    occupied.push(shortcut);
+    Some(shortcut)
 }
 
 /// Settings navigation.
@@ -435,6 +447,32 @@ mod tests {
         );
         editor.set_reconstruction(Reconstruction::TemporalUpscale);
         assert!(!editor.dirty(), "unsupported mode must not change draft");
+    }
+
+    #[test]
+    fn new_default_actions_cannot_erase_existing_custom_bindings() {
+        let binding = |id: &str, code| Binding {
+            id: id.into(),
+            label: id.into(),
+            shortcut: Shortcut::new(code, Modifiers::empty()),
+        };
+        let defaults = Settings {
+            bindings: vec![
+                binding("new", Code::KeyX),
+                binding("old", Code::KeyW),
+                binding("other", Code::KeyS),
+            ],
+            ..Settings::default()
+        };
+        let saved = Settings {
+            bindings: vec![binding("old", Code::KeyX), binding("other", Code::KeyA)],
+            ..Settings::default()
+        };
+        let restored = Settings::restore(&defaults, &saved, &GraphicsCapabilities::default());
+        assert_eq!(restored.bindings[0].shortcut, None);
+        assert_eq!(restored.bindings[1].shortcut, saved.bindings[0].shortcut);
+        assert_eq!(restored.bindings[2].shortcut, saved.bindings[1].shortcut);
+        assert!(restored.bindings_valid());
     }
 
     #[test]

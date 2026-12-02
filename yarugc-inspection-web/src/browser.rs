@@ -334,6 +334,7 @@ pub async fn create_viewport(
             || defaults.clone(),
             |saved| Settings::restore(&defaults, &saved, &capabilities),
         );
+    let updated_settings = Some(serde_json::to_string(&applied).map_err(error)?);
     let graphics = applied.graphics;
     let scene = create_scene(&device, config.format, graphics, extent, panels)?;
     let mut fonts = masonry_core::app::empty_font_context();
@@ -369,7 +370,7 @@ pub async fn create_viewport(
         orientation: Orientation::IDENTITY,
         settings,
         settings_open: false,
-        updated_settings: None,
+        updated_settings,
     })
 }
 
@@ -465,7 +466,7 @@ impl InspectionViewport {
         self.settings_open
     }
 
-    /// Return settings only when a new configuration has been accepted.
+    /// Return the normalized startup snapshot and each subsequently accepted configuration.
     pub fn take_settings_update(&mut self) -> Option<String> {
         self.updated_settings.take()
     }
