@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use yarugc::{
-    DynamicTextBatch, ReadoutRenderer, ReadoutStyle, masonry_imaging::texture_render::Renderer,
+    ReadoutRenderer, ReadoutStyle, TextRunBatch, masonry_imaging::texture_render::Renderer,
 };
 use yarugc_engine::{
     gpu_work::GpuContext,
@@ -68,7 +68,7 @@ pub struct ProfilerPanel {
     capture: Capture,
     view: TimelineView,
     timeline: TimelineRenderer,
-    text: DynamicTextBatch,
+    text: TextRunBatch,
     text_key: TextKey,
     text_scratch: TextKey,
     label_scratch: String,
@@ -105,7 +105,7 @@ impl ProfilerPanel {
             },
             ' '..='~',
         )?;
-        let text = readouts.dynamic_text(format)?;
+        let text = readouts.text_runs(format)?;
         let mut panel = Self {
             capture,
             view: TimelineView {
@@ -647,13 +647,13 @@ impl ProfilerPanel {
         let label_width = self.view.label_width as f32;
         self.text.begin(self.view.extent);
         self.text
-            .text([8.0, 0.0, w - 8.0, row_height], &key.status, ACCENT);
+            .text([8.0, 0.0, w - 8.0, row_height], &key.status, ACCENT)?;
         self.text.text(
             [8.0, row_height, w - 8.0, row_height * 2.0],
             &key.detail,
             WHITE,
-        );
-        self.text.text(
+        )?;
+        self.text.cached_text(
             [
                 8.0,
                 2.0_f32.mul_add(-row_height, header),
@@ -662,12 +662,12 @@ impl ProfilerPanel {
             ],
             "FRAME HISTORY",
             MUTED,
-        );
-        self.text.text(
+        )?;
+        self.text.cached_text(
             [8.0, header - row_height, label_width - 4.0, header],
             "THREAD / GPU QUEUE",
             MUTED,
-        );
+        )?;
         for tick in self.view.ticks() {
             let x = self.view.tick_pixel(tick) as f32;
             self.label_scratch.clear();
@@ -676,7 +676,7 @@ impl ProfilerPanel {
                 [x + 4.0, header - row_height, (x + 98.0).min(w), header],
                 &self.label_scratch,
                 MUTED,
-            );
+            )?;
         }
         let history = self.capture.history();
         for row in self.view.rows(&history) {
@@ -708,7 +708,7 @@ impl ProfilerPanel {
             } else {
                 write!(self.label_scratch, "    depth {}", row.depth)?;
             }
-            self.text.text(
+            self.text.cached_text(
                 [8.0, y, label_width - 4.0, (y + row_height).min(h)],
                 &self.label_scratch,
                 if lane.info().kind == LaneKind::Gpu {
@@ -716,12 +716,12 @@ impl ProfilerPanel {
                 } else {
                     WHITE
                 },
-            );
+            )?;
         }
         for label in self.timeline.labels() {
             let [x0, y0, x1, y1] = label.bounds;
             self.text
-                .text([x0 + 4.0, y0, x1 - 3.0, y1], label.span.name(), WHITE);
+                .cached_text([x0 + 4.0, y0, x1 - 3.0, y1], label.span.name(), WHITE)?;
         }
         self.text.prepare()?;
         Ok(())
@@ -784,7 +784,7 @@ impl ProfilerPanel {
     /// Number of submitted timeline and glyph instances.
     #[must_use = "Use the instance counts result."]
     pub const fn instance_counts(&self) -> [u32; 2] {
-        [self.timeline.instance_count(), self.text.instance_count()]
+        [self.timeline.instance_count(), self.text.cell_count()]
     }
 }
 

@@ -49,7 +49,7 @@ impl GpuWork {
             layout: None,
             module: &module,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
         let output = device.create_buffer(&wgpu::BufferDescriptor {

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod damage;
-mod dynamic;
-pub use dynamic::DynamicTextBatch;
+mod runs;
+pub use runs::TextRunBatch;
 
 use damage::DamageGrid;
 pub use damage::ReadoutRasterStats;
