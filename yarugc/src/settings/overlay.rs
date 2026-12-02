@@ -154,6 +154,12 @@ impl SettingsOverlay {
         self.window.sync_actions();
     }
 
+    /// Deliver a platform-translated pointer event, retaining its original
+    /// device identity, click count, modifier state and touch geometry.
+    pub fn pointer_event(&mut self, event: PointerEvent) {
+        self.dispatch(event);
+    }
+
     /// Move the pointer in physical host coordinates.
     pub fn cursor(&mut self, x: f64, y: f64) {
         self.pointer.position = PhysicalPosition::new(x, y);
