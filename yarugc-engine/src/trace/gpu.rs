@@ -63,7 +63,7 @@ pub struct GpuTraceBlock {
     pub summary_record: u32,
     /// Maximum submitted nesting depth.
     pub max_depth: u32,
-    /// Scope reservations omitted because of capacity or an existing query.
+    /// Scope reservations omitted because of capacity.
     pub omitted: u64,
 }
 
@@ -297,56 +297,15 @@ impl<'a> GpuTraceFrame<'a> {
         result
     }
 
-    fn pass_pair(&mut self, label: &'static str, occupied: bool) -> Option<(&wgpu::QuerySet, u32)> {
-        if occupied {
-            self.omitted = self.omitted.saturating_add(1);
-            return None;
-        }
+    /// Reserve a pass-boundary timestamp pair. Use it in exactly one render
+    /// or compute pass before resolving the frame. An existing host query
+    /// configuration can be preserved by not reserving a pair for that pass.
+    #[must_use = "Attach the reserved pair to one pass"]
+    pub fn pass_timestamps(&mut self, label: &'static str) -> Option<GpuPassTimestamps<'_>> {
         let index = self.reserve(label)?;
-        Some((&self.ring.queries, index))
-    }
-
-    /// Begin a timed render pass. An existing host timestamp configuration
-    /// is preserved rather than silently replaced.
-    pub fn render_pass<'encoder>(
-        &mut self,
-        label: &'static str,
-        encoder: &'encoder mut wgpu::CommandEncoder,
-        descriptor: wgpu::RenderPassDescriptor<'_>,
-    ) -> wgpu::RenderPass<'encoder> {
-        let timestamps = self
-            .pass_pair(label, descriptor.timestamp_writes.is_some())
-            .map(|(query_set, index)| wgpu::RenderPassTimestampWrites {
-                query_set,
-                beginning_of_pass_write_index: Some(index),
-                end_of_pass_write_index: Some(index + 1),
-            })
-            .or(descriptor.timestamp_writes);
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            timestamp_writes: timestamps,
-            ..descriptor
-        })
-    }
-
-    /// Begin a timed compute pass, including on devices that support only
-    /// pass-boundary timestamps.
-    pub fn compute_pass<'encoder>(
-        &mut self,
-        label: &'static str,
-        encoder: &'encoder mut wgpu::CommandEncoder,
-        descriptor: wgpu::ComputePassDescriptor<'_>,
-    ) -> wgpu::ComputePass<'encoder> {
-        let timestamps = self
-            .pass_pair(label, descriptor.timestamp_writes.is_some())
-            .map(|(query_set, index)| wgpu::ComputePassTimestampWrites {
-                query_set,
-                beginning_of_pass_write_index: Some(index),
-                end_of_pass_write_index: Some(index + 1),
-            })
-            .or(descriptor.timestamp_writes);
-        encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            timestamp_writes: timestamps,
-            ..descriptor
+        Some(GpuPassTimestamps {
+            query_set: &self.ring.queries,
+            index,
         })
     }
 
@@ -390,6 +349,36 @@ impl<'a> GpuTraceFrame<'a> {
                 .dispatch(encoder, LABEL, &ring.binding, [1, 1, 1]);
         }
         Ok(ResolvedGpuTrace { ring, block })
+    }
+}
+
+/// One reserved query pair for a native pass descriptor.
+#[derive(Debug)]
+#[must_use = "Use exactly one of the pass timestamp descriptors"]
+pub struct GpuPassTimestamps<'a> {
+    query_set: &'a wgpu::QuerySet,
+    index: u32,
+}
+
+impl<'a> GpuPassTimestamps<'a> {
+    /// Timestamp writes for a render pass.
+    #[must_use = "Attach to the render pass descriptor"]
+    pub const fn render(self) -> wgpu::RenderPassTimestampWrites<'a> {
+        wgpu::RenderPassTimestampWrites {
+            query_set: self.query_set,
+            beginning_of_pass_write_index: Some(self.index),
+            end_of_pass_write_index: Some(self.index + 1),
+        }
+    }
+
+    /// Timestamp writes for a compute pass.
+    #[must_use = "Attach to the compute pass descriptor"]
+    pub const fn compute(self) -> wgpu::ComputePassTimestampWrites<'a> {
+        wgpu::ComputePassTimestampWrites {
+            query_set: self.query_set,
+            beginning_of_pass_write_index: Some(self.index),
+            end_of_pass_write_index: Some(self.index + 1),
+        }
     }
 }
 

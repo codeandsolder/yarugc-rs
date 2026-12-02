@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 use yarugc_engine::{
     gpu_work::GpuContext,
     readback::PendingMap,
-    trace::{GpuInterval, GpuTraceRing, TraceRecorder},
+    trace::{GpuInterval, GpuPassTimestamps, GpuTraceRing, TraceRecorder},
 };
 
 pub(super) fn capture(
@@ -23,20 +23,22 @@ pub(super) fn capture(
     let mut frame = ring.begin_frame(epoch)?;
     frame.encode_scope("GPU outer region", &mut encoder, |frame, encoder| {
         for _ in 0..2 {
-            let _pass = frame.compute_pass(
-                "GPU nested pass",
-                encoder,
-                wgpu::ComputePassDescriptor::default(),
-            );
+            let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                timestamp_writes: frame
+                    .pass_timestamps("GPU nested pass")
+                    .map(GpuPassTimestamps::compute),
+                ..Default::default()
+            });
         }
     });
     if overflow {
         for _ in 0..3 {
-            let _pass = frame.compute_pass(
-                "GPU overflow pass",
-                &mut encoder,
-                wgpu::ComputePassDescriptor::default(),
-            );
+            let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                timestamp_writes: frame
+                    .pass_timestamps("GPU overflow pass")
+                    .map(GpuPassTimestamps::compute),
+                ..Default::default()
+            });
         }
     }
     let resolved = frame.resolve(gpu.queue, &mut encoder)?;
