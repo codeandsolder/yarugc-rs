@@ -19,10 +19,14 @@ pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 pub mod arena;
 /// Shared exact seam topology and dependency-driven cut invalidation.
 pub mod cut;
+/// Shared indexed GPU endpoint morph and immutable handoff ownership.
+pub mod morph;
 /// Regional field refinement, seam welding and scratch recipe generation.
 pub mod regional;
 /// Resident terrain payload ownership and exact local dependency versions.
 pub mod slots;
+/// GPU visual support queries against the displayed terrain triangles.
+pub mod support;
 
 /// Native asynchronous cube-sphere terrain residency and cut publication.
 #[cfg(not(target_arch = "wasm32"))]

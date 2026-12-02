@@ -59,9 +59,8 @@ fn refine_vertices(@builtin(global_invocation_id) id:vec3<u32>){
 }
 
 struct Stitch {a:u32,b:u32,weight:f32,padding:u32}
-struct Anchor {high:vec4<f32>,low:vec4<f32>,cell:vec2<i32>,fraction:vec2<f32>}
 @group(0) @binding(4) var<storage,read> seams:array<Stitch>;
-@group(0) @binding(5) var<storage,read> anchors:array<Anchor>;
+@group(0) @binding(5) var<storage,read> anchors:array<PatchAnchor>;
 @group(0) @binding(6) var<storage,read_write> vertices:array<Vertex>;
 @group(0) @binding(7) var<storage,read_write> normals:array<vec4<f32>>;
 @group(0) @binding(8) var<storage,read> cut_slots:array<u32>;
@@ -71,7 +70,7 @@ fn at_anchor(v:Vertex,source:u32,destination:u32)->Vertex {
     var result=v;
     let a=anchors[source];
     let b=anchors[destination];
-    let delta=(a.high.xyz-b.high.xyz)+(a.low.xyz-b.low.xyz);
+    let delta=relative_position(a.position,b.position);
     put3(&result,0u,vec3_at(v,0u)+delta);
     return result;
 }
