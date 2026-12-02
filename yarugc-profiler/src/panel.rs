@@ -80,6 +80,7 @@ struct PickRequest {
 }
 
 /// A reusable timeline panel on the host's existing device.
+///
 /// Interval placement, scope labels and hit testing use resident GPU records;
 /// only frame/lane metadata and native control text are prepared on the host.
 #[derive(Debug)]
@@ -240,7 +241,7 @@ impl ProfilerPanel {
     }
 
     /// Follow the newest interval in each clock domain.
-    pub fn follow_live(&mut self) {
+    pub const fn follow_live(&mut self) {
         if !self.follow {
             self.invalidate_inspection();
         }
@@ -481,14 +482,14 @@ impl ProfilerPanel {
         );
     }
 
-    fn invalidate_inspection(&mut self) {
+    const fn invalidate_inspection(&mut self) {
         self.inspection_revision = self.inspection_revision.wrapping_add(1);
         self.select_at = None;
         self.hover_hit = None;
         self.last_pick = None;
     }
 
-    fn clear_selection(&mut self) {
+    const fn clear_selection(&mut self) {
         self.selected = None;
         self.invalidate_inspection();
     }
@@ -837,13 +838,13 @@ impl ProfilerPanel {
         key.generation = self.geometry_revision;
         key.status.clear();
         key.detail.clear();
-        let state = if self.capture.recording() {
+        let recording = if self.capture.recording() {
             "REC"
         } else {
             "PAUSED"
         };
         let follow = if self.follow { "LIVE" } else { "VIEW FROZEN" };
-        write!(key.status, "{state} {follow} ")?;
+        write!(key.status, "{recording} {follow} ")?;
         if let Some(frame) = self.view.frame.and_then(|id| history.frame(id)) {
             let gpu = self.capture.gpu_history().is_some_and(|ring| {
                 ring.frame(frame.epoch)
@@ -1155,7 +1156,7 @@ impl ProfilerPanel {
     }
 }
 
-fn scope_color(id: u32) -> u32 {
+const fn scope_color(id: u32) -> u32 {
     const COLORS: [[u8; 4]; 8] = [
         [65, 122, 161, 255],
         [101, 111, 176, 255],

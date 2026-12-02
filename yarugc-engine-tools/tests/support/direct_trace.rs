@@ -334,7 +334,7 @@ fn exercise_batch(
     let mut recorder = TraceRecorder::new(device, config)?;
     let mut history = TraceHistory::new(device, config, nz(2), Duration::from_secs(60))?;
     let mut chunks = Vec::new();
-    for count in [1, 16, 17, 39, 3, 37] {
+    for count in [1_usize, 16, 17, 39, 3, 37] {
         for index in 0..count {
             let outer = trace_scope_guard!("batched scope");
             if index % 2 == 0 {
