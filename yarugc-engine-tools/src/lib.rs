@@ -172,7 +172,9 @@ mod tests {
             queue.submit([encoder.finish()]);
             readback.begin()?.wait(&device, |rows| {
                 assert_eq!(rows.rows().len(), 4);
-                for (actual, expected) in rows.rows().zip(pixels.chunks_exact(12)) {
+                let (expected_rows, remainder) = pixels.as_chunks::<12>();
+                assert!(remainder.is_empty(), "texture contains complete rows");
+                for (actual, expected) in rows.rows().zip(expected_rows) {
                     assert_eq!(actual, expected);
                 }
             })?;

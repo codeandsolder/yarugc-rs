@@ -112,6 +112,15 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     }
     device.poll(wgpu::PollType::wait_indefinitely())?;
     assert_eq!(capture.history().frames().len(), 3, "bounded frame count");
+    verify_pause_resume(gpu, &capture, &viewer)?;
+    verify_reconfiguration(gpu, &capture, options)
+}
+
+fn verify_pause_resume(
+    gpu: GpuContext<'_>,
+    capture: &TraceCapture,
+    viewer: &TraceCapture,
+) -> Result<()> {
     // The final paused boundary must publish both a full combiner batch
     // and its partial tail from a worker which has already exited.
     std::thread::scope(|threads| {
@@ -141,8 +150,10 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     );
     let revision = capture.revision();
     for _ in 0..3 {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encode_pass(&mut encoder, &viewer, "paused pass");
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encode_pass(&mut encoder, viewer, "paused pass");
         let (_, boundary) = capture.submit_frame(encoder)?;
         assert!(
             boundary.is_none() && capture.finish_frame()?.is_none(),
@@ -155,13 +166,21 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
         "paused snapshot remains stable"
     );
     capture.set_recording(true)?;
-    submit_application(gpu, &capture);
+    submit_application(gpu, capture);
     let resumed = capture.finish_frame()?.ok_or("resumed frame")?;
     assert_eq!(
         resumed.epoch,
         flushed.epoch + 1,
         "resume advances exactly once"
     );
+    Ok(())
+}
+
+fn verify_reconfiguration(
+    gpu: GpuContext<'_>,
+    capture: &TraceCapture,
+    options: CaptureOptions,
+) -> Result<()> {
     let generation = capture.generation();
     let retained = capture.history().frames().len();
     capture.reconfigure(CaptureOptions {
@@ -193,7 +212,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
         "old ring data cannot survive physical replacement"
     );
     assert!(capture.recording(), "resize preserves recording state");
-    submit_application(gpu, &capture);
+    submit_application(gpu, capture);
     assert_eq!(
         capture.finish_frame()?.ok_or("new frame")?.epoch,
         0,
@@ -210,6 +229,6 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
         capture.finish_frame()?.is_none(),
         "paused replacement does not manufacture frames"
     );
-    device.poll(wgpu::PollType::wait_indefinitely())?;
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
 }
