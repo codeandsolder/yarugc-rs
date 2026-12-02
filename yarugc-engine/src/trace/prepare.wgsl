@@ -15,24 +15,11 @@ struct Arguments {
     first_vertex: u32,
     first_instance: u32,
 }
-struct BlockRange {
-    start: u32,
-    count: u32,
-    destination: u32,
-    group_end: u32,
-}
-
 @group(2) @binding(0) var<uniform> label_view: LabelView;
 @group(2) @binding(1) var<storage, read> glyph_ranges: array<GlyphRange>;
 @group(2) @binding(2) var<storage, read> glyph_ids: array<u32>;
 @group(2) @binding(3) var<storage, read_write> cells: array<Cell>;
 @group(2) @binding(4) var<storage, read_write> arguments: Arguments;
-struct Batch {
-    count: u32,
-    groups: u32,
-    padding: vec2u,
-    blocks: array<BlockRange, 64>,
-}
 @group(2) @binding(5) var<uniform> batch: Batch;
 
 @group(2) @binding(6) var<storage, read_write> rectangles: array<u32>;

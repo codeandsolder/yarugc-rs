@@ -500,6 +500,19 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     }
     assert_eq!(pixel(&bytes, 247, 8), [0, 0, 0, 255], "lane label excluded");
     assert_eq!(pixel(&bytes, 250, 16), [0, 0, 0, 255], "row gap preserved");
+    for point in [
+        [247, 8],
+        [250, 16],
+        [250, 31],
+        [250, 32],
+        [256, 8],
+        [250, 64],
+    ] {
+        assert!(
+            pick(gpu, &mut geometry, point)?.is_none(),
+            "dense query must exclude gaps and offscreen coordinates"
+        );
+    }
     // A zoomed viewport naturally switches back to exact rectangle drawing.
     let mut encoder = gpu
         .device
@@ -521,6 +534,43 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
         "sparse geometry uses original ordered rectangles"
     );
     let _bytes = pixels(gpu, encoder, &output, &mut history)?;
+    let expected = records.iter().enumerate().rev().find(|(_, event)| {
+        event.depth == 0
+            && event.scope_id != 2
+            && event.start_ns <= ORIGIN + 50
+            && event.end_ns > ORIGIN + 50
+    });
+    let hit = pick(gpu, &mut geometry, [46, 8])?;
+    assert_eq!(
+        hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
+        expected.map(|(index, event)| (
+            u64::from(index >= 255),
+            [event.start_ns, event.end_ns],
+            event.scope_id
+        )),
+        "sparse zoom uses its own exact current transform"
+    );
+    // Empty view invalidates prior dense and sparse winners.
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    geometry.prepare(
+        gpu,
+        TraceScene {
+            history: &history,
+            view,
+            rows: &[],
+            styles: &styles,
+            gpu: None,
+        },
+    )?;
+    geometry.encode(gpu, &mut encoder, None)?;
+    gpu.queue.submit([encoder.finish()]);
+    assert!(
+        pick(gpu, &mut geometry, [250, 8])?.is_none(),
+        "empty view never selects stale history"
+    );
+
     history.clear_after_submit();
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
@@ -540,6 +590,113 @@ fn direct_trace_geometry_pixels() -> Result<()> {
         if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
             exercise(gpu, LeasePlacement::Shared)?;
             dense_pixels(gpu, LeasePlacement::Shared)?;
+        }
+    }
+    Ok(())
+}
+
+fn dense_combined(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let (mut history, _ring, _) = dense_history(gpu, placement, &mut encoder)?;
+    gpu.queue.submit([encoder.finish()]);
+    history.retire_after_submit();
+    let mut ring = GpuTraceRing::new(
+        gpu,
+        NonZeroU32::new(70).ok_or("GPU history")?,
+        NonZeroU32::new(4).ok_or("GPU records")?,
+    )?;
+    for epoch in 0..70 {
+        gpu_trace::capture(gpu, &mut ring, epoch, false)?;
+    }
+    let records = gpu_trace::readback(gpu, &ring)?;
+    let first = ring.frames().next().ok_or("first GPU frame")?;
+    let last = ring.frames().next_back().ok_or("last GPU frame")?;
+    let start = records[first.summary_record as usize].start_tick;
+    let end = records[last.summary_record as usize].end_tick;
+    let rows = [TraceLaneRows {
+        lane: 0,
+        first_depth: 0,
+        count: 2,
+        top: 0,
+    }];
+    let view = TraceViewport {
+        origin_ns: ORIGIN,
+        duration_ns: 800,
+        extent: EXTENT,
+        left: 248,
+        row_height: 16,
+    };
+    let scene = TraceScene {
+        history: &history,
+        rows: &rows,
+        styles: &[],
+        view,
+        gpu: Some(TraceGpuView {
+            ring: &ring,
+            anchor_epoch: first.epoch,
+            ticks: [0, i64::try_from(end - start)?.saturating_add(1)],
+            frame_only: false,
+            first_depth: 0,
+            count: 2,
+            top: 32,
+        }),
+    };
+    let mut reference = TraceGeometry::new(gpu.device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut dense = TraceGeometry::new(gpu.device, wgpu::TextureFormat::Rgba8Unorm);
+    reference.prepare(gpu, scene)?;
+    dense.prepare(gpu, scene)?;
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let output = render(gpu, &mut dense, &mut encoder)?;
+    assert_eq!(
+        dense.instance_count(),
+        32,
+        "combined scene must use screen-space reduction"
+    );
+    let bytes = pixels(gpu, encoder, &output, &mut history)?;
+    for y in [8, 24, 40, 56] {
+        for x in 248..256 {
+            let expected = pick(gpu, &mut reference, [x, y])?;
+            let actual_color = pixel(&bytes, x as usize, y as usize);
+            assert_eq!(
+                actual_color,
+                if expected.is_some() {
+                    [154, 154, 154, 255]
+                } else {
+                    [0, 0, 0, 255]
+                },
+                "render oracle placement={placement:?}, point=({x},{y})"
+            );
+            assert_eq!(
+                pick(gpu, &mut dense, [x, y])?,
+                expected,
+                "dense hit must equal scan at ({x},{y}), placement={placement:?}"
+            );
+        }
+    }
+    history.clear_after_submit();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GPU timestamp support"]
+fn dense_combined_array_and_ring_pixels() -> Result<()> {
+    for arrays in [false, true] {
+        let (adapter, device, queue) = device_with_trace_arrays(
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+            arrays,
+        )?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        dense_combined(gpu, LeasePlacement::Staging)?;
+        if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
+            dense_combined(gpu, LeasePlacement::Shared)?;
         }
     }
     Ok(())
