@@ -4,8 +4,8 @@
 //! Fixed-record native instrumentation into GPU-owned memory.
 //!
 //! Scope exit appends a 24-byte interval to a small per-thread write
-//! combiner, flushed into its current mapped allocation. Frame publication exchanges ownership of buffers,
-//! rather than parsing or collecting events on the presentation thread.
+//! combiner, flushed into its current mapped allocation. Frame publication
+//! exchanges ownership of buffers rather than parsing or collecting events.
 
 mod geometry;
 mod gpu;
@@ -421,22 +421,29 @@ impl TraceRecorder {
     }
 
     /// Close one frame and append available device-owned chunks to a caller's
-    /// retained directory. No per-event work and no waits on producer locks.
+    /// retained directory. Live boundaries never wait on producer locks.
     ///
     /// A busy lane can publish late, with its original epoch. The actual
     /// interval timestamps, not the delivery epoch, define visibility.
+    /// After pausing, the final boundary drains all in-flight lane writes
+    /// once, so an idle host does not strand completed records.
     pub fn finish_frame(&mut self, completed: &mut Vec<TraceChunk>) -> FrameBoundary {
         let boundary = now_ns();
         let epoch = self.shared.state.epoch.fetch_add(1, Ordering::AcqRel);
         {
-            let lanes = match self.shared.lanes.try_lock() {
-                Ok(lanes) => Some(lanes),
-                Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
-                Err(TryLockError::WouldBlock) => None,
+            let final_boundary = !self.recording();
+            let lanes = if final_boundary {
+                Some(lock(&self.shared.lanes))
+            } else {
+                match self.shared.lanes.try_lock() {
+                    Ok(lanes) => Some(lanes),
+                    Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+                    Err(TryLockError::WouldBlock) => None,
+                }
             };
             if let Some(lanes) = lanes {
                 for lane in lanes.iter() {
-                    lane.seal(epoch.wrapping_add(1), &mut self.sealed);
+                    lane.seal(epoch.wrapping_add(1), &mut self.sealed, final_boundary);
                 }
             }
         }

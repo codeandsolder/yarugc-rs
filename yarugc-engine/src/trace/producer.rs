@@ -200,11 +200,17 @@ impl Lane {
         }
     }
 
-    pub(super) fn seal(&self, epoch: u64, completed: &mut Vec<SealedChunk>) {
-        let mut writer = match self.writer.try_lock() {
-            Ok(writer) => writer,
-            Err(TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
+    pub(super) fn seal(&self, epoch: u64, completed: &mut Vec<SealedChunk>, final_boundary: bool) {
+        let mut writer = if final_boundary {
+            // Recording is already disabled. Wait only for an in-flight
+            // producer to finish its bounded write, never for a GPU fence.
+            lock(&self.writer)
+        } else {
+            match self.writer.try_lock() {
+                Ok(writer) => writer,
+                Err(TryLockError::Poisoned(error)) => error.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
+            }
         };
         // A producer can have observed this boundary already. Do not close
         // its new frame allocation prematurely.
