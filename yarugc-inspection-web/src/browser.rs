@@ -493,10 +493,21 @@ impl InspectionViewport {
         }
     }
 
-    /// Cancel held input on browser blur or pointer cancellation.
-    pub fn settings_cancel(&mut self) {
+    /// Cancel held pointer contacts without blurring the settings window.
+    pub fn settings_cancel_pointers(&mut self) {
         if self.settings_open {
-            self.settings.cancel();
+            self.settings.cancel_pointers();
+        }
+    }
+
+    /// Forward host focus changes independently of modal visibility.
+    pub fn settings_focus(&mut self, focused: bool) {
+        if self.settings_open {
+            if focused {
+                self.settings.focus();
+            } else {
+                self.settings.cancel();
+            }
         }
     }
 
@@ -539,7 +550,11 @@ impl InspectionViewport {
             ..Default::default()
         };
         if self.settings_open {
-            if code == Code::Escape && pressed && !self.settings.window().editor().capturing() {
+            if code == Code::Escape
+                && pressed
+                && !repeat
+                && !self.settings.window().editor().capturing()
+            {
                 self.set_settings_open(false);
             } else {
                 self.settings.text(&TextEvent::Keyboard(event));

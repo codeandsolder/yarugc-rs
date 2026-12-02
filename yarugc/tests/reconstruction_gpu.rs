@@ -326,13 +326,11 @@ fn verify_depth_reprojection(
             .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
             .collect();
         // Only bit zero controls reactivity. The other stencil bits remain available to the host.
-        assert_eq!(
-            &result[..4],
-            if mark == 1 {
-                &[0.; 4]
-            } else {
-                &[0.125, 0., expected_depth, expected_depth]
-            }
-        );
+        let expected = if mark == 1 {
+            [0.; 4]
+        } else {
+            [0.125, 0., expected_depth, expected_depth]
+        };
+        assert_eq!(&result[..4], &expected);
     }
 }

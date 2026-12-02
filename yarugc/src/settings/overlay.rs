@@ -213,11 +213,28 @@ impl SettingsOverlay {
         result
     }
 
+    /// Cancel all held pointer contacts without clearing keyboard focus.
+    pub fn cancel_pointers(&mut self) {
+        self.dispatch(PointerEvent::Cancel(PointerInfo {
+            pointer_id: None,
+            ..POINTER
+        }));
+        self.pointer.buttons = masonry_core::core::pointer::PointerButtons::default();
+        self.pointer.pressure = 0.0;
+    }
+
     /// Reset capture when closing the modal or losing host focus.
     pub fn cancel(&mut self) {
-        self.dispatch(PointerEvent::Cancel(POINTER));
-        self.pointer.buttons = masonry_core::core::pointer::PointerButtons::default();
+        self.cancel_pointers();
         self.text(&TextEvent::WindowFocusChange(false));
+        let placement = self.placement();
+        self.router.focus(
+            &mut [PlacedWindow {
+                root: self.window.window().root(),
+                placement: &placement,
+            }],
+            None,
+        );
     }
 
     /// Restore keyboard focus when opening the modal.
