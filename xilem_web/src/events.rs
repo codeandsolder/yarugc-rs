@@ -597,12 +597,17 @@ pub struct OnResize<V, State, Action, Callback> {
 
 pub struct OnResizeState<VState> {
     child_state: VState,
-    #[expect(
-        dead_code,
-        reason = "Closures are retained so they can be called by environment"
-    )]
-    callback: Closure<dyn FnMut(js_sys::Array)>,
+    // Keep the JavaScript callback alive for the lifetime of the observer.
+    _callback: Closure<dyn FnMut(js_sys::Array)>,
     observer: web_sys::ResizeObserver,
+}
+
+impl<VState> Drop for OnResizeState<VState> {
+    fn drop(&mut self) {
+        // Explicit teardown disconnects before removing the child; dropping
+        // state without teardown must also stop callbacks before releasing them.
+        self.observer.disconnect();
+    }
 }
 
 impl<V, State, Action, Callback> ViewMarker for OnResize<V, State, Action, Callback> {}
@@ -635,7 +640,7 @@ where
 
             let state = OnResizeState {
                 child_state,
-                callback,
+                _callback: callback,
                 observer,
             };
 
