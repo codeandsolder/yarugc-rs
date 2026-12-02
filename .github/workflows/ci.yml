@@ -475,7 +475,7 @@ jobs:
         uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@03ee99290c76d5fab70de1cf1744cfc617932175 # main
 
   android-scope:
-    if: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-26.04
     outputs:
       check: ${{ steps.scope.outputs.check }}
@@ -490,8 +490,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/* ]] ||
-             ! git diff --quiet HEAD^1 HEAD -- xilem masonry masonry_core masonry_winit masonry_testing xilem_core xilem_masonry tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
+          if [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_EVENT_NAME" == merge_group ]] ||
+             ! git diff --quiet HEAD^1 HEAD -- xilem masonry masonry_core masonry_winit masonry_testing masonry_imaging masonry_diagnostics xilem_core xilem_masonry tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
             echo "check=true" >> "$GITHUB_OUTPUT"
           else
             echo "check=false" >> "$GITHUB_OUTPUT"
