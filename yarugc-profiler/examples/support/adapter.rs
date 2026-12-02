@@ -6,7 +6,11 @@
 use anyhow::Result;
 use yarugc_engine::device::{AdapterSelection, NativeInstance};
 
-pub fn select(
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "Internal example helpers must remain crate-visible under unreachable_pub."
+)]
+pub(crate) fn select(
     instance: &NativeInstance,
     name: Option<&str>,
     surface: Option<&wgpu::Surface<'_>>,
