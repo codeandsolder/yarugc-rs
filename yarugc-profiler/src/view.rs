@@ -16,14 +16,14 @@ pub enum LaneKey {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct LaneLayout {
+pub(crate) struct LaneLayout {
     pub key: LaneKey,
     pub name: Box<str>,
     pub max_depth: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Row {
+pub(crate) struct Row {
     pub key: LaneKey,
     pub depth: u32,
     pub y: u32,
@@ -59,7 +59,7 @@ pub struct TraceView {
 }
 
 impl TraceView {
-    pub(super) fn select(&mut self, frame: FrameBoundary) {
+    pub(crate) fn select(&mut self, frame: FrameBoundary) {
         self.frame = Some(frame.epoch);
         self.origin = frame.cpu[0];
         self.gpu_anchor = Some(frame.epoch);
@@ -67,7 +67,7 @@ impl TraceView {
         self.duration = frame.cpu[1].saturating_sub(frame.cpu[0]).max(10);
     }
 
-    pub(super) fn row_count(&self, lanes: &[LaneLayout]) -> usize {
+    pub(crate) fn row_count(&self, lanes: &[LaneLayout]) -> usize {
         lanes.iter().map(|lane| self.depths(lane).len()).sum()
     }
 
@@ -79,7 +79,7 @@ impl TraceView {
         }
     }
 
-    pub(super) fn rows<'a>(&'a self, lanes: &'a [LaneLayout]) -> impl Iterator<Item = Row> + 'a {
+    pub(crate) fn rows<'a>(&'a self, lanes: &'a [LaneLayout]) -> impl Iterator<Item = Row> + 'a {
         lanes
             .iter()
             .flat_map(|lane| self.depths(lane).map(move |depth| (lane.key, depth)))
@@ -97,13 +97,13 @@ impl TraceView {
             })
     }
 
-    pub(super) fn visible_rows(&self) -> usize {
+    pub(crate) fn visible_rows(&self) -> usize {
         self.extent[1]
             .saturating_sub(self.header_height)
             .div_ceil(self.row_height.max(1)) as usize
     }
 
-    pub(super) fn lane_rows(
+    pub(crate) fn lane_rows(
         &self,
         lanes: &[LaneLayout],
         cpu: &mut Vec<TraceLaneRows>,
@@ -163,7 +163,7 @@ impl TraceView {
             .saturating_add(u32::try_from(delta).unwrap_or(u32::MAX))
     }
 
-    pub(super) fn overview<'a>(
+    pub(crate) fn overview<'a>(
         &self,
         history: &'a TraceHistory,
     ) -> impl Iterator<Item = (u32, FrameBoundary, bool)> + 'a {
@@ -191,7 +191,7 @@ impl TraceView {
         })
     }
 
-    pub(super) fn overview_hit(&self, history: &TraceHistory, x: u32) -> Option<FrameBoundary> {
+    pub(crate) fn overview_hit(&self, history: &TraceHistory, x: u32) -> Option<FrameBoundary> {
         self.overview(history)
             .find(|(left, _, _)| x >= *left && x - *left < 5)
             .map(|(_, frame, _)| frame)
@@ -205,13 +205,13 @@ impl TraceView {
             .unwrap_or(u64::MAX)
     }
 
-    pub(super) fn shift(&mut self, amount: i64) {
+    pub(crate) const fn shift(&mut self, amount: i64) {
         self.origin = self.origin.saturating_add_signed(amount);
         self.gpu_offset = self.gpu_offset.saturating_add(amount);
     }
 }
 
-pub(super) const fn duration(frame: FrameBoundary) -> u64 {
+pub(crate) const fn duration(frame: FrameBoundary) -> u64 {
     frame.cpu[1].saturating_sub(frame.cpu[0])
 }
 
