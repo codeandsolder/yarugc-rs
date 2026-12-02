@@ -339,7 +339,7 @@ mod tests {
             .prepare()
             .with_props(Dimensions::MIN)
             .with_props(ContentColor::new(masonry::palette::css::RED));
-        let mut harness = TestHarness::create(default_property_set(), widget);
+        let mut harness = TestHarness::create_with_size(default_property_set(), widget, (200, 100));
         let before = harness.render().unwrap();
 
         harness
