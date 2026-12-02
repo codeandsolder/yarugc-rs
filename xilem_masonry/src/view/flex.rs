@@ -155,36 +155,15 @@ impl<Seq, State, Action> Flex<Seq, State, Action> {
 }
 
 mod hidden {
-    use super::FlexItem;
-    use crate::core::View;
-    use crate::{AnyWidgetView, ViewCtx};
+    use crate::core::state::AnyViewState;
 
     /// Retained state and routing generation for a type-erased flex child.
-    pub struct AnyFlexChildState<State: 'static, Action: 'static> {
-        /// Just the optional view state of the flex item view
-        #[expect(
-            clippy::type_complexity,
-            reason = "There's no way to avoid spelling out this type."
-        )]
-        pub(crate) inner: Option<
-            <FlexItem<Box<AnyWidgetView<State, Action>>, State, Action> as View<
-                State,
-                Action,
-                ViewCtx,
-            >>::ViewState,
-        >,
-        /// The generational id handling is essentially very similar to that of the `Option<impl ViewSequence>`,
-        /// where `None` would represent a Spacer, and `Some` a view
+    #[derive(Debug)]
+    pub struct AnyFlexChildState {
+        // FlexItem forwards its child view state unchanged. A type-erased view
+        // always retains AnyViewState, independent of application State/Action.
+        pub(crate) inner: Option<AnyViewState>,
         pub(crate) generation: u64,
-    }
-
-    impl<State: 'static, Action: 'static> std::fmt::Debug for AnyFlexChildState<State, Action> {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("AnyFlexChildState")
-                .field("has_inner", &self.inner.is_some())
-                .field("generation", &self.generation)
-                .finish_non_exhaustive()
-        }
     }
 }
 
@@ -629,7 +608,7 @@ where
 {
     type Element = FlexElement;
 
-    type ViewState = AnyFlexChildState<State, Action>;
+    type ViewState = AnyFlexChildState;
 
     fn build(&self, ctx: &mut ViewCtx, app_state: &mut State) -> (Self::Element, Self::ViewState) {
         let generation = 0;

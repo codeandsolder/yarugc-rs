@@ -151,6 +151,11 @@ path = "examples/android/http_cats_android.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "widgets_android"
+path = "examples/android/widgets_android.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "virtual_cats"
 required-features = ["async"]
 
