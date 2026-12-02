@@ -7,7 +7,8 @@ use xilem_masonry::masonry::properties::types::CrossAxisAlignment;
 use xilem_masonry::masonry::{self, layout::AsUnit};
 use xilem_masonry::style::Style;
 use xilem_masonry::view::{
-    AnyFlexChild, FlexExt, FlexSpacer, flex_col, flex_row, label, portal, sized_box, text_button,
+    AnyFlexChild, FlexExt, FlexSpacer, flex_col, flex_row, label, portal, radio_button,
+    radio_group, sized_box, switch, text_button,
 };
 
 use super::{Reconstruction, SettingsEditor, SettingsPage};
@@ -158,37 +159,67 @@ fn graphics_rows(
         Reconstruction::TemporalAa,
         Reconstruction::Supersample,
     ];
-    for mode in modes {
-        let supported = state.capabilities.reconstruction.contains(&mode);
-        let caption: String = if graphics.reconstruction == mode {
-            format!("{} · Selected", mode.label())
-        } else if supported {
-            mode.label().into()
-        } else {
-            format!("{} · Unavailable", mode.label())
-        };
-        rows.push(
-            text_button(caption, move |editor: &mut SettingsEditor| {
-                editor.set_reconstruction(mode)
-            })
-            .disabled(!supported || graphics.reconstruction == mode)
+    let modes = modes
+        .into_iter()
+        .map(|mode| {
+            let supported = state.capabilities.reconstruction.contains(&mode);
+            let caption = if supported {
+                mode.label().to_string()
+            } else {
+                format!("{} · Unavailable", mode.label())
+            };
+            radio_button(
+                caption,
+                graphics.reconstruction == mode,
+                move |editor: &mut SettingsEditor| {
+                    editor.set_reconstruction(mode);
+                },
+            )
+            .disabled(!supported)
+            .into_any_flex()
+        })
+        .collect::<Vec<_>>();
+    rows.push(radio_group(flex_col(modes).gap((theme.spacing * 0.5).px())).into_any_flex());
+    let explanation = match graphics.reconstruction {
+        Reconstruction::Native => "Full output resolution without a reconstruction pass.",
+        Reconstruction::Supersample => "Higher scene resolution, then area-weighted downsampling.",
+        Reconstruction::TemporalAa => "Full-resolution rendering with jittered temporal history.",
+        Reconstruction::TemporalUpscale => {
+            "Reduced scene resolution with motion-compensated temporal history."
+        }
+    };
+    rows.push(
+        label(explanation)
+            .text_size(theme.secondary_size)
+            .color(theme.secondary)
             .into_any_flex(),
-        );
-    }
+    );
     rows.push(label("Internal resolution (per axis)").into_any_flex());
     let scales = graphics
         .reconstruction
         .scales()
         .iter()
         .map(|&scale| {
-            text_button(format!("{scale}%"), move |editor: &mut SettingsEditor| {
-                editor.draft.graphics.scale_percent = scale;
-            })
-            .disabled(scale == graphics.scale_percent)
+            radio_button(
+                format!("{scale}%"),
+                scale == graphics.scale_percent,
+                move |editor: &mut SettingsEditor| {
+                    editor.draft.graphics.scale_percent = scale;
+                },
+            )
             .into_any_flex()
         })
         .collect::<Vec<_>>();
-    rows.push(flex_row(scales).into_any_flex());
+    rows.push(radio_group(flex_row(scales).gap((theme.spacing * 0.5).px())).into_any_flex());
+    let relative_pixels = u32::from(graphics.scale_percent).pow(2).div_ceil(100);
+    rows.push(
+        label(format!(
+            "{relative_pixels}% of native scene pixels, before multisampling"
+        ))
+        .text_size(theme.secondary_size)
+        .color(theme.secondary)
+        .into_any_flex(),
+    );
     rows.push(label("Multisample antialiasing").into_any_flex());
     let samples = state
         .capabilities
@@ -197,30 +228,28 @@ fn graphics_rows(
         .map(|&samples| {
             let mut candidate = graphics;
             candidate.samples = samples;
-            text_button(
+            radio_button(
                 if samples == 1 {
                     "Off".to_string()
                 } else {
                     format!("{samples}×")
                 },
+                samples == graphics.samples,
                 move |editor: &mut SettingsEditor| {
                     editor.draft.graphics.samples = samples;
                 },
             )
-            .disabled(samples == graphics.samples || !state.capabilities.supports(candidate))
+            .disabled(!state.capabilities.supports(candidate))
             .into_any_flex()
         })
         .collect::<Vec<_>>();
-    rows.push(flex_row(samples).into_any_flex());
+    rows.push(radio_group(flex_row(samples).gap((theme.spacing * 0.5).px())).into_any_flex());
     rows.push(
         flex_row((
             label("Vertical synchronization").flex(1.0),
-            text_button(
-                if graphics.vsync { "On" } else { "Off" },
-                |editor: &mut SettingsEditor| {
-                    editor.draft.graphics.vsync = !editor.draft.graphics.vsync;
-                },
-            )
+            switch(graphics.vsync, |editor: &mut SettingsEditor, enabled| {
+                editor.draft.graphics.vsync = enabled;
+            })
             .disabled(!state.capabilities.unsynchronized),
         ))
         .into_any_flex(),

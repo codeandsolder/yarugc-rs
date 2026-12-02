@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use masonry::accesskit::{Action, ActionRequest, TreeId};
-use masonry::widgets::{Button, Label};
+use masonry::widgets::{Button, Label, RadioButton};
 use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use masonry_core::core::{Widget, WidgetId, WidgetRef};
 use masonry_core::dpi::PhysicalSize;
@@ -20,7 +20,7 @@ use yarugc::settings::{
 
 fn button(widget: WidgetRef<'_, dyn Widget>, caption: &str) -> Option<WidgetId> {
     let children = widget.children();
-    if widget.downcast::<Button>().is_some()
+    if (widget.downcast::<Button>().is_some() || widget.downcast::<RadioButton>().is_some())
         && children.iter().any(|child| {
             child
                 .downcast::<Label>()

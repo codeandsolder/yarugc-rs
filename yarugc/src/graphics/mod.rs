@@ -183,12 +183,9 @@ impl GraphicsCapabilities {
         Self {
             reconstruction,
             samples,
-            unsynchronized: surface.present_modes.iter().any(|mode| {
-                matches!(
-                    mode,
-                    wgpu::PresentMode::Immediate | wgpu::PresentMode::Mailbox
-                )
-            }),
+            unsynchronized: surface
+                .present_modes
+                .contains(&wgpu::PresentMode::Immediate),
         }
     }
 }
@@ -202,8 +199,9 @@ impl GraphicsSettings {
                 .contains(&wgpu::PresentMode::Fifo)
                 .then_some(wgpu::PresentMode::Fifo);
         }
-        [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
-            .into_iter()
-            .find(|mode| surface.present_modes.contains(mode))
+        surface
+            .present_modes
+            .contains(&wgpu::PresentMode::Immediate)
+            .then_some(wgpu::PresentMode::Immediate)
     }
 }
