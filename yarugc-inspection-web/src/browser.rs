@@ -216,7 +216,7 @@ pub async fn create_viewport(
         .and_then(|saved| serde_json::from_str(&saved).ok())
         .map_or_else(
             || defaults.clone(),
-            |saved| Settings::restore(&defaults, saved, &capabilities),
+            |saved| Settings::restore(&defaults, &saved, &capabilities),
         );
     let graphics = applied.graphics;
     let scene_config = SceneConfig {

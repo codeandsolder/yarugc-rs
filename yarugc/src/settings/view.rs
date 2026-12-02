@@ -223,6 +223,15 @@ fn graphics_rows(
         .color(theme.secondary)
         .into_any_flex(),
     );
+    display_rows(state, theme, rows);
+}
+
+fn display_rows(
+    state: &SettingsEditor,
+    theme: SettingsTheme,
+    rows: &mut Vec<AnyFlexChild<SettingsEditor>>,
+) {
+    let graphics = state.draft.graphics;
     rows.push(label("Multisample antialiasing").into_any_flex());
     let samples = state
         .capabilities

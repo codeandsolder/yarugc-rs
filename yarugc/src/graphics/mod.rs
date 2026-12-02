@@ -27,6 +27,7 @@ pub enum Reconstruction {
 
 impl Reconstruction {
     /// Display name without implying a particular vendor implementation.
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Native => "Native",
@@ -37,6 +38,7 @@ impl Reconstruction {
     }
 
     /// Supported scale percentages (per dimension, not pixel count).
+    #[must_use]
     pub const fn scales(self) -> &'static [u16] {
         match self {
             Self::Native | Self::TemporalAa => &[100],
@@ -73,6 +75,7 @@ impl Default for GraphicsSettings {
 
 impl GraphicsSettings {
     /// Calculate the actual scene extent, rounding up and rejecting device limits.
+    #[must_use]
     pub fn scene_extent(self, output: [u32; 2], limit: u32) -> Option<[u32; 2]> {
         if !self.reconstruction.scales().contains(&self.scale_percent) {
             return None;
@@ -109,6 +112,7 @@ impl Default for GraphicsCapabilities {
 
 impl GraphicsCapabilities {
     /// Check the entire combination, including temporal/MSAA exclusivity.
+    #[must_use]
     pub fn supports(&self, graphics: GraphicsSettings) -> bool {
         self.reconstruction.contains(&graphics.reconstruction)
             && graphics
@@ -131,6 +135,7 @@ impl GraphicsCapabilities {
     ///
     /// Set `motion_vectors` only if the host scene pipelines produce the
     /// reprojection metadata documented by [`FrameReconstruction`].
+    #[must_use]
     pub fn from_adapter(
         adapter: &wgpu::Adapter,
         device: &wgpu::Device,
@@ -199,6 +204,7 @@ impl GraphicsCapabilities {
 
 impl GraphicsSettings {
     /// Select a supported surface presentation mode.
+    #[must_use]
     pub fn present_mode(self, surface: &wgpu::SurfaceCapabilities) -> Option<wgpu::PresentMode> {
         if self.vsync {
             return surface

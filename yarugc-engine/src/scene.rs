@@ -113,9 +113,9 @@ impl SceneAttachments {
         Ok(Self {
             color: (config.samples > 1).then(|| {
                 attachment("scene multisample color", config.color, render)
-                    .create_view(&Default::default())
+                    .create_view(&wgpu::TextureViewDescriptor::default())
             }),
-            depth: depth.create_view(&Default::default()),
+            depth: depth.create_view(&wgpu::TextureViewDescriptor::default()),
             readable_depth: config
                 .retain_depth
                 .then(|| aspect_view(wgpu::TextureAspect::DepthOnly)),
@@ -126,12 +126,14 @@ impl SceneAttachments {
     }
 
     /// Sampleable single-sample scene depth, if requested at allocation.
-    pub fn readable_depth(&self) -> Option<&wgpu::TextureView> {
+    #[must_use]
+    pub const fn readable_depth(&self) -> Option<&wgpu::TextureView> {
         self.readable_depth.as_ref()
     }
 
     /// Sampleable stencil bits alongside depth, if the retained format has them.
-    pub fn readable_stencil(&self) -> Option<&wgpu::TextureView> {
+    #[must_use]
+    pub const fn readable_stencil(&self) -> Option<&wgpu::TextureView> {
         self.readable_stencil.as_ref()
     }
 

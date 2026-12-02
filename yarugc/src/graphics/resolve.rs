@@ -184,26 +184,31 @@ impl FrameReconstruction {
     }
 
     /// Internal render extent. Use for scene attachments and viewport.
+    #[must_use]
     pub const fn scene_extent(&self) -> [u32; 2] {
         self.source
     }
 
     /// Output extent; UI should always use this resolution.
+    #[must_use]
     pub const fn output_extent(&self) -> [u32; 2] {
         self.output
     }
 
     /// Single-sample scene target (MSAA resolves here).
+    #[must_use]
     pub const fn scene_color(&self) -> &wgpu::TextureView {
         &self.scene.view
     }
 
     /// Temporal motion/depth metadata target, if required by the active mode.
+    #[must_use]
     pub fn motion(&self) -> Option<&wgpu::TextureView> {
         Some(&self.resolve.as_ref()?.motion.as_ref()?.view)
     }
 
     /// Subpixel raster jitter in internal pixels, positive right/down.
+    #[must_use]
     pub fn jitter_pixels(&self) -> [f32; 2] {
         self.resolve
             .as_ref()
@@ -212,7 +217,7 @@ impl FrameReconstruction {
     }
 
     /// Invalidate all temporal accumulation, including the jitter sequence.
-    pub fn invalidate_history(&mut self) {
+    pub const fn invalidate_history(&mut self) {
         if let Some(resolve) = &mut self.resolve {
             resolve.valid = false;
             resolve.frame = 0;
@@ -281,7 +286,7 @@ impl FrameReconstruction {
         color
     }
 
-    /// Views of every output image, in the same order as output_index().
+    /// Views of every output image, in the same order as `output_index()`.
     pub fn output_views(&self) -> impl Iterator<Item = &wgpu::TextureView> {
         let colors = self
             .resolve
@@ -293,6 +298,7 @@ impl FrameReconstruction {
     }
 
     /// Index of the most recently resolved image.
+    #[must_use]
     pub fn output_index(&self) -> usize {
         self.resolve
             .as_ref()
@@ -300,12 +306,14 @@ impl FrameReconstruction {
     }
 
     /// Scene texture, for external producers and GPU transfers.
+    #[must_use]
     pub const fn scene_texture(&self) -> &wgpu::Texture {
         &self.scene.texture
     }
 
     /// Most recently resolved output texture (native mode aliases scene color).
     /// Call only after a frame has been encoded.
+    #[must_use]
     pub fn output_texture(&self) -> &wgpu::Texture {
         self.resolve.as_ref().map_or(&self.scene.texture, |r| {
             &r.color[if r.motion.is_some() { r.next ^ 1 } else { 0 }].texture
@@ -321,7 +329,7 @@ fn jitter(frame: u32) -> [f32; 2] {
         let mut factor = 1.0 / f32::from(base);
         while n > 0 {
             let digit = u16::try_from(n % u32::from(base)).unwrap_or_default();
-            value += f32::from(digit) * factor;
+            value = f32::from(digit).mul_add(factor, value);
             factor /= f32::from(base);
             n /= u32::from(base);
         }
@@ -331,6 +339,86 @@ fn jitter(frame: u32) -> [f32; 2] {
         radical_inverse(frame + 1, 2) - 0.5,
         radical_inverse(frame + 1, 3) - 0.5,
     ]
+}
+
+fn resolve_pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    temporal: bool,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+    let count = if temporal { 2 } else { 1 };
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("scene reconstruction shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("resolve.wgsl").into()),
+    });
+    let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let entries = [
+        texture_entry(0),
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(32),
+            },
+            count: None,
+        },
+        texture_entry(2),
+        texture_entry(3),
+        texture_entry(4),
+    ];
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("scene reconstruction layout"),
+        entries: &entries[..if temporal { 5 } else { 2 }],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("scene reconstruction pipeline layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let target = |format| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    };
+    let targets = [
+        target(format),
+        target(FrameReconstruction::HISTORY_DEPTH_FORMAT),
+    ];
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("scene reconstruction pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(if temporal { "temporal" } else { "ssaa" }),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets[..count],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    (layout, pipeline)
 }
 
 impl Resolve {
@@ -369,77 +457,7 @@ impl Resolve {
             contents: bytemuck::cast_slice(&[0.0_f32; 8]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("scene reconstruction shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("resolve.wgsl").into()),
-        });
-        let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let entries = [
-            texture_entry(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(32),
-                },
-                count: None,
-            },
-            texture_entry(2),
-            texture_entry(3),
-            texture_entry(4),
-        ];
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("scene reconstruction layout"),
-            entries: &entries[..if temporal { 5 } else { 2 }],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene reconstruction pipeline layout"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let target = |format| {
-            Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })
-        };
-        let targets = [
-            target(format),
-            target(FrameReconstruction::HISTORY_DEPTH_FORMAT),
-        ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("scene reconstruction pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(if temporal { "temporal" } else { "ssaa" }),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &targets[..count],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let (layout, pipeline) = resolve_pipeline(device, format, temporal);
         let texture_binding = |binding, view| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::TextureView(view),

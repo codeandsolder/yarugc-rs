@@ -4,8 +4,9 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-/// Perspective-camera reprojection parameters. Matrices are column-major,
-/// matching WGSL. The current inverse is unjittered. The previous transform
+/// Perspective-camera reprojection parameters.
+///
+/// Matrices are column-major, matching WGSL. The current inverse is unjittered. The previous transform
 /// maps current unjittered clip coordinates into previous clip coordinates
 /// and includes the difference between camera-relative coordinate origins.
 #[repr(C)]
@@ -24,6 +25,7 @@ pub struct DepthMotionParams {
 }
 
 /// Camera motion metadata derived from the actual visible depth buffer.
+///
 /// This is exact for static perspective geometry, including camera rotation,
 /// translation and rebasing. Moving/deforming geometry must invalidate its
 /// history, or use explicit geometry motion vectors instead.
@@ -37,6 +39,7 @@ pub struct DepthMotion {
 impl DepthMotion {
     /// Bind readable single-sample depth and stencil aspects. Visible dynamic
     /// fragments must mark the stencil's least significant bit to reject history.
+    #[must_use]
     pub fn new(
         device: &wgpu::Device,
         depth: &wgpu::TextureView,
@@ -52,22 +55,22 @@ impl DepthMotion {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: super::FrameReconstruction::MOTION_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            primitive: Default::default(),
+            primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
         });

@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use masonry_core::core::{
-    Handled, PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
-    PointerScrollEvent, PointerState, PointerType, PointerUpdate, ScrollDelta, TextEvent,
-    WindowEvent,
+    Handled, PointerButton, PointerButtonEvent, PointerButtons, PointerEvent, PointerId,
+    PointerInfo, PointerScrollEvent, PointerState, PointerType, PointerUpdate, ScrollDelta,
+    TextEvent, WindowEvent,
 };
 use masonry_core::dpi::{PhysicalPosition, PhysicalSize};
 use masonry_core::kurbo::Rect;
@@ -216,7 +216,7 @@ impl SettingsOverlay {
     /// Reset capture when closing the modal or losing host focus.
     pub fn cancel(&mut self) {
         self.dispatch(PointerEvent::Cancel(POINTER));
-        self.pointer.buttons = Default::default();
+        self.pointer.buttons = PointerButtons::default();
         self.text(&TextEvent::WindowFocusChange(false));
     }
 
