@@ -755,20 +755,13 @@ impl ProfilerPanel {
             .zip(gpu_rows)
             .and_then(|(ring, rows)| {
                 let anchor_epoch = self.view.gpu_anchor?;
-                let start = ring.period().ns_to_ticks(self.view.gpu_offset);
-                let end_ns = self
-                    .view
-                    .gpu_offset
-                    .saturating_add(i64::try_from(self.view.duration).unwrap_or(i64::MAX));
+                let ticks = ring
+                    .period()
+                    .viewport(self.view.gpu_offset, self.view.duration)?;
                 Some(TraceGpuView {
                     ring,
                     anchor_epoch,
-                    ticks: [
-                        start,
-                        ring.period()
-                            .ns_to_ticks(end_ns)
-                            .max(start.saturating_add(1)),
-                    ],
+                    ticks,
                     frame_only: self.view.frame.is_some(),
                     first_depth: rows.first_depth,
                     count: rows.count,

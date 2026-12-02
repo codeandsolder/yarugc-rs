@@ -93,14 +93,21 @@ pub use self::zstack::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::Widget;
+    use crate::core::{NewWidget, Widget};
 
     #[test]
     fn generic_container_debug_does_not_require_debug_children() {
-        fn assert_debug<T: std::fmt::Debug>() {}
-
-        assert_debug::<Portal<dyn Widget>>();
-        assert_debug::<Split<dyn Widget, dyn Widget>>();
+        let child = || NewWidget::new(SizedBox::empty()).erased();
+        let portal: Portal<dyn Widget> = Portal::new(child());
+        let split: Split<dyn Widget, dyn Widget> = Split::new(child(), child());
+        assert!(
+            format!("{portal:?}").contains("viewport_pos:"),
+            "portal debug exposes scroll geometry"
+        );
+        assert!(
+            format!("{split:?}").contains("chosen_point:"),
+            "split debug exposes split geometry"
+        );
     }
 
     #[test]
@@ -121,7 +128,7 @@ mod tests {
             !area.contains(text),
             "text area debug does not dump content"
         );
-        let step = StepInput::new(1, 1, 0, 10).with_display(|state| format!("{}", state.value));
+        let step = StepInput::new(1, 1, 0, 10).with_display(|state| state.value.to_string());
         let debug = format!("{step:?}");
         assert!(
             debug.contains("value: 1"),

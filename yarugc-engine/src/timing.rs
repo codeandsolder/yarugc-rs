@@ -100,8 +100,36 @@ impl TimestampPeriod {
     /// Convert a signed relative nanosecond offset to device ticks.
     /// The rounded result saturates at the signed output limits.
     #[must_use = "Use the converted device-clock offset"]
-    pub fn ns_to_ticks(self, ns: i64) -> i64 {
-        let magnitude = u128::from(ns.unsigned_abs());
+    pub fn ns_to_ticks(self, ns: i128) -> i64 {
+        let ticks = self.rounded_ticks_for_i64_domain(ns);
+        i64::try_from(ticks).unwrap_or(if ticks < 0 { i64::MIN } else { i64::MAX })
+    }
+
+    /// Convert a signed viewport origin and unsigned duration together.
+    ///
+    /// Intersect the interval with the signed device-clock domain. A nonempty
+    /// interval rounded to a single representable tick spans at least one tick.
+    /// Returns None for an empty viewport or an interval outside the domain.
+    #[must_use = "Use a representable device-clock viewport"]
+    pub fn viewport(self, origin_ns: i64, duration_ns: u64) -> Option<[i64; 2]> {
+        if duration_ns == 0 {
+            return None;
+        }
+        let origin = i128::from(origin_ns);
+        let start = self.rounded_ticks_for_i64_domain(origin);
+        let end = self.rounded_ticks_for_i64_domain(origin + i128::from(duration_ns));
+        let min = i128::from(i64::MIN);
+        let max = i128::from(i64::MAX);
+        if start >= max || end < min {
+            return None;
+        }
+        let start = i64::try_from(start.max(min)).ok()?;
+        let end = i64::try_from(end.min(max)).ok()?.max(start.checked_add(1)?);
+        Some([start, end])
+    }
+
+    fn rounded_ticks_for_i64_domain(self, ns: i128) -> i128 {
+        let magnitude = ns.unsigned_abs();
         let significand = u128::from(self.significand);
         let rounded = if magnitude == 0 {
             0
@@ -109,16 +137,16 @@ impl TimestampPeriod {
             // The largest finite binary32 value fits into u128.
             rounded_div(magnitude, significand << self.exponent.unsigned_abs())
         } else {
-            // A numerator that exceeds u128, even divided by the largest
-            // 24-bit significand, exceeds the entire signed tick domain.
+            // Compute a quotient without overflowing the scaled numerator.
+            // If its shift does not fit, even division by a 24-bit
+            // significand exceeds the entire signed *i64* tick domain.
             shift_left(magnitude, self.exponent.unsigned_abs())
                 .map_or(u128::MAX, |numerator| rounded_div(numerator, significand))
         };
         if ns < 0 {
-            // The magnitude 2^63 is representable only on the negative side.
-            i64::try_from(rounded).map_or(i64::MIN, |magnitude| -magnitude)
+            i128::try_from(rounded).map_or(i128::MIN, |magnitude| -magnitude)
         } else {
-            i64::try_from(rounded).unwrap_or(i64::MAX)
+            i128::try_from(rounded).unwrap_or(i128::MAX)
         }
     }
 
@@ -500,7 +528,7 @@ mod tests {
             i64::MAX,
         ] {
             assert_eq!(
-                unit.ns_to_ticks(ns),
+                unit.ns_to_ticks(i128::from(ns)),
                 ns,
                 "unit calibration preserves every signed offset"
             );
@@ -513,12 +541,12 @@ mod tests {
             "no double rounding"
         );
         assert_eq!(
-            half.ns_to_ticks(i64::MAX),
+            half.ns_to_ticks(i128::from(i64::MAX)),
             i64::MAX,
             "positive overflow saturates"
         );
         assert_eq!(
-            half.ns_to_ticks(i64::MIN),
+            half.ns_to_ticks(i128::from(i64::MIN)),
             i64::MIN,
             "negative overflow saturates"
         );
@@ -574,7 +602,7 @@ mod tests {
         assert_eq!(huge.ticks_to_ns(0), 0, "zero remains zero");
         assert_eq!(huge.ticks_to_ns(1), u64::MAX, "large product saturates");
         assert_eq!(
-            huge.ns_to_ticks(i64::MAX),
+            huge.ns_to_ticks(i128::from(i64::MAX)),
             0,
             "large inverse rounds to zero"
         );
@@ -584,6 +612,43 @@ mod tests {
             seconds.duration(u64::MAX)?,
             std::time::Duration::from_secs(u64::MAX),
             "full duration range"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn viewport_preserves_unsigned_duration_and_clips_tick_domain() -> io::Result<()> {
+        let unit = TimestampPeriod::new(1.0)?;
+        assert_eq!(
+            unit.viewport(i64::MIN, u64::MAX),
+            Some([i64::MIN, i64::MAX]),
+            "full signed viewport"
+        );
+        assert_eq!(unit.viewport(10, 0), None, "zero duration has no interval");
+        assert_eq!(
+            unit.viewport(i64::MAX, 1),
+            None,
+            "no representable exclusive end"
+        );
+        let two = TimestampPeriod::new(2.0)?;
+        assert_eq!(
+            two.viewport(-1, u64::MAX),
+            Some([-1, i64::MAX]),
+            "convert the extended end before narrowing"
+        );
+        let slow = TimestampPeriod::new(100.0)?;
+        assert_eq!(
+            slow.viewport(0, 1),
+            Some([0, 1]),
+            "sub-tick viewport remains visible"
+        );
+        let tiny = TimestampPeriod::new(f32::from_bits(1))?;
+        assert_eq!(tiny.viewport(1, 1), None, "viewport above the domain");
+        assert_eq!(tiny.viewport(-2, 1), None, "viewport below the domain");
+        assert_eq!(
+            tiny.viewport(-1, 2),
+            Some([i64::MIN, i64::MAX]),
+            "clip both endpoints"
         );
         Ok(())
     }
