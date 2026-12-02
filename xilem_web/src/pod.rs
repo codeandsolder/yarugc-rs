@@ -17,6 +17,16 @@ pub struct Pod<N: DomNode> {
     pub props: N::Props,
 }
 
+impl<N: DomNode> std::fmt::Debug for Pod<N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pod")
+            .field("node_type", &std::any::type_name::<N>())
+            .field("props_type", &std::any::type_name::<N::Props>())
+            .field("flags", &self.flags)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Type-erased [`Pod`], it's used for example as intermediate representation for children of a DOM node
 pub type AnyPod = Pod<Box<dyn AnyNode>>;
 
@@ -106,6 +116,19 @@ pub struct PodMut<'a, N: DomNode> {
     pub is_reborrow: bool,
 }
 
+impl<N: DomNode> std::fmt::Debug for PodMut<'_, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PodMut")
+            .field("node_type", &std::any::type_name::<N>())
+            .field("props_type", &std::any::type_name::<N::Props>())
+            .field("has_parent", &self.parent.is_some())
+            .field("flags", &self.flags)
+            .field("was_removed", &self.was_removed)
+            .field("is_reborrow", &self.is_reborrow)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a, N: DomNode> PodMut<'a, N> {
     pub const fn new(
         node: &'a mut N,
@@ -179,6 +202,16 @@ impl<T, N: AsRef<T> + DomNode> AsRef<T> for PodMut<'_, N> {
 // TODO maybe use bitflags for this, but not sure if it's worth it to pull the dependency in just for this.
 /// General flags describing the current state of the element (in hydration, was created, needs update (in general for optimization))
 pub struct PodFlags(u8);
+
+impl std::fmt::Debug for PodFlags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PodFlags")
+            .field("created", &self.was_created())
+            .field("hydrating", &self.in_hydration())
+            .field("needs_update", &self.needs_update())
+            .finish_non_exhaustive()
+    }
+}
 
 impl PodFlags {
     const IN_HYDRATION: u8 = 1 << 0;

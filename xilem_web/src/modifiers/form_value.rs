@@ -17,6 +17,16 @@ pub struct FormValueState {
     value: Option<AttributeValue>,
 }
 
+impl std::fmt::Debug for FormValueState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FormValueState")
+            .field("idx", &self.idx)
+            .field("len", &self.len)
+            .field("has_value", &self.value.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl FormValueState {
     fn push(this: &mut Modifier<'_, Self>, value: Option<&AttributeValue>) {
         this.modifier.idx += 1;
@@ -74,6 +84,15 @@ pub struct FormValue<V, State, Action> {
     inner: V,
     value: Option<AttributeValue>,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<V, State, Action> std::fmt::Debug for FormValue<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FormValue")
+            .field("inner_type", &std::any::type_name::<V>())
+            .field("has_value", &self.value.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<V, State, Action> FormValue<V, State, Action> {

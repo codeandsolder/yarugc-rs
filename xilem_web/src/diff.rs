@@ -24,6 +24,7 @@ pub enum Diff<T> {
 }
 
 /// An [`Iterator`] that diffs between two iterators with `Diff` as its [`Iterator::Item`]
+#[derive(Debug)]
 pub struct DiffIterator<T, I: Iterator<Item = T>> {
     prev: Peekable<I>,
     next: Peekable<I>,

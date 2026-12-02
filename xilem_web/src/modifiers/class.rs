@@ -95,6 +95,17 @@ pub struct Classes {
     dirty: bool,
 }
 
+impl std::fmt::Debug for Classes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Classes")
+            .field("class_count", &self.names.len())
+            .field("modifier_count", &self.modifiers.len())
+            .field("idx", &self.idx)
+            .field("dirty", &self.dirty)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Classes {
     /// Creates a new `Classes` modifier.
     ///

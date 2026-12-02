@@ -18,6 +18,15 @@ pub struct Fill<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<V, State, Action> std::fmt::Debug for Fill<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Fill")
+            .field("child_type", &std::any::type_name::<V>())
+            .field("color", &self.color)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Stroke geometry expressible by SVG, which uses a single cap for both ends.
 #[derive(Clone, Debug, PartialEq)]
 #[must_use = "use the configured stroke style in a view"]
@@ -71,6 +80,16 @@ pub struct Stroke<V, State, Action> {
     color: Color,
     style: StrokeStyle,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<V, State, Action> std::fmt::Debug for Stroke<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stroke")
+            .field("child_type", &std::any::type_name::<V>())
+            .field("color", &self.color)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 pub fn fill<State, Action, V>(child: V, color: impl Into<Color>) -> Fill<V, State, Action> {

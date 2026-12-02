@@ -8,7 +8,7 @@ use super::Modifier;
 /// Only the outermost modifier affects the DOM property. Reconciliation visits
 /// inner modifiers first and then the outer ones. There is no need to retain
 /// shadowed values; each view supplies its current value on rebuild.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct OverwriteBool {
     // Rebuild walks down by decrementing the cursor; build/rebuild then advances
     // it on the way out. A memoized child may retain its existing cursor prefix.
@@ -66,7 +66,8 @@ impl OverwriteBool {
 /// A macro to create a boolean overwrite modifier.
 macro_rules! overwrite_bool_modifier {
     ($modifier: ident) => {
-        #[derive(Default)]
+        #[derive(Debug, Default)]
+        #[doc = concat!("Retained boolean modifier for `", stringify!($modifier), "`.")]
         pub struct $modifier($crate::modifiers::OverwriteBool);
 
         impl $modifier {
@@ -87,10 +88,20 @@ macro_rules! overwrite_bool_modifier {
 /// A macro to create a boolean overwrite modifier view for a modifier that's in the parent module with the same name.
 macro_rules! overwrite_bool_modifier_view {
     ($modifier: ident) => {
+        #[doc = concat!("View applying the boolean `", stringify!($modifier), "` modifier.")]
         pub struct $modifier<V, State, Action> {
             value: bool,
             inner: V,
             phantom: std::marker::PhantomData<fn() -> (State, Action)>,
+        }
+
+        impl<V, State, Action> std::fmt::Debug for $modifier<V, State, Action> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($modifier))
+                    .field("value", &self.value)
+                    .field("inner_type", &std::any::type_name::<V>())
+                    .finish_non_exhaustive()
+            }
         }
 
         impl<V, State, Action> $modifier<V, State, Action> {

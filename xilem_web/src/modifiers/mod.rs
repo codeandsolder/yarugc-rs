@@ -100,6 +100,7 @@ impl<V> NamedModifier<V> {
 }
 
 /// This struct is a container, with the current Element state (e.g. whether it was created/hydrated or generally needs an update), and the modifier itself.
+#[derive(Debug)]
 pub struct Modifier<'a, M> {
     pub modifier: &'a mut M,
     pub flags: &'a mut PodFlags,

@@ -8,6 +8,7 @@ use crate::modifiers::html_input_element::{Checked, DefaultChecked, Disabled, Mu
 use crate::{FromWithContext, Pod, PodFlags, ViewCtx, props};
 
 /// Props specific to an input element.
+#[derive(Debug)]
 pub struct HtmlInputElement {
     element_props: props::Element,
     checked: Checked,

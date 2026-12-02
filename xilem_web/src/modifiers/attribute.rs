@@ -35,6 +35,16 @@ pub struct Attributes {
     idx: usize,
 }
 
+impl std::fmt::Debug for Attributes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Attributes")
+            .field("modifier_count", &self.modifiers.len())
+            .field("dirty_count", &self.updated.len())
+            .field("idx", &self.idx)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Attributes {
     /// Creates a new `Attributes` modifier.
     ///
@@ -249,6 +259,15 @@ pub struct Attr<V, State, Action> {
     inner: V,
     modifier: AttributeModifier,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<V, State, Action> std::fmt::Debug for Attr<V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Attr")
+            .field("inner_type", &std::any::type_name::<V>())
+            .field("name", &self.modifier.name())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<V, State, Action> Attr<V, State, Action> {

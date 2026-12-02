@@ -132,6 +132,16 @@ pub struct Styles {
     idx: usize,
 }
 
+impl std::fmt::Debug for Styles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Styles")
+            .field("modifier_count", &self.modifiers.len())
+            .field("dirty_count", &self.updated.len())
+            .field("idx", &self.idx)
+            .finish_non_exhaustive()
+    }
+}
+
 fn style_declaration(element: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
     element
         .dyn_ref::<web_sys::HtmlElement>()
@@ -506,6 +516,15 @@ pub struct Rotate<E, State, Action> {
     radians: f64,
 }
 
+impl<E, State, Action> std::fmt::Debug for Rotate<E, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rotate")
+            .field("element_type", &std::any::type_name::<E>())
+            .field("radians", &self.radians)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<E, State, Action> Rotate<E, State, Action> {
     pub(crate) fn new(element: E, radians: f64) -> Self {
         Self {
@@ -618,6 +637,15 @@ pub struct Scale<E, State, Action> {
     el: E,
     phantom: PhantomData<fn() -> (State, Action)>,
     value: ScaleValue,
+}
+
+impl<E, State, Action> std::fmt::Debug for Scale<E, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Scale")
+            .field("element_type", &std::any::type_name::<E>())
+            .field("value", &self.value)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<E, State, Action> Scale<E, State, Action> {

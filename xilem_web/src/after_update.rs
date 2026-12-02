@@ -14,6 +14,15 @@ pub struct AfterBuild<State, Action, E, F> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<State, Action, E, F> std::fmt::Debug for AfterBuild<State, Action, E, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AfterBuild")
+            .field("element_type", &std::any::type_name::<E>())
+            .field("callback_type", &std::any::type_name::<F>())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Invokes the `callback` after the inner `element` [`DomView<State>`]
 /// See [`after_rebuild`] for more details.
 pub struct AfterRebuild<State, Action, E, F> {
@@ -22,12 +31,30 @@ pub struct AfterRebuild<State, Action, E, F> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<State, Action, E, F> std::fmt::Debug for AfterRebuild<State, Action, E, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AfterRebuild")
+            .field("element_type", &std::any::type_name::<E>())
+            .field("callback_type", &std::any::type_name::<F>())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Invokes the `callback` before the inner `element` [`DomView`] (and its underlying DOM node) is destroyed.
 /// See [`before_teardown`] for more details.
 pub struct BeforeTeardown<State, Action, E, F> {
     element: E,
     callback: F,
     phantom: PhantomData<fn() -> (State, Action)>,
+}
+
+impl<State, Action, E, F> std::fmt::Debug for BeforeTeardown<State, Action, E, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BeforeTeardown")
+            .field("element_type", &std::any::type_name::<E>())
+            .field("callback_type", &std::any::type_name::<F>())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Invokes the `callback` after the inner `element` [`DomView`] was created.
