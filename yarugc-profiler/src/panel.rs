@@ -1184,6 +1184,12 @@ impl ProfilerPanel {
     pub fn candidate_counts(&self) -> [u32; 2] {
         [self.timeline.candidate_count(), self.chrome.count()]
     }
+
+    /// Actual rectangle instances after GPU screen-space reduction.
+    #[must_use = "Use the submitted interval instance count"]
+    pub fn interval_instances(&self) -> u32 {
+        self.timeline.instance_count()
+    }
 }
 
 const fn scope_color(id: u32) -> u32 {

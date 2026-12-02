@@ -15,14 +15,6 @@ struct Arguments {
     first_vertex: u32,
     first_instance: u32,
 }
-struct LabelView {
-    cell_size: vec2f,
-    capacity: u32,
-    color: u32,
-    range_count: u32,
-    id_count: u32,
-    padding: vec2u,
-}
 struct BlockRange {
     start: u32,
     count: u32,
@@ -37,21 +29,28 @@ struct BlockRange {
 @group(2) @binding(4) var<storage, read_write> arguments: Arguments;
 @group(2) @binding(5) var<uniform> block: BlockRange;
 
-// A tightly packed 20-byte instance, also consumed as a vertex buffer.
-struct PreparedRect {
-    bounds: array<f32, 4>,
-    color: u32,
-}
 @group(2) @binding(6) var<storage, read_write> rectangles: array<PreparedRect>;
+@group(2) @binding(7) var<storage, read_write> winners: array<atomic<u32>>;
 
 fn write_rectangle(index: u32, rect: Rectangle) {
-    var bounds = array<f32, 4>(2.0, 2.0, 2.0, 2.0);
-    if rect.visible {
-        let first = rect.bounds.xy * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
-        let last = rect.bounds.zw * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
-        bounds = array<f32, 4>(first.x, first.y, last.x, last.y);
+    let grid = label_view.grid;
+    if grid.width == 0u {
+        var result = empty_rectangle();
+        if rect.visible { result = project_rectangle(rect.bounds, rect.color, view.extent); }
+        rectangles[index] = result;
+        return;
     }
-    rectangles[index] = PreparedRect(bounds, rect.color);
+    if !rect.visible { return; }
+    // Pixel-center coverage is identical to targeted picking. Last original
+    // record wins regardless of compute scheduling. Each page is resolved
+    // independently and pages are drawn in original order.
+    rectangles[index].color = rect.color;
+    let row = u32((rect.bounds.y - 1.0 - f32(grid.top)) / grid.row_height);
+    let first = u32(clamp(ceil(rect.bounds.x - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
+    let last = u32(clamp(ceil(rect.bounds.z - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
+    for (var x = first; x < last; x += 1u) {
+        atomicMax(&winners[row * grid.width + x], index + 1u);
+    }
 }
 
 fn reserve_cells(count: u32) -> u32 {

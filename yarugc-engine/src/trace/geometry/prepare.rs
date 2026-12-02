@@ -3,7 +3,10 @@
 
 //! Generate ordered rectangles and visible glyph cells in one compute pass.
 
-use super::{Draw, TraceGeometry, buffer_entry};
+use super::{
+    Draw, TraceGeometry, buffer_entry,
+    pixels::{Grid, Resolve},
+};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use std::num::NonZeroU64;
@@ -47,13 +50,14 @@ pub struct TraceLabels<'a> {
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
-struct LabelView {
+pub(super) struct LabelView {
     cell_size: [f32; 2],
     capacity: u32,
     color: u32,
     range_count: u32,
     id_count: u32,
     padding: [u32; 2],
+    grid: Grid,
 }
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -83,6 +87,9 @@ pub(super) struct Prepared {
     dummy_ids: wgpu::Buffer,
     label_buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
     using_labels: bool,
+    grid: Grid,
+    resolve: Option<Resolve>,
+    dummy_winners: wgpu::Buffer,
 }
 
 pub(super) const RECT_BYTES: u64 = 20;
@@ -125,6 +132,14 @@ fn plan_pages(
 struct Page {
     buffer: wgpu::Buffer,
     binding: Option<wgpu::BindGroup>,
+    pixels: Option<PixelPage>,
+}
+
+#[derive(Debug)]
+struct PixelPage {
+    winners: wgpu::Buffer,
+    output: wgpu::Buffer,
+    binding: wgpu::BindGroup,
 }
 
 fn allocate(
@@ -170,6 +185,7 @@ impl Prepared {
                 buffer_entry(4, write, false, 16, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(5, uniform, true, 16, wgpu::ShaderStages::COMPUTE),
                 buffer_entry(6, write, false, RECT_BYTES, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(7, write, false, 4, wgpu::ShaderStages::COMPUTE),
             ],
         });
         let pipeline = geometry.compute_pipeline(
@@ -178,6 +194,8 @@ impl Prepared {
             "trace combined geometry",
             concat!(
                 include_str!("../geometry.wgsl"),
+                "\n",
+                include_str!("../pixels.wgsl"),
                 "\n",
                 include_str!("../prepare.wgsl")
             ),
@@ -225,6 +243,14 @@ impl Prepared {
             ),
             label_buffers: None,
             using_labels: false,
+            grid: Grid::default(),
+            resolve: None,
+            dummy_winners: allocate(
+                device,
+                "unused trace pixel winners",
+                4,
+                wgpu::BufferUsages::STORAGE,
+            ),
         }
     }
 
@@ -264,7 +290,12 @@ impl Prepared {
         }
     }
 
-    fn bind_pages(&mut self, device: &wgpu::Device, output: TraceLabelOutput<'_>, changed: bool) {
+    fn bind_pages(
+        &mut self,
+        device: &wgpu::Device,
+        output: TraceLabelOutput<'_>,
+        changed: bool,
+    ) -> Result<()> {
         if changed {
             self.invalidate_bindings();
         }
@@ -283,38 +314,54 @@ impl Prepared {
             if page.binding.is_some() {
                 continue;
             }
-            page.binding = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("trace geometry and glyph resources"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.view.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: storage_binding(ranges, limit),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: storage_binding(ids, limit),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: output.cells.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: output.arguments.as_entire_binding(),
-                    },
-                    super::uniform_binding::<BlockRange>(5, self.blocks.buffer()),
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: page.buffer.as_entire_binding(),
-                    },
-                ],
-            }));
+            page.binding = Some(
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("trace geometry and glyph resources"),
+                    layout: &self.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.view.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: storage_binding(ranges, limit),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: storage_binding(ids, limit),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: output.cells.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: output.arguments.as_entire_binding(),
+                        },
+                        super::uniform_binding::<BlockRange>(5, self.blocks.buffer()),
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: page.buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: if self.grid.count() == 0 {
+                                &self.dummy_winners
+                            } else {
+                                &page
+                                    .pixels
+                                    .as_ref()
+                                    .context("missing allocated pixel page")?
+                                    .winners
+                            }
+                            .as_entire_binding(),
+                        },
+                    ],
+                }),
+            );
         }
+        Ok(())
     }
 
     fn allocate_pages(&mut self, device: &wgpu::Device, draws: &[Draw]) -> Result<()> {
@@ -351,6 +398,7 @@ impl Prepared {
                     wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
                 ),
                 binding: None,
+                pixels: None,
             };
             if index == self.pages.len() {
                 self.pages.push(page);
@@ -361,6 +409,47 @@ impl Prepared {
         // Pages outside the active view may be reused, but stale bindings
         // are invalidated whenever any shared resource changes.
         Ok(())
+    }
+
+    fn allocate_pixels(&mut self, device: &wgpu::Device, grid: Grid) {
+        let count = grid.count();
+        if (self.grid.count() == 0) != (count == 0) {
+            self.invalidate_bindings();
+        }
+        self.grid = grid;
+        if count == 0 {
+            return;
+        }
+        let resolve = self.resolve.get_or_insert_with(|| Resolve::new(device));
+        let size = u64::from(count);
+        for page in self.pages.iter_mut().take(self.counts.len()) {
+            if page
+                .pixels
+                .as_ref()
+                .is_some_and(|pixels| pixels.winners.size() >= size * 4)
+            {
+                continue;
+            }
+            let winners = allocate(
+                device,
+                "trace screen-space winners",
+                size * 4,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            );
+            let output = allocate(
+                device,
+                "trace screen-space rectangles",
+                size * RECT_BYTES,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+            );
+            let binding = resolve.bind(device, &self.view, &winners, &page.buffer, &output);
+            page.pixels = Some(PixelPage {
+                winners,
+                output,
+                binding,
+            });
+            page.binding = None;
+        }
     }
 
     fn upload_labels(
@@ -423,6 +512,7 @@ impl Prepared {
                 range_count: u32::try_from(ranges.len())?,
                 id_count: u32::try_from(ids.len())?,
                 padding: [0; 2],
+                grid: self.grid,
             }),
         );
         Ok(changed)
@@ -436,6 +526,7 @@ impl Prepared {
         labels: Option<TraceLabels<'_>>,
     ) -> Result<()> {
         self.allocate_pages(gpu.device, &geometry.draws)?;
+        self.allocate_pixels(gpu.device, geometry.pixel_grid);
         if geometry.draws.is_empty() {
             return Ok(());
         }
@@ -458,7 +549,36 @@ impl Prepared {
         });
         let changed = self.upload_labels(gpu, labels.ranges, labels.ids, labels.output)?;
         let (blocks_changed, alignment) = self.upload_blocks(gpu, &geometry.draws)?;
-        self.bind_pages(gpu.device, labels.output, changed || blocks_changed);
+        self.bind_pages(gpu.device, labels.output, changed || blocks_changed)?;
+        if self.grid.count() != 0 {
+            for page in self.pages.iter().take(self.counts.len()) {
+                let pixels = page.pixels.as_ref().context("missing screen-space page")?;
+                encoder.clear_buffer(&pixels.winners, 0, Some(u64::from(self.grid.count()) * 4));
+            }
+        }
+        self.dispatch(gpu, geometry, encoder, global, alignment)?;
+        if let Some(resolve) = self.resolve.as_ref().filter(|_| self.grid.count() != 0) {
+            resolve.encode(
+                gpu.device,
+                encoder,
+                self.pages
+                    .iter()
+                    .take(self.counts.len())
+                    .map(|page| page.pixels.as_ref().map(|pixels| &pixels.binding)),
+                self.grid.count(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn dispatch(
+        &self,
+        gpu: GpuContext<'_>,
+        geometry: &TraceGeometry,
+        encoder: &mut wgpu::CommandEncoder,
+        global: &wgpu::BindGroup,
+        alignment: usize,
+    ) -> Result<()> {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("prepare trace geometry and glyphs"),
             timestamp_writes: None,
@@ -483,9 +603,29 @@ impl Prepared {
         Ok(())
     }
 
+    pub(super) fn instance_count(&self) -> u32 {
+        self.counts
+            .iter()
+            .map(|&count| {
+                if self.grid.count() == 0 {
+                    count
+                } else {
+                    self.grid.count()
+                }
+            })
+            .fold(0, u32::saturating_add)
+    }
+
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         for (page, &count) in self.pages.iter().zip(&self.counts) {
-            pass.set_vertex_buffer(0, page.buffer.slice(..u64::from(count) * RECT_BYTES));
+            let (buffer, count) = page
+                .pixels
+                .as_ref()
+                .filter(|_| self.grid.count() != 0)
+                .map_or((&page.buffer, count), |pixels| {
+                    (&pixels.output, self.grid.count())
+                });
+            pass.set_vertex_buffer(0, buffer.slice(..u64::from(count) * RECT_BYTES));
             pass.draw(0..4, 0..count);
         }
     }

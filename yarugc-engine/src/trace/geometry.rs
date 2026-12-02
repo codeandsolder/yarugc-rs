@@ -4,6 +4,7 @@
 //! GPU-only geometry and label preparation from resident trace records.
 
 mod pick;
+mod pixels;
 mod prepare;
 pub use pick::{PendingTraceHit, RecordedTraceHit, TraceHit, TracePick};
 pub use prepare::{TraceGlyphRange, TraceLabelOutput, TraceLabels};
@@ -182,6 +183,7 @@ pub struct TraceGeometry {
     lane_bytes: Vec<u8>,
     draws: Vec<Draw>,
     prepared: Option<prepare::Prepared>,
+    pixel_grid: pixels::Grid,
     ready: bool,
     picker: Option<pick::Picker>,
     extent: [f32; 2],
@@ -238,6 +240,7 @@ impl TraceGeometry {
             lane_bytes: Vec::new(),
             draws: Vec::new(),
             prepared: None,
+            pixel_grid: pixels::Grid::default(),
             ready: false,
             picker: None,
             extent: [0.0; 2],
@@ -311,6 +314,7 @@ impl TraceGeometry {
     pub fn prepare(&mut self, gpu: GpuContext<'_>, scene: TraceScene<'_>) -> Result<()> {
         self.draws.clear();
         self.ready = false;
+        self.pixel_grid = pixels::Grid::default();
         let TraceScene {
             history,
             view,
@@ -379,6 +383,14 @@ impl TraceGeometry {
         gpu.queue
             .write_buffer(&self.viewport, 0, bytemuck::bytes_of(&uniform));
         self.upload_directory(gpu, styles)?;
+        self.pixel_grid = pixels::Grid::plan(
+            view,
+            rows,
+            device_view,
+            styles,
+            self.candidate_count(),
+            &gpu.device.limits(),
+        );
         Ok(())
     }
 
@@ -571,15 +583,7 @@ impl TraceGeometry {
         } else {
             styles
         };
-        let empty_style = TraceScopeStyle {
-            color: 0,
-            visible: 0,
-        };
-        let style_bytes = if styles.is_empty() {
-            bytemuck::bytes_of(&empty_style)
-        } else {
-            bytemuck::cast_slice(styles)
-        };
+        let style_bytes = bytemuck::cast_slice(styles);
         ensure!(
             u64::try_from(style_bytes.len())?
                 <= gpu.device.limits().max_storage_buffer_binding_size,
@@ -622,7 +626,9 @@ impl TraceGeometry {
     /// Prepare all visible bar instances and optional shared-atlas glyphs.
     ///
     /// The same GPU invocation computes exact clipping once for both outputs.
-    /// Geometry pages preserve draw order without atomic rectangle reservations.
+    /// Sparse views retain ordered rectangles. Dense opaque, row-aligned
+    /// views reduce overlapping bars to deterministic physical pixel winners.
+    /// Both preserve original event identity for exact picking.
     /// Call after updating the viewport and before drawing; unchanged views
     /// retain their prepared GPU geometry. Glyph metadata remains append-only
     /// until the renderer is reset.
@@ -682,6 +688,17 @@ impl TraceGeometry {
             .iter()
             .map(|draw| draw.records.end - draw.records.start)
             .fold(0, u32::saturating_add)
+    }
+
+    /// Number of rectangle instances submitted after screen-space reduction.
+    #[must_use = "Use the actual draw count for diagnostics"]
+    pub fn instance_count(&self) -> u32 {
+        if self.draws.is_empty() || !self.ready {
+            return 0;
+        }
+        self.prepared
+            .as_ref()
+            .map_or(0, prepare::Prepared::instance_count)
     }
 
     /// Draw prepared GPU intervals into the host's existing render pass.

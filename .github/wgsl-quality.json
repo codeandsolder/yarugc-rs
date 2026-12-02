@@ -121,7 +121,15 @@
       "name": "resident trace interval geometry and generated glyphs",
       "sources": [
         "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/pixels.wgsl",
         "yarugc-engine/src/trace/prepare.wgsl"
+      ]
+    },
+    {
+      "name": "resident trace screen-space reduction",
+      "sources": [
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/resolve_pixels.wgsl"
       ]
     },
     {
