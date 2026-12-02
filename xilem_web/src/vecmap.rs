@@ -122,7 +122,7 @@ impl<K, V> VecMap<K, V> {
     /// a.insert(2, "b");
     /// a.insert(1, "a");
     ///
-    /// let keys: Vec<_> = a.keys().cloned().collect();
+    /// let keys: Vec<_> = a.keys().copied().collect();
     /// assert_eq!(keys, [1, 2]);
     /// ```
     pub fn keys(&self) -> impl Iterator<Item = &K> {
@@ -391,7 +391,7 @@ mod tests {
         let mut a = VecMap::default();
         a.insert(2, "b");
         a.insert(1, "a");
-        let keys: Vec<_> = a.keys().cloned().collect();
+        let keys: Vec<_> = a.keys().copied().collect();
         assert_eq!(
             keys,
             [1, 2],
