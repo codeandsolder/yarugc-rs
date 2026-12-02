@@ -23,17 +23,16 @@ fn widget_list_create(bencher: Bencher<'_, '_>, children: u64) {
     });
 
     bencher.bench_refs(|harness| {
-        harness
-            .edit_root_widget(|mut root| {
-                for _ in 0..children {
-                    Flex::add(
-                        &mut root,
-                        NewWidget::new(Label::new("Hello")),
-                        FlexParams::default(),
-                    );
-                }
-            })
-            .unwrap();
+        let edited = harness.edit_root_widget(|mut root| {
+            for _ in 0..children {
+                Flex::add(
+                    &mut root,
+                    NewWidget::new(Label::new("Hello")),
+                    FlexParams::default(),
+                );
+            }
+        });
+        assert!(edited.is_some(), "benchmark root must be a Flex widget");
     });
 }
 
@@ -48,27 +47,36 @@ fn widget_list_paint(bencher: Bencher<'_, '_>, children: u64) {
             TestHarnessParams::default(),
         );
 
-        harness
-            .edit_root_widget(|mut root| {
-                for _ in 0..children {
-                    Flex::add(
-                        &mut root,
-                        NewWidget::new(Label::new("Hello")),
-                        FlexParams::default(),
-                    );
-                }
-            })
-            .unwrap();
+        let edited = harness.edit_root_widget(|mut root| {
+            for _ in 0..children {
+                Flex::add(
+                    &mut root,
+                    NewWidget::new(Label::new("Hello")),
+                    FlexParams::default(),
+                );
+            }
+        });
+        assert!(edited.is_some(), "benchmark root must be a Flex widget");
 
         // Set up a wgpu context before benching
         // Fill the paint cache.
-        let _ = harness.render().unwrap();
+        let rendered = harness.render();
+        assert!(
+            rendered.is_ok(),
+            "benchmark rendering failed: {:?}",
+            rendered.err()
+        );
 
         harness
     });
 
     bencher.bench_refs(|harness| {
-        let _ = harness.render().unwrap();
+        let rendered = harness.render();
+        assert!(
+            rendered.is_ok(),
+            "benchmark rendering failed: {:?}",
+            rendered.err()
+        );
     });
 }
 
@@ -82,27 +90,36 @@ fn widget_list_paint_clipped(bencher: Bencher<'_, '_>, children: u64) {
             TestHarnessParams::default(),
         );
 
-        harness
-            .edit_root_widget(|mut root| {
-                for _ in 0..children {
-                    Flex::add(
-                        &mut root,
-                        NewWidget::new(Prose::new("Hello").with_clip(true)),
-                        FlexParams::default(),
-                    );
-                }
-            })
-            .unwrap();
+        let edited = harness.edit_root_widget(|mut root| {
+            for _ in 0..children {
+                Flex::add(
+                    &mut root,
+                    NewWidget::new(Prose::new("Hello").with_clip(true)),
+                    FlexParams::default(),
+                );
+            }
+        });
+        assert!(edited.is_some(), "benchmark root must be a Flex widget");
 
         // Set up a wgpu context before benching
         // Fill the paint cache.
-        let _ = harness.render().unwrap();
+        let rendered = harness.render();
+        assert!(
+            rendered.is_ok(),
+            "benchmark rendering failed: {:?}",
+            rendered.err()
+        );
 
         harness
     });
 
     bencher.bench_refs(|harness| {
-        let _ = harness.render().unwrap();
+        let rendered = harness.render();
+        assert!(
+            rendered.is_ok(),
+            "benchmark rendering failed: {:?}",
+            rendered.err()
+        );
     });
 }
 
