@@ -121,26 +121,9 @@ where
     }
 }
 
-#[derive(Default)]
-/// An Element modifier that manages all inline styles of an Element.
-pub struct Styles {
-    // TODO think about using a `VecSplice` for more efficient insertion etc.,
-    // but this is an additional trade-off of memory-usage and complexity,
-    // while probably not helping much in the average case (of very few styles)...
-    modifiers: Vec<StyleModifier>,
-    updated: VecMap<CowStr, ()>,
-    idx: usize,
-}
-
-impl std::fmt::Debug for Styles {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Styles")
-            .field("modifier_count", &self.modifiers.len())
-            .field("dirty_count", &self.updated.len())
-            .field("idx", &self.idx)
-            .finish_non_exhaustive()
-    }
-}
+/// Retained modifiers for the inline styles of an element.
+#[derive(Default, Debug)]
+pub struct Styles(super::NamedModifierState<CowStr>);
 
 fn style_declaration(element: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
     element
@@ -163,20 +146,17 @@ impl Styles {
     ///
     /// `size_hint` is used to avoid unnecessary allocations while traversing up the view-tree when adding modifiers in [`View::build`].
     pub(crate) fn new(size_hint: usize) -> Self {
-        Self {
-            modifiers: Vec::with_capacity(size_hint),
-            ..Default::default()
-        }
+        Self(super::NamedModifierState::new(size_hint))
     }
 
     /// Applies potential changes of the inline styles of an element to the underlying DOM node.
     pub fn apply_changes(this: Modifier<'_, Self>, element: &web_sys::Element) {
         let Modifier { modifier, flags } = this;
-        if flags.in_hydration() || (!flags.was_created() && modifier.updated.is_empty()) {
+        if flags.in_hydration() || (!flags.was_created() && modifier.0.updated.is_empty()) {
             return;
         }
         let Some(style) = style_declaration(element) else {
-            modifier.updated.clear();
+            modifier.0.updated.clear();
             return;
         };
 
@@ -184,10 +164,10 @@ impl Styles {
         // affect any later modifier, even one whose value did not change.
         // Remove changed/deleted properties first, then replay in view order
         // exactly as on initial creation. Unchanged elements do no DOM work.
-        for (name, ()) in modifier.updated.drain() {
+        for (name, ()) in modifier.0.updated.drain() {
             style.remove_property(&name).unwrap_throw();
         }
-        for entry in &modifier.modifiers {
+        for entry in &modifier.0.modifiers {
             match entry {
                 StyleModifier::Remove(name) => {
                     style.remove_property(name).unwrap_throw();
@@ -198,14 +178,14 @@ impl Styles {
             }
         }
         debug_assert!(
-            modifier.updated.is_empty(),
+            modifier.0.updated.is_empty(),
             "style reconciliation must consume every dirty property"
         );
     }
 
     /// Returns a previous [`StyleModifier`], when `predicate` returns true, this is similar to [`Iterator::find`].
     pub fn get(&self, mut predicate: impl FnMut(&StyleModifier) -> bool) -> Option<&StyleModifier> {
-        self.modifiers[..self.idx]
+        self.0.modifiers[..self.0.idx]
             .iter()
             .rev()
             .find(|modifier| predicate(modifier))
@@ -228,14 +208,14 @@ impl Styles {
     /// Rebuilds the current element, while ensuring that the order of the modifiers stays correct.
     /// Any children should be rebuilt in inside `f`, *before* modifying any other properties of [`Styles`].
     pub fn rebuild<E: WithModifier<Self>>(mut element: E, prev_len: usize, f: impl FnOnce(E)) {
-        element.modifier().modifier.idx -= prev_len;
+        element.modifier().modifier.0.idx -= prev_len;
         f(element);
     }
 
     #[inline]
     /// Returns whether the style with the `name` has been modified in the current reconciliation pass/rebuild.
     fn was_updated(&self, name: &str) -> bool {
-        self.updated.contains_key(name)
+        self.0.updated.contains_key(name)
     }
 
     #[inline]
@@ -243,13 +223,7 @@ impl Styles {
     ///
     /// Must only be used when `this.flags.was_created() == true`, use `Styles::insert` otherwise.
     pub fn push(this: &mut Modifier<'_, Self>, modifier: StyleModifier) {
-        debug_assert!(
-            this.flags.was_created(),
-            "This should never be called, when the underlying element wasn't (re)created. Use `Styles::insert` instead."
-        );
-        this.flags.set_needs_update();
-        this.modifier.modifiers.push(modifier);
-        this.modifier.idx += 1;
+        this.modifier.0.push(this.flags, modifier);
     }
 
     #[inline]
@@ -257,17 +231,7 @@ impl Styles {
     ///
     /// Must only be used when `this.flags.was_created() == false`, use `Styles::push` otherwise.
     pub fn insert(this: &mut Modifier<'_, Self>, modifier: StyleModifier) {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created, use `Styles::push` instead."
-        );
-        this.modifier.updated.insert(modifier.name().clone(), ());
-        this.flags.set_needs_update();
-        // TODO this could potentially be expensive, maybe think about `VecSplice` again.
-        // Although in the average case, this is likely not relevant, as usually very few attributes are used, thus shifting is probably good enough
-        // I.e. a `VecSplice` is probably less optimal (either more complicated code, and/or more memory usage)
-        this.modifier.modifiers.insert(this.modifier.idx, modifier);
-        this.modifier.idx += 1;
+        this.modifier.0.insert(this.flags, modifier);
     }
 
     #[inline]
@@ -275,21 +239,7 @@ impl Styles {
     ///
     /// Must only be used when `this.flags.was_created() == false`.
     pub fn mutate<R>(this: &mut Modifier<'_, Self>, f: impl FnOnce(&mut StyleModifier) -> R) -> R {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created."
-        );
-        let modifier = &mut this.modifier.modifiers[this.modifier.idx];
-        let old = modifier.name().clone();
-        let rv = f(modifier);
-        let new = modifier.name();
-        if *new != old {
-            this.modifier.updated.insert(new.clone(), ());
-        }
-        this.flags.set_needs_update();
-        this.modifier.updated.insert(old, ());
-        this.modifier.idx += 1;
-        rv
+        this.modifier.0.mutate(this.flags, f)
     }
 
     #[inline]
@@ -297,11 +247,7 @@ impl Styles {
     ///
     /// Must only be used when `this.flags.was_created() == false`.
     pub fn skip(this: &mut Modifier<'_, Self>, count: usize) {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created."
-        );
-        this.modifier.idx += count;
+        this.modifier.0.skip(this.flags, count);
     }
 
     #[inline]
@@ -309,15 +255,7 @@ impl Styles {
     ///
     /// Must only be used when `this.flags.was_created() == false`.
     pub fn delete(this: &mut Modifier<'_, Self>, count: usize) {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created."
-        );
-        let start = this.modifier.idx;
-        this.flags.set_needs_update();
-        for modifier in this.modifier.modifiers.drain(start..(start + count)) {
-            this.modifier.updated.insert(modifier.into_name(), ());
-        }
+        this.modifier.0.delete(this.flags, count);
     }
 
     #[inline]
@@ -344,11 +282,11 @@ impl Styles {
             this.flags.was_created(),
             "This should never be called, when the underlying element wasn't (re)created, use `Styles::apply_diff` instead."
         );
-        let prev_len = this.modifier.modifiers.len();
-        this.modifier.modifiers.extend(modifiers);
-        let iter_count = this.modifier.modifiers.len() - prev_len;
+        let prev_len = this.modifier.0.modifiers.len();
+        this.modifier.0.modifiers.extend(modifiers);
+        let iter_count = this.modifier.0.modifiers.len() - prev_len;
         this.flags.set_needs_update();
-        this.modifier.idx += iter_count;
+        this.modifier.0.idx += iter_count;
         iter_count
     }
 

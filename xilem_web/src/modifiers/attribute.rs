@@ -7,7 +7,6 @@ use wasm_bindgen::{JsCast, UnwrapThrowExt};
 
 use crate::core::{Mut, View, ViewElement, ViewMarker};
 use crate::modifiers::{Modifier, WithModifier};
-use crate::vecmap::VecMap;
 use crate::{AttributeValue, DomView, IntoAttributeValue, ViewCtx};
 
 type CowStr = std::borrow::Cow<'static, str>;
@@ -24,36 +23,16 @@ impl<K: Into<CowStr>, V: IntoAttributeValue> From<(K, V)> for AttributeModifier 
     }
 }
 
-#[derive(Default)]
-/// An Element modifier that manages all attributes of an Element.
-pub struct Attributes {
-    // TODO think about using a `VecSplice` for more efficient insertion etc.,
-    // but this is an additional trade-off of memory-usage and complexity,
-    // while probably not helping much in the average case (of very few styles)...
-    modifiers: Vec<AttributeModifier>,
-    updated: VecMap<CowStr, ()>,
-    idx: usize,
-}
-
-impl std::fmt::Debug for Attributes {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Attributes")
-            .field("modifier_count", &self.modifiers.len())
-            .field("dirty_count", &self.updated.len())
-            .field("idx", &self.idx)
-            .finish_non_exhaustive()
-    }
-}
+/// Retained modifiers for the attributes of an element.
+#[derive(Default, Debug)]
+pub struct Attributes(super::NamedModifierState<AttributeValue>);
 
 impl Attributes {
     /// Creates a new `Attributes` modifier.
     ///
     /// `size_hint` is used to avoid unnecessary allocations while traversing up the view-tree when adding modifiers in [`View::build`].
     pub(crate) fn new(size_hint: usize) -> Self {
-        Self {
-            modifiers: Vec::with_capacity(size_hint),
-            ..Default::default()
-        }
+        Self(super::NamedModifierState::new(size_hint))
     }
 
     /// Applies potential changes of the attributes of an element to the underlying DOM node.
@@ -61,20 +40,22 @@ impl Attributes {
         let Modifier { modifier, flags } = this;
 
         if !flags.in_hydration() && flags.was_created() {
-            for modifier in &modifier.modifiers {
+            for modifier in &modifier.0.modifiers {
                 match modifier {
                     AttributeModifier::Remove(n) => remove_attribute(element, n),
                     AttributeModifier::Set(n, v) => set_attribute(element, n, &v.serialize()),
                 }
             }
-        } else if !modifier.updated.is_empty() {
-            for m in modifier.modifiers.iter().rev() {
+        } else if !modifier.0.updated.is_empty() {
+            for m in modifier.0.modifiers.iter().rev() {
                 match m {
-                    AttributeModifier::Remove(name) if modifier.updated.remove(name).is_some() => {
+                    AttributeModifier::Remove(name)
+                        if modifier.0.updated.remove(name).is_some() =>
+                    {
                         remove_attribute(element, name);
                     }
                     AttributeModifier::Set(name, value)
-                        if modifier.updated.remove(name).is_some() =>
+                        if modifier.0.updated.remove(name).is_some() =>
                     {
                         set_attribute(element, name, &value.serialize());
                     }
@@ -82,12 +63,12 @@ impl Attributes {
                 }
             }
             // if there's any remaining key in updated, it means these are deleted keys
-            for (name, ()) in modifier.updated.drain() {
+            for (name, ()) in modifier.0.updated.drain() {
                 remove_attribute(element, &name);
             }
         }
         debug_assert!(
-            modifier.updated.is_empty(),
+            modifier.0.updated.is_empty(),
             "attribute reconciliation must consume every dirty key"
         );
     }
@@ -96,7 +77,7 @@ impl Attributes {
     /// Rebuilds the current element, while ensuring that the order of the modifiers stays correct.
     /// Any children should be rebuilt in inside `f`, *before* modifying any other properties of [`Attributes`].
     pub fn rebuild<E: WithModifier<Self>>(mut element: E, prev_len: usize, f: impl FnOnce(E)) {
-        element.modifier().modifier.idx -= prev_len;
+        element.modifier().modifier.0.idx -= prev_len;
         f(element);
     }
 
@@ -105,13 +86,7 @@ impl Attributes {
     ///
     /// Must only be used when `this.flags.was_created() == true`.
     pub fn push(this: &mut Modifier<'_, Self>, modifier: impl Into<AttributeModifier>) {
-        debug_assert!(
-            this.flags.was_created(),
-            "This should never be called, when the underlying element wasn't (re)created. Use `Attributes::insert` instead."
-        );
-        this.flags.set_needs_update();
-        this.modifier.modifiers.push(modifier.into());
-        this.modifier.idx += 1;
+        this.modifier.0.push(this.flags, modifier.into());
     }
 
     #[inline]
@@ -119,18 +94,7 @@ impl Attributes {
     ///
     /// Must only be used when `this.flags.was_created() == false`.
     pub fn insert(this: &mut Modifier<'_, Self>, modifier: impl Into<AttributeModifier>) {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created, use `Attributes::push` instead."
-        );
-        this.flags.set_needs_update();
-        let modifier = modifier.into();
-        this.modifier.updated.insert(modifier.name().clone(), ());
-        // TODO this could potentially be expensive, maybe think about `VecSplice` again.
-        // Although in the average case, this is likely not relevant, as usually very few attributes are used, thus shifting is probably good enough
-        // I.e. a `VecSplice` is probably less optimal (either more complicated code, and/or more memory usage)
-        this.modifier.modifiers.insert(this.modifier.idx, modifier);
-        this.modifier.idx += 1;
+        this.modifier.0.insert(this.flags, modifier.into());
     }
 
     #[inline]
@@ -141,47 +105,21 @@ impl Attributes {
         this: &mut Modifier<'_, Self>,
         f: impl FnOnce(&mut AttributeModifier) -> R,
     ) -> R {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created."
-        );
-        this.flags.set_needs_update();
-        let modifier = &mut this.modifier.modifiers[this.modifier.idx];
-        let old = modifier.name().clone();
-        let rv = f(modifier);
-        let new = modifier.name();
-        if *new != old {
-            this.modifier.updated.insert(new.clone(), ());
-        }
-        this.modifier.updated.insert(old, ());
-        this.modifier.idx += 1;
-        rv
+        this.modifier.0.mutate(this.flags, f)
     }
 
     /// Skips the next `count` modifiers.
     ///
     /// Must only be used when `this.flags.was_created() == false`.
     pub fn skip(this: &mut Modifier<'_, Self>, count: usize) {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created."
-        );
-        this.modifier.idx += count;
+        this.modifier.0.skip(this.flags, count);
     }
 
     /// Deletes the next `count` modifiers.
     ///
     /// Must only be used when `this.flags.was_created() == false`.
     pub fn delete(this: &mut Modifier<'_, Self>, count: usize) {
-        debug_assert!(
-            !this.flags.was_created(),
-            "This should never be called, when the underlying element was (re)created."
-        );
-        let start = this.modifier.idx;
-        this.flags.set_needs_update();
-        for modifier in this.modifier.modifiers.drain(start..(start + count)) {
-            this.modifier.updated.insert(modifier.into_name(), ());
-        }
+        this.modifier.0.delete(this.flags, count);
     }
 
     /// Updates the next modifier, based on the diff of `prev` and `next`.

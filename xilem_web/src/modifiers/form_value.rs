@@ -196,8 +196,14 @@ mod tests {
         let value = "private input".into_attr_value();
         FormValueState::push(&mut Modifier::new(&mut state, &mut flags), value.as_ref());
         let rendered = format!("{state:?}");
-        assert!(rendered.contains("has_value: true"));
-        assert!(!rendered.contains("private input"));
+        assert!(
+            rendered.contains("has_value: true"),
+            "report whether a value is retained"
+        );
+        assert!(
+            !rendered.contains("private input"),
+            "omit retained input contents"
+        );
     }
 
     #[test]

@@ -95,7 +95,7 @@ pub struct Classes {
     dirty: bool,
 }
 
-impl std::fmt::Debug for Classes {
+impl Debug for Classes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Classes")
             .field("class_count", &self.names.len())

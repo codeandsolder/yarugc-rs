@@ -467,8 +467,14 @@ mod debug_tests {
         let element =
             html::div::<State, (), _>("hello").on_click(|state: &mut State, _| state.0 += 1);
         let rendered = format!("{element:?}");
-        assert!(rendered.contains("OnClick"));
-        assert!(rendered.contains("callback_type"));
-        assert!(rendered.contains("passive: true"));
+        assert!(rendered.contains("OnClick"), "identify the event view");
+        assert!(
+            rendered.contains("callback_type"),
+            "describe the opaque callback type"
+        );
+        assert!(
+            rendered.contains("passive: true"),
+            "include event registration configuration"
+        );
     }
 }
