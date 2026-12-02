@@ -183,8 +183,11 @@ const fn ticks_as_float(ticks: i64) -> f64 {
 
 #[expect(
     clippy::cast_sign_loss,
+    reason = "NaN and nonpositive counts return zero before conversion"
+)]
+#[expect(
     clippy::cast_possible_truncation,
-    reason = "Ceil the positive count and saturate at u64::MAX; NaN and negative counts are zero"
+    reason = "Ceil the positive count and saturate at u64::MAX"
 )]
 fn nonnegative_steps(value: f64) -> u64 {
     if value.is_nan() || value <= 0. {
