@@ -18,13 +18,19 @@ struct Viewport {
     style_count: u32,
     padding0: u32,
     padding1: u32,
+    gpu_origin: vec2u,
+    gpu_end: vec2u,
+    gpu_scale: f32,
+    gpu_anchor: u32,
+    gpu_enabled: u32,
+    gpu_padding: u32,
 }
 
 struct LaneRows {
     top: f32,
     first_depth: u32,
     count: u32,
-    padding: u32,
+    clock: u32,
 }
 
 struct ScopeStyle {
@@ -46,9 +52,21 @@ fn less(a: vec2u, b: vec2u) -> bool {
     return a.y < b.y || (a.y == b.y && a.x < b.x);
 }
 
-fn relative(value: vec2u, origin: vec2u) -> f32 {
+fn difference(value: vec2u, origin: vec2u) -> vec2u {
     let borrow = select(0u, 1u, value.x < origin.x);
-    return f32(value.y - origin.y - borrow) * 4294967296.0 + f32(value.x - origin.x);
+    return vec2u(value.x - origin.x, value.y - origin.y - borrow);
+}
+
+fn relative(value: vec2u, origin: vec2u) -> f32 {
+    let delta = difference(value, origin);
+    return f32(delta.y) * 4294967296.0 + f32(delta.x);
+}
+
+// Flip the sign bit before unsigned comparison, retaining exact signed
+// relative ordering without requiring shader i64 support.
+fn before(a: vec2u, b: vec2u, signed_clock: bool) -> bool {
+    let mask = select(0u, 0x80000000u, signed_clock);
+    return less(vec2u(a.x, a.y ^ mask), vec2u(b.x, b.y ^ mask));
 }
 
 fn outside() -> Vertex {
@@ -57,8 +75,22 @@ fn outside() -> Vertex {
 
 @vertex
 fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> Vertex {
-    let event = intervals[index];
-    if less(event.end, view.origin) || !less(event.start, view.end) ||
+    var event = intervals[index];
+    let device_clock = lane.clock != 0u;
+    var origin = view.origin;
+    var limit = view.end;
+    var scale = view.scale;
+    if device_clock {
+        if view.gpu_enabled == 0u || less(event.end, event.start) { return outside(); }
+        let anchor = intervals[view.gpu_anchor];
+        if anchor.scope_id == 0u { return outside(); }
+        event.start = difference(event.start, anchor.start);
+        event.end = difference(event.end, anchor.start);
+        origin = view.gpu_origin;
+        limit = view.gpu_end;
+        scale = view.gpu_scale;
+    }
+    if before(event.end, origin, device_clock) || !before(event.start, limit, device_clock) ||
         event.depth < lane.first_depth || event.depth - lane.first_depth >= lane.count {
         return outside();
     }
@@ -68,10 +100,10 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -
         if style.visible == 0u { return outside(); }
         color = style.color;
     }
-    let start = select(event.start, view.origin, less(event.start, view.origin));
-    let end = select(event.end, view.end, less(view.end, event.end));
-    let x0 = view.left + relative(start, view.origin) * view.scale;
-    let x1 = min(view.extent.x, max(x0 + 1.0, view.left + relative(end, view.origin) * view.scale));
+    let start = select(event.start, origin, before(event.start, origin, device_clock));
+    let end = select(event.end, limit, before(limit, event.end, device_clock));
+    let x0 = view.left + relative(start, origin) * scale;
+    let x1 = min(view.extent.x, max(x0 + 1.0, view.left + relative(end, origin) * scale));
     let y = lane.top + f32(event.depth - lane.first_depth) * view.row_height;
     let y0 = y + 1.0;
     let y1 = min(view.extent.y, max(y0, y + view.row_height - 1.0));

@@ -11,7 +11,12 @@ use yarugc_engine::{
     trace::{GpuInterval, GpuTraceRing, TraceRecorder},
 };
 
-fn capture(gpu: GpuContext<'_>, ring: &mut GpuTraceRing, epoch: u64, overflow: bool) -> Result<()> {
+pub(super) fn capture(
+    gpu: GpuContext<'_>,
+    ring: &mut GpuTraceRing,
+    epoch: u64,
+    overflow: bool,
+) -> Result<()> {
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -40,7 +45,7 @@ fn capture(gpu: GpuContext<'_>, ring: &mut GpuTraceRing, epoch: u64, overflow: b
     Ok(())
 }
 
-fn readback(gpu: GpuContext<'_>, ring: &GpuTraceRing) -> Result<Vec<GpuInterval>> {
+pub(super) fn readback(gpu: GpuContext<'_>, ring: &GpuTraceRing) -> Result<Vec<GpuInterval>> {
     let size = ring.buffer().size();
     let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("GPU timestamp diagnostic readback"),

@@ -297,6 +297,15 @@ impl<'a> GpuTraceFrame<'a> {
         result
     }
 
+    fn pass_pair(&mut self, label: &'static str, occupied: bool) -> Option<(&wgpu::QuerySet, u32)> {
+        if occupied {
+            self.omitted = self.omitted.saturating_add(1);
+            return None;
+        }
+        let index = self.reserve(label)?;
+        Some((&self.ring.queries, index))
+    }
+
     /// Begin a timed render pass. An existing host timestamp configuration
     /// is preserved rather than silently replaced.
     pub fn render_pass<'encoder>(
@@ -305,17 +314,14 @@ impl<'a> GpuTraceFrame<'a> {
         encoder: &'encoder mut wgpu::CommandEncoder,
         descriptor: wgpu::RenderPassDescriptor<'_>,
     ) -> wgpu::RenderPass<'encoder> {
-        let timestamps = if descriptor.timestamp_writes.is_some() {
-            self.omitted = self.omitted.saturating_add(1);
-            descriptor.timestamp_writes.clone()
-        } else {
-            self.reserve(label)
-                .map(|index| wgpu::RenderPassTimestampWrites {
-                    query_set: &self.ring.queries,
-                    beginning_of_pass_write_index: Some(index),
-                    end_of_pass_write_index: Some(index + 1),
-                })
-        };
+        let timestamps = self
+            .pass_pair(label, descriptor.timestamp_writes.is_some())
+            .map(|(query_set, index)| wgpu::RenderPassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(index),
+                end_of_pass_write_index: Some(index + 1),
+            })
+            .or(descriptor.timestamp_writes);
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             timestamp_writes: timestamps,
             ..descriptor
@@ -330,17 +336,14 @@ impl<'a> GpuTraceFrame<'a> {
         encoder: &'encoder mut wgpu::CommandEncoder,
         descriptor: wgpu::ComputePassDescriptor<'_>,
     ) -> wgpu::ComputePass<'encoder> {
-        let timestamps = if descriptor.timestamp_writes.is_some() {
-            self.omitted = self.omitted.saturating_add(1);
-            descriptor.timestamp_writes.clone()
-        } else {
-            self.reserve(label)
-                .map(|index| wgpu::ComputePassTimestampWrites {
-                    query_set: &self.ring.queries,
-                    beginning_of_pass_write_index: Some(index),
-                    end_of_pass_write_index: Some(index + 1),
-                })
-        };
+        let timestamps = self
+            .pass_pair(label, descriptor.timestamp_writes.is_some())
+            .map(|(query_set, index)| wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(index),
+                end_of_pass_write_index: Some(index + 1),
+            })
+            .or(descriptor.timestamp_writes);
         encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             timestamp_writes: timestamps,
             ..descriptor

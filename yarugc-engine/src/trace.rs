@@ -11,7 +11,9 @@ mod geometry;
 mod gpu;
 pub use gpu::{GpuInterval, GpuTraceBlock, GpuTraceFrame, GpuTraceRing, ResolvedGpuTrace};
 mod history;
-pub use geometry::{TraceGeometry, TraceLaneRows, TraceScopeStyle, TraceViewport};
+pub use geometry::{
+    TraceGeometry, TraceGpuView, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
+};
 mod producer;
 pub use history::{TraceBlock, TraceHistory};
 
