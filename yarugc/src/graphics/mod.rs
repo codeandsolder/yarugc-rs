@@ -134,6 +134,7 @@ impl GraphicsCapabilities {
     pub fn from_adapter(
         adapter: &wgpu::Adapter,
         device: &wgpu::Device,
+        color: wgpu::TextureFormat,
         depth: wgpu::TextureFormat,
         surface: &wgpu::SurfaceCapabilities,
         motion_vectors: bool,
@@ -151,7 +152,7 @@ impl GraphicsCapabilities {
                 }
             }
         };
-        let color = format_features(FrameReconstruction::COLOR_FORMAT);
+        let color = format_features(color);
         let depth = format_features(depth);
         let limits = device.limits();
         let temporal = motion_vectors

@@ -204,6 +204,7 @@ pub async fn create_viewport(
     let mut capabilities = GraphicsCapabilities::from_adapter(
         &adapter,
         &device,
+        FrameReconstruction::COLOR_FORMAT,
         wgpu::TextureFormat::Depth24Plus,
         &surface.get_capabilities(&adapter),
         true,
