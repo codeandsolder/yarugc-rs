@@ -141,6 +141,8 @@ fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
 
 #[path = "support/direct_trace.rs"]
 mod direct_trace;
+#[path = "support/trace_geometry.rs"]
+mod trace_geometry;
 
 #[test]
 #[ignore = "requires a working wgpu adapter"]

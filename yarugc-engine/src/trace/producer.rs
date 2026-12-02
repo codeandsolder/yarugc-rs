@@ -20,6 +20,7 @@ pub(super) struct SealedChunk {
     epoch: u64,
     lane: u32,
     max_depth: u32,
+    bounds: [u64; 2],
     lease: HostWriteLease,
 }
 
@@ -32,6 +33,7 @@ impl SealedChunk {
             epoch: self.epoch,
             lane: self.lane,
             max_depth: self.max_depth,
+            bounds: self.bounds,
             records,
             lease,
         })
@@ -45,6 +47,7 @@ struct Writer {
     sealed: Vec<SealedChunk>,
     epoch: u64,
     max_depth: u32,
+    bounds: [u64; 2],
     blocked: bool,
 }
 
@@ -62,11 +65,13 @@ impl Writer {
                 epoch: self.epoch,
                 lane,
                 max_depth: self.max_depth,
+                bounds: self.bounds,
                 lease,
             });
         }
         self.epoch = epoch;
         self.max_depth = 0;
+        self.bounds = [u64::MAX, 0];
         self.blocked = false;
     }
 
@@ -86,6 +91,8 @@ impl Writer {
             .is_some_and(|lease| lease.push(record));
         if written {
             self.max_depth = self.max_depth.max(record.depth);
+            self.bounds[0] = self.bounds[0].min(record.start_ns);
+            self.bounds[1] = self.bounds[1].max(record.end_ns);
         } else {
             // Do not repeatedly search an exhausted ring for each scope.
             self.blocked = true;
@@ -94,6 +101,7 @@ impl Writer {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Lane {
     pub(super) info: LaneInfo,
     state: Arc<RecordingState>,
@@ -131,6 +139,7 @@ impl Lane {
                 sealed,
                 epoch,
                 max_depth: 0,
+                bounds: [u64::MAX, 0],
                 blocked: false,
             }),
         })

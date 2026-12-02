@@ -14,6 +14,7 @@ struct Block {
     epoch: u64,
     records: u32,
     max_depth: u32,
+    bounds: [u64; 2],
     first_record: u32,
     shared: Option<PublishedLease>,
 }
@@ -95,6 +96,7 @@ impl LaneHistory {
                 epoch: chunk.epoch,
                 records: chunk.records,
                 max_depth: chunk.max_depth,
+                bounds: chunk.bounds,
                 first_record,
                 shared,
             },
@@ -113,12 +115,33 @@ pub struct TraceBlock<'a> {
     pub epoch: u64,
     /// Maximum nesting depth in this block.
     pub max_depth: u32,
+    /// Exact time bounds for coarse culling.
+    pub bounds: [u64; 2],
     /// Number of valid records.
     pub records: u32,
     /// First record within the bound storage buffer.
     pub first_record: u32,
     /// GPU-readable storage, either a retained shared lease or the VRAM ring.
     pub buffer: &'a wgpu::Buffer,
+}
+
+fn lane_blocks(id: u32, lane: &LaneHistory) -> impl Iterator<Item = TraceBlock<'_>> {
+    lane.blocks.iter().filter_map(move |block| {
+        let buffer = block
+            .shared
+            .as_ref()
+            .map(PublishedLease::buffer)
+            .or(lane.device.as_ref())?;
+        Some(TraceBlock {
+            lane: id,
+            epoch: block.epoch,
+            max_depth: block.max_depth,
+            bounds: block.bounds,
+            records: block.records,
+            first_record: block.first_record,
+            buffer,
+        })
+    })
 }
 
 /// Retained interval storage with fixed per-lane circular capacity.
@@ -183,6 +206,9 @@ impl TraceHistory {
                 "resident trace lane exceeds device storage limit"
             );
         }
+        lane_bytes
+            .checked_mul(u64::try_from(config.max_lanes.get())?)
+            .context("total trace device allocation overflow")?;
         let mut lanes = Vec::new();
         lanes.try_reserve_exact(config.max_lanes.get())?;
         lanes.resize_with(config.max_lanes.get(), || None);
@@ -236,23 +262,16 @@ impl TraceHistory {
             .iter()
             .enumerate()
             .filter_map(|(id, lane)| Some((u32::try_from(id).ok()?, lane.as_ref()?)))
-            .flat_map(|(id, lane)| {
-                lane.blocks.iter().filter_map(move |block| {
-                    let buffer = block
-                        .shared
-                        .as_ref()
-                        .map(PublishedLease::buffer)
-                        .or(lane.device.as_ref())?;
-                    Some(TraceBlock {
-                        lane: id,
-                        epoch: block.epoch,
-                        max_depth: block.max_depth,
-                        records: block.records,
-                        first_record: block.first_record,
-                        buffer,
-                    })
-                })
-            })
+            .flat_map(|(id, lane)| lane_blocks(id, lane))
+    }
+
+    /// Retained blocks for one visible lane, without traversing other lanes.
+    pub fn blocks_for_lane(&self, id: u32) -> impl Iterator<Item = TraceBlock<'_>> {
+        self.lanes
+            .get(id as usize)
+            .and_then(Option::as_ref)
+            .into_iter()
+            .flat_map(move |lane| lane_blocks(id, lane))
     }
 
     fn expire(&mut self, boundary: FrameBoundary) -> u64 {
@@ -279,6 +298,7 @@ impl TraceHistory {
         ensure!(
             (chunk.lane as usize) < self.lanes.len()
                 && chunk.epoch <= boundary.epoch
+                && chunk.bounds[0] <= chunk.bounds[1]
                 && chunk.records > 0
                 && (chunk.records as usize) <= self.config.records_per_slot.get()
                 && chunk.lease.len() == u64::from(chunk.records) * size_of::<Interval>() as u64

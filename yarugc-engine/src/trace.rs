@@ -7,7 +7,9 @@
 //! mapped allocation. Frame publication exchanges ownership of buffers,
 //! rather than parsing or collecting events on the presentation thread.
 
+mod geometry;
 mod history;
+pub use geometry::{TraceGeometry, TraceLaneRows, TraceScopeStyle, TraceViewport};
 mod producer;
 pub use history::{TraceBlock, TraceHistory};
 
@@ -164,6 +166,8 @@ pub struct TraceChunk {
     pub lane: u32,
     /// Maximum recorded nesting depth in this chunk.
     pub max_depth: u32,
+    /// Smallest start and largest end in the buffer, for block-level culling.
+    pub bounds: [u64; 2],
     /// Number of complete GPU interval records.
     pub records: u32,
     /// GPU ownership. Retain on shared memory; copy and retire on discrete.
@@ -195,6 +199,7 @@ impl RecordingState {
     }
 }
 
+#[derive(Debug)]
 struct Shared {
     device: wgpu::Device,
     config: RecorderConfig,
@@ -207,7 +212,7 @@ impl Shared {
     fn register_lane(&self, token: u64) -> Option<Arc<producer::Lane>> {
         let index = self
             .next_lane
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
                 (index < self.config.max_lanes.get()).then_some(index + 1)
             })
             .ok()?;
@@ -238,6 +243,7 @@ impl Shared {
 /// A render-thread boundary rotates quiescent lanes and drains only buffer
 /// descriptors. Active writers are never interrupted; they observe the new
 /// epoch on their next scope exit, preserving their original timestamps.
+#[derive(Debug)]
 pub struct TraceRecorder {
     shared: Arc<Shared>,
     previous_boundary: u64,
