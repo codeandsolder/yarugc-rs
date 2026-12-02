@@ -17,7 +17,7 @@ i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev 
 anyhow = "1"
 wgpu.workspace = true
 web-time.workspace = true
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "6db262ba1ba5e79350c2e0e035c0267ecc08b105" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "ada027999f7474efed7d82e4771953e601c53b5f" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nalgebra = "0.35.0"
