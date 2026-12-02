@@ -4,7 +4,11 @@
 //! Resident GPU grid geometry with shared indexing and forkable ownership.
 
 use super::slots::{CopyStats, SlotCut, SlotPayload, SlotPlan, UploadMode, UploadStats};
-use crate::{buffer::changed_upload_span, gpu_work::GpuContext};
+use crate::{
+    buffer::changed_upload_span,
+    geometry::position::{SplitPosition, TexturePhase},
+    gpu_work::GpuContext,
+};
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 use std::{collections::HashSet, ops::Range};
@@ -136,15 +140,29 @@ impl PatchLayout {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PatchAnchor {
-    /// High position words.
-    pub high: [f32; 4],
-    /// Low position words.
-    pub low: [f32; 4],
-    /// Integer texture phase.
-    pub texture_cells: [i32; 2],
-    /// Fractional texture phase.
-    pub texture_fraction: [f32; 2],
+    /// Split world origin.
+    pub position: SplitPosition,
+    /// Projected material phase.
+    pub phase: TexturePhase,
 }
+
+impl PatchAnchor {
+    /// Build a terrain anchor for material coordinates projected onto the
+    /// local XZ plane. Other projections can supply their own `TexturePhase`.
+    ///
+    /// # Errors
+    /// Rejects invalid repeat frequencies or projected lattice overflow.
+    pub fn xz(position: SplitPosition, repeats_per_metre: f32) -> Result<Self> {
+        let [x, _, z] = position.reconstruct();
+        Ok(Self {
+            position,
+            phase: TexturePhase::new([x, z], repeats_per_metre)?,
+        })
+    }
+}
+
+/// Shared patch anchor shader declaration. Compose after `SPLIT_POSITION_WGSL`.
+pub const PATCH_ANCHOR_WGSL: &str = include_str!("patch_anchor.wgsl");
 
 /// One visible patch in the ordered draw cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
