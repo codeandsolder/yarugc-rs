@@ -13,13 +13,13 @@ publish = false
 
 [dependencies]
 yarugc-engine = { path = "../yarugc-engine" }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "a6291e835d2726e61a2fb6448f630a2aded67def", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "2ffc59dfd31f43f432e81ca9e71a7d40bf1a73b9", default-features = false }
 bytemuck = "1.23"
 wgpu = { workspace = true, features = ["vulkan", "parking_lot"] }
 pollster = "1.0"
 
 [dev-dependencies]
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "6db262ba1ba5e79350c2e0e035c0267ecc08b105" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "ada027999f7474efed7d82e4771953e601c53b5f" }
 
 [[bin]]
 name = "gpu_terrain"

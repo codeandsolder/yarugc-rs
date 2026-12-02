@@ -4,10 +4,10 @@
 //! GPU-resident rolling history. Only the directory and frame boundaries live
 //! on the CPU; normal rendering never maps or decodes interval records.
 
-use super::{FrameBoundary, Interval, RecorderConfig, TraceChunk};
+use super::{DepthCounts, FrameBoundary, Interval, RecorderConfig, TraceChunk};
 use crate::buffer::{LeasePlacement, PublishedLease};
 use anyhow::{Context, Result, ensure};
-use std::{collections::VecDeque, num::NonZeroUsize, time::Duration};
+use std::{collections::VecDeque, num::NonZeroUsize, ops::Range, time::Duration};
 
 #[derive(Debug)]
 struct Block {
@@ -15,6 +15,8 @@ struct Block {
     records: u32,
     max_depth: u32,
     bounds: [u64; 2],
+    prefix_end: u64,
+    suffix_start: u64,
     first_record: u32,
     shared: Option<PublishedLease>,
 }
@@ -29,6 +31,7 @@ impl Block {
 struct LaneHistory {
     device: Option<wgpu::Buffer>,
     blocks: VecDeque<Block>,
+    depths: DepthCounts,
 }
 
 impl LaneHistory {
@@ -45,7 +48,57 @@ impl LaneHistory {
                 })
             }),
             blocks: VecDeque::new(),
+            depths: DepthCounts::default(),
         }
+    }
+
+    // Prefix maxima and suffix minima remain monotonic even for late blocks
+    // and scopes starting far before their completion frame.
+    fn refresh_prefix(&mut self, from: usize) {
+        let mut end = from
+            .checked_sub(1)
+            .map_or(0, |index| self.blocks[index].prefix_end);
+        for (index, block) in self.blocks.range_mut(from..).enumerate() {
+            end = end.max(block.bounds[1]);
+            let old = std::mem::replace(&mut block.prefix_end, end);
+            if index != 0 && old == end {
+                break;
+            }
+        }
+    }
+
+    fn refresh_suffix(&mut self, from: usize) {
+        let mut start = self
+            .blocks
+            .get(from + 1)
+            .map_or(u64::MAX, |block| block.suffix_start);
+        for (index, block) in self.blocks.range_mut(..=from).rev().enumerate() {
+            start = start.min(block.bounds[0]);
+            let old = std::mem::replace(&mut block.suffix_start, start);
+            if index != 0 && old == start {
+                break;
+            }
+        }
+    }
+
+    fn insert_block(&mut self, index: usize, block: Block) {
+        self.depths.insert(block.max_depth);
+        self.blocks.insert(index, block);
+        self.refresh_prefix(index);
+        self.refresh_suffix(index);
+    }
+
+    fn candidates(&self, [start, end]: [u64; 2]) -> Range<usize> {
+        if start >= end {
+            return 0..0;
+        }
+        let first = self
+            .blocks
+            .partition_point(|block| block.prefix_end < start);
+        let last = self
+            .blocks
+            .partition_point(|block| block.suffix_start < end);
+        first.min(last)..last
     }
 
     fn expire(&mut self, oldest: u64, retired: &mut Vec<PublishedLease>) -> usize {
@@ -57,8 +110,12 @@ impl LaneHistory {
         {
             if let Some(block) = self.blocks.pop_front() {
                 bytes += block.bytes();
+                self.depths.remove(block.max_depth);
                 retired.extend(block.shared);
             }
+        }
+        if bytes != 0 && !self.blocks.is_empty() {
+            self.refresh_prefix(0);
         }
         bytes
     }
@@ -86,13 +143,15 @@ impl LaneHistory {
         } else {
             Some(chunk.lease)
         };
-        self.blocks.insert(
+        self.insert_block(
             index,
             Block {
                 epoch: chunk.epoch,
                 records: chunk.records,
                 max_depth: chunk.max_depth,
                 bounds: chunk.bounds,
+                prefix_end: 0,
+                suffix_start: u64::MAX,
                 first_record,
                 shared,
             },
@@ -121,8 +180,12 @@ pub struct TraceBlock<'a> {
     pub buffer: &'a wgpu::Buffer,
 }
 
-fn lane_blocks(id: u32, lane: &LaneHistory) -> impl Iterator<Item = TraceBlock<'_>> {
-    lane.blocks.iter().filter_map(move |block| {
+fn lane_blocks(
+    id: u32,
+    lane: &LaneHistory,
+    range: Range<usize>,
+) -> impl Iterator<Item = TraceBlock<'_>> {
+    lane.blocks.range(range).filter_map(move |block| {
         let buffer = block
             .shared
             .as_ref()
@@ -258,7 +321,7 @@ impl TraceHistory {
             .iter()
             .enumerate()
             .filter_map(|(id, lane)| Some((u32::try_from(id).ok()?, lane.as_ref()?)))
-            .flat_map(|(id, lane)| lane_blocks(id, lane))
+            .flat_map(|(id, lane)| lane_blocks(id, lane, 0..lane.blocks.len()))
     }
 
     /// Retained blocks for one visible lane, without traversing other lanes.
@@ -267,7 +330,40 @@ impl TraceHistory {
             .get(id as usize)
             .and_then(Option::as_ref)
             .into_iter()
-            .flat_map(move |lane| lane_blocks(id, lane))
+            .flat_map(move |lane| lane_blocks(id, lane, 0..lane.blocks.len()))
+    }
+
+    /// Find a retained CPU frame by epoch without scanning its history.
+    #[must_use = "Use the retained frame metadata"]
+    pub fn frame(&self, epoch: u64) -> Option<FrameBoundary> {
+        self.frames
+            .binary_search_by_key(&epoch, |frame| frame.epoch)
+            .ok()
+            .map(|index| self.frames[index])
+    }
+
+    /// Maximum retained CPU nesting depth for one lane.
+    #[must_use = "Use the lane's retained nesting depth"]
+    pub fn max_depth(&self, lane: u32) -> u32 {
+        self.lanes
+            .get(lane as usize)
+            .and_then(Option::as_ref)
+            .map_or(0, |lane| lane.depths.maximum())
+    }
+
+    /// Time-indexed candidate blocks, preserving epoch order and long
+    /// cross-frame scopes. No per-event inspection is needed.
+    pub fn blocks_in_time(
+        &self,
+        id: u32,
+        bounds: [u64; 2],
+    ) -> impl Iterator<Item = TraceBlock<'_>> {
+        self.lanes
+            .get(id as usize)
+            .and_then(Option::as_ref)
+            .into_iter()
+            .flat_map(move |lane| lane_blocks(id, lane, lane.candidates(bounds)))
+            .filter(move |block| block.bounds[0] < bounds[1] && block.bounds[1] >= bounds[0])
     }
 
     fn expire(&mut self, boundary: FrameBoundary) -> u64 {
@@ -368,6 +464,16 @@ impl TraceHistory {
         Ok(())
     }
 
+    /// Change the elapsed-time limit without replacing physical ring storage.
+    /// All previously encoded users must already have been submitted.
+    pub fn set_duration_after_submit(&mut self, duration: Duration) {
+        self.duration_ns = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
+        if let Some(boundary) = self.frames.back().copied() {
+            let _oldest = self.expire(boundary);
+        }
+        self.retire_after_submit();
+    }
+
     /// Remap completed staging sources and expired shared allocations after
     /// submitting the encoder containing their last use. The normal host
     /// poll drives callbacks; this method never waits or submits separately.
@@ -384,10 +490,92 @@ impl TraceHistory {
             for block in lane.blocks.drain(..) {
                 self.retired.extend(block.shared);
             }
+            lane.depths.clear();
         }
         self.frames.clear();
         self.bytes = 0;
         self.expired_records = 0;
         self.retire_after_submit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(epoch: u64, bounds: [u64; 2], depth: u32) -> Block {
+        Block {
+            epoch,
+            records: 1,
+            max_depth: depth,
+            bounds,
+            prefix_end: 0,
+            suffix_start: u64::MAX,
+            first_record: 0,
+            shared: None,
+        }
+    }
+
+    fn check_index(lane: &LaneHistory) {
+        assert_eq!(
+            lane.depths.maximum(),
+            lane.blocks
+                .iter()
+                .map(|block| block.max_depth)
+                .max()
+                .unwrap_or(0)
+        );
+        for start in (0..320).step_by(7) {
+            for length in [1, 13, 61, 320] {
+                let end = start + length;
+                let expected = lane
+                    .blocks
+                    .iter()
+                    .filter(|block| block.bounds[0] < end && block.bounds[1] >= start)
+                    .map(|block| block.epoch)
+                    .collect::<Vec<_>>();
+                let actual = lane
+                    .blocks
+                    .range(lane.candidates([start, end]))
+                    .filter(|block| block.bounds[0] < end && block.bounds[1] >= start)
+                    .map(|block| block.epoch)
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, expected, "interval-block bounds {start}..{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn block_index_handles_late_arrivals_long_scopes_and_eviction() {
+        let mut lane = LaneHistory {
+            device: None,
+            blocks: VecDeque::new(),
+            depths: DepthCounts::default(),
+        };
+        // Non-monotonic start/end bounds deliberately include late and very
+        // long records; epoch order remains the rendering order.
+        for epoch in [3_u64, 6, 2, 1, 9, 4, 8, 5, 7, 0] {
+            let start = epoch * 23 % 127;
+            let end = start + 1 + epoch * 43 % 193;
+            let index = lane
+                .blocks
+                .binary_search_by_key(&epoch, |block| block.epoch)
+                .unwrap_err();
+            lane.insert_block(
+                index,
+                block(
+                    epoch,
+                    [start, end],
+                    u32::try_from(epoch % 4).unwrap_or_default(),
+                ),
+            );
+            check_index(&lane);
+        }
+        let mut retired = Vec::new();
+        for epoch in 0..11 {
+            let _bytes = lane.expire(epoch, &mut retired);
+            check_index(&lane);
+        }
+        assert!(lane.blocks.is_empty());
     }
 }

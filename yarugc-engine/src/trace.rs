@@ -3,9 +3,9 @@
 
 //! Fixed-record native instrumentation into GPU-owned memory.
 //!
-//! Scope exit writes a 24-byte interval directly into the thread's current
-//! mapped allocation. Frame publication exchanges ownership of buffers,
-//! rather than parsing or collecting events on the presentation thread.
+//! Scope exit appends a 24-byte interval to a small per-thread write
+//! combiner, flushed into its current mapped allocation. Frame publication
+//! exchanges ownership of buffers rather than parsing or collecting events.
 
 mod geometry;
 mod gpu;
@@ -14,11 +14,14 @@ pub use gpu::{
 };
 mod history;
 pub use geometry::{
-    TraceGeometry, TraceGlyphRange, TraceGpuView, TraceLabelOutput, TraceLaneRows, TraceScene,
-    TraceScopeStyle, TraceViewport,
+    PendingTraceHit, RecordedTraceHit, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHit,
+    TraceLabelOutput, TraceLabels, TraceLaneRows, TracePick, TraceScene, TraceScopeStyle,
+    TraceViewport,
 };
 mod producer;
+mod session;
 pub use history::{TraceBlock, TraceHistory};
+pub use session::{CaptureOptions, CaptureStats, TraceCapture};
 
 use crate::buffer::{LeasePlacement, PublishedLease};
 use anyhow::{Context, Result, ensure};
@@ -46,6 +49,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn next_token() -> u64 {
     NEXT_TOKEN.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Register the calling worker with the active native capture, if any.
+/// Use before a measured region to keep first-use allocation outside it.
+#[must_use = "Check that the worker has a recording lane"]
+pub fn prepare_thread() -> bool {
+    producer::prepare_current_thread(ACTIVE_TOKEN.load(Ordering::Acquire))
 }
 
 /// Monotonic host timestamp in nanoseconds, relative to a process-local origin.
@@ -85,6 +95,12 @@ pub struct ScopeInfo {
     pub line: u32,
 }
 
+/// Look up immutable callsite metadata for a targeted inspection.
+#[must_use = "Use selected scope metadata"]
+pub fn scope_info(id: u32) -> Option<ScopeInfo> {
+    lock(&SITES).get(id as usize).copied()
+}
+
 fn register_site(name: &'static str, file: &'static str, line: u32) -> Option<u32> {
     let mut sites = lock(&SITES);
     let id = u32::try_from(sites.len()).ok()?;
@@ -96,6 +112,34 @@ fn register_site(name: &'static str, file: &'static str, line: u32) -> Option<u3
     });
     drop(sites);
     Some(id)
+}
+
+/// Retained maximum nesting depth, with exact removal on frame eviction.
+#[derive(Debug, Default)]
+struct DepthCounts(std::collections::BTreeMap<u32, usize>);
+
+impl DepthCounts {
+    fn insert(&mut self, depth: u32) {
+        *self.0.entry(depth).or_default() += 1;
+    }
+
+    fn remove(&mut self, depth: u32) {
+        if let std::collections::btree_map::Entry::Occupied(mut count) = self.0.entry(depth) {
+            if *count.get() == 1 {
+                count.remove();
+            } else {
+                *count.get_mut() -= 1;
+            }
+        }
+    }
+
+    fn maximum(&self) -> u32 {
+        self.0.last_key_value().map_or(0, |(&depth, _)| depth)
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 /// Immutable metadata for one registered CPU lane.
@@ -217,6 +261,30 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(device: &wgpu::Device, config: RecorderConfig, token: u64) -> Self {
+        Self {
+            device: device.clone(),
+            config,
+            state: Arc::new(RecordingState {
+                epoch: AtomicU64::new(0),
+                token: AtomicU64::new(token),
+                omitted: AtomicU64::new(0),
+                closed: AtomicBool::new(false),
+            }),
+            lanes: Mutex::new(Vec::new()),
+            next_lane: AtomicUsize::new(0),
+        }
+    }
+
+    fn close(&self) {
+        self.state.token.store(0, Ordering::Release);
+        self.state.closed.store(true, Ordering::Release);
+        // Worker TLS may outlive the session; release mapped allocations.
+        for lane in lock(&self.lanes).iter() {
+            lane.close();
+        }
+    }
+
     fn register_lane(&self, token: u64) -> Option<Arc<producer::Lane>> {
         let index = self
             .next_lane
@@ -273,18 +341,7 @@ impl TraceRecorder {
             "native trace already attached"
         );
         let token = next_token();
-        let shared = Arc::new(Shared {
-            device: device.clone(),
-            config,
-            state: Arc::new(RecordingState {
-                epoch: AtomicU64::new(0),
-                token: AtomicU64::new(token),
-                omitted: AtomicU64::new(0),
-                closed: AtomicBool::new(false),
-            }),
-            lanes: Mutex::new(Vec::new()),
-            next_lane: AtomicUsize::new(0),
-        });
+        let shared = Arc::new(Shared::new(device, config, token));
         let previous_boundary = now_ns();
         *current = Some(Arc::downgrade(&shared));
         ACTIVE_TOKEN.store(token, Ordering::Release);
@@ -295,6 +352,27 @@ impl TraceRecorder {
             token,
             sealed: Vec::new(),
         })
+    }
+
+    /// Restart the fixed per-thread rings after a physical budget change.
+    /// Existing history must be retired by the host first. Static scope IDs
+    /// survive; old guards cannot write into the new recording generation.
+    ///
+    /// # Errors
+    /// The new configuration exceeds device limits.
+    pub fn restart(&mut self, config: RecorderConfig) -> Result<()> {
+        config.validate(&self.shared.device)?;
+        let token = if self.recording() { next_token() } else { 0 };
+        let shared = Arc::new(Shared::new(&self.shared.device, config, token));
+        ACTIVE_TOKEN.store(0, Ordering::Release);
+        self.shared.close();
+        self.sealed.clear();
+        *lock(&SESSION) = Some(Arc::downgrade(&shared));
+        self.shared = shared;
+        self.previous_boundary = now_ns();
+        self.token = token;
+        ACTIVE_TOKEN.store(token, Ordering::Release);
+        Ok(())
     }
 
     /// Pause or resume without discarding published history. A scope spanning
@@ -343,22 +421,29 @@ impl TraceRecorder {
     }
 
     /// Close one frame and append available device-owned chunks to a caller's
-    /// retained directory. No per-event work and no waits on producer locks.
+    /// retained directory. Live boundaries never wait on producer locks.
     ///
     /// A busy lane can publish late, with its original epoch. The actual
     /// interval timestamps, not the delivery epoch, define visibility.
+    /// After pausing, the final boundary drains all in-flight lane writes
+    /// once, so an idle host does not strand completed records.
     pub fn finish_frame(&mut self, completed: &mut Vec<TraceChunk>) -> FrameBoundary {
         let boundary = now_ns();
         let epoch = self.shared.state.epoch.fetch_add(1, Ordering::AcqRel);
         {
-            let lanes = match self.shared.lanes.try_lock() {
-                Ok(lanes) => Some(lanes),
-                Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
-                Err(TryLockError::WouldBlock) => None,
+            let final_boundary = !self.recording();
+            let lanes = if final_boundary {
+                Some(lock(&self.shared.lanes))
+            } else {
+                match self.shared.lanes.try_lock() {
+                    Ok(lanes) => Some(lanes),
+                    Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+                    Err(TryLockError::WouldBlock) => None,
+                }
             };
             if let Some(lanes) = lanes {
                 for lane in lanes.iter() {
-                    lane.seal(epoch.wrapping_add(1), &mut self.sealed);
+                    lane.seal(epoch.wrapping_add(1), &mut self.sealed, final_boundary);
                 }
             }
         }
@@ -381,14 +466,8 @@ impl TraceRecorder {
 impl Drop for TraceRecorder {
     fn drop(&mut self) {
         ACTIVE_TOKEN.store(0, Ordering::Release);
-        self.shared.state.token.store(0, Ordering::Release);
-        self.shared.state.closed.store(true, Ordering::Release);
         *lock(&SESSION) = None;
-        // Worker TLS may outlive the session. Release all large mapped
-        // allocations now, leaving only tiny lane identities in those TLSes.
-        for lane in lock(&self.shared.lanes).iter() {
-            lane.close();
-        }
+        self.shared.close();
     }
 }
 
@@ -426,7 +505,7 @@ macro_rules! trace_scope_if {
 macro_rules! trace_function {
     () => {
         let _yarugc_trace_scope = {
-            fn __yarugc_trace_marker() {}
+            const fn __yarugc_trace_marker() {}
             static SITE: $crate::trace::ScopeSite = $crate::trace::ScopeSite::new();
             SITE.enter(
                 || {

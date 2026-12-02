@@ -121,7 +121,33 @@
       "name": "resident trace interval geometry and generated glyphs",
       "sources": [
         "yarugc-engine/src/trace/geometry.wgsl",
-        "yarugc-engine/src/trace/labels.wgsl"
+        "yarugc-engine/src/trace/interval_single.wgsl",
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/prepare.wgsl"
+      ]
+    },
+    {
+      "name": "batched independent resident trace leases",
+      "sources": [
+        "yarugc-engine/src/trace/interval_array.wgsl",
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/prepare.wgsl"
+      ]
+    },
+    {
+      "name": "resident trace screen-space reduction",
+      "sources": [
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/resolve_pixels.wgsl"
+      ]
+    },
+    {
+      "name": "resident trace interval inspection",
+      "sources": [
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/interval_single.wgsl",
+        "yarugc-engine/src/trace/pick.wgsl"
       ]
     }
   ],

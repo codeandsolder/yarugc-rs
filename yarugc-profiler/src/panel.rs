@@ -1,31 +1,40 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use peniko::FontData;
 use std::{
     cell::Ref,
     collections::BTreeSet,
     fmt::{self, Write},
-    num::NonZeroUsize,
+    num::{NonZeroU32, NonZeroUsize},
     time::Duration,
 };
 use yarugc::{
-    ReadoutRenderer, ReadoutStyle, TextRunBatch, masonry_imaging::texture_render::Renderer,
+    GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch,
+    masonry_imaging::texture_render::Renderer,
 };
 use yarugc_engine::{
     gpu_work::GpuContext,
-    profiler::{
-        Capture, Clock, ClockView, ClockViews, FrameSummary, GpuFrame, History, HistoryLimits,
-        LaneKind, TimelineRenderer, TimelineView,
+    trace::{
+        CaptureOptions, FrameBoundary, GpuPassTimestamps, PendingTraceHit, RecordedTraceHit,
+        ScopeInfo, TraceCapture, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHistory,
+        TraceHit, TraceLabelOutput, TraceLabels, TraceLaneRows, TracePick, TraceScene,
+        TraceScopeStyle, TraceViewport,
     },
+    trace_scope_if,
+};
+
+use crate::{
+    chrome::Chrome,
+    view::{LaneKey, LaneLayout, TraceView, duration},
 };
 
 const WHITE: [u8; 4] = [231, 238, 247, 255];
 const MUTED: [u8; 4] = [155, 175, 198, 255];
 const ACCENT: [u8; 4] = [112, 208, 236, 255];
 const INITIAL_DURATION: u64 = 100_000_000;
-const CONTROLS: &str = "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   Space: record   B: budget   [ ]: MiB   , .: seconds";
+const CONTROLS: &str = "Wheel: zoom / scroll   Drag: pan   Frame strip: inspect   F: live   H: history   Space: record   B: budget   [ ]: MiB   , .: seconds";
 
 /// Distinguish application-frame self-profiling from standalone inspection.
 /// Inspection redraws must not add timestamps to a future game frame.
@@ -62,19 +71,49 @@ struct TextKey {
     detail: String,
 }
 
-/// A reusable timeline panel. The host owns the device, target and submission.
-/// Bars and text are two instanced draws into the same render pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PickRequest {
+    point: [u32; 2],
+    revision: u64,
+    interaction: u64,
+    selecting: bool,
+}
+
+/// A reusable timeline panel on the host's existing device.
+///
+/// Interval placement, scope labels and hit testing use resident GPU records;
+/// only frame/lane metadata and native control text are prepared on the host.
 #[derive(Debug)]
 pub struct ProfilerPanel {
-    capture: Capture,
-    view: TimelineView,
-    timeline: TimelineRenderer,
+    capture: TraceCapture,
+    view: TraceView,
+    timeline: TraceGeometry,
+    chrome: Chrome,
+    glyphs: GpuTextBatch,
     text: TextRunBatch,
+    scopes: Vec<ScopeInfo>,
+    styles: Vec<TraceScopeStyle>,
+    style_filter: String,
+    glyph_ranges: Vec<TraceGlyphRange>,
+    glyph_ids: Vec<u32>,
+    lanes: Vec<LaneLayout>,
+    cpu_rows: Vec<TraceLaneRows>,
+    prepared: Option<(u64, TraceView)>,
+    storage_generation: u64,
+    geometry_revision: u64,
+    inspection_revision: u64,
+    needs_geometry: bool,
     text_key: TextKey,
     text_scratch: TextKey,
     label_scratch: String,
     follow: bool,
     cursor: Option<[u32; 2]>,
+    select_at: Option<[u32; 2]>,
+    selected: Option<TraceHit>,
+    hover_hit: Option<TraceHit>,
+    last_pick: Option<PickRequest>,
+    recorded_pick: Option<(PickRequest, RecordedTraceHit)>,
+    pending_pick: Option<(PickRequest, PendingTraceHit)>,
     editing_filter: bool,
     budget_input: Option<String>,
     budget_error: Option<String>,
@@ -90,7 +129,7 @@ impl ProfilerPanel {
         imaging: &mut Renderer,
         font: &FontData,
         format: wgpu::TextureFormat,
-        capture: Capture,
+        capture: TraceCapture,
         options: PanelOptions,
     ) -> Result<Self> {
         let readouts = ReadoutRenderer::new(
@@ -107,10 +146,15 @@ impl ProfilerPanel {
             ' '..='~',
         )?;
         let text = readouts.text_runs(format)?;
+        let glyphs =
+            readouts.generated_text(format, NonZeroU32::new(65_536).context("glyph capacity")?)?;
+        let storage_generation = capture.generation();
         let mut panel = Self {
             capture,
-            view: TimelineView {
-                clocks: ClockViews::default(),
+            view: TraceView {
+                origin: 0,
+                gpu_anchor: None,
+                gpu_offset: 0,
                 frame: None,
                 duration: INITIAL_DURATION,
                 extent: options.extent,
@@ -120,15 +164,34 @@ impl ProfilerPanel {
                 first_row: 0,
                 collapsed: BTreeSet::new(),
                 filter: String::new(),
-                selected: None,
             },
-            timeline: TimelineRenderer::new(gpu.device, format),
+            timeline: TraceGeometry::new(gpu.device, format),
+            chrome: Chrome::new(gpu.device, format),
+            glyphs,
             text,
+            scopes: Vec::new(),
+            styles: Vec::new(),
+            style_filter: String::new(),
+            glyph_ranges: Vec::new(),
+            glyph_ids: Vec::new(),
+            lanes: Vec::new(),
+            cpu_rows: Vec::new(),
+            prepared: None,
+            storage_generation,
+            geometry_revision: 0,
+            inspection_revision: 0,
+            needs_geometry: true,
             text_key: TextKey::default(),
             text_scratch: TextKey::default(),
             label_scratch: String::new(),
             follow: true,
             cursor: None,
+            select_at: None,
+            selected: None,
+            hover_hit: None,
+            last_pick: None,
+            recorded_pick: None,
+            pending_pick: None,
             editing_filter: false,
             budget_input: None,
             budget_error: None,
@@ -139,19 +202,19 @@ impl ProfilerPanel {
 
     /// Shared capture session for host extensions and self-profiling.
     #[must_use = "Use the capture session."]
-    pub const fn capture(&self) -> &Capture {
+    pub const fn capture(&self) -> &TraceCapture {
         &self.capture
     }
 
     /// Retained history for extensions, inspection and export.
     #[must_use = "Use the history result."]
-    pub fn history(&self) -> Ref<'_, History> {
+    pub fn history(&self) -> Ref<'_, TraceHistory> {
         self.capture.history()
     }
 
     /// Current viewport, including clock origins and filter.
     #[must_use = "Use the view result."]
-    pub const fn view(&self) -> &TimelineView {
+    pub const fn view(&self) -> &TraceView {
         &self.view
     }
 
@@ -165,6 +228,9 @@ impl ProfilerPanel {
         reason = "The validated positive glyph cell size determines physical pixel spacing."
     )]
     pub fn resize(&mut self, extent: [u32; 2]) {
+        if self.view.extent != extent {
+            self.invalidate_inspection();
+        }
         self.view.extent = extent;
         self.view.row_height = (self.text.cell_size()[1].ceil() as u32)
             .saturating_add(6)
@@ -176,6 +242,9 @@ impl ProfilerPanel {
 
     /// Follow the newest interval in each clock domain.
     pub const fn follow_live(&mut self) {
+        if !self.follow {
+            self.invalidate_inspection();
+        }
         self.follow = true;
     }
 
@@ -185,10 +254,52 @@ impl ProfilerPanel {
     }
 
     /// Pause or resume capture; pausing also freezes the viewport.
-    pub fn toggle_recording(&mut self) {
+    ///
+    /// # Errors
+    /// The timestamp ring cannot resume or flush the last epoch.
+    ///
+    /// Call between host submissions, after application scopes have exited.
+    pub fn toggle_recording(&mut self) -> Result<()> {
         let record = !self.capture.recording();
-        self.capture.set_recording(record);
+        self.capture.set_recording(record)?;
+        if !record {
+            // A stationary game may not produce another host frame. Complete
+            // the already-open epoch once, without recording an inspection redraw.
+            self.capture.finish_frame()?;
+        }
+        self.invalidate_inspection();
         self.follow = record;
+        Ok(())
+    }
+
+    /// Fit the entire retained CPU timeline, anchored to the oldest
+    /// available GPU frame in its independent clock domain.
+    ///
+    /// New capture continues, but the selected time range stays fixed.
+    pub fn fit_history(&mut self) {
+        let bounds = {
+            let history = self.capture.history();
+            history
+                .frames()
+                .front()
+                .zip(history.frames().back())
+                .map(|(first, last)| [first.cpu[0], last.cpu[1]])
+        };
+        let Some([start, end]) = bounds else {
+            return;
+        };
+        let anchor = self.capture.gpu_history().and_then(|ring| {
+            ring.frames()
+                .find(|frame| frame.records != 0)
+                .map(|frame| frame.epoch)
+        });
+        self.freeze_view();
+        self.clear_selection();
+        self.view.frame = None;
+        self.view.origin = start;
+        self.view.duration = end.saturating_sub(start).max(10);
+        self.view.gpu_anchor = anchor;
+        self.view.gpu_offset = 0;
     }
 
     /// Return to the default frame-scale live view.
@@ -196,11 +307,10 @@ impl ProfilerPanel {
         self.view.duration = INITIAL_DURATION;
         self.view.first_row = 0;
         self.view.collapsed.clear();
-        self.view.selected = None;
-        for clock in self.view.clocks.iter_mut() {
-            clock.clip = None;
-        }
+        self.clear_selection();
         self.view.frame = None;
+        self.view.gpu_anchor = None;
+        self.view.gpu_offset = 0;
         self.follow_live();
     }
 
@@ -208,9 +318,10 @@ impl ProfilerPanel {
     pub fn begin_budget(&mut self) {
         let limits = self.history_limits();
         self.budget_input = Some(format!(
-            "{} {}",
+            "{} {} {}",
             limits.bytes.get() / (1024 * 1024),
-            limits.duration.as_secs_f64()
+            limits.duration.as_secs_f64(),
+            limits.frames
         ));
         self.budget_error = None;
     }
@@ -255,16 +366,23 @@ impl ProfilerPanel {
                     .ok()?
                     .checked_mul(1024 * 1024)?;
                 let seconds = Duration::try_from_secs_f64(fields.next()?.parse().ok()?).ok()?;
+                let current = self.history_limits();
+                let frames = fields
+                    .next()
+                    .map_or(Some(current.frames), |field| field.parse().ok())?;
                 if seconds.is_zero() || fields.next().is_some() {
                     return None;
                 }
-                Some(HistoryLimits {
+                Some(CaptureOptions {
                     bytes: NonZeroUsize::new(bytes)?,
                     duration: seconds,
+                    frames,
+                    ..current
                 })
             })();
             let Some(limits) = parsed else {
-                self.budget_error = Some("Enter two positive values: MiB seconds".to_owned());
+                self.budget_error =
+                    Some("Enter positive MiB, seconds, optional frame slots".to_owned());
                 return;
             };
             if let Err(error) = self.set_history_limits(limits) {
@@ -279,6 +397,7 @@ impl ProfilerPanel {
     /// Set an event name filter. Empty text displays all intervals.
     pub fn set_filter(&mut self, filter: String) {
         self.view.filter = filter;
+        self.clear_selection();
     }
 
     /// Begin editing the filter with the native keyboard.
@@ -297,11 +416,14 @@ impl ProfilerPanel {
         self.view
             .filter
             .extend(text.chars().filter(|ch| !ch.is_control()));
+        self.clear_selection();
     }
 
     /// Delete one character from the filter.
     pub fn filter_backspace(&mut self) {
-        self.view.filter.pop();
+        if self.view.filter.pop().is_some() {
+            self.clear_selection();
+        }
     }
 
     /// Complete filter editing, optionally clearing the filter.
@@ -309,11 +431,16 @@ impl ProfilerPanel {
         self.editing_filter = false;
         if clear {
             self.view.filter.clear();
+            self.clear_selection();
         }
     }
 
     /// Set hover location in physical pixels.
-    pub const fn hover(&mut self, cursor: Option<[u32; 2]>) {
+    pub fn hover(&mut self, cursor: Option<[u32; 2]>) {
+        if self.cursor != cursor {
+            self.hover_hit = None;
+            self.last_pick = None;
+        }
         self.cursor = cursor;
     }
 
@@ -321,9 +448,7 @@ impl ProfilerPanel {
     /// every clock domain. Zooming disengages automatic following.
     pub fn zoom(&mut self, x: u32, closer: bool) {
         self.freeze_view();
-        for clock in self.view.clocks.iter_mut() {
-            clock.clip = None;
-        }
+        self.invalidate_inspection();
         self.view.frame = None;
         let old = self.view.duration;
         let new = if closer {
@@ -336,44 +461,32 @@ impl ProfilerPanel {
             .saturating_sub(self.view.label_width)
             .max(1);
         let pixel = x.saturating_sub(self.view.label_width).min(width);
-        let shift = |duration| scale_time(duration, pixel, width);
-        for clock in self.view.clocks.iter_mut() {
-            let origin = &mut clock.origin;
-            *origin = if old >= new {
-                origin.saturating_add(shift(old).saturating_sub(shift(new)))
-            } else {
-                origin.saturating_sub(shift(new).saturating_sub(shift(old)))
-            };
-        }
+        let old_offset = self.view.scale_time(pixel, old);
+        let new_offset = self.view.scale_time(pixel, new);
+        let shift =
+            i64::try_from(i128::from(old_offset) - i128::from(new_offset)).unwrap_or_default();
+        self.view.shift(shift);
         self.view.duration = new;
     }
 
     /// Pan the timeline by a signed physical-pixel drag.
     pub fn pan(&mut self, pixels: i64) {
         self.freeze_view();
-        for clock in self.view.clocks.iter_mut() {
-            clock.clip = None;
-        }
+        self.invalidate_inspection();
         self.view.frame = None;
         let width = self.view.extent[0]
             .saturating_sub(self.view.label_width)
             .max(1);
-        let amount = u64::try_from(
-            u128::from(self.view.duration) * u128::from(pixels.unsigned_abs()) / u128::from(width),
-        )
-        .unwrap_or(u64::MAX);
-        for clock in self.view.clocks.iter_mut() {
-            let origin = &mut clock.origin;
-            *origin = if pixels >= 0 {
-                origin.saturating_sub(amount)
-            } else {
-                origin.saturating_add(amount)
-            };
-        }
+        let amount = -i128::from(pixels) * i128::from(self.view.duration) / i128::from(width);
+        self.view.shift(
+            i64::try_from(amount.clamp(i128::from(i64::MIN), i128::from(i64::MAX)))
+                .unwrap_or_default(),
+        );
     }
 
     /// Scroll the flattened nesting rows.
     pub fn scroll_rows(&mut self, rows: i32) {
+        let previous = self.view.first_row;
         if rows >= 0 {
             self.view.first_row = self
                 .view
@@ -386,21 +499,34 @@ impl ProfilerPanel {
                 .saturating_sub(usize::try_from(rows.unsigned_abs()).unwrap_or(usize::MAX));
         }
         self.clamp_scroll();
+        if previous != self.view.first_row {
+            self.invalidate_inspection();
+        }
     }
 
     fn clamp_scroll(&mut self) {
-        let visible = self.view.extent[1]
-            .saturating_sub(self.view.header_height)
-            .div_ceil(self.view.row_height.max(1));
         self.view.first_row = self.view.first_row.min(
             self.view
-                .row_count(&self.capture.history())
-                .saturating_sub(usize::try_from(visible.max(1)).unwrap_or(usize::MAX)),
+                .row_count(&self.lanes)
+                .saturating_sub(self.view.visible_rows().max(1)),
         );
     }
 
-    /// Click a lane header to toggle nesting, or select an exact event.
-    pub fn click(&mut self, [x, y]: [u32; 2]) {
+    const fn invalidate_inspection(&mut self) {
+        self.inspection_revision = self.inspection_revision.wrapping_add(1);
+        self.select_at = None;
+        self.hover_hit = None;
+        self.last_pick = None;
+    }
+
+    const fn clear_selection(&mut self) {
+        self.selected = None;
+        self.invalidate_inspection();
+    }
+
+    /// Click a lane header or request targeted GPU event inspection.
+    pub fn click(&mut self, point: [u32; 2]) {
+        let [x, y] = point;
         if y >= self
             .view
             .header_height
@@ -416,50 +542,27 @@ impl ProfilerPanel {
         if x < self.view.label_width {
             let lane = self
                 .view
-                .rows(&self.capture.history())
+                .rows(&self.lanes)
                 .find(|row| y >= row.y && y - row.y < self.view.row_height)
-                .map(|row| row.lane);
+                .map(|row| row.key);
             if let Some(lane) = lane {
                 if !self.view.collapsed.remove(&lane) {
                     self.view.collapsed.insert(lane);
                 }
                 self.clamp_scroll();
+                self.invalidate_inspection();
             }
-        } else {
-            self.view.selected = self
-                .view
-                .hit(&self.capture.history(), x, y)
-                .map(|(lane, span)| (lane, span.clone()));
-            if self.view.selected.is_some() {
-                self.freeze_view();
-            }
+        } else if y >= self.view.header_height {
+            self.freeze_view();
+            self.clear_selection();
+            self.select_at = Some(point);
         }
     }
 
-    fn frame_view(&mut self, frame: FrameSummary) {
-        self.view.frame = Some(frame.id);
-        self.view.clocks = ClockViews {
-            cpu: Some(ClockView {
-                origin: frame.cpu[0],
-                clip: Some(frame.cpu),
-            }),
-            gpu: None,
-        };
-        let mut duration = frame.duration_ns();
-        if let GpuFrame::Ready(gpu) = frame.gpu {
-            self.view.clocks.gpu = Some(ClockView {
-                origin: gpu[0],
-                clip: Some(gpu),
-            });
-            duration = duration.max(gpu[1].saturating_sub(gpu[0]));
-        }
-        self.view.duration = duration.max(10);
-    }
-
-    fn select_frame(&mut self, frame: FrameSummary) {
+    fn select_frame(&mut self, frame: FrameBoundary) {
         self.freeze_view();
-        self.view.selected = None;
-        self.frame_view(frame);
+        self.clear_selection();
+        self.view.select(frame);
     }
 
     /// Move to an adjacent retained frame.
@@ -470,12 +573,16 @@ impl ProfilerPanel {
             if forward {
                 history
                     .frames()
-                    .find(|frame| current.is_none_or(|id| frame.id > id))
+                    .iter()
+                    .find(|frame| current.is_none_or(|id| frame.epoch > id))
+                    .copied()
             } else {
                 history
                     .frames()
+                    .iter()
                     .rev()
-                    .find(|frame| current.is_none_or(|id| frame.id < id))
+                    .find(|frame| current.is_none_or(|id| frame.epoch < id))
+                    .copied()
             }
         };
         if let Some(frame) = frame {
@@ -485,16 +592,16 @@ impl ProfilerPanel {
 
     /// Inspect or edit the global trace retention budget.
     #[must_use = "Use the configured history limits."]
-    pub fn history_limits(&self) -> HistoryLimits {
-        self.capture.history().limits()
+    pub fn history_limits(&self) -> CaptureOptions {
+        self.capture.options()
     }
 
-    /// Change the retention budget without interrupting capture.
+    /// Change retention; physical ring resizing starts a new storage generation.
     ///
     /// # Errors
     /// Reports an inconsistent retained index.
-    pub fn set_history_limits(&self, limits: HistoryLimits) -> Result<()> {
-        self.capture.set_limits(limits)
+    pub fn set_history_limits(&self, limits: CaptureOptions) -> Result<()> {
+        self.capture.reconfigure(limits)
     }
 
     /// Double or halve the memory or time limit using the native controls.
@@ -524,29 +631,226 @@ impl ProfilerPanel {
     }
 
     fn update_view(&mut self) {
-        let frame = {
-            let history = self.capture.history();
-            if self.follow {
-                history.live_frame()
-            } else {
-                self.view.frame.and_then(|id| history.frame(id))
-            }
-        };
-        if let Some(frame) = frame {
-            self.frame_view(frame);
+        let history = self.capture.history();
+        if self
+            .selected
+            .is_some_and(|hit| history.frame(hit.epoch).is_none())
+        {
+            self.selected = None;
         }
-        self.clamp_scroll();
+        if self
+            .hover_hit
+            .is_some_and(|hit| history.frame(hit.epoch).is_none())
+        {
+            self.hover_hit = None;
+        }
+        if self.follow {
+            if let Some(frame) = history.frames().back().copied() {
+                self.view.select(frame);
+            }
+        } else if let Some(id) = self.view.frame
+            && history.frame(id).is_none()
+        {
+            self.view.frame = None;
+            self.selected = None;
+        }
+        if self
+            .view
+            .gpu_anchor
+            .is_some_and(|id| history.frame(id).is_none())
+        {
+            self.view.gpu_anchor = history.frames().front().map(|frame| frame.epoch);
+            self.view.gpu_offset = 0;
+        }
     }
 
-    /// Prepare retained GPU bars and labels from the completed host frame.
+    fn update_lanes(&mut self) {
+        self.capture.visit_lanes(|info| {
+            let key = LaneKey::Cpu(info.id);
+            if let Err(index) = self.lanes.binary_search_by_key(&key, |lane| lane.key) {
+                self.lanes.insert(
+                    index,
+                    LaneLayout {
+                        key,
+                        name: info.name.clone(),
+                        max_depth: 0,
+                    },
+                );
+            }
+        });
+        let history = self.capture.history();
+        for lane in &mut self.lanes {
+            if let LaneKey::Cpu(id) = lane.key {
+                lane.max_depth = history.max_depth(id);
+            }
+        }
+        if let Some(gpu) = self.capture.gpu_history() {
+            let max_depth = gpu.max_depth();
+            if let Some(lane) = self
+                .lanes
+                .last_mut()
+                .filter(|lane| lane.key == LaneKey::Gpu)
+            {
+                lane.max_depth = max_depth;
+            } else {
+                self.lanes.push(LaneLayout {
+                    key: LaneKey::Gpu,
+                    name: "Graphics queue (independent clock)".into(),
+                    max_depth,
+                });
+            }
+        }
+    }
+
+    fn update_scopes(&mut self) -> Result<()> {
+        let cursor = self.scopes.len();
+        let _ = TraceCapture::visit_scopes_since(cursor, |site| self.scopes.push(site));
+        for site in self.scopes.iter().skip(cursor) {
+            let offset = self.glyph_ids.len();
+            self.glyphs.append_glyph_ids(site.name, &mut self.glyph_ids);
+            self.glyph_ranges.push(TraceGlyphRange {
+                offset: u32::try_from(offset)?,
+                count: u32::try_from(self.glyph_ids.len() - offset)?,
+            });
+            self.styles.push(TraceScopeStyle {
+                color: scope_color(site.id),
+                visible: 1,
+            });
+        }
+        let changed = self.style_filter != self.view.filter;
+        let start = if changed { 0 } else { cursor };
+        for (site, style) in self.scopes[start..].iter().zip(&mut self.styles[start..]) {
+            style.visible = u32::from(site.name.contains(&self.view.filter));
+        }
+        if changed {
+            self.style_filter.clone_from(&self.view.filter);
+        }
+        Ok(())
+    }
+
+    fn prepare_geometry(&mut self, gpu: GpuContext<'_>) -> Result<()> {
+        let revision = self.capture.revision();
+        let changed = self
+            .prepared
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != revision);
+        if changed {
+            self.update_view();
+            self.update_lanes();
+            self.clamp_scroll();
+        }
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|(previous, view)| *previous == revision && view == &self.view)
+        {
+            return Ok(());
+        }
+        self.update_scopes()?;
+        let history = self.capture.history();
+        let gpu_history = self.capture.gpu_history();
+        let gpu_rows = self.view.lane_rows(&self.lanes, &mut self.cpu_rows);
+        let device_view = gpu_history
+            .as_deref()
+            .zip(gpu_rows)
+            .and_then(|(ring, rows)| {
+                let anchor_epoch = self.view.gpu_anchor?;
+                let start = ns_to_ticks(self.view.gpu_offset, ring.period_ns());
+                let end_ns = self
+                    .view
+                    .gpu_offset
+                    .saturating_add(i64::try_from(self.view.duration).unwrap_or(i64::MAX));
+                Some(TraceGpuView {
+                    ring,
+                    anchor_epoch,
+                    ticks: [
+                        start,
+                        ns_to_ticks(end_ns, ring.period_ns()).max(start.saturating_add(1)),
+                    ],
+                    frame_only: self.view.frame.is_some(),
+                    first_depth: rows.first_depth,
+                    count: rows.count,
+                    top: rows.top,
+                })
+            });
+        self.chrome
+            .prepare(gpu, &history, &self.view, &self.lanes)?;
+        self.timeline.prepare(
+            gpu,
+            TraceScene {
+                history: &history,
+                view: TraceViewport {
+                    origin_ns: self.view.origin,
+                    duration_ns: self.view.duration,
+                    extent: self.view.extent,
+                    left: self.view.label_width,
+                    row_height: self.view.row_height,
+                },
+                rows: &self.cpu_rows,
+                styles: &self.styles,
+                gpu: device_view,
+            },
+        )?;
+        self.prepared = Some((revision, self.view.clone()));
+        self.geometry_revision = self.geometry_revision.wrapping_add(1);
+        self.needs_geometry = true;
+        Ok(())
+    }
+
+    /// Whether a targeted inspection needs nonblocking device progress.
+    #[must_use = "Schedule another redraw while inspection is pending"]
+    pub const fn inspection_pending(&self) -> bool {
+        self.pending_pick.is_some()
+    }
+
+    fn collect_inspection(&mut self, device: &wgpu::Device) -> Result<()> {
+        if let Some((request, pending)) = &mut self.pending_pick {
+            device.poll(wgpu::PollType::Poll)?;
+            if let TracePick::Ready(hit) = pending.try_take()? {
+                if request.interaction == self.inspection_revision {
+                    let retained =
+                        hit.filter(|hit| self.capture.history().frame(hit.epoch).is_some());
+                    if request.selecting {
+                        if self.select_at == Some(request.point) {
+                            self.selected = retained;
+                            self.select_at = None;
+                        }
+                    } else if self.cursor == Some(request.point) {
+                        // Live hover intentionally reports the last submitted
+                        // view, not a fictional hit on the not-yet-drawn frame.
+                        self.hover_hit = retained;
+                    }
+                }
+                self.pending_pick = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Prepare metadata and GPU bindings for the previous completed frame.
     ///
     /// # Errors
-    /// Reports GPU capacity or invalid target dimensions.
+    /// Device allocation or targeted inspection failure.
     pub fn prepare(&mut self, gpu: GpuContext<'_>, mode: OverlayMode) -> Result<()> {
-        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler prepare");
-        self.update_view();
-        self.timeline
-            .prepare(gpu.device, gpu.queue, &self.capture.history(), &self.view)?;
+        trace_scope_if!(mode == OverlayMode::Frame, "Profiler prepare");
+        let generation = self.capture.generation();
+        if generation != self.storage_generation {
+            self.timeline.reset();
+            self.lanes.clear();
+            self.view.collapsed.clear();
+            self.pending_pick = None;
+            self.recorded_pick = None;
+            self.clear_selection();
+            self.prepared = None;
+            self.storage_generation = generation;
+            self.view.frame = None;
+            self.view.gpu_anchor = None;
+            self.view.gpu_offset = 0;
+            self.view.origin = 0;
+            self.follow = self.capture.recording();
+        }
+        self.collect_inspection(gpu.device)?;
+        self.prepare_geometry(gpu)?;
         let mut key = std::mem::take(&mut self.text_scratch);
         self.fill_text_key(&mut key)?;
         if self.text_key != key {
@@ -559,80 +863,97 @@ impl ProfilerPanel {
 
     fn fill_text_key(&self, key: &mut TextKey) -> Result<()> {
         let history = self.capture.history();
-        key.generation = self.timeline.generation();
+        let stats = self.capture.stats();
+        let options = self.capture.options();
+        key.generation = self.geometry_revision;
         key.status.clear();
         key.detail.clear();
-        let state = if self.capture.recording() {
+        let recording = if self.capture.recording() {
             "REC"
         } else {
             "PAUSED"
         };
         let follow = if self.follow { "LIVE" } else { "VIEW FROZEN" };
-        let limits = history.limits();
-        write!(key.status, "{state} {follow} ")?;
+        write!(key.status, "{recording} {follow} ")?;
         if let Some(frame) = self.view.frame.and_then(|id| history.frame(id)) {
-            let latest = history.frames().next_back().map_or(frame.id, |f| f.id);
-            let gpu = match frame.gpu {
-                GpuFrame::Pending => "GPU pending",
-                GpuFrame::Ready(_) => "GPU ready",
-                GpuFrame::Unavailable => "GPU unavailable",
-            };
+            let gpu = self.capture.gpu_history().is_some_and(|ring| {
+                ring.frame(frame.epoch)
+                    .is_some_and(|block| block.records > 0)
+            });
             write!(
                 key.status,
-                "#{} {} {gpu} (lag {}, omitted {})",
-                frame.id,
-                DurationDisplay(frame.duration_ns()),
-                latest.saturating_sub(frame.id),
-                frame.lost_spans
+                "#{} {} {} (omitted {})",
+                frame.epoch,
+                DurationDisplay(duration(frame)),
+                if gpu {
+                    "GPU resident"
+                } else {
+                    "GPU unavailable"
+                },
+                frame.omitted
             )?;
         } else {
             key.status.push_str("timeline");
         }
         write!(
             key.status,
-            " | {} lanes | {} / {} MiB, {}s | GPU lost {} | omitted {} | expired {} | filter: {}{}",
-            history.lanes().len(),
-            history.bytes().div_ceil(1024 * 1024),
-            limits.bytes.get() / (1024 * 1024),
-            limits.duration.as_secs_f64(),
-            history.gpu_dropped(),
-            history.lost_spans(),
-            history.expired(),
+            " | {} lanes | {} / {} MiB ({}s / {} frames) | lost CPU {} GPU {} | expired {} | filter: {}{}",
+            stats.lanes,
+            stats.allocated_bytes.div_ceil(1024 * 1024),
+            options.bytes.get() / (1024 * 1024),
+            options.duration.as_secs_f64(),
+            options.frames,
+            stats.omitted_cpu,
+            stats.omitted_gpu,
+            stats.expired_cpu,
             self.view.filter,
             if self.editing_filter { "_" } else { "" }
         )?;
         if let Some(input) = &self.budget_input {
             write!(
                 key.detail,
-                "Budget MiB seconds > {input}_   Enter: apply   Esc: cancel   Ctrl+A: clear   {}",
+                "Budget MiB seconds frames > {input}_   Resize resets history   Enter: apply   Esc: cancel   {}",
                 self.budget_error.as_deref().unwrap_or("")
             )?;
-        } else {
-            let selected = self
-                .view
-                .selected
-                .as_ref()
-                .map(|(lane, span)| (*lane, span))
-                .or_else(|| self.cursor.and_then(|[x, y]| self.view.hit(&history, x, y)));
-            if let Some((lane, span)) = selected {
-                let info = history.lanes()[lane].info();
-                write!(
-                    key.detail,
-                    "{}  |  {}  |  {}  |  depth {}  |  {} clock  |  {}",
-                    info.name,
-                    span.name(),
-                    DurationDisplay(span.end.saturating_sub(span.start)),
-                    span.depth,
-                    if info.clock == Clock::Cpu {
-                        "host"
-                    } else {
-                        "independent"
-                    },
-                    span.location()
-                )?;
+        } else if let Some(hit) = self.selected.or(self.hover_hit) {
+            let site = self.scopes.get(hit.scope_id as usize).copied();
+            let name = site.map_or("unregistered scope", |site| site.name);
+            let elapsed = hit.timestamps[1].saturating_sub(hit.timestamps[0]);
+            let (clock, elapsed) = if hit.clock == 0 {
+                ("CPU", elapsed)
             } else {
-                key.detail.push_str(CONTROLS);
+                (
+                    "GPU*",
+                    ticks_to_ns(
+                        elapsed,
+                        self.capture
+                            .gpu_history()
+                            .map_or(1.0, |ring| ring.period_ns()),
+                    ),
+                )
+            };
+            let lane = if hit.clock == 0 {
+                self.lanes
+                    .iter()
+                    .find(|lane| lane.key == LaneKey::Cpu(hit.lane))
+                    .map_or("", |lane| lane.name.as_ref())
+            } else {
+                "Graphics queue"
+            };
+            write!(
+                key.detail,
+                "{clock} {lane} | {name} | {} | depth {} | frame {}",
+                DurationDisplay(elapsed),
+                hit.depth,
+                hit.epoch
+            )?;
+            if let Some(site) = site.filter(|site| !site.file.is_empty()) {
+                write!(key.detail, " | {}:{}", site.file, site.line)?;
             }
+        } else if self.select_at.is_some() {
+            key.detail.push_str("Inspecting selected event...");
+        } else {
+            key.detail.push_str(CONTROLS);
         }
         Ok(())
     }
@@ -680,32 +1001,29 @@ impl ProfilerPanel {
                 MUTED,
             )?;
         }
-        let history = self.capture.history();
-        for row in self.view.rows(&history) {
-            let lane = &history.lanes()[row.lane];
+        for row in self.view.rows(&self.lanes) {
+            let lane = self
+                .lanes
+                .iter()
+                .find(|lane| lane.key == row.key)
+                .context("missing visible lane")?;
             let y = row.y as f32;
-            let prefix = match lane.info().kind {
-                LaneKind::Cpu => "CPU",
-                LaneKind::Gpu => {
-                    if lane.info().clock == Clock::Cpu {
-                        "GPU"
-                    } else {
-                        "GPU*"
-                    }
-                }
+            let prefix = if row.key == LaneKey::Gpu {
+                "GPU*"
+            } else {
+                "CPU"
             };
-            let first = lane.depths().next().unwrap_or(0);
             self.label_scratch.clear();
-            if row.depth == first {
+            if row.depth == 0 {
                 write!(
                     self.label_scratch,
                     "{prefix} {} {}",
-                    if self.view.collapsed.contains(&row.lane) {
+                    if self.view.collapsed.contains(&row.key) {
                         "+"
                     } else {
                         "-"
                     },
-                    lane.info().name
+                    lane.name
                 )?;
             } else {
                 write!(self.label_scratch, "    depth {}", row.depth)?;
@@ -713,27 +1031,78 @@ impl ProfilerPanel {
             self.text.cached_text(
                 [8.0, y, label_width - 4.0, (y + row_height).min(h)],
                 &self.label_scratch,
-                if lane.info().kind == LaneKind::Gpu {
+                if row.key == LaneKey::Gpu {
                     ACCENT
                 } else {
                     WHITE
                 },
             )?;
         }
-        for label in self.timeline.labels() {
-            let [x0, y0, x1, y1] = label.bounds;
-            self.text
-                .cached_text([x0 + 4.0, y0, x1 - 3.0, y1], label.span.name(), WHITE)?;
-        }
         self.text.prepare()?;
         Ok(())
     }
 
-    /// Encode the profiler into one render pass, including its own GPU timing.
-    /// The caller resolves the shared GPU queries before submitting the encoder.
+    fn encode_trace_geometry(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<()> {
+        if !self.needs_geometry {
+            return Ok(());
+        }
+        let target = self.glyphs.begin(encoder, self.view.extent)?;
+        self.timeline.encode(
+            gpu,
+            encoder,
+            Some(TraceLabels {
+                ranges: &self.glyph_ranges,
+                ids: &self.glyph_ids,
+                output: TraceLabelOutput {
+                    cells: target.cells,
+                    arguments: target.arguments,
+                    capacity: target.capacity,
+                    cell_size: target.cell_size,
+                    color: u32::from_le_bytes(WHITE),
+                },
+            }),
+        )?;
+        self.needs_geometry = false;
+        Ok(())
+    }
+
+    fn encode_inspection(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<()> {
+        if self.pending_pick.is_some() || self.recorded_pick.is_some() {
+            return Ok(());
+        }
+        let selecting = self.select_at.is_some();
+        let Some(point) = self.select_at.or(self.cursor) else {
+            return Ok(());
+        };
+        if point[0] < self.view.label_width || point[1] < self.view.header_height {
+            return Ok(());
+        }
+        let request = PickRequest {
+            point,
+            revision: self.geometry_revision,
+            interaction: self.inspection_revision,
+            selecting,
+        };
+        if self.last_pick != Some(request) {
+            let recorded = self.timeline.encode_pick(gpu, encoder, point)?;
+            self.recorded_pick = Some((request, recorded));
+            self.last_pick = Some(request);
+        }
+        Ok(())
+    }
+
+    /// Encode GPU preparation and a single timeline render pass.
     ///
     /// # Errors
-    /// Reports resource preparation errors.
+    /// GPU resource preparation or targeted inspection failure.
     pub fn encode(
         &mut self,
         gpu: GpuContext<'_>,
@@ -742,57 +1111,133 @@ impl ProfilerPanel {
         load: wgpu::LoadOp<wgpu::Color>,
         mode: OverlayMode,
     ) -> Result<()> {
-        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler panel");
+        trace_scope_if!(mode == OverlayMode::Frame, "Profiler panel");
         self.prepare(gpu, mode)?;
-        let profiler = match mode {
-            OverlayMode::Frame => self.capture.gpu_profiler(),
-            OverlayMode::Inspection => None,
-        };
-        let query = profiler
-            .as_ref()
-            .map(|profiler| profiler.begin_pass_query("Profiler overlay", encoder));
-        {
-            puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler encode");
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("profiler timeline and labels"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                timestamp_writes: query
-                    .as_ref()
-                    .and_then(yarugc_engine::profiler::wgpu_profiler::GpuProfilerQuery::render_pass_timestamp_writes),
-                ..Default::default()
-            });
-            self.draw(&mut pass);
+        if self.view.extent.contains(&0) {
+            return Ok(());
         }
-        if let Some((profiler, query)) = profiler.as_ref().zip(query) {
-            profiler.end_query(encoder, query);
+        let capture = self.capture.clone();
+        let traced = (mode == OverlayMode::Frame).then_some(&capture);
+        TraceCapture::encode_gpu(traced, "Profiler GPU preparation", encoder, |encoder| {
+            self.encode_trace_geometry(gpu, encoder)?;
+            self.encode_inspection(gpu, encoder)
+        })?;
+        if mode == OverlayMode::Frame {
+            capture.with_gpu_frame(|frame| {
+                let timestamp_writes = frame
+                    .and_then(|frame| frame.pass_timestamps("Profiler overlay"))
+                    .map(GpuPassTimestamps::render);
+                self.render_pass(encoder, target, load, timestamp_writes);
+            });
+        } else {
+            self.render_pass(encoder, target, load, None);
         }
         Ok(())
     }
 
-    /// Draw both timeline and labels directly into the same host render pass.
+    fn render_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("profiler timeline and labels"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            timestamp_writes,
+            ..Default::default()
+        });
+        self.draw(&mut pass);
+    }
+
+    /// Call after submitting the encoder containing the panel. Mapping is
+    /// limited to an explicitly requested 48-byte event inspection.
+    ///
+    /// # Errors
+    /// The diagnostic result could not begin mapping.
+    pub fn after_submit(&mut self) -> Result<()> {
+        if let Some((request, recorded)) = self.recorded_pick.take() {
+            self.pending_pick = Some((request, recorded.begin()?));
+        }
+        Ok(())
+    }
+
+    /// Draw chrome, resident bars, generated labels and native control text.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.chrome.draw(pass);
         self.timeline.draw(pass);
+        self.glyphs.draw(pass);
         self.text.draw(pass);
     }
 
-    /// Submitted rectangle instances and candidate glyph cells.
-    #[must_use = "Use the instance counts result."]
-    pub const fn instance_counts(&self) -> [u32; 2] {
-        [self.timeline.instance_count(), self.text.cell_count()]
+    /// Candidate interval records and static chrome rectangle count.
+    #[must_use = "Use diagnostic candidate counts"]
+    pub fn candidate_counts(&self) -> [u32; 2] {
+        [self.timeline.candidate_count(), self.chrome.count()]
+    }
+
+    /// Compute dispatches submitted to prepare the interval geometry.
+    #[must_use = "Use dispatch count to measure command batching"]
+    pub fn interval_dispatches(&self) -> usize {
+        self.timeline.dispatch_count()
+    }
+
+    /// Actual rectangle instances after GPU screen-space reduction.
+    #[must_use = "Use the submitted interval instance count"]
+    pub fn interval_instances(&self) -> u32 {
+        self.timeline.instance_count()
     }
 }
 
-fn scale_time(duration: u64, pixel: u32, width: u32) -> u64 {
-    u64::try_from(u128::from(duration) * u128::from(pixel) / u128::from(width.max(1)))
-        .unwrap_or(u64::MAX)
+const fn scope_color(id: u32) -> u32 {
+    const COLORS: [[u8; 4]; 8] = [
+        [65, 122, 161, 255],
+        [101, 111, 176, 255],
+        [40, 128, 116, 255],
+        [154, 104, 77, 255],
+        [115, 93, 154, 255],
+        [88, 125, 84, 255],
+        [146, 85, 117, 255],
+        [85, 121, 142, 255],
+    ];
+    u32::from_le_bytes(COLORS[(id.wrapping_mul(0x9e37_79b9) >> 29) as usize])
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "The device timestamp period is an f32 calibration factor."
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Rounded relative ticks saturate to the native signed range."
+)]
+fn ns_to_ticks(ns: i64, period: f32) -> i64 {
+    (ns as f64 / f64::from(period)).round() as i64
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Device timestamp period is an f32 calibration factor."
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Rounded relative duration saturates to the native unsigned range."
+)]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "Timestamp periods and durations are positive."
+)]
+fn ticks_to_ns(ticks: u64, period: f32) -> u64 {
+    (ticks as f64 * f64::from(period)).round() as u64
 }
 
 struct DurationDisplay(u64);

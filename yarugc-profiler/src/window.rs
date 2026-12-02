@@ -15,7 +15,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::Renderer;
-use yarugc_engine::{gpu_work::GpuContext, profiler::Capture};
+use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 
@@ -139,7 +139,7 @@ impl ProfilerWindow {
         gpu: GpuContext<'_>,
         imaging: &mut Renderer,
         font: &FontData,
-        capture: Capture,
+        capture: TraceCapture,
         mut options: PanelOptions,
     ) -> Result<Self> {
         let size = target.window.inner_size();
@@ -199,7 +199,9 @@ impl ProfilerWindow {
     pub fn request_refresh(&self, now: Instant) -> Option<Instant> {
         if self.occluded
             || self.panel.view().extent.contains(&0)
-            || (!self.configure && self.displayed == Some(self.snapshot()))
+            || (!self.configure
+                && self.displayed == Some(self.snapshot())
+                && !self.panel.inspection_pending())
         {
             return None;
         }
@@ -212,7 +214,7 @@ impl ProfilerWindow {
 
     fn snapshot(&self) -> (u64, bool) {
         (
-            self.panel.history().revision(),
+            self.panel.capture().revision(),
             self.panel.capture().recording(),
         )
     }
@@ -341,7 +343,7 @@ impl ProfilerWindow {
         } else {
             match &event.logical_key {
                 Key::Named(NamedKey::Space) if !event.repeat => {
-                    self.panel.toggle_recording();
+                    self.panel.toggle_recording()?;
                 }
                 Key::Named(NamedKey::Home) => self.panel.reset_view(),
                 Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
@@ -350,6 +352,9 @@ impl ProfilerWindow {
                 Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
                 Key::Character(c) if c.eq_ignore_ascii_case("f") => {
                     self.panel.follow_live();
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                    self.panel.fit_history();
                 }
                 Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
                 Key::Character(c) if c.eq_ignore_ascii_case("b") => {
@@ -375,22 +380,40 @@ impl ProfilerWindow {
         Ok(())
     }
 
-    /// Render directly into the swapchain with no blocking device poll.
+    /// Finish one host frame, drawing the previous completed history when due.
+    ///
+    /// When the overlay presents, append capture publication to its existing
+    /// command encoder. If presentation is skipped, publish the trace alone.
+    /// The caller must not finish the same host frame again.
     ///
     /// # Errors
-    /// Reports resource preparation errors or unrecoverable surface loss.
-    pub fn redraw(&mut self, mode: OverlayMode) -> Result<()> {
+    /// Reports capture, resource preparation or surface failures.
+    pub fn finish_host_frame(&mut self) -> Result<()> {
+        if !self.redraw(OverlayMode::Frame)? {
+            self.panel.capture().finish_frame()?;
+        }
+        Ok(())
+    }
+
+    fn redraw(&mut self, mode: OverlayMode) -> Result<bool> {
         if self.occluded || self.panel.view().extent.contains(&0) {
-            return Ok(());
+            return Ok(false);
         }
         let now = Instant::now();
         let snapshot = self.snapshot();
         if mode == OverlayMode::Frame
-            && (!self.cadence.due(now) || (!self.configure && self.displayed == Some(snapshot)))
+            && (!self.cadence.due(now)
+                || (!self.configure
+                    && self.displayed == Some(snapshot)
+                    && !self.panel.inspection_pending()))
         {
-            return Ok(());
+            return Ok(false);
         }
-        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler window");
+        let timing = if mode == OverlayMode::Frame {
+            trace_scope_guard!("Profiler window encode")
+        } else {
+            None
+        };
         if self.configure {
             self.target
                 .surface
@@ -405,12 +428,12 @@ impl ProfilerWindow {
             }
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
                 self.cadence.defer(Instant::now());
-                return Ok(());
+                return Ok(false);
             }
             CurrentSurfaceTexture::Outdated => {
                 self.configure = true;
                 self.cadence.defer(Instant::now());
-                return Ok(());
+                return Ok(false);
             }
             other => anyhow::bail!("profiler swapchain failed: {other:?}"),
         };
@@ -438,15 +461,18 @@ impl ProfilerWindow {
             }),
             mode,
         )?;
+        drop(timing);
         if mode == OverlayMode::Frame {
-            self.panel.capture().resolve_gpu(&mut encoder);
+            self.panel.capture().submit_frame(encoder)?;
+        } else {
+            self.queue.submit([encoder.finish()]);
         }
-        self.queue.submit([encoder.finish()]);
+        self.panel.after_submit()?;
         self.target.window.pre_present_notify();
         self.queue.present(frame);
         self.displayed = Some(snapshot);
         self.cadence.presented(now, mode);
-        Ok(())
+        Ok(true)
     }
 }
 
