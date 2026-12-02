@@ -16,10 +16,6 @@ pub enum LaneKey {
 }
 
 #[derive(Clone, Debug)]
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared profiler internals must stay crate-visible; public declarations conflict with unreachable_pub."
-)]
 pub(crate) struct LaneLayout {
     pub key: LaneKey,
     pub name: Box<str>,
@@ -27,10 +23,6 @@ pub(crate) struct LaneLayout {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared profiler internals must stay crate-visible; public declarations conflict with unreachable_pub."
-)]
 pub(crate) struct Row {
     pub key: LaneKey,
     pub depth: u32,
@@ -219,10 +211,6 @@ impl TraceView {
     }
 }
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared profiler internals must stay crate-visible; public declarations conflict with unreachable_pub."
-)]
 pub(crate) const fn duration(frame: FrameBoundary) -> u64 {
     frame.cpu[1].saturating_sub(frame.cpu[0])
 }
