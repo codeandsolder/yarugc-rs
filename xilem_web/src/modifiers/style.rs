@@ -352,9 +352,9 @@ impl Styles {
     pub fn update_with_modify_style<T: PartialEq>(
         this: &mut Modifier<'_, Self>,
         name: &'static str,
-        prev: &T,
-        next: &T,
-        create_modifier: impl FnOnce(Option<&CowStr>, &T) -> StyleModifier,
+        prev: T,
+        next: T,
+        create_modifier: impl FnOnce(Option<&CowStr>, T) -> StyleModifier,
     ) {
         if this.flags.was_created() {
             Self::push(this, create_modifier(this.modifier.get_style(name), next));
@@ -470,19 +470,23 @@ impl<E, State, Action> Rotate<E, State, Action> {
     }
 }
 
-#[cfg_attr(
-    target_pointer_width = "64",
-    expect(
-        clippy::trivially_copy_pass_by_ref,
-        reason = "Needs to fit the generic signature of Styles::update_with_modify_style"
-    )
-)]
-fn rotate_transform_modifier(transform: Option<&CowStr>, radians: &f64) -> StyleModifier {
-    let value = transform.map_or_else(
-        || format!("rotate({radians}rad)"),
-        |transform| format!("{transform} rotate({radians}rad)"),
-    );
+// The CSS keyword 'none' is the identity transform, not a transform
+// function. Concatenating it with a function invalidates the declaration.
+fn append_transform(
+    transform: Option<&CowStr>,
+    function: std::fmt::Arguments<'_>,
+) -> StyleModifier {
+    let value = match transform.map(|value| value.trim()) {
+        Some(prefix) if !prefix.is_empty() && !prefix.eq_ignore_ascii_case("none") => {
+            format!("{prefix} {function}")
+        }
+        _ => function.to_string(),
+    };
     StyleModifier::Set("transform".into(), CowStr::from(value))
+}
+
+fn rotate_transform_modifier(transform: Option<&CowStr>, radians: f64) -> StyleModifier {
+    append_transform(transform, format_args!("rotate({radians}rad)"))
 }
 
 impl<V, State, Action> ViewMarker for Rotate<V, State, Action> {}
@@ -503,7 +507,7 @@ where
         let styles = &mut element.modifier();
         Styles::push(
             styles,
-            rotate_transform_modifier(styles.modifier.get_style("transform"), &self.radians),
+            rotate_transform_modifier(styles.modifier.get_style("transform"), self.radians),
         );
         (element, state)
     }
@@ -523,8 +527,8 @@ where
             Styles::update_with_modify_style(
                 &mut styles,
                 "transform",
-                &prev.radians,
-                &self.radians,
+                prev.radians,
+                self.radians,
                 rotate_transform_modifier,
             );
         });
@@ -591,12 +595,8 @@ impl<E, State, Action> Scale<E, State, Action> {
     }
 }
 
-fn scale_transform_modifier(transform: Option<&CowStr>, scale: &ScaleValue) -> StyleModifier {
-    let value = transform.map_or_else(
-        || format!("scale({scale})"),
-        |transform| format!("{transform} scale({scale})"),
-    );
-    StyleModifier::Set("transform".into(), CowStr::from(value))
+fn scale_transform_modifier(transform: Option<&CowStr>, scale: ScaleValue) -> StyleModifier {
+    append_transform(transform, format_args!("scale({scale})"))
 }
 
 impl<E, State, Action> ViewMarker for Scale<E, State, Action> {}
@@ -617,7 +617,7 @@ where
         let styles = &mut element.modifier();
         Styles::push(
             styles,
-            scale_transform_modifier(styles.modifier.get_style("transform"), &self.value),
+            scale_transform_modifier(styles.modifier.get_style("transform"), self.value),
         );
         (element, state)
     }
@@ -637,8 +637,8 @@ where
             Styles::update_with_modify_style(
                 styles,
                 "transform",
-                &prev.value,
-                &self.value,
+                prev.value,
+                self.value,
                 scale_transform_modifier,
             );
         });
@@ -650,6 +650,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transforms_compose_after_identity_and_preserve_order() {
+        for identity in ["", "none", " NoNe "] {
+            assert_eq!(
+                rotate_transform_modifier(Some(&CowStr::from(identity)), 0.5),
+                StyleModifier::Set("transform".into(), "rotate(0.5rad)".into()),
+                "identity prefix must not invalidate the declaration",
+            );
+        }
+        let rotation = CowStr::from("rotate(0.5rad)");
+        assert_eq!(
+            scale_transform_modifier(Some(&rotation), ScaleValue::Uniform(2.0)),
+            StyleModifier::Set("transform".into(), "rotate(0.5rad) scale(2)".into()),
+            "transform functions must preserve view order",
+        );
+    }
 
     #[test]
     fn equivalent_hash_maps_have_the_same_modifier_order() {
