@@ -3,6 +3,8 @@
 
 //! Shared scene resolution and GPU reconstruction, before native UI composition.
 
+mod depth_motion;
+pub use depth_motion::{DepthMotion, DepthMotionParams};
 mod present;
 pub use present::ScenePresenter;
 mod resolve;

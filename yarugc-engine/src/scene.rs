@@ -21,6 +21,8 @@ pub struct SceneConfig {
     pub clear_color: wgpu::Color,
     /// Depth clear value (one for normal depth, zero for reverse depth).
     pub clear_depth: f32,
+    /// Keep a single-sample depth texture readable for postprocessing.
+    pub retain_depth: bool,
 }
 
 impl SceneConfig {
@@ -32,6 +34,10 @@ impl SceneConfig {
         ensure!(
             matches!(self.samples, 1 | 2 | 4 | 8 | 16),
             "invalid scene sample count"
+        );
+        ensure!(
+            !self.retain_depth || self.samples == 1,
+            "readable depth requires single sampling"
         );
         ensure!(
             !self.color.is_depth_stencil_format() && self.depth.has_depth_aspect(),
@@ -73,7 +79,7 @@ impl SceneAttachments {
     /// Rejects invalid dimensions or structurally invalid configuration.
     pub fn new(device: &wgpu::Device, extent: [u32; 2], config: SceneConfig) -> Result<Self> {
         config.validate(extent, device.limits().max_texture_dimension_2d)?;
-        let attachment = |label, format| {
+        let attachment = |label, format, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -86,17 +92,28 @@ impl SceneAttachments {
                     sample_count: config.samples,
                     dimension: wgpu::TextureDimension::D2,
                     format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    usage,
                     view_formats: &[],
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
+        let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let depth_usage = if config.retain_depth {
+            render | wgpu::TextureUsages::TEXTURE_BINDING
+        } else {
+            render
+        };
         Ok(Self {
             color: (config.samples > 1)
-                .then(|| attachment("scene multisample color", config.color)),
-            depth: attachment("scene depth", config.depth),
+                .then(|| attachment("scene multisample color", config.color, render)),
+            depth: attachment("scene depth", config.depth, depth_usage),
             config,
         })
+    }
+
+    /// Sampleable single-sample scene depth, if requested at allocation.
+    pub fn readable_depth(&self) -> Option<&wgpu::TextureView> {
+        self.config.retain_depth.then_some(&self.depth)
     }
 
     /// Begin a clear-and-render pass, resolving multisampled color if enabled.
@@ -175,7 +192,11 @@ impl SceneAttachments {
                 view: &self.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(self.config.clear_depth),
-                    store: wgpu::StoreOp::Discard,
+                    store: if self.config.retain_depth {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
                 }),
                 stencil_ops: None,
             }),
@@ -290,6 +311,7 @@ mod tests {
             samples: 4,
             clear_color: wgpu::Color::BLACK,
             clear_depth: 1.0,
+            retain_depth: false,
         };
         assert!(config.validate([8, 8], 16).is_ok(), "valid scene rejected");
         assert!(

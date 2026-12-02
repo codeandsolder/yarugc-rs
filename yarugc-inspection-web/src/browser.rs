@@ -224,6 +224,7 @@ pub async fn create_viewport(
         samples: graphics.samples,
         clear_color: BACKGROUND,
         clear_depth: 1.,
+        retain_depth: false,
     };
     let mut scene = Scene {
         renderer: InspectionRenderer::new(&device, scene_config, temporal(graphics)),
