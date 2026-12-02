@@ -21,7 +21,8 @@ planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "585d9f9
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nalgebra = "0.35.0"
-profiling = "1.0.18"
+puffin = "0.20.0"
+wgpu-profiler = "0.28.0"
 rayon = "1.11"
 tokio = { version = "1.48", features = ["rt", "sync", "macros"] }
 

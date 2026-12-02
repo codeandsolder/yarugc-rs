@@ -37,6 +37,16 @@ fn cached_window_and_dynamic_layer_on_host_device() {
 #[cfg(feature = "readouts")]
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
+fn gpu_positioned_text_runs() {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    pollster::block_on(host_contract::exercise_text_runs(&device, &queue));
+}
+
+#[cfg(feature = "readouts")]
+#[test]
+#[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn fixed_readouts_share_one_dynamic_layer() {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();

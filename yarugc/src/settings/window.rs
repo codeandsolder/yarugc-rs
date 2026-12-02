@@ -6,13 +6,13 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use masonry::widgets::Passthrough;
 use masonry_core::app::{RenderRootOptions, RenderRootSignal};
 use masonry_core::core::{ErasedAction, Handled, TextEvent, WidgetId};
 use xilem_masonry::core::{
     DynMessage, MessageCtx, MessageResult, ProxyError, RawProxy, SendMessage, View, ViewId,
     ViewPathTracker,
 };
-use xilem_masonry::masonry::widgets::Passthrough;
 use xilem_masonry::{InitialRootWidget, MasonryRoot, ViewCtx};
 
 use crate::CachedWindow;

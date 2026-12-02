@@ -13,11 +13,12 @@ readme = "README.md"
 [features]
 default = []
 readouts = ["dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
-settings = ["dep:xilem_masonry", "dep:serde", "dep:keyboard-types"]
+settings = ["dep:xilem_masonry", "dep:serde", "dep:keyboard-types", "dep:masonry"]
 
 [dependencies]
 thiserror = "2.0.18"
-bytemuck = "1.25.0"
+bytemuck = { version = "1.25.0", features = ["derive"] }
+masonry = { workspace = true, optional = true }
 masonry_core.workspace = true
 masonry_imaging.workspace = true
 wgpu.workspace = true
