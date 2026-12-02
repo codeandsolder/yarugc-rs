@@ -53,18 +53,41 @@ struct PublishedSpan {
     hard_break_end: bool,
 }
 
+// A publication pass has one output and node allocator. The previous node
+// stays pending until its next-on-line link is known.
+struct SpanPublication<'a, F> {
+    target: TextAccessibilityTarget<'a>,
+    next_node_id: F,
+    spans_started: usize,
+    previous: Option<(NodeId, Node)>,
+}
+
+impl<F: FnMut() -> NodeId> SpanPublication<'_, F> {
+    fn flush_line(&mut self) {
+        if let Some((id, node)) = self.previous.take() {
+            self.target.update.nodes.push((id, node));
+            self.target.parent.push_child(id);
+        }
+    }
+}
+
 impl LayoutAccessibility {
     /// Publish the layout's text runs. `text` must be the source of `layout`.
     pub fn build_nodes<B: Brush>(
         &mut self,
         text: &str,
         layout: &Layout<B>,
-        mut target: TextAccessibilityTarget<'_>,
-        mut next_node_id: impl FnMut() -> NodeId,
+        target: TextAccessibilityTarget<'_>,
+        next_node_id: impl FnMut() -> NodeId,
         set_brush_properties: impl Fn(&mut Node, &Style<B>),
     ) {
         self.span_by_id.clear();
-        let mut spans_started = 0;
+        let mut publication = SpanPublication {
+            target,
+            next_node_id,
+            spans_started: 0,
+            previous: None,
+        };
         let mut runs = Vec::new();
         let alignment = layout.alignment();
         let paragraph_rtl = layout.is_rtl();
@@ -78,7 +101,6 @@ impl LayoutAccessibility {
                 run_offset += run.advance();
             }
             runs.sort_by_key(|(run, _)| run.text_range().start);
-            let mut previous = None;
             for &(run, run_offset) in &runs {
                 let mut span = SpanData::new(run.text_range().start);
                 let mut node = text_run_node(&run, alignment, paragraph_rtl);
@@ -97,10 +119,7 @@ impl LayoutAccessibility {
                                 text_run_node(&run, alignment, paragraph_rtl),
                             ),
                             SpanGeometry::new(&run, metrics, run_offset, span_offset, advance),
-                            &mut target,
-                            &mut spans_started,
-                            &mut next_node_id,
-                            &mut previous,
+                            &mut publication,
                         );
                         span_offset += advance;
                         style_index = None;
@@ -117,22 +136,11 @@ impl LayoutAccessibility {
                 }
                 let geometry =
                     SpanGeometry::new(&run, metrics, run_offset, span_offset, span.advance);
-                self.publish_span(
-                    span,
-                    node,
-                    geometry,
-                    &mut target,
-                    &mut spans_started,
-                    &mut next_node_id,
-                    &mut previous,
-                );
+                self.publish_span(span, node, geometry, &mut publication);
             }
-            if let Some((id, node)) = previous.take() {
-                target.update.nodes.push((id, node));
-                target.parent.push_child(id);
-            }
+            publication.flush_line();
         }
-        self.spans.truncate(spans_started);
+        self.spans.truncate(publication.spans_started);
     }
 
     /// Convert a published AccessKit position to a Parley cursor. Unknown or invalid positions
@@ -208,46 +216,39 @@ impl LayoutAccessibility {
         })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "publish one span using the shared output state and node allocator"
-    )]
     fn publish_span(
         &mut self,
         span: SpanData,
         mut node: Node,
         geometry: SpanGeometry,
-        target: &mut TextAccessibilityTarget<'_>,
-        spans_started: &mut usize,
-        next_node_id: &mut impl FnMut() -> NodeId,
-        previous: &mut Option<(NodeId, Node)>,
+        publication: &mut SpanPublication<'_, impl FnMut() -> NodeId>,
     ) {
         let id = self
             .spans
-            .get(*spans_started)
+            .get(publication.spans_started)
             .filter(|old| old.boundaries == span.boundaries)
-            .map_or_else(next_node_id, |span| span.id);
+            .map_or_else(&mut publication.next_node_id, |span| span.id);
         let mut span = span;
         let published = PublishedSpan {
             id,
             boundaries: std::mem::take(&mut span.boundaries),
             hard_break_end: span.hard_break_end,
         };
-        if let Some(old) = self.spans.get_mut(*spans_started) {
+        if let Some(old) = self.spans.get_mut(publication.spans_started) {
             *old = published;
         } else {
             self.spans.push(published);
         }
-        self.span_by_id.insert(id, *spans_started);
-        *spans_started += 1;
-        span.finish(&mut node, target.origin, geometry);
-        if let Some((prev_id, mut prev)) = previous.take() {
+        self.span_by_id.insert(id, publication.spans_started);
+        publication.spans_started += 1;
+        span.finish(&mut node, publication.target.origin, geometry);
+        if let Some((prev_id, mut prev)) = publication.previous.take() {
             prev.set_next_on_line(id);
             node.set_previous_on_line(prev_id);
-            target.update.nodes.push((prev_id, prev));
-            target.parent.push_child(prev_id);
+            publication.target.update.nodes.push((prev_id, prev));
+            publication.target.parent.push_child(prev_id);
         }
-        *previous = Some((id, node));
+        publication.previous = Some((id, node));
     }
 }
 

@@ -14,26 +14,18 @@
 //! If you're using this code to implement your own Mastodon (or similar) client implementation,
 //! you should choose a data location relevant to your install method.
 
-#![expect(dead_code, reason = "In progress")]
-
-// TODO: How can we test this? Would we want to make a local Mastodon server?
-
 use std::{
     collections::{BTreeMap, HashSet},
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 use xilem::masonry::core::ArcStr;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 /// The most recent version of the `LoginData` struct.
 pub(super) struct LoginData {
-    // TODO: Is this idiomatic? Would we more ideally have a separate "stored" model?
-    #[serde(skip)] // Hydrated as part of load procedure
-    /// The file path where this data will be stored.
-    file_path: PathBuf,
     /// Information about each server you've connected to.
     /// Key is the server's hostname, e.g. "mastodon.social".
     // TODO: Presumably we don't want to support non-https servers?
@@ -53,37 +45,54 @@ impl LoginData {
         let file_path = login_file_path().ok_or_else(|| {
             anyhow::anyhow!("Run Placehero with cargo run from its example project")
         })?;
-        let data = match std::fs::read_to_string(&file_path) {
+        Self::load_at(&file_path).map(|data| data.account_summary().into())
+    }
+
+    fn load_at(file_path: &Path) -> anyhow::Result<Self> {
+        let data = match std::fs::read_to_string(file_path) {
             Ok(data) => data,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(Self {
-                    file_path,
                     servers: BTreeMap::new(),
                     accounts: Vec::new(),
                 });
             }
             Err(e) => return Err(e.into()),
         };
-        let stored_data = serde_json::from_str::<StoredLoginData>(&data).map_err(|_| {
+        Self::parse(&data)
+    }
+
+    fn parse(data: &str) -> anyhow::Result<Self> {
+        let StoredLoginData::V0(data) = serde_json::from_str(data).map_err(|_| {
             anyhow::anyhow!("Stored login data has an invalid format; the file was not changed")
         })?;
-        // We currently only have V0, so just unwrap it.
-        let StoredLoginData::V0(mut data) = stored_data;
-        data.file_path = file_path;
-        for account in &mut data.accounts {
-            // This should be completely impossible, but given how scary it is, better to be safe than sorry.
-            if account.oauth_token.is_some() {
-                return Err(anyhow::anyhow!(
-                    "Unexpected stored OAuth token; login data was not changed"
-                ));
-            }
-            account.oauth_token = account.persisted_token.clone();
-        }
         Ok(data)
     }
 
-    pub(super) const fn servers(&self) -> &BTreeMap<ArcStr, MastodonServer> {
-        &self.servers
+    // Only the non-secret display metadata is presented by the unfinished login UI.
+    // Saved tokens are not copied into an active session until authentication is implemented.
+    fn account_summary(&self) -> String {
+        let mut lines = vec![format!(
+            "Saved servers: {}, saved accounts: {}",
+            self.servers.len(),
+            self.accounts.len()
+        )];
+        lines.extend(
+            self.servers
+                .iter()
+                .map(|(host, server)| format!("Server: {} ({host})", server.cached_name)),
+        );
+        lines.extend(self.accounts.iter().map(|account| {
+            let mode = match account.kind {
+                AccountKind::ReadOnly => "read-only",
+                AccountKind::ReadWrite => "read/write",
+            };
+            format!(
+                "Account: {} ({}, {mode})",
+                account.cached_name, account.server_url
+            )
+        }));
+        lines.join("\n")
     }
 }
 
@@ -109,7 +118,7 @@ fn login_file_path() -> Option<PathBuf> {
     Some(path)
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 struct RemoteApp {
     /// The client id of the OAuth app.
     client_id: String,
@@ -145,10 +154,10 @@ struct RemoteApp {
 /// Information associated about a single server which the user has clients on.
 ///
 /// This will be stored in the `user_data` folder.
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub(crate) struct MastodonServer {
+#[derive(Serialize, Deserialize)]
+struct MastodonServer {
     /// The name most recently associated with the server, to give immediate feedback on loading.
-    pub(crate) cached_name: ArcStr,
+    cached_name: ArcStr,
     // TODO: Store a picture?
     /// The currently associated apps with this server.
     /// For new logins, the most recent app should be preferred, if it has the right
@@ -172,39 +181,17 @@ pub(crate) struct MastodonServer {
     multiple_accounts: bool,
 }
 
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 enum AccountKind {
     ReadOnly,
     ReadWrite,
 }
 
-/// The scopes added to new "apps" by Placehero.
-///
-/// This is the maximum required scopes used; a subset of these are used if you make an
-/// [`AccountKind::ReadOnly`].
-///
-/// Currently only "read"-style scopes, as no features which use writing have been added.
-const ALL_REQUIRED_SCOPES: [&str; 2] = ["profile", "read"];
-
-impl AccountKind {
-    const fn required_scopes(self) -> &'static [&'static str] {
-        match self {
-            // TODO: Split into finer grained scopes.
-            Self::ReadOnly => &["profile", "read"],
-            // TODO: Start to implement writing features.
-            Self::ReadWrite => &ALL_REQUIRED_SCOPES,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 struct RemoteAccount {
     /// The username most recently associated with the account, to give immediate feedback on loading.
     cached_name: String,
     kind: AccountKind,
-    /// The active token as part of this run of Placehero.
-    #[serde(skip)] // Hydrated to equal persisted_token as part of load procedure
-    oauth_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     persisted_token: Option<String>,
     server_url: String,
@@ -213,8 +200,8 @@ struct RemoteAccount {
 
 /// The data stored in the file `user_data/login.json`.
 ///
-/// This data design ensures that we support graceful upgrades of the data (but note that for simplicity
-/// we will likely not implement this).
+/// Only version 0 is currently supported. The login screen reads this format
+/// without authenticating or rewriting the file.
 ///
 /// Our login strategy is broadly as follows:
 /// - Once per server (which you're logging in from), we create an app, will all of the potentially used scopes.
@@ -225,9 +212,71 @@ struct RemoteAccount {
 ///
 /// The name "app" is a pretty poor one from Mastodon, because it instead more closely refers to
 /// a "login session".
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "version")]
 enum StoredLoginData {
     #[serde(rename = "0")]
     V0(LoginData),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_accounts_are_displayed_without_credentials() {
+        let data = LoginData::parse(
+            r#"{
+            "version": "0",
+            "servers": {
+                "example.test": {
+                    "cached_name": "Example",
+                    "apps": {
+                        "0": {
+                            "client_id": "test-client",
+                            "client_secret": "synthetic-secret",
+                            "scopes": ["read"],
+                            "redirect_uris": [],
+                            "app_name": "Placehero",
+                            "app_website": "https://example.test"
+                        }
+                    },
+                    "app_generation": 1,
+                    "multiple_accounts": false
+                }
+            },
+            "accounts": [{
+                "cached_name": "alice",
+                "kind": "ReadOnly",
+                "persisted_token": "synthetic-token",
+                "server_url": "https://example.test",
+                "server_app_generation": 0
+            }]
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            data.account_summary(),
+            "Saved servers: 1, saved accounts: 1\nServer: Example (example.test)\nAccount: alice (https://example.test, read-only)",
+            "only public account and server metadata belongs in the login preview"
+        );
+    }
+
+    #[test]
+    fn invalid_or_empty_login_data_is_handled_without_a_session() {
+        assert!(
+            LoginData::parse(r#"{"version":"unsupported"}"#).is_err(),
+            "unsupported formats must fail"
+        );
+        assert!(
+            LoginData::parse("not json").is_err(),
+            "malformed data must fail"
+        );
+        let empty = LoginData::parse(r#"{"version":"0","servers":{},"accounts":[]}"#).unwrap();
+        assert_eq!(
+            empty.account_summary(),
+            "Saved servers: 0, saved accounts: 0",
+            "an empty store has no remembered accounts"
+        );
+    }
 }

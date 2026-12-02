@@ -66,10 +66,9 @@ pub fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
 ///
 /// This requires some quite gnarly refactors, so for now we built it "alongside"
 /// the main Placehero.
-#[expect(clippy::large_enum_variant, reason = "Not passed around.")]
 enum MainState {
     Selecting(Option<String>),
-    Old(Placehero),
+    Old(Box<Placehero>),
     New(PlaceheroWithLogin),
 }
 
@@ -88,7 +87,7 @@ fn select_app(
                 flex_row((
                     text_button("Browse Anonymously", |state: &mut MainState| {
                         *state = match Placehero::new() {
-                            Ok(app) => MainState::Old(app),
+                            Ok(app) => MainState::Old(Box::new(app)),
                             Err(err) => MainState::Selecting(Some(format!("Could not initialize Mastodon client: {err}"))),
                         };
                     }),
@@ -106,7 +105,7 @@ fn select_app(
             let MainState::Old(placehero) = state else {
                 unreachable!()
             };
-            placehero
+            placehero.as_mut()
         }))
         },
         MainState::New(_) => OneOf::C(lens(login_flow::app_logic, |state: &mut MainState| {

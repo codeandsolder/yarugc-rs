@@ -8,10 +8,11 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use masonry::accesskit::{Node, Role};
+#[cfg(not(test))]
+use masonry::core::ErasedAction;
 use masonry::core::{
-    AccessCtx, AccessEvent, ChildrenIds, ErasedAction, EventCtx, LayoutCtx, MeasureCtx, NewWidget,
-    NoAction, PaintCtx, PointerEvent, PropertiesMut, PropertiesRef, RegisterCtx, TextEvent, Widget,
-    WidgetId,
+    AccessCtx, AccessEvent, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, NoAction,
+    PaintCtx, PointerEvent, PropertiesMut, PropertiesRef, RegisterCtx, TextEvent, Widget, WidgetId,
 };
 use masonry::imaging::Painter;
 use masonry::kurbo::{Affine, Axis, BezPath, Point, Rect, Size, Stroke};
@@ -21,14 +22,19 @@ use masonry::parley::style::{FontFamily, GenericFamily, StyleProperty};
 use masonry::peniko::{Color, ImageBrush, ImageFormat};
 use masonry::peniko::{ImageAlphaType, ImageData};
 use masonry::properties::ObjectFit;
+#[cfg(not(test))]
 use masonry::theme::default_property_set;
 use masonry::{TextAlign, TextAlignOptions, palette};
+#[cfg(not(test))]
 use masonry_winit::app::{AppDriver, DriverCtx, NewWindow, WindowId};
+#[cfg(not(test))]
 use masonry_winit::winit::window::Window;
 use tracing::{Span, trace_span};
 
+#[cfg(not(test))]
 struct Driver;
 
+#[cfg(not(test))]
 impl AppDriver for Driver {
     fn on_action(
         &mut self,
@@ -196,6 +202,7 @@ impl Widget for CustomWidget {
     }
 }
 
+#[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let my_string = "Masonry + Vello".to_string();
     let window_attributes = Window::default_attributes().with_title("Fancy colors");

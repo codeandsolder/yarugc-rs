@@ -11,6 +11,7 @@ use masonry::core::{
     CollectionWidget, DefaultProperties, ErasedAction, NewWidget, Property, PropertySet,
     PropertyStack, Selector, StyleProperty, Widget, WidgetId, WidgetTag,
 };
+#[cfg(not(test))]
 use masonry::dpi::LogicalSize;
 use masonry::layout::AsUnit;
 use masonry::peniko::Color;
@@ -19,7 +20,9 @@ use masonry::properties::types::CrossAxisAlignment;
 use masonry::properties::{Background, BorderColor, BorderWidth, Gap, Padding};
 use masonry::theme::default_property_set;
 use masonry::widgets::{Button, ButtonPress, Flex, Grid, GridParams, Label};
+#[cfg(not(test))]
 use masonry_winit::app::{AppDriver, DriverCtx, NewWindow, WindowId};
+#[cfg(not(test))]
 use masonry_winit::winit::window::Window;
 
 #[derive(Clone)]
@@ -29,6 +32,7 @@ struct CalcState {
     operand: f64,
     operator: char,
     in_num: bool,
+    #[cfg(not(test))]
     window_id: WindowId,
 }
 
@@ -62,6 +66,7 @@ impl CalcState {
             operand: 0.0,
             operator: 'C',
             in_num: false,
+            #[cfg(not(test))]
             window_id: WindowId::next(),
         }
     }
@@ -182,6 +187,7 @@ impl CalcState {
     }
 }
 
+#[cfg(not(test))]
 impl AppDriver for CalcState {
     fn on_action(
         &mut self,
@@ -318,6 +324,7 @@ fn custom_property_set() -> DefaultProperties {
     default_properties
 }
 
+#[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window_size = LogicalSize::new(223., 300.);
 

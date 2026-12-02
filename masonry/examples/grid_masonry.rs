@@ -7,23 +7,31 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use masonry::TextAlign;
-use masonry::core::{
-    ErasedAction, NewWidget, PointerButton, PropertySet, StyleProperty, Widget as _, WidgetId,
-};
+#[cfg(not(test))]
+use masonry::core::{ErasedAction, PointerButton, WidgetId};
+use masonry::core::{NewWidget, PropertySet, StyleProperty, Widget as _};
+#[cfg(not(test))]
 use masonry::dpi::LogicalSize;
 use masonry::layout::{AsUnit, Length};
 use masonry::peniko::Color;
 use masonry::properties::{BorderColor, BorderWidth, Gap};
+#[cfg(not(test))]
 use masonry::theme::default_property_set;
-use masonry::widgets::{Button, ButtonPress, Grid, GridParams, Prose, SizedBox, TextArea};
+#[cfg(not(test))]
+use masonry::widgets::ButtonPress;
+use masonry::widgets::{Button, Grid, GridParams, Prose, SizedBox, TextArea};
+#[cfg(not(test))]
 use masonry_winit::app::{AppDriver, DriverCtx, NewWindow, WindowId};
+#[cfg(not(test))]
 use masonry_winit::winit::window::Window;
 
+#[cfg(not(test))]
 struct Driver {
     grid_gap: f64,
     window_id: WindowId,
 }
 
+#[cfg(not(test))]
 impl AppDriver for Driver {
     fn on_action(
         &mut self,
@@ -105,6 +113,7 @@ pub fn make_grid(grid_gap: f64) -> NewWidget<Grid> {
     NewWidget::new(main_widget).with_props(PropertySet::one(Gap::new(Length::px(grid_gap))))
 }
 
+#[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let driver = Driver {
         grid_gap: 1.0,
