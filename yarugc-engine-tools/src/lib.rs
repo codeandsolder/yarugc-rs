@@ -1,6 +1,9 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+// Native wgpu resource auto-trait resolution traverses the backend hub.
+#![recursion_limit = "256"]
+
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
 use std::{error::Error, io};
