@@ -25,7 +25,7 @@ use xilem::masonry::core::ArcStr;
 
 #[derive(Serialize, Deserialize)]
 /// Versioned on-disk login data. Deserialize directly from JSON so that
-/// integer application-generation map keys use serde_json's key parser.
+/// integer application-generation map keys use `serde_json`'s key parser.
 pub(super) struct LoginData {
     version: LoginVersion,
     /// Information about each server you've connected to.
