@@ -6,9 +6,9 @@
 //! Capture and clocks live in the engine; the panel and native event routing
 //! are deliberately independent of the application being profiled.
 
-mod chrome;
+pub(crate) mod chrome;
 mod panel;
-mod view;
+pub(crate) mod view;
 mod window;
 
 pub use panel::{OverlayMode, PanelOptions, ProfilerPanel};

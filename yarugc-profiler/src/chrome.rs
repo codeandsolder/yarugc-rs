@@ -15,7 +15,7 @@ struct Rect {
 }
 
 #[derive(Debug)]
-pub(super) struct Chrome {
+pub(crate) struct Chrome {
     pipeline: wgpu::RenderPipeline,
     buffer: ResidentBuffer,
     rects: Vec<Rect>,
@@ -24,7 +24,7 @@ pub(super) struct Chrome {
 
 impl Chrome {
     #[must_use = "Use the new result."]
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("profiler timeline"),
             source: wgpu::ShaderSource::Wgsl(include_str!("chrome.wgsl").into()),
@@ -128,7 +128,7 @@ impl Chrome {
         clippy::cast_precision_loss,
         reason = "Physical pixels enter clip-space coordinates."
     )]
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         gpu: GpuContext<'_>,
         history: &TraceHistory,
@@ -190,12 +190,12 @@ impl Chrome {
         Ok(())
     }
 
-    pub(super) const fn count(&self) -> u32 {
+    pub(crate) const fn count(&self) -> u32 {
         self.count
     }
 
     /// Encode the entire visible timeline into an existing render pass.
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         if self.count != 0 {
             pass.set_pipeline(&self.pipeline);
             pass.set_vertex_buffer(0, self.buffer.buffer().slice(..));
