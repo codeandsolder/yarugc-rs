@@ -30,6 +30,9 @@ pub mod readback;
 pub mod scene;
 /// Bounded GPU timestamp queries and asynchronous sample collection.
 pub mod timing;
+/// Direct native GPU trace recording.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod trace;
 
 /// Resident regional terrain, mesh contacts and physical simulation.
 pub mod terrain;
