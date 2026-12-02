@@ -300,6 +300,70 @@ fn ray_intersects_bounds(node: &Node, origin: Vec3, direction: Vec3) -> bool {
     true
 }
 
+/// Retained CPU mirror of the GPU selection buffer. Track membership changes
+/// rather than clearing and retransmitting every group on each cut update.
+#[derive(Debug)]
+struct SelectionFlags {
+    flags: Vec<u32>,
+    max_group: u32,
+    selected: Vec<u32>,
+    scratch: Vec<u32>,
+}
+
+impl SelectionFlags {
+    fn new(max_group: u32) -> Self {
+        Self {
+            flags: vec![0; max_group as usize / 32 + 1],
+            max_group,
+            selected: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, groups: &[u32]) -> Option<std::ops::RangeInclusive<usize>> {
+        self.scratch.clear();
+        self.scratch.extend(
+            groups
+                .iter()
+                .copied()
+                .filter(|&id| id != 0 && id <= self.max_group),
+        );
+        self.scratch.sort_unstable();
+        self.scratch.dedup();
+        let mut old = self.selected.iter().copied().peekable();
+        let mut new = self.scratch.iter().copied().peekable();
+        let mut first = usize::MAX;
+        let mut last = 0;
+        loop {
+            let change = match (old.peek(), new.peek()) {
+                (Some(a), Some(b)) if a == b => {
+                    old.next();
+                    new.next();
+                    continue;
+                }
+                (Some(a), Some(b)) if a < b => old.next().map(|id| (id, 0)),
+                (Some(_), Some(_)) => new.next().map(|id| (id, 1)),
+                (Some(_), None) => old.next().map(|id| (id, 0)),
+                (None, Some(_)) => new.next().map(|id| (id, 1)),
+                (None, None) => break,
+            };
+            if let Some((id, flag)) = change {
+                let index = id as usize / 32;
+                let bit = 1_u32 << (id % 32);
+                if flag == 0 {
+                    self.flags[index] &= !bit;
+                } else {
+                    self.flags[index] |= bit;
+                }
+                first = first.min(index);
+                last = last.max(index);
+            }
+        }
+        std::mem::swap(&mut self.selected, &mut self.scratch);
+        (first <= last).then_some(first..=last)
+    }
+}
+
 /// GPU-resident geometry. Group identities remain independent of the camera.
 #[derive(Debug)]
 pub struct InspectionMesh {
@@ -307,7 +371,7 @@ pub struct InspectionMesh {
     buffer: wgpu::Buffer,
     uniform: wgpu::Buffer,
     selection: wgpu::Buffer,
-    groups: Vec<u32>,
+    groups: SelectionFlags,
     bind: wgpu::BindGroup,
     vertex_count: u32,
 }
@@ -315,13 +379,14 @@ pub struct InspectionMesh {
 impl InspectionMesh {
     /// Update selection flags without touching the geometry buffer.
     pub fn select(&mut self, queue: &wgpu::Queue, groups: &[u32]) {
-        self.groups.fill(0);
-        for &group in groups {
-            if let Some(flag) = self.groups.get_mut(group as usize).filter(|_| group != 0) {
-                *flag = 1;
-            }
+        if let Some(changed) = self.groups.update(groups) {
+            let offset = (*changed.start() as u64) * size_of::<u32>() as u64;
+            queue.write_buffer(
+                &self.selection,
+                offset,
+                bytemuck::cast_slice(&self.groups.flags[changed]),
+            );
         }
-        queue.write_buffer(&self.selection, 0, bytemuck::cast_slice(&self.groups));
     }
 
     /// Pick the frontmost group in normalized viewport coordinates (x right, y up).
@@ -437,7 +502,7 @@ impl InspectionRenderer {
         ensure!(stream.iter().all(|x| x.is_finite()), "nonfinite vertex");
         let count = u32::try_from(stream.len() / 6)?;
         let bytes = u64::from(count) * size_of::<Vertex>() as u64;
-        let flags = (u64::from(group_count) + 1) * 4;
+        let flags = (u64::from(group_count) / 32 + 1) * 4;
         let limits = device.limits();
         ensure!(
             bytes <= limits.max_buffer_size
@@ -461,16 +526,18 @@ impl InspectionRenderer {
             contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        let picking = Picking::new(&vertices)?;
+        drop(vertices);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("inspection camera"),
             size: size_of::<ViewUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let groups = vec![0_u32; usize::try_from(group_count)? + 1];
+        let groups = SelectionFlags::new(group_count);
         let selection = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection group selection"),
-            contents: bytemuck::cast_slice(&groups),
+            contents: bytemuck::cast_slice(&groups.flags),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -487,7 +554,6 @@ impl InspectionRenderer {
                 },
             ],
         });
-        let picking = Picking::new(&vertices)?;
         Ok(InspectionMesh {
             picking,
             buffer,
@@ -531,6 +597,46 @@ impl InspectionRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selection_flags_only_report_changed_word_ranges() {
+        let mut flags = SelectionFlags::new(100_000);
+        assert_eq!(flags.flags.len(), 3126);
+        for groups in [
+            vec![99_000, 99_000, 0, u32::MAX],
+            vec![99_000],
+            vec![99_001, 99_000],
+            vec![99_000, 99_001, 0],
+            vec![99_001, 3],
+            vec![1, 31, 32, 63, 64, 100_000],
+            vec![],
+            vec![],
+        ] {
+            let before = flags.flags.clone();
+            let changed = flags.update(&groups);
+            // Independent dense bitset oracle, including duplicate and invalid IDs.
+            let expected: Vec<_> = (0..flags.flags.len())
+                .map(|word| {
+                    (0..32_u32)
+                        .filter(|&bit| {
+                            let id = u32::try_from(word).unwrap_or_default() * 32 + bit;
+                            id != 0 && id <= 100_000 && groups.contains(&id)
+                        })
+                        .fold(0_u32, |mask, bit| mask | (1 << bit))
+                })
+                .collect();
+            assert_eq!(flags.flags, expected);
+            let mut dirty = before
+                .iter()
+                .zip(&expected)
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i));
+            let exact = dirty
+                .next()
+                .map(|first| first..=dirty.next_back().unwrap_or(first));
+            assert_eq!(changed, exact);
+        }
+    }
+
     #[test]
     fn shader_validates() {
         let module = naga::front::wgsl::parse_str(include_str!("inspection.wgsl")).unwrap();
