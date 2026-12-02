@@ -14,8 +14,8 @@ pub use gpu::{
 };
 mod history;
 pub use geometry::{
-    TraceGeometry, TraceGlyphRange, TraceGpuView, TraceLabelOutput, TraceLaneRows, TraceScene,
-    TraceScopeStyle, TraceViewport,
+    PendingTraceHit, RecordedTraceHit, TraceGeometry, TraceGlyphRange, TraceGpuView, TraceHit,
+    TraceLabelOutput, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
 };
 mod producer;
 mod session;
@@ -85,6 +85,12 @@ pub struct ScopeInfo {
     pub file: &'static str,
     /// Source line.
     pub line: u32,
+}
+
+/// Look up immutable callsite metadata for a targeted inspection.
+#[must_use = "Use selected scope metadata"]
+pub fn scope_info(id: u32) -> Option<ScopeInfo> {
+    lock(&SITES).get(id as usize).copied()
 }
 
 fn register_site(name: &'static str, file: &'static str, line: u32) -> Option<u32> {

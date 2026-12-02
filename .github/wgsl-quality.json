@@ -123,6 +123,13 @@
         "yarugc-engine/src/trace/geometry.wgsl",
         "yarugc-engine/src/trace/labels.wgsl"
       ]
+    },
+    {
+      "name": "resident trace interval inspection",
+      "sources": [
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/pick.wgsl"
+      ]
     }
   ],
   "negative_tests": []

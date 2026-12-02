@@ -3,7 +3,7 @@
 
 //! GPU scope labels emitted directly from the interval draw directory.
 
-use super::{Draw, TraceGeometry};
+use super::{Draw, TraceGeometry, buffer_entry};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use std::num::NonZeroU64;
@@ -72,24 +72,6 @@ struct Binding {
     arguments: wgpu::Buffer,
 }
 
-const fn entry(
-    binding: u32,
-    ty: wgpu::BufferBindingType,
-    dynamic: bool,
-    size: u64,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: dynamic,
-            min_binding_size: NonZeroU64::new(size),
-        },
-        count: None,
-    }
-}
-
 fn storage_binding(buffer: &wgpu::Buffer, limit: u64) -> wgpu::BindingResource<'_> {
     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
         buffer,
@@ -106,12 +88,18 @@ impl Labels {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trace glyph output"),
             entries: &[
-                entry(0, uniform, false, size_of::<LabelView>() as u64),
-                entry(1, read, false, 8),
-                entry(2, read, false, 4),
-                entry(3, write, false, 16),
-                entry(4, write, false, 16),
-                entry(5, uniform, true, 16),
+                buffer_entry(
+                    0,
+                    uniform,
+                    false,
+                    size_of::<LabelView>() as u64,
+                    wgpu::ShaderStages::COMPUTE,
+                ),
+                buffer_entry(1, read, false, 8, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(2, read, false, 4, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(3, write, false, 16, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(4, write, false, 16, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(5, uniform, true, 16, wgpu::ShaderStages::COMPUTE),
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -4,7 +4,9 @@
 //! Direct GPU vertex pulling from the retained CPU trace buffers.
 
 mod labels;
+mod pick;
 pub use labels::{TraceGlyphRange, TraceLabelOutput};
+pub use pick::{PendingTraceHit, RecordedTraceHit, TraceHit};
 
 use super::{GpuTraceRing, TraceHistory};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
@@ -129,10 +131,11 @@ const fn buffer_entry(
     ty: wgpu::BufferBindingType,
     dynamic: bool,
     size: u64,
+    visibility: wgpu::ShaderStages,
 ) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX.union(wgpu::ShaderStages::COMPUTE),
+        visibility,
         ty: wgpu::BindingType::Buffer {
             ty,
             has_dynamic_offset: dynamic,
@@ -147,6 +150,8 @@ struct Draw {
     binding: wgpu::BindGroup,
     records: Range<u32>,
     lane_offset: u32,
+    epoch: u64,
+    lane: u32,
 }
 
 /// Draw retained trace records directly in the host render pass.
@@ -166,6 +171,10 @@ pub struct TraceGeometry {
     lane_bytes: Vec<u8>,
     draws: Vec<Draw>,
     labels: Option<labels::Labels>,
+    picker: Option<pick::Picker>,
+    extent: [f32; 2],
+    left: f32,
+    row_height: f32,
 }
 
 impl TraceGeometry {
@@ -174,12 +183,19 @@ impl TraceGeometry {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let uniform = wgpu::BufferBindingType::Uniform;
         let storage = wgpu::BufferBindingType::Storage { read_only: true };
+        let stages = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE;
         let global_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trace geometry view and styles"),
             entries: &[
-                buffer_entry(0, uniform, false, size_of::<ViewUniform>() as u64),
-                buffer_entry(1, uniform, true, size_of::<LaneUniform>() as u64),
-                buffer_entry(2, storage, false, size_of::<TraceScopeStyle>() as u64),
+                buffer_entry(0, uniform, false, size_of::<ViewUniform>() as u64, stages),
+                buffer_entry(1, uniform, true, size_of::<LaneUniform>() as u64, stages),
+                buffer_entry(
+                    2,
+                    storage,
+                    false,
+                    size_of::<TraceScopeStyle>() as u64,
+                    stages,
+                ),
             ],
         });
         let interval_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -189,6 +205,7 @@ impl TraceGeometry {
                 storage,
                 false,
                 size_of::<super::Interval>() as u64,
+                stages,
             )],
         });
         let viewport = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -209,6 +226,10 @@ impl TraceGeometry {
             lane_bytes: Vec::new(),
             draws: Vec::new(),
             labels: None,
+            picker: None,
+            extent: [0.0; 2],
+            left: 0.0,
+            row_height: 0.0,
         }
     }
 
@@ -259,6 +280,7 @@ impl TraceGeometry {
         self.draws.clear();
         self.bindings.clear();
         self.labels = None;
+        self.picker = None;
     }
 
     /// Prepare a viewport and its lane-level draw directory. Call after
@@ -279,6 +301,9 @@ impl TraceGeometry {
             styles,
             gpu: device_view,
         } = scene;
+        self.extent = view.extent.map(|v| v as f32);
+        self.left = view.left as f32;
+        self.row_height = view.row_height as f32;
         let end = view.origin_ns.saturating_add(view.duration_ns);
         if view.extent.contains(&0)
             || view.left >= view.extent[0]
@@ -352,6 +377,8 @@ impl TraceGeometry {
         buffer: &wgpu::Buffer,
         records: Range<u32>,
         lane_offset: u32,
+        epoch: u64,
+        lane: u32,
     ) {
         let binding = self.bindings.entry(buffer.clone()).or_insert_with(|| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -367,6 +394,8 @@ impl TraceGeometry {
             binding: binding.clone(),
             records,
             lane_offset,
+            epoch,
+            lane,
         });
     }
 
@@ -410,6 +439,8 @@ impl TraceGeometry {
                             .checked_add(block.records)
                             .context("trace instance range overflow")?,
                     lane_offset,
+                    block.epoch,
+                    row.lane,
                 );
             }
         }
@@ -469,6 +500,8 @@ impl TraceGeometry {
                         .checked_add(block.records)
                         .context("GPU trace instance range overflow")?,
                 lane_offset,
+                block.epoch,
+                0,
             );
         }
         Ok(())
@@ -555,6 +588,28 @@ impl TraceGeometry {
             .unwrap_or_else(|| labels::Labels::new(gpu.device, self));
         let result = labels.encode(gpu, self, encoder, ranges, ids, output);
         self.labels = Some(labels);
+        result
+    }
+
+    /// Pick one exact interval from the prepared view using GPU geometry.
+    /// The pointer must be in physical pixels. Submit the containing encoder
+    /// before mapping the 48-byte result; ordinary rendering does not read
+    /// or decode the retained interval buffers.
+    ///
+    /// # Errors
+    /// Inspection resources exceed device limits.
+    pub fn encode_pick(
+        &mut self,
+        gpu: GpuContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        point: [u32; 2],
+    ) -> Result<RecordedTraceHit> {
+        let mut picker = self
+            .picker
+            .take()
+            .unwrap_or_else(|| pick::Picker::new(gpu.device, self));
+        let result = picker.encode(gpu, self, encoder, point);
+        self.picker = Some(picker);
         result
     }
 
