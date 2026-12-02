@@ -26,7 +26,8 @@ struct LabelView {
 struct BlockRange {
     start: u32,
     count: u32,
-    padding: vec2u,
+    destination: u32,
+    padding: u32,
 }
 
 @group(2) @binding(0) var<uniform> label_view: LabelView;
@@ -35,6 +36,23 @@ struct BlockRange {
 @group(2) @binding(3) var<storage, read_write> cells: array<Cell>;
 @group(2) @binding(4) var<storage, read_write> arguments: Arguments;
 @group(2) @binding(5) var<uniform> block: BlockRange;
+
+// A tightly packed 20-byte instance, also consumed as a vertex buffer.
+struct PreparedRect {
+    bounds: array<f32, 4>,
+    color: u32,
+}
+@group(2) @binding(6) var<storage, read_write> rectangles: array<PreparedRect>;
+
+fn write_rectangle(index: u32, rect: Rectangle) {
+    var bounds = array<f32, 4>(2.0, 2.0, 2.0, 2.0);
+    if rect.visible {
+        let first = rect.bounds.xy * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
+        let last = rect.bounds.zw * vec2f(2.0, -2.0) / view.extent + vec2f(-1, 1);
+        bounds = array<f32, 4>(first.x, first.y, last.x, last.y);
+    }
+    rectangles[index] = PreparedRect(bounds, rect.color);
+}
 
 fn reserve_cells(count: u32) -> u32 {
     var start = atomicLoad(&arguments.instances);
@@ -50,13 +68,14 @@ fn reserve_cells(count: u32) -> u32 {
 }
 
 @compute @workgroup_size(64)
-fn label_cells(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) shape: vec3u,
+fn prepare_geometry(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) shape: vec3u,
     @builtin(local_invocation_index) lane_index: u32) {
     let candidate = (group.y * shape.x + group.x) * 64u + lane_index;
     if candidate >= block.count { return; }
     let index = block.start + candidate;
     let rect = rectangle(index);
-    if !rect.visible { return; }
+    write_rectangle(block.destination + candidate, rect);
+    if !rect.visible || label_view.capacity == 0u || rect.bounds.z - rect.bounds.x < label_view.cell_size.x + 5.0 { return; }
     let scope = intervals[index].scope_id;
     if scope >= label_view.range_count { return; }
     let range = glyph_ranges[scope];

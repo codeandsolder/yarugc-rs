@@ -319,13 +319,85 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
     Ok(())
 }
 
+fn exercise_batch(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    placement: LeasePlacement,
+) -> Result<()> {
+    // Includes complete write batches and a partial tail in an intentionally
+    // non-aligned slot. The original small-ring test covers shorter slots.
+    let config = RecorderConfig {
+        records_per_slot: nz(37),
+        max_lanes: nz(1),
+        ..config(placement)
+    };
+    let mut recorder = TraceRecorder::new(device, config)?;
+    let mut history = TraceHistory::new(device, config, nz(2), Duration::from_secs(60))?;
+    let mut chunks = Vec::new();
+    for count in [1_usize, 16, 17, 39, 3, 37] {
+        for index in 0..count {
+            let outer = trace_scope_guard!("batched scope");
+            if index % 2 == 0 {
+                trace_scope!("batched nested scope");
+                std::hint::black_box(index);
+            }
+            drop(outer);
+        }
+        let admitted = (count + count.div_ceil(2)).min(37);
+        let boundary = close_frame(device, queue, &mut recorder, &mut history, &mut chunks)?;
+        assert_eq!(
+            boundary.omitted,
+            (count + count.div_ceil(2) - admitted) as u64,
+            "batch capacity is exact"
+        );
+        let snapshot = snapshots(device, queue, &history)?;
+        let records = &snapshot
+            .last()
+            .ok_or("missing batched interval block")?
+            .intervals;
+        assert_eq!(
+            records.len(),
+            admitted,
+            "full batches and partial tails retained"
+        );
+        let outer_id = scope_id("batched scope")?;
+        let inner_id = scope_id("batched nested scope")?;
+        let expected = (0..count)
+            .flat_map(|index| {
+                (index % 2 == 0)
+                    .then_some((inner_id, 1))
+                    .into_iter()
+                    .chain([(outer_id, 0)])
+            })
+            .take(admitted);
+        assert!(
+            records
+                .iter()
+                .map(|event| (event.scope_id, event.depth))
+                .eq(expected),
+            "exact producer completion order across batch boundaries"
+        );
+        assert!(
+            records
+                .windows(2)
+                .all(|pair| pair[0].end_ns <= pair[1].end_ns),
+            "timestamps preserve completion ordering"
+        );
+    }
+    history.clear_after_submit();
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a working wgpu adapter"]
 fn direct_trace_recording_retains_and_recycles() -> Result<()> {
     let (adapter, device, queue) = device()?;
     exercise(&device, &queue, LeasePlacement::Staging)?;
+    exercise_batch(&device, &queue, LeasePlacement::Staging)?;
     if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
         exercise(&device, &queue, LeasePlacement::Shared)?;
+        exercise_batch(&device, &queue, LeasePlacement::Shared)?;
     }
     Ok(())
 }

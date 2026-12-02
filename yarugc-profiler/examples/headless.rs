@@ -10,24 +10,22 @@ use std::{
     time::{Duration, Instant},
 };
 use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
-use yarugc_engine::gpu_work::GpuContext;
-use yarugc_profiler::{
-    OverlayMode, PanelOptions, ProfilerPanel,
-    profiler::{Capture, Clock, GpuFrame, HistoryLimits, wgpu_profiler::GpuProfiler},
+#[path = "support/adapter.rs"]
+mod adapter;
+mod support;
+use yarugc_engine::{
+    device::NativeInstance,
+    gpu_work::GpuContext,
+    trace::{CaptureOptions, GpuPassTimestamps, Interval, TraceCapture, scope_info},
+    trace_scope,
 };
+use yarugc_profiler::{OverlayMode, PanelOptions, ProfilerPanel};
 
-fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(descriptor);
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    anyhow::ensure!(
-        adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY),
-        "adapter lacks timestamps"
-    );
+fn device(name: Option<&str>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let adapter = adapter::select(&instance, name, None, wgpu::Features::TIMESTAMP_QUERY)?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & GpuProfiler::ALL_WGPU_TIMER_FEATURES,
+        required_features: TraceCapture::optional_features(&adapter),
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -35,7 +33,7 @@ fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
 
 fn setup_panel(
     gpu: GpuContext<'_>,
-    capture: &Capture,
+    capture: &TraceCapture,
 ) -> Result<(ProfilerPanel, wgpu::TextureView)> {
     let mut imaging = Renderer::new(Backend::VelloHybrid)?;
     let font = peniko::FontData::new(
@@ -76,15 +74,11 @@ fn setup_panel(
 }
 
 fn encode_application(
-    capture: &Capture,
+    capture: &TraceCapture,
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
-) -> Result<()> {
-    let profiler = capture
-        .gpu_profiler()
-        .context("GPU profiler not attached")?;
-    let query = profiler.begin_pass_query("Application render", encoder);
-    {
+) {
+    capture.with_gpu_frame(|frame| {
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("application clear"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -96,54 +90,104 @@ fn encode_application(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            timestamp_writes: query.render_pass_timestamp_writes(),
+            timestamp_writes: frame
+                .and_then(|frame| frame.pass_timestamps("Application render"))
+                .map(GpuPassTimestamps::render),
             ..Default::default()
         });
-    }
-    profiler.end_query(encoder, query);
+    });
+}
 
+fn verify_cpu(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> Result<()> {
+    use yarugc_engine::readback::PendingMap;
+    let history = capture.history();
+    let block = history
+        .blocks()
+        .find(|block| block.epoch == frame_id)
+        .context("missing CPU frame records")?;
+    let stride = size_of::<Interval>() as u64;
+    let size = u64::from(block.records) * stride;
+    let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("example CPU interval verification"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_buffer_to_buffer(
+        block.buffer,
+        u64::from(block.first_record) * stride,
+        &staging,
+        0,
+        size,
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let found = PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
+        bytes
+            .as_chunks::<{ size_of::<Interval>() }>()
+            .0
+            .iter()
+            .map(|record| bytemuck::pod_read_unaligned::<Interval>(record))
+            .any(|event| {
+                scope_info(event.scope_id).is_some_and(|site| site.name == "Application simulation")
+            })
+    })?;
+    anyhow::ensure!(found, "missing CPU scope");
     Ok(())
 }
 
-fn verify_frame(capture: &Capture, frame_id: u64) -> Result<Duration> {
-    let history = capture.history();
-    let frame = history.frame(frame_id).context("missing host frame")?;
-    let GpuFrame::Ready([start, end]) = frame.gpu else {
-        anyhow::bail!("GPU frame did not resolve: {:?}", frame.gpu);
-    };
-    let gpu_lane = history
-        .lanes()
-        .iter()
-        .find(|lane| lane.info().clock == Clock::Gpu)
-        .context("missing GPU lane")?;
-    let spans = gpu_lane.visible(0, start, end).collect::<Vec<_>>();
-    anyhow::ensure!(
-        spans.iter().any(|span| span.name() == "Application render"),
-        "missing application GPU query"
-    );
-    let overlay = spans
-        .iter()
-        .find(|span| span.name() == "Profiler overlay")
-        .context("missing profiler self-query")?;
-    let device_time = overlay.end.saturating_sub(overlay.start);
-    let cpu = history
-        .lanes()
-        .iter()
-        .filter(|lane| lane.info().clock == Clock::Cpu)
-        .flat_map(|lane| lane.visible(0, frame.cpu[0], frame.cpu[1]));
-    anyhow::ensure!(
-        cpu.into_iter()
-            .any(|span| span.name() == "Application simulation"),
-        "missing CPU scope"
-    );
-    Ok(Duration::from_nanos(device_time))
+#[derive(Clone, Copy)]
+struct GpuTiming {
+    prepare: Duration,
+    render: Duration,
 }
 
-#[derive(Clone, Copy)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Relative GPU duration uses the hardware timestamp period."
+)]
+fn tick_duration(ticks: u64, period: f32) -> Result<Duration> {
+    Ok(Duration::try_from_secs_f64(
+        ticks as f64 * f64::from(period) * 1.0e-9,
+    )?)
+}
+
+fn verify_frame(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> Result<GpuTiming> {
+    anyhow::ensure!(
+        capture
+            .history()
+            .frames()
+            .back()
+            .is_some_and(|frame| frame.epoch == frame_id),
+        "missing host frame"
+    );
+    let intervals = support::gpu_intervals(gpu, capture, frame_id)?;
+    anyhow::ensure!(
+        support::named_interval(&intervals, "Application render").is_some(),
+        "missing application GPU query"
+    );
+    let overlay = support::named_interval(&intervals, "Profiler overlay")
+        .context("missing profiler self-query")?;
+    let preparation = support::named_interval(&intervals, "Profiler GPU preparation")
+        .map_or(0, |event| event.end_tick.saturating_sub(event.start_tick));
+    let period = capture
+        .gpu_history()
+        .context("missing timestamp period")?
+        .period_ns();
+    verify_cpu(gpu, capture, frame_id)?;
+    Ok(GpuTiming {
+        prepare: tick_duration(preparation, period)?,
+        render: tick_duration(overlay.end_tick.saturating_sub(overlay.start_tick), period)?,
+    })
+}
+
 struct Options {
     frames: u32,
     scopes: u32,
     warmup: u32,
+    adapter: Option<String>,
 }
 
 fn options() -> Result<Options> {
@@ -151,6 +195,7 @@ fn options() -> Result<Options> {
         frames: 3,
         scopes: 1,
         warmup: 0,
+        adapter: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -159,6 +204,7 @@ fn options() -> Result<Options> {
             "--frames" => options.frames = value.parse::<NonZeroU32>()?.get(),
             "--scopes" => options.scopes = value.parse::<NonZeroU32>()?.get(),
             "--warmup" => options.warmup = value.parse()?,
+            "--adapter" => options.adapter = Some(value),
             _ => anyhow::bail!("unknown option: {flag}"),
         }
     }
@@ -170,9 +216,9 @@ fn options() -> Result<Options> {
 }
 
 fn workload(frame_id: u64, scopes: u32) {
-    puffin::profile_scope!("Application simulation");
+    trace_scope!("Application simulation");
     for i in 0..scopes {
-        puffin::profile_scope!("Simulation task");
+        trace_scope!("Simulation task");
         std::hint::black_box(frame_id.wrapping_add(u64::from(i)));
     }
 }
@@ -181,21 +227,36 @@ fn workload(frame_id: u64, scopes: u32) {
 struct Measurements {
     cpu: Vec<Duration>,
     gpu: Vec<Duration>,
-    peak_rects: u32,
-    peak_cells: u32,
+    preparation: Vec<Duration>,
+    render: Vec<Duration>,
+    handoff: Vec<Duration>,
+    peak_intervals: u32,
+    peak_chrome: u32,
 }
 
 impl Measurements {
-    fn record(&mut self, cpu: Duration, gpu: Duration, [rects, cells]: [u32; 2]) {
+    fn record(
+        &mut self,
+        cpu: Duration,
+        gpu: GpuTiming,
+        handoff: Duration,
+        [rects, cells]: [u32; 2],
+    ) {
         self.cpu.push(cpu);
-        self.gpu.push(gpu);
-        self.peak_rects = self.peak_rects.max(rects);
-        self.peak_cells = self.peak_cells.max(cells);
+        self.gpu.push(gpu.prepare + gpu.render);
+        self.preparation.push(gpu.prepare);
+        self.render.push(gpu.render);
+        self.handoff.push(handoff);
+        self.peak_intervals = self.peak_intervals.max(rects);
+        self.peak_chrome = self.peak_chrome.max(cells);
     }
 
-    fn report(mut self, options: Options, adapter: &str) -> Result<()> {
+    fn report(mut self, options: &Options, adapter: &str) -> Result<()> {
         self.cpu.sort_unstable();
         self.gpu.sort_unstable();
+        self.preparation.sort_unstable();
+        self.render.sort_unstable();
+        self.handoff.sort_unstable();
         let samples = self.cpu.len();
         anyhow::ensure!(samples > 0, "missing measurement samples");
         let p50 = samples.div_ceil(2) - 1;
@@ -206,15 +267,19 @@ impl Measurements {
         )]
         {
             println!(
-                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_rects={} peak_cells={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?}",
+                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} peak_intervals={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
                 options.warmup,
                 options.scopes,
-                self.peak_rects,
-                self.peak_cells,
+                self.peak_intervals,
+                self.peak_chrome,
                 self.cpu[p50],
                 self.cpu[p95],
                 self.gpu[p50],
-                self.gpu[p95]
+                self.gpu[p95],
+                self.preparation[p50],
+                self.render[p50],
+                self.handoff[p50],
+                self.handoff[p95]
             );
         }
         Ok(())
@@ -223,20 +288,30 @@ impl Measurements {
 
 fn main() -> Result<()> {
     let options = options()?;
-    let (adapter, device, queue) = device()?;
+    let (adapter, device, queue) = device(options.adapter.as_deref())?;
     let gpu = GpuContext {
         device: &device,
         queue: &queue,
     };
-    let capture = Capture::new(HistoryLimits::default())?;
-    capture.attach_gpu(gpu)?;
+    let capture = TraceCapture::new(
+        gpu,
+        &adapter,
+        CaptureOptions {
+            lanes: std::num::NonZeroUsize::MIN,
+            ..CaptureOptions::default()
+        },
+    )?;
+    anyhow::ensure!(
+        capture.prepare_current_thread(),
+        "cannot prepare main trace lane"
+    );
     let (mut panel, target) = setup_panel(gpu, &capture)?;
     let adapter_name = adapter.get_info().name;
     let mut measurements = Measurements::default();
     for frame_id in 0..u64::from(options.frames) {
         workload(frame_id, options.scopes);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encode_application(&capture, &mut encoder, &target)?;
+        encode_application(&capture, &mut encoder, &target);
         let overlay_started = Instant::now();
         panel.encode(
             gpu,
@@ -251,37 +326,47 @@ fn main() -> Result<()> {
                 panel.view().frame == Some(frame_id - 1),
                 "viewer must show previous completed frame"
             );
-            let [rects, cells] = panel.instance_counts();
+            let [rects, cells] = panel.candidate_counts();
             anyhow::ensure!(
                 rects > 0 && cells > 0,
-                "profiler must draw rectangles and candidate glyph cells"
+                "profiler must draw interval candidates and chrome"
             );
         }
-        capture.resolve_gpu(&mut encoder);
-        let submission = queue.submit([encoder.finish()]);
-        capture.finish_frame()?;
+        let boundary_started = Instant::now();
+        let (submission, boundary) = capture.submit_frame(encoder)?;
+        let handoff_time = boundary_started.elapsed();
+        anyhow::ensure!(
+            boundary.is_some_and(|frame| frame.epoch == frame_id),
+            "incorrect fused frame boundary"
+        );
+        panel.after_submit()?;
         // A blocking wait is used ONLY by this deterministic smoke test.
         device.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(Duration::from_secs(10)),
         })?;
-        capture.collect_gpu()?;
-        let device_time = verify_frame(&capture, frame_id)?;
+        let device_time = verify_frame(gpu, &capture, frame_id)?;
         if frame_id >= u64::from(options.warmup) {
-            measurements.record(encoding_time, device_time, panel.instance_counts());
+            measurements.record(
+                encoding_time,
+                device_time,
+                handoff_time,
+                panel.candidate_counts(),
+            );
         }
     }
-    measurements.report(options, &adapter_name)?;
+    measurements.report(&options, &adapter_name)?;
     verify_inspection(gpu, &capture, &mut panel, &target)
 }
 
 fn verify_inspection(
     gpu: GpuContext<'_>,
-    capture: &Capture,
+    capture: &TraceCapture,
     panel: &mut ProfilerPanel,
     target: &wgpu::TextureView,
 ) -> Result<()> {
-    let retained = capture.history().frames().count();
+    let retained = capture.history().frames().len();
+    let revision = capture.revision();
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -293,20 +378,13 @@ fn verify_inspection(
         OverlayMode::Inspection,
     )?;
     let submission = gpu.queue.submit([encoder.finish()]);
+    panel.after_submit()?;
     gpu.device.poll(wgpu::PollType::Wait {
         submission_index: Some(submission),
         timeout: Some(Duration::from_secs(10)),
     })?;
     anyhow::ensure!(
-        !capture.has_pending_gpu(),
-        "inspection must not start a GPU frame"
-    );
-    anyhow::ensure!(
-        !capture.collect_gpu()?,
-        "inspection must not publish a trace"
-    );
-    anyhow::ensure!(
-        capture.history().frames().count() == retained,
+        capture.revision() == revision && capture.history().frames().len() == retained,
         "inspection must not manufacture a host frame"
     );
     Ok(())

@@ -12,8 +12,8 @@ readme = "README.md"
 publish = false
 
 [dependencies]
-puffin = "0.20.0"
 anyhow = "1"
+bytemuck = { version = "1.25.0", features = ["derive"] }
 yarugc-engine = { path = "../yarugc-engine" }
 yarugc = { path = "../yarugc", features = ["readouts"] }
 peniko.workspace = true

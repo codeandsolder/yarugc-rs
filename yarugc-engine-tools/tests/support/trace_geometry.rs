@@ -14,7 +14,8 @@ use yarugc_engine::{
     readback::PendingMap,
     trace::{
         FrameBoundary, GpuTraceRing, Interval, RecorderConfig, TraceChunk, TraceGeometry,
-        TraceGpuView, TraceHistory, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
+        TraceGpuView, TraceHistory, TraceHit, TraceLaneRows, TracePick, TraceScene,
+        TraceScopeStyle, TraceViewport,
     },
 };
 
@@ -104,9 +105,10 @@ fn history(
 
 fn render(
     gpu: GpuContext<'_>,
-    geometry: &TraceGeometry,
+    geometry: &mut TraceGeometry,
     encoder: &mut wgpu::CommandEncoder,
-) -> wgpu::Buffer {
+) -> Result<wgpu::Buffer> {
+    geometry.encode(gpu, encoder, None)?;
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("direct trace pixel target"),
         size: wgpu::Extent3d {
@@ -155,7 +157,7 @@ fn render(
         },
         texture.size(),
     );
-    output
+    Ok(output)
 }
 
 fn pixels(
@@ -172,6 +174,53 @@ fn pixels(
 fn pixel(bytes: &[u8], x: usize, y: usize) -> &[u8] {
     let offset = (y * EXTENT[0] as usize + x) * 4;
     &bytes[offset..offset + 4]
+}
+
+fn pick(
+    gpu: GpuContext<'_>,
+    geometry: &mut TraceGeometry,
+    point: [u32; 2],
+) -> Result<Option<TraceHit>> {
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let result = geometry.encode_pick(gpu, &mut encoder, point)?;
+    gpu.queue.submit([encoder.finish()]);
+    let mut pending = result.begin()?;
+    // Only the diagnostic waits; the native view uses nonblocking probes.
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    match pending.try_take()? {
+        TracePick::Ready(hit) => Ok(hit),
+        TracePick::Pending => Err("unfinished targeted inspection".into()),
+    }
+}
+
+fn check_cpu_hits(gpu: GpuContext<'_>, geometry: &mut TraceGeometry) -> Result<()> {
+    let hit = pick(gpu, geometry, [80, 8])?.ok_or("missing CPU interval")?;
+    assert_eq!(
+        hit.timestamps,
+        [ORIGIN + 100, ORIGIN + 400],
+        "exact original timestamps"
+    );
+    assert_eq!(
+        (hit.scope_id, hit.depth, hit.epoch, hit.lane, hit.clock),
+        (0, 0, 0, 0, 0),
+        "CPU identity"
+    );
+    let nested = pick(gpu, geometry, [36, 24])?.ok_or("missing clipped CPU interval")?;
+    assert_eq!(
+        nested.timestamps,
+        [ORIGIN - 100, ORIGIN + 50],
+        "inspection preserves unclipped interval"
+    );
+    assert_eq!(nested.depth, 1, "nested depth");
+    for point in [[16, 8], [170, 8], [90, 24], [80, 16]] {
+        assert!(
+            pick(gpu, geometry, point)?.is_none(),
+            "filtered or empty pixel"
+        );
+    }
+    Ok(())
 }
 
 fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
@@ -221,7 +270,7 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
             gpu: None,
         },
     )?;
-    let output = render(gpu, &geometry, &mut encoder);
+    let output = render(gpu, &mut geometry, &mut encoder)?;
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     assert_eq!(
         pixel(&bytes, 80, 8),
@@ -237,6 +286,7 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     assert_eq!(pixel(&bytes, 170, 8), black, "GPU scope filter");
     assert_eq!(pixel(&bytes, 90, 24), black, "no incorrect nested geometry");
     assert_eq!(pixel(&bytes, 80, 16), black, "row separation");
+    check_cpu_hits(gpu, &mut geometry)?;
     styles[2].visible = 1;
     let mut encoder = gpu
         .device
@@ -254,7 +304,7 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
             gpu: None,
         },
     )?;
-    let output = render(gpu, &geometry, &mut encoder);
+    let output = render(gpu, &mut geometry, &mut encoder)?;
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     assert_eq!(pixel(&bytes, 50, 8), red, "pan only changes view uniforms");
     assert_eq!(
@@ -320,7 +370,7 @@ fn combined_pixels(
             gpu: Some(source),
         },
     )?;
-    let output = render(gpu, geometry, &mut encoder);
+    let output = render(gpu, geometry, &mut encoder)?;
     pixels(gpu, encoder, &output, history)
 }
 
@@ -410,6 +460,23 @@ fn combined_cpu_gpu_geometry_pixels() -> Result<()> {
         pixel(&bytes, 16, 40),
         black,
         "GPU lane label region not overwritten"
+    );
+    let hit = pick(gpu, &mut geometry, [32, 40])?.ok_or("missing GPU interval")?;
+    assert_eq!(
+        (hit.epoch, hit.clock),
+        (latest.epoch, 1),
+        "GPU clock identity"
+    );
+    let start = latest.first_record as usize;
+    assert!(
+        records[start..start + latest.records as usize]
+            .iter()
+            .any(|event| {
+                [event.start_tick, event.end_tick] == hit.timestamps
+                    && event.scope_id == hit.scope_id
+                    && event.depth == hit.depth
+            }),
+        "targeted result is an exact native query pair"
     );
     let bytes = combined_pixels(
         gpu,

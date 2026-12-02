@@ -21,11 +21,16 @@ use winit::{
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
-use yarugc_engine::gpu_work::GpuContext;
-use yarugc_profiler::{
-    PanelOptions, ProfilerWindow, WindowAction, WindowTarget,
-    profiler::{Capture, HistoryLimits, wgpu_profiler::GpuProfiler},
+#[path = "support/adapter.rs"]
+mod adapter;
+mod support;
+use yarugc_engine::{
+    device::NativeInstance,
+    gpu_work::GpuContext,
+    trace::{CaptureOptions, GpuPassTimestamps, TraceCapture},
+    trace_scope,
 };
+use yarugc_profiler::{PanelOptions, ProfilerWindow, WindowAction, WindowTarget};
 
 const FRAME: Duration = Duration::from_millis(33);
 
@@ -74,37 +79,30 @@ impl GpuWork {
         }
     }
 
-    fn tick(&self, capture: &Capture) {
-        puffin::profile_scope!("Host compute dispatch");
+    fn tick(&self, capture: &TraceCapture) {
+        trace_scope!("Host compute dispatch");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let profiler = capture.gpu_profiler();
-        let query = profiler
-            .as_ref()
-            .map(|profiler| profiler.begin_pass_query("Compute dispatch", &mut encoder));
-        {
+        capture.with_gpu_frame(|frame| {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("example workload"),
-                timestamp_writes: query
-                    .as_ref()
-                    .and_then(yarugc_engine::profiler::wgpu_profiler::GpuProfilerQuery::compute_pass_timestamp_writes),
+                timestamp_writes: frame
+                    .and_then(|frame| frame.pass_timestamps("Compute dispatch"))
+                    .map(GpuPassTimestamps::compute),
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.binding, &[]);
             pass.dispatch_workgroups(256, 1, 1);
-        }
-        if let Some((profiler, query)) = profiler.as_ref().zip(query) {
-            profiler.end_query(&mut encoder, query);
-        }
-        drop(profiler);
-        capture.resolve_gpu(&mut encoder);
+        });
         self.queue.submit([encoder.finish()]);
     }
 }
 
 struct App {
-    capture: Capture,
+    capture: Option<TraceCapture>,
+    options: CaptureOptions,
+    adapter_name: Option<String>,
     window: Option<ProfilerWindow>,
     gpu: Option<GpuWork>,
     next_frame: Instant,
@@ -121,15 +119,17 @@ impl App {
                     .with_inner_size(winit::dpi::LogicalSize::new(1360, 720)),
             )?,
         );
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(window.clone())?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))?;
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let surface = instance.instance().create_surface(window.clone())?;
+        let adapter = adapter::select(
+            &instance,
+            self.adapter_name.as_deref(),
+            Some(&surface),
+            wgpu::Features::TIMESTAMP_QUERY,
+        )?;
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: adapter.features() & GpuProfiler::ALL_WGPU_TIMER_FEATURES,
+                required_features: TraceCapture::optional_features(&adapter),
                 ..Default::default()
             }))?;
         let gpu = GpuContext {
@@ -144,63 +144,75 @@ impl App {
             ))),
             0,
         );
-        self.capture.attach_gpu(gpu)?;
+        let capture = TraceCapture::new(gpu, &adapter, self.options)?;
+        anyhow::ensure!(
+            capture.prepare_current_thread(),
+            "cannot prepare main trace lane"
+        );
         self.gpu = Some(GpuWork::new(gpu));
         self.window = Some(ProfilerWindow::new(
             target,
             gpu,
             &mut imaging,
             &font,
-            self.capture.clone(),
+            capture.clone(),
             PanelOptions::default(),
         )?);
+        self.capture = Some(capture);
         Ok(())
     }
 
     fn frame(&mut self) -> Result<()> {
+        let capture = self.capture.as_ref().context("missing capture session")?;
         if let Some(gpu) = &self.gpu {
-            gpu.device.poll(wgpu::PollType::Poll)?;
-            self.capture.collect_gpu()?;
-            gpu.tick(&self.capture);
+            gpu.tick(capture);
         }
         if let Some(window) = &mut self.window {
-            window.redraw(yarugc_profiler::OverlayMode::Frame)?;
+            window.finish_host_frame()?;
+        } else {
+            capture.finish_frame()?;
         }
-        self.capture.finish_frame()?;
         Ok(())
     }
 
     fn verify_smoke(&self) -> Result<()> {
-        let history = self.capture.history();
-        let frame = history.live_frame().context("missing captured frame")?;
-        let workers = history
-            .lanes()
-            .iter()
-            .filter(|lane| lane.info().name.starts_with("Worker"))
-            .count();
+        let capture = self.capture.as_ref().context("missing capture session")?;
+        let frame = capture
+            .history()
+            .frames()
+            .back()
+            .copied()
+            .context("missing captured frame")?;
+        let mut workers = 0;
+        capture.visit_lanes(|lane| {
+            if lane.name.starts_with("Worker") {
+                workers += 1;
+            }
+        });
         anyhow::ensure!(
             workers == 4,
             "expected four distinct worker lanes, got {workers}"
         );
-        let gpu = history
-            .lanes()
-            .iter()
-            .find(|lane| lane.info().kind == yarugc_engine::profiler::LaneKind::Gpu)
-            .context("missing GPU lane")?;
-        anyhow::ensure!(
-            gpu.visible(0, 0, u64::MAX)
-                .any(|span| span.name() == "Profiler overlay"),
-            "missing native window GPU self-profile"
-        );
+        let work = self.gpu.as_ref().context("missing GPU workload")?;
+        let gpu = GpuContext {
+            device: &work.device,
+            queue: &work.queue,
+        };
+        let mut overlay = false;
+        for epoch in frame.epoch.saturating_sub(2)..=frame.epoch {
+            let intervals = support::gpu_intervals(gpu, capture, epoch)?;
+            overlay |= support::named_interval(&intervals, "Profiler overlay").is_some();
+        }
+        anyhow::ensure!(overlay, "missing native window GPU self-profile");
         #[expect(
             clippy::print_stdout,
-            reason = "The native smoke executable reports actual presentation results."
+            reason = "Report actual native presentation smoke results."
         )]
         {
             println!(
                 "NATIVE_PROFILER_SMOKE frame={} workers={workers} bytes={}",
-                frame.id,
-                history.bytes()
+                frame.epoch,
+                capture.stats().retained_bytes
             );
         }
         Ok(())
@@ -263,9 +275,10 @@ fn cpu_work(iterations: u32) {
     std::hint::black_box(value);
 }
 
-fn options() -> Result<(HistoryLimits, Option<NonZeroU32>)> {
-    let mut limits = HistoryLimits::default();
+fn options() -> Result<(CaptureOptions, Option<NonZeroU32>, Option<String>)> {
+    let mut limits = CaptureOptions::default();
     let mut smoke_frames = None;
+    let mut adapter_name = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().context("missing profiler option value")?;
@@ -285,19 +298,22 @@ fn options() -> Result<(HistoryLimits, Option<NonZeroU32>)> {
                     "history duration must be positive"
                 );
             }
+            "--history-frames" => {
+                limits.frames = value.parse()?;
+            }
+            "--adapter" => adapter_name = Some(value),
             "--smoke-frames" => {
                 smoke_frames = Some(value.parse::<NonZeroU32>()?);
             }
             _ => anyhow::bail!("unknown profiler option: {flag}"),
         }
     }
-    Ok((limits, smoke_frames))
+    Ok((limits, smoke_frames, adapter_name))
 }
 
 fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
-    let (limits, smoke_remaining) = options()?;
-    let capture = Capture::new(limits)?;
+    let (limits, smoke_remaining, adapter_name) = options()?;
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::new();
     for index in 0..4_u32 {
@@ -308,13 +324,13 @@ fn main() -> Result<()> {
                 .spawn(move || {
                     while running.load(Ordering::Relaxed) {
                         {
-                            puffin::profile_scope!("Simulation update");
+                            trace_scope!("Simulation update");
                             {
-                                puffin::profile_scope!("Integrate");
+                                trace_scope!("Integrate");
                                 cpu_work(200_000 + index * 75_000);
                             }
                             {
-                                puffin::profile_scope!("Spatial query");
+                                trace_scope!("Spatial query");
                                 cpu_work(100_000);
                             }
                         }
@@ -324,7 +340,9 @@ fn main() -> Result<()> {
         );
     }
     let mut app = App {
-        capture,
+        capture: None,
+        options: limits,
+        adapter_name,
         window: None,
         gpu: None,
         next_frame: Instant::now(),
