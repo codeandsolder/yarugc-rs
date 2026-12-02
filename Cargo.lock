@@ -6892,6 +6892,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "xilem_masonry",
 ]
 
 [[package]]

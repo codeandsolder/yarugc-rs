@@ -13,6 +13,7 @@ readme = "README.md"
 [features]
 default = []
 readouts = ["dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
+settings = ["dep:xilem_masonry"]
 
 [dependencies]
 bytemuck = "1.25.0"
@@ -20,6 +21,7 @@ masonry_core.workspace = true
 masonry_imaging.workspace = true
 wgpu.workspace = true
 peniko.workspace = true
+xilem_masonry = { workspace = true, optional = true }
 
 skrifa = { workspace = true, optional = true }
 
