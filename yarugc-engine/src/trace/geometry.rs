@@ -3,7 +3,7 @@
 
 //! Direct GPU vertex pulling from the retained CPU trace buffers.
 
-use super::TraceHistory;
+use super::{GpuTraceRing, TraceHistory};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, num::NonZeroU64, ops::Range};
@@ -37,6 +37,41 @@ pub struct TraceLaneRows {
     pub top: u32,
 }
 
+/// Independent GPU clock viewport, relative to a retained GPU frame.
+#[derive(Clone, Copy, Debug)]
+pub struct TraceGpuView<'a> {
+    /// Resident device timestamp ring.
+    pub ring: &'a GpuTraceRing,
+    /// Host frame whose GPU minimum timestamp anchors this view.
+    pub anchor_epoch: u64,
+    /// Signed tick offsets from the GPU anchor, in increasing order.
+    /// The caller uses the device timestamp period to match the CPU zoom.
+    pub ticks: [i64; 2],
+    /// Draw only the selected frame when frame-locked.
+    pub frame_only: bool,
+    /// First displayed GPU nesting depth.
+    pub first_depth: u32,
+    /// Number of displayed GPU nesting rows.
+    pub count: u32,
+    /// Pixel y coordinate of the first row.
+    pub top: u32,
+}
+
+/// Complete metadata-only scene for the direct trace pass.
+#[derive(Clone, Copy, Debug)]
+pub struct TraceScene<'a> {
+    /// CPU trace history.
+    pub history: &'a TraceHistory,
+    /// Physical viewport and CPU time domain.
+    pub view: TraceViewport,
+    /// Visible CPU lanes and depths.
+    pub rows: &'a [TraceLaneRows],
+    /// Scope metadata shared by CPU and GPU.
+    pub styles: &'a [TraceScopeStyle],
+    /// Independent GPU timestamp lane, if available.
+    pub gpu: Option<TraceGpuView<'a>>,
+}
+
 /// GPU-resident callsite appearance; update on registration or filter changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -58,6 +93,12 @@ struct ViewUniform {
     scale: f32,
     style_count: u32,
     padding: [u32; 2],
+    gpu_origin: [u32; 2],
+    gpu_end: [u32; 2],
+    gpu_scale: f32,
+    gpu_anchor: u32,
+    gpu_enabled: u32,
+    gpu_padding: u32,
 }
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -66,10 +107,10 @@ struct LaneUniform {
     top: f32,
     first_depth: u32,
     count: u32,
-    padding: u32,
+    clock: u32,
 }
 
-const _: () = assert!(size_of::<ViewUniform>() == 48, "trace viewport layout");
+const _: () = assert!(size_of::<ViewUniform>() == 80, "trace viewport layout");
 const _: () = assert!(size_of::<LaneUniform>() == 16, "trace lane layout");
 
 const fn words(value: u64) -> [u32; 2] {
@@ -223,39 +264,104 @@ impl TraceGeometry {
         clippy::cast_precision_loss,
         reason = "Physical pixels and relative timestamp scale are GPU f32 coordinates."
     )]
-    pub fn prepare(
-        &mut self,
-        gpu: GpuContext<'_>,
-        history: &TraceHistory,
-        view: TraceViewport,
-        rows: &[TraceLaneRows],
-        styles: &[TraceScopeStyle],
-    ) -> Result<()> {
+    pub fn prepare(&mut self, gpu: GpuContext<'_>, scene: TraceScene<'_>) -> Result<()> {
         self.draws.clear();
+        let TraceScene {
+            history,
+            view,
+            rows,
+            styles,
+            gpu: device_view,
+        } = scene;
         let end = view.origin_ns.saturating_add(view.duration_ns);
         if view.extent.contains(&0)
             || view.left >= view.extent[0]
             || view.row_height == 0
-            || end <= view.origin_ns
-            || rows.is_empty()
+            || view.duration_ns == 0
         {
             return Ok(());
         }
-        let uniform = ViewUniform {
+        let width = (view.extent[0] - view.left) as f32;
+        let mut uniform = ViewUniform {
             origin: words(view.origin_ns),
             end: words(end),
             extent: view.extent.map(|v| v as f32),
             left: view.left as f32,
             row_height: view.row_height as f32,
-            scale: (view.extent[0] - view.left) as f32 / (end - view.origin_ns) as f32,
+            scale: width / (end - view.origin_ns).max(1) as f32,
             style_count: u32::try_from(styles.len())?,
             padding: [0; 2],
+            gpu_origin: [0; 2],
+            gpu_end: [0; 2],
+            gpu_scale: 0.0,
+            gpu_anchor: 0,
+            gpu_enabled: 0,
+            gpu_padding: 0,
         };
+        let alignment = (gpu.device.limits().min_uniform_buffer_offset_alignment as usize)
+            .max(size_of::<LaneUniform>());
+        let count = rows
+            .len()
+            .checked_add(usize::from(device_view.is_some()))
+            .context("trace lane count overflow")?;
+        let size = alignment
+            .checked_mul(count)
+            .context("trace lane uniform capacity overflow")?;
+        ensure!(
+            u64::try_from(size)? <= gpu.device.limits().max_buffer_size,
+            "trace lane uniform allocation exceeds limit"
+        );
+        self.lane_bytes.clear();
+        self.lane_bytes.resize(size, 0);
+        if end > view.origin_ns {
+            self.prepare_rows(gpu.device, history, view, end, rows, alignment)?;
+        }
+        if let Some(device_view) = device_view {
+            self.prepare_gpu_row(
+                gpu.device,
+                view,
+                device_view,
+                rows.len() * alignment,
+                &mut uniform,
+            )?;
+        }
+        if self.draws.is_empty() {
+            return Ok(());
+        }
         gpu.queue
             .write_buffer(&self.viewport, 0, bytemuck::bytes_of(&uniform));
-        self.prepare_rows(gpu.device, history, view, end, rows)?;
         self.upload_directory(gpu, styles)?;
         Ok(())
+    }
+
+    fn set_row(&mut self, offset: usize, row: LaneUniform) -> Result<u32> {
+        self.lane_bytes[offset..offset + size_of::<LaneUniform>()]
+            .copy_from_slice(bytemuck::bytes_of(&row));
+        Ok(u32::try_from(offset)?)
+    }
+
+    fn add_draw(
+        &mut self,
+        device: &wgpu::Device,
+        buffer: &wgpu::Buffer,
+        records: Range<u32>,
+        lane_offset: u32,
+    ) {
+        let binding = self.bindings.entry(buffer.clone()).or_insert_with(|| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("trace interval binding"),
+                layout: &self.interval_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            })
+        });
+        self.draws.push(Draw {
+            binding: binding.clone(),
+            records,
+            lane_offset,
+        });
     }
 
     #[expect(
@@ -269,60 +375,95 @@ impl TraceGeometry {
         view: TraceViewport,
         end: u64,
         rows: &[TraceLaneRows],
+        alignment: usize,
     ) -> Result<()> {
-        let alignment = (device.limits().min_uniform_buffer_offset_alignment as usize)
-            .max(size_of::<LaneUniform>());
-        let size = alignment
-            .checked_mul(rows.len())
-            .context("trace lane uniform capacity overflow")?;
-        ensure!(
-            u64::try_from(size)? <= device.limits().max_buffer_size,
-            "trace lane uniform allocation exceeds limit"
-        );
-        self.lane_bytes.clear();
-        self.lane_bytes.resize(size, 0);
         for (index, row) in rows.iter().enumerate() {
             if row.count == 0 || row.top >= view.extent[1] {
                 continue;
             }
-            let offset = index * alignment;
-            let uniform = LaneUniform {
-                top: row.top as f32,
-                first_depth: row.first_depth,
-                count: row.count,
-                padding: 0,
-            };
-            self.lane_bytes[offset..offset + size_of::<LaneUniform>()]
-                .copy_from_slice(bytemuck::bytes_of(&uniform));
-            let lane_offset = u32::try_from(offset)?;
+            let lane_offset = self.set_row(
+                index * alignment,
+                LaneUniform {
+                    top: row.top as f32,
+                    first_depth: row.first_depth,
+                    count: row.count,
+                    clock: 0,
+                },
+            )?;
             for block in history.blocks_for_lane(row.lane).filter(|block| {
                 block.bounds[0] < end
                     && block.bounds[1] >= view.origin_ns
                     && block.max_depth >= row.first_depth
             }) {
-                let binding = self
-                    .bindings
-                    .entry(block.buffer.clone())
-                    .or_insert_with(|| {
-                        device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("trace interval binding"),
-                            layout: &self.interval_layout,
-                            entries: &[wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: block.buffer.as_entire_binding(),
-                            }],
-                        })
-                    });
-                self.draws.push(Draw {
-                    binding: binding.clone(),
-                    records: block.first_record
+                self.add_draw(
+                    device,
+                    block.buffer,
+                    block.first_record
                         ..block
                             .first_record
                             .checked_add(block.records)
                             .context("trace instance range overflow")?,
                     lane_offset,
-                });
+                );
             }
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Only relative tick differences and physical pixel coordinates become f32."
+    )]
+    fn prepare_gpu_row(
+        &mut self,
+        device: &wgpu::Device,
+        view: TraceViewport,
+        source: TraceGpuView<'_>,
+        offset: usize,
+        uniform: &mut ViewUniform,
+    ) -> Result<()> {
+        let Some(anchor) = source
+            .ring
+            .frames()
+            .find(|frame| frame.epoch == source.anchor_epoch && frame.records != 0)
+        else {
+            return Ok(());
+        };
+        if source.count == 0 || source.top >= view.extent[1] || source.ticks[1] <= source.ticks[0] {
+            return Ok(());
+        }
+        // Signed offsets let a panned view include earlier GPU frames without
+        // requiring a CPU readback of any absolute device timestamp.
+        uniform.gpu_origin = words(u64::from_le_bytes(source.ticks[0].to_le_bytes()));
+        uniform.gpu_end = words(u64::from_le_bytes(source.ticks[1].to_le_bytes()));
+        uniform.gpu_scale =
+            (view.extent[0] - view.left) as f32 / source.ticks[1].abs_diff(source.ticks[0]) as f32;
+        uniform.gpu_anchor = anchor.summary_record;
+        uniform.gpu_enabled = 1;
+        let lane_offset = self.set_row(
+            offset,
+            LaneUniform {
+                top: source.top as f32,
+                first_depth: source.first_depth,
+                count: source.count,
+                clock: 1,
+            },
+        )?;
+        for block in source.ring.frames().filter(|block| {
+            block.records != 0
+                && block.max_depth >= source.first_depth
+                && (!source.frame_only || block.epoch == source.anchor_epoch)
+        }) {
+            self.add_draw(
+                device,
+                source.ring.buffer(),
+                block.first_record
+                    ..block
+                        .first_record
+                        .checked_add(block.records)
+                        .context("GPU trace instance range overflow")?,
+                lane_offset,
+            );
         }
         Ok(())
     }

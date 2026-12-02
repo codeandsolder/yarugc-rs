@@ -3,15 +3,18 @@
 
 //! A pixel oracle for direct interval vertex pulling, including u64 wrap.
 
-use super::{Result, device};
-use std::{num::NonZeroUsize, time::Duration};
+use super::{Result, device, device_with_features, gpu_trace};
+use std::{
+    num::{NonZeroU32, NonZeroUsize},
+    time::Duration,
+};
 use yarugc_engine::{
     buffer::{LeasePlacement, WriteRing},
     gpu_work::GpuContext,
     readback::PendingMap,
     trace::{
-        FrameBoundary, Interval, RecorderConfig, TraceChunk, TraceGeometry, TraceHistory,
-        TraceLaneRows, TraceScopeStyle, TraceViewport,
+        FrameBoundary, GpuTraceRing, Interval, RecorderConfig, TraceChunk, TraceGeometry,
+        TraceGpuView, TraceHistory, TraceLaneRows, TraceScene, TraceScopeStyle, TraceViewport,
     },
 };
 
@@ -208,7 +211,16 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
             visible: 0,
         },
     ];
-    geometry.prepare(gpu, &history, view, &rows, &styles)?;
+    geometry.prepare(
+        gpu,
+        TraceScene {
+            history: &history,
+            view,
+            rows: &rows,
+            styles: &styles,
+            gpu: None,
+        },
+    )?;
     let output = render(gpu, &geometry, &mut encoder);
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     assert_eq!(
@@ -231,13 +243,16 @@ fn exercise(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     geometry.prepare(
         gpu,
-        &history,
-        TraceViewport {
-            origin_ns: ORIGIN + 200,
-            ..view
+        TraceScene {
+            history: &history,
+            view: TraceViewport {
+                origin_ns: ORIGIN + 200,
+                ..view
+            },
+            rows: &rows,
+            styles: &styles,
+            gpu: None,
         },
-        &rows,
-        &styles,
     )?;
     let output = render(gpu, &geometry, &mut encoder);
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
@@ -269,5 +284,157 @@ fn direct_trace_geometry_pixels() -> Result<()> {
     if LeasePlacement::for_device(&adapter, &device) == LeasePlacement::Shared {
         exercise(gpu, LeasePlacement::Shared)?;
     }
+    Ok(())
+}
+
+fn combined_pixels(
+    gpu: GpuContext<'_>,
+    geometry: &mut TraceGeometry,
+    history: &mut TraceHistory,
+    source: TraceGpuView<'_>,
+    styles: &[TraceScopeStyle],
+) -> Result<Vec<u8>> {
+    let rows = [TraceLaneRows {
+        lane: 0,
+        first_depth: 0,
+        count: 2,
+        top: 0,
+    }];
+    let view = TraceViewport {
+        origin_ns: ORIGIN,
+        duration_ns: 1000,
+        extent: EXTENT,
+        left: 32,
+        row_height: 16,
+    };
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    geometry.prepare(
+        gpu,
+        TraceScene {
+            history,
+            view,
+            rows: &rows,
+            styles,
+            gpu: Some(source),
+        },
+    )?;
+    let output = render(gpu, geometry, &mut encoder);
+    pixels(gpu, encoder, &output, history)
+}
+
+#[test]
+#[ignore = "requires GPU timestamp support"]
+fn combined_cpu_gpu_geometry_pixels() -> Result<()> {
+    let (_, device, queue) = device_with_features(
+        wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+    )?;
+    let gpu = GpuContext {
+        device: &device,
+        queue: &queue,
+    };
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let (mut history, _ring) = history(gpu, LeasePlacement::Staging, &mut encoder)?;
+    queue.submit([encoder.finish()]);
+    history.retire_after_submit();
+    let mut ring = GpuTraceRing::new(
+        gpu,
+        NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN),
+        NonZeroU32::new(4).unwrap_or(NonZeroU32::MIN),
+    )?;
+    gpu_trace::capture(gpu, &mut ring, 0, false)?;
+    gpu_trace::capture(gpu, &mut ring, 1, false)?;
+    // The test alone reads the actual ticks to choose a deterministic view.
+    // The production shader loads the absolute anchor from GPU storage.
+    let records = gpu_trace::readback(gpu, &ring)?;
+    let earlier = ring.frames().next().ok_or("missing earlier GPU frame")?;
+    let latest = ring
+        .frames()
+        .next_back()
+        .ok_or("missing latest GPU frame")?;
+    let first = records[earlier.summary_record as usize];
+    let last = records[latest.summary_record as usize];
+    assert!(
+        first.end_tick <= last.start_tick,
+        "queue-ordered GPU frame timestamps"
+    );
+    let offset = |tick: u64| i64::try_from(i128::from(tick) - i128::from(last.start_tick));
+    let live_ticks = [0, offset(last.end_tick)?.saturating_add(1)];
+    let earlier_ticks = [
+        offset(first.start_tick)?,
+        offset(first.end_tick)?.saturating_add(1),
+    ];
+    let red = [255, 0, 0, 255];
+    let yellow = [255, 255, 0, 255];
+    let black = [0, 0, 0, 255];
+    // Synthetic CPU scopes use IDs 0..2. The real GPU site IDs may
+    // overlap those IDs in this test process; use an independent CPU
+    // pixel witness and choose a shared metadata style for all records.
+    let max_id = records
+        .iter()
+        .filter(|event| event.depth != u32::MAX)
+        .map(|event| event.scope_id)
+        .max()
+        .unwrap_or(2)
+        .max(2);
+    let mut styles = vec![
+        TraceScopeStyle {
+            color: u32::from_le_bytes(yellow),
+            visible: 1
+        };
+        max_id as usize + 1
+    ];
+    let mut geometry = TraceGeometry::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let source = TraceGpuView {
+        ring: &ring,
+        anchor_epoch: latest.epoch,
+        ticks: live_ticks,
+        frame_only: true,
+        first_depth: 0,
+        count: 2,
+        top: 32,
+    };
+    let bytes = combined_pixels(gpu, &mut geometry, &mut history, source, &styles)?;
+    assert_eq!(
+        pixel(&bytes, 80, 8),
+        yellow,
+        "CPU intervals drawn with shared metadata"
+    );
+    assert_eq!(
+        pixel(&bytes, 32, 40),
+        yellow,
+        "GPU anchor loaded directly from summary"
+    );
+    assert_eq!(
+        pixel(&bytes, 16, 40),
+        black,
+        "GPU lane label region not overwritten"
+    );
+    let bytes = combined_pixels(
+        gpu,
+        &mut geometry,
+        &mut history,
+        TraceGpuView {
+            ticks: earlier_ticks,
+            frame_only: false,
+            ..source
+        },
+        &styles,
+    )?;
+    assert_eq!(
+        pixel(&bytes, 32, 40),
+        yellow,
+        "negative relative device-clock offsets render earlier frames"
+    );
+    styles.fill(TraceScopeStyle {
+        color: u32::from_le_bytes(red),
+        visible: 0,
+    });
+    let bytes = combined_pixels(gpu, &mut geometry, &mut history, source, &styles)?;
+    assert_eq!(pixel(&bytes, 80, 8), black, "CPU filter");
+    assert_eq!(pixel(&bytes, 32, 40), black, "GPU filter uses same styles");
+    history.clear_after_submit();
+    device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
 }
