@@ -128,13 +128,20 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
 }
 
 fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    device_with_features(wgpu::Features::empty())
+}
+
+fn device_with_features(
+    features: wgpu::Features,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: LeasePlacement::optional_features(&adapter),
+        required_features: LeasePlacement::optional_features(&adapter)
+            | (features & adapter.features()),
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -142,6 +149,8 @@ fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
 
 #[path = "support/direct_trace.rs"]
 mod direct_trace;
+#[path = "support/gpu_trace.rs"]
+mod gpu_trace;
 #[path = "support/trace_geometry.rs"]
 mod trace_geometry;
 
