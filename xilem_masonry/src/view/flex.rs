@@ -129,16 +129,10 @@ pub struct Flex<Seq, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<Seq, State, Action> std::fmt::Debug for Flex<Seq, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Flex")
-            .field("sequence_type", &std::any::type_name::<Seq>())
-            .field("axis", &self.axis)
-            .field("cross_axis_alignment", &self.cross_axis_alignment)
-            .field("main_axis_alignment", &self.main_axis_alignment)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Flex<Seq, State, Action> {
+    types { sequence_type: Seq }
+    fields { axis, cross_axis_alignment, main_axis_alignment }
+});
 
 impl<Seq, State, Action> Flex<Seq, State, Action> {
     /// Set the flex direction (see [`Axis`]).
@@ -416,14 +410,10 @@ pub struct FlexItem<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<V, State, Action> std::fmt::Debug for FlexItem<V, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FlexItem")
-            .field("view_type", &std::any::type_name::<V>())
-            .field("params", &self.params)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(FlexItem<V, State, Action> {
+    types { view_type: V }
+    fields { params }
+});
 
 /// Applies [`impl Into<FlexParams>`](`FlexParams`) to the [`View`] `V`, can be used as child of a [`Flex`] View.
 ///

@@ -50,6 +50,7 @@ extern crate alloc;
 
 pub use anymore;
 
+mod debug;
 mod element;
 mod element_splice;
 mod environment;

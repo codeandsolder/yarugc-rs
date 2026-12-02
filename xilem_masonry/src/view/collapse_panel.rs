@@ -33,15 +33,10 @@ pub struct CollapsePanel<State, Action, V> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
-impl<State, Action, V> std::fmt::Debug for CollapsePanel<State, Action, V> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CollapsePanel")
-            .field("child_type", &std::any::type_name::<V>())
-            .field("collapsed", &self.collapsed)
-            .field("header", &self.header)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(CollapsePanel<State, Action, V> {
+    types { child_type: V }
+    fields { collapsed, header }
+});
 
 impl<State, Action, V> CollapsePanel<State, Action, V> {
     /// Set the collapsed state of the widget.

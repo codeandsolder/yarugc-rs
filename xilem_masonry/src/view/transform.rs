@@ -38,14 +38,10 @@ pub struct Transformed<V, State, Action> {
     phantom: PhantomData<(State, Action)>,
 }
 
-impl<V, State, Action> std::fmt::Debug for Transformed<V, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Transformed")
-            .field("child_type", &std::any::type_name::<V>())
-            .field("transform", &self.transform)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Transformed<V, State, Action> {
+    types { child_type: V }
+    fields { transform }
+});
 
 impl<V, State, Action> Transformed<V, State, Action> {
     #[must_use = "Use the transformed view."]
@@ -113,11 +109,11 @@ where
     Action: 'static,
 {
     type Element = Pod<Child::Widget>;
-    type ViewState = private::TransformedState<Child::ViewState>;
+    type ViewState = TransformedState<Child::ViewState>;
 
     fn build(&self, ctx: &mut ViewCtx, app_state: &mut State) -> (Self::Element, Self::ViewState) {
         let (mut child_pod, child_state) = self.child.build(ctx, app_state);
-        let state = private::TransformedState {
+        let state = TransformedState {
             child: child_state,
             previous_transform: child_pod.new_widget.options.transform,
         };

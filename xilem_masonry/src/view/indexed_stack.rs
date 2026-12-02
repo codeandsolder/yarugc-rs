@@ -73,14 +73,10 @@ pub struct IndexedStack<Seq, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<Seq, State, Action> std::fmt::Debug for IndexedStack<Seq, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IndexedStack")
-            .field("sequence_type", &std::any::type_name::<Seq>())
-            .field("active_child", &self.active_child)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(IndexedStack<Seq, State, Action> {
+    types { sequence_type: Seq }
+    fields { active_child }
+});
 
 impl<Seq, State, Action> IndexedStack<Seq, State, Action> {
     /// Set the active item for this stack.

@@ -54,13 +54,10 @@ pub struct Badge<V, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<V, State, Action> std::fmt::Debug for Badge<V, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Badge")
-            .field("child_type", &std::any::type_name::<V>())
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Badge<V, State, Action> {
+    types { child_type: V }
+    fields {  }
+});
 
 impl<V, State, Action> ViewMarker for Badge<V, State, Action> {}
 impl<V, State, Action> View<State, Action, ViewCtx> for Badge<V, State, Action>

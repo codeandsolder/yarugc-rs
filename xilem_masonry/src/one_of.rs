@@ -131,14 +131,23 @@ pub enum OneOfWidget<
     H: Widget + ?Sized,
     I: Widget + ?Sized,
 > {
+    /// The active widget for alternative `A`.
     A(WidgetPod<A>),
+    /// The active widget for alternative `B`.
     B(WidgetPod<B>),
+    /// The active widget for alternative `C`.
     C(WidgetPod<C>),
+    /// The active widget for alternative `D`.
     D(WidgetPod<D>),
+    /// The active widget for alternative `E`.
     E(WidgetPod<E>),
+    /// The active widget for alternative `F`.
     F(WidgetPod<F>),
+    /// The active widget for alternative `G`.
     G(WidgetPod<G>),
+    /// The active widget for alternative `H`.
     H(WidgetPod<H>),
+    /// The active widget for alternative `I`.
     I(WidgetPod<I>),
 }
 

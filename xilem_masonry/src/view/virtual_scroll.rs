@@ -30,21 +30,10 @@ pub struct VirtualScroll<State, Action, ChildrenViews, F, G> {
     on_scroll: G,
 }
 
-impl<State, Action, ChildrenViews, F, G> std::fmt::Debug for VirtualScroll<State, Action, ChildrenViews, F, G> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VirtualScroll")
-            .field("child_type", &std::any::type_name::<ChildrenViews>())
-            .field("func_type", &std::any::type_name::<F>())
-            .field("on_scroll_type", &std::any::type_name::<G>())
-            .field("anchor_index", &self.anchor_index)
-            .field("len", &self.len)
-            .field("viewport", &self.viewport)
-            .field("extent_revision", &self.extent_revision)
-            .field("direction", &self.direction)
-            .field("scrolling", &self.scrolling)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(VirtualScroll<State, Action, ChildrenViews, F, G> {
+    types { child_type: ChildrenViews, func_type: F, on_scroll_type: G }
+    fields { anchor_index, len, viewport, extent_revision, direction, scrolling }
+});
 
 /// A (vertical) virtual scrolling View, for Masonry's [`VirtualScroll`](widgets::VirtualScroll).
 ///
@@ -247,7 +236,7 @@ where
 {
     fn rebuild_loaded(
         &self,
-        state: &mut private::VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>,
+        state: &mut VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>,
         ctx: &mut ViewCtx,
         element: &mut masonry::core::WidgetMut<'_, widgets::VirtualScroll>,
         app_state: &mut State,
@@ -292,7 +281,7 @@ where
 {
     type Element = Pod<widgets::VirtualScroll>;
 
-    type ViewState = private::VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>;
+    type ViewState = VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>;
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         // TODO: How does the anchor interact with Xilem?
@@ -306,7 +295,7 @@ where
         ctx.record_action_source(pod.new_widget.id());
         (
             pod,
-            private::VirtualScrollState {
+            VirtualScrollState {
                 pending_action: None,
                 children: BTreeMap::default(),
                 next_generation: 0,

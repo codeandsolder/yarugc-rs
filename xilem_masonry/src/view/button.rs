@@ -148,15 +148,10 @@ pub struct Button<State, Action, F, V> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
-impl<State, Action, F, V> std::fmt::Debug for Button<State, Action, F, V> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Button")
-            .field("child_type", &std::any::type_name::<V>())
-            .field("callback_type", &std::any::type_name::<F>())
-            .field("disabled", &self.disabled)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Button<State, Action, F, V> {
+    types { child_type: V, callback_type: F }
+    fields { disabled }
+});
 
 impl<State, Action, F, V> Button<State, Action, F, V> {
     /// Set the disabled state of the widget.

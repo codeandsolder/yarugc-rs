@@ -79,15 +79,10 @@ pub struct Grid<Seq, Col, Row, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<Seq, Col, Row, State, Action> std::fmt::Debug for Grid<Seq, Col, Row, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Grid")
-            .field("sequence_type", &std::any::type_name::<Seq>())
-            .field("columns_type", &std::any::type_name::<Col>())
-            .field("rows_type", &std::any::type_name::<Row>())
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Grid<Seq, Col, Row, State, Action> {
+    types { sequence_type: Seq, columns_type: Col, rows_type: Row }
+    fields {  }
+});
 
 impl<Seq, Col, Row, State, Action> Grid<Seq, Col, Row, State, Action> {
     /// Sets the column widths. See [`GridTrackSize`] for more info.
@@ -117,7 +112,7 @@ mod hidden {
     #[doc(hidden)]
     #[expect(
         unnameable_types,
-        reason = "The supported grid track compositions form a sealed set; arbitrary iterators use the explicit clone-tracks adapter."
+        reason = "Only the built-in grid track compositions and repeat_tracks are intended to implement this sealed trait."
     )]
     pub trait GridTracks {
         fn to_tracks(&self) -> impl Iterator<Item = GridTrackSize>;
@@ -388,14 +383,10 @@ pub struct GridItem<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
-impl<V, State, Action> std::fmt::Debug for GridItem<V, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GridItem")
-            .field("view_type", &std::any::type_name::<V>())
-            .field("params", &self.params)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(GridItem<V, State, Action> {
+    types { view_type: V }
+    fields { params }
+});
 
 /// Creates a [`GridItem`] from a view and [`GridParams`].
 pub fn grid_item<V, State, Action>(view: V, params: GridParams) -> GridItem<V, State, Action>

@@ -35,16 +35,10 @@ pub struct Portal<V, State, Action> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
-impl<V, State, Action> std::fmt::Debug for Portal<V, State, Action> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Portal")
-            .field("child_type", &std::any::type_name::<V>())
-            .field("constrain_horizontal", &self.constrain_horizontal)
-            .field("constrain_vertical", &self.constrain_vertical)
-            .field("must_fill", &self.must_fill)
-            .finish_non_exhaustive()
-    }
-}
+crate::core::impl_view_debug!(Portal<V, State, Action> {
+    types { child_type: V }
+    fields { constrain_horizontal, constrain_vertical, must_fill }
+});
 
 impl<V, State, Action> Portal<V, State, Action> {
     /// Set horizontal constraining of the child.
