@@ -4,10 +4,10 @@
 //! Async views, allowing concurrent operations, like fetching data from a server
 
 mod task;
-pub use task::{ShutdownSignal, Task, TaskProxy, task, task_raw};
+pub use task::{ShutdownSignal, Task, TaskProxy, TaskState, task, task_raw};
 
 mod interval;
-pub use interval::{Interval, interval};
+pub use interval::{Interval, IntervalState, interval};
 
 mod memoized_await;
-pub use memoized_await::{MemoizedAwait, memoized_await};
+pub use memoized_await::{MemoizedAwait, MemoizedAwaitState, memoized_await};

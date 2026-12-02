@@ -80,6 +80,14 @@ pub struct ShutdownSignal {
     shutdown_rx: oneshot::Receiver<()>,
 }
 
+impl std::fmt::Debug for ShutdownSignal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShutdownSignal")
+            .field("receiver", &self.shutdown_rx)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ShutdownSignal {
     fn new() -> (Self, AbortHandle) {
         let (abort_tx, shutdown_rx) = oneshot::channel();
@@ -108,13 +116,24 @@ pub struct Task<F, H, M> {
     message: PhantomData<fn() -> M>,
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+crate::core::impl_view_debug!(Task<F, H, M> {
+    types { init_future_type: F, on_event_type: H, message_type: M }
+    fields {  }
+});
+
+/// Retained lifetime and cancellation state for a browser task.
 pub struct TaskState {
     abort_handle: Option<AbortHandle>,
     active: Rc<Cell<bool>>,
+}
+
+impl std::fmt::Debug for TaskState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskState")
+            .field("has_abort_handle", &self.abort_handle.is_some())
+            .field("active", &self.active.get())
+            .finish_non_exhaustive()
+    }
 }
 
 impl TaskState {
@@ -135,6 +154,15 @@ impl Drop for TaskState {
 pub struct TaskProxy {
     thunk: Rc<MessageThunk>,
     active: Rc<Cell<bool>>,
+}
+
+impl std::fmt::Debug for TaskProxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskProxy")
+            .field("thunk", &self.thunk)
+            .field("active", &self.active.get())
+            .finish_non_exhaustive()
+    }
 }
 
 impl TaskProxy {

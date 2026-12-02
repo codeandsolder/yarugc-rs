@@ -15,7 +15,7 @@ pub trait OptionalAction<A>: sealed::Sealed {
 mod sealed {
     #[expect(
         unnameable_types,
-        reason = "see https://predr.ag/blog/definitive-guide-to-sealed-traits-in-rust/"
+        reason = "Seal callback action conversion to the supported output types."
     )]
     pub trait Sealed {}
 }

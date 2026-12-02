@@ -29,15 +29,27 @@ pub struct Pointer<V, T, A, F> {
     phantom: PhantomData<fn() -> (T, A)>,
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+crate::core::impl_view_debug!(Pointer<V, T, A, F> {
+    types { child_type: V, callback_type: F }
+    fields {  }
+});
+
+/// Retained pointer registrations and active gestures for a pointer view.
 pub struct PointerState<S> {
     listeners: Option<[EventListener; 5]>,
     registration: Rc<()>,
     active: Vec<PointerDetails>,
     child_state: S,
+}
+
+impl<S> std::fmt::Debug for PointerState<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PointerState")
+            .field("child_state_type", &std::any::type_name::<S>())
+            .field("has_listeners", &self.listeners.is_some())
+            .field("active_pointers", &self.active.len())
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -14,6 +14,11 @@ pub struct AfterBuild<State, Action, E, F> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(AfterBuild<State, Action, E, F> {
+    types { element_type: E, callback_type: F }
+    fields {  }
+});
+
 /// Invokes the `callback` after the inner `element` [`DomView<State>`]
 /// See [`after_rebuild`] for more details.
 pub struct AfterRebuild<State, Action, E, F> {
@@ -22,6 +27,11 @@ pub struct AfterRebuild<State, Action, E, F> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(AfterRebuild<State, Action, E, F> {
+    types { element_type: E, callback_type: F }
+    fields {  }
+});
+
 /// Invokes the `callback` before the inner `element` [`DomView`] (and its underlying DOM node) is destroyed.
 /// See [`before_teardown`] for more details.
 pub struct BeforeTeardown<State, Action, E, F> {
@@ -29,6 +39,11 @@ pub struct BeforeTeardown<State, Action, E, F> {
     callback: F,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
+
+crate::core::impl_view_debug!(BeforeTeardown<State, Action, E, F> {
+    types { element_type: E, callback_type: F }
+    fields {  }
+});
 
 /// Invokes the `callback` after the inner `element` [`DomView`] was created.
 /// The callback has a reference to the raw DOM node as its only parameter.

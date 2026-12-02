@@ -136,6 +136,17 @@ pub struct DomChildrenSplice<'a, 'b, 'c, 'd> {
     in_hydration: bool,
 }
 
+impl std::fmt::Debug for DomChildrenSplice<'_, '_, '_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DomChildrenSplice")
+            .field("cursor", &self.children.index())
+            .field("append_scratch", &self.scratch.index())
+            .field("parent_was_removed", &self.parent_was_removed)
+            .field("in_hydration", &self.in_hydration)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a, 'b, 'c, 'd> DomChildrenSplice<'a, 'b, 'c, 'd> {
     pub fn new(
         scratch: &'a mut AppendVec<AnyPod>,
@@ -228,6 +239,16 @@ pub struct ElementState {
     seq_state: Box<dyn Any>,
     append_scratch: AppendVec<AnyPod>,
     vec_splice_scratch: Vec<AnyPod>,
+}
+
+impl std::fmt::Debug for ElementState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ElementState")
+            .field("seq_state_type_id", &self.seq_state.as_ref().type_id())
+            .field("append_scratch", &self.append_scratch.index())
+            .field("splice_scratch", &self.vec_splice_scratch.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ElementState {
@@ -367,6 +388,15 @@ pub struct CustomElement<Children, State, Action> {
     phantom: PhantomData<Children>,
 }
 
+impl<Children, State, Action> std::fmt::Debug for CustomElement<Children, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomElement")
+            .field("name", &self.name)
+            .field("children_type", &std::any::type_name::<Children>())
+            .finish_non_exhaustive()
+    }
+}
+
 /// An element that can change its tag, it's useful for autonomous custom elements (i.e. web components)
 pub fn custom_element<State, Action, Children>(
     name: impl Into<Cow<'static, str>>,
@@ -465,9 +495,20 @@ macro_rules! define_element {
         define_element!($ns, ($ty_name, $name, $dom_interface, stringify!($name)));
     };
     ($ns:expr, ($ty_name:ident, $name:ident, $dom_interface:ident, $tag_name:expr)) => {
+        #[doc = concat!("View of a `", $tag_name, "` DOM element.")]
         pub struct $ty_name<Children, State, Action> {
             children: Box<dyn DomViewSequence<State, Action>>,
             phantom: PhantomData<Children>,
+        }
+
+        impl<Children, State, Action> std::fmt::Debug for $ty_name<Children, State, Action> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($ty_name))
+                    .field("tag", &$tag_name)
+                    .field("namespace", &$ns)
+                    .field("children_type", &std::any::type_name::<Children>())
+                    .finish_non_exhaustive()
+            }
         }
 
         /// Builder function for a

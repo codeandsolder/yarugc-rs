@@ -51,13 +51,8 @@
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // TODO: Remove any items listed as "Deferred"
-#![expect(missing_debug_implementations, reason = "Deferred: Noisy")]
 #![expect(missing_docs, reason = "We have many as-yet undocumented items")]
 #![expect(unreachable_pub, reason = "Potentially controversial code style")]
-#![expect(
-    unnameable_types,
-    reason = "Requires lint_reasons rustc feature for exceptions"
-)]
 
 use std::any::Any;
 use std::ops::Deref as _;
@@ -129,9 +124,10 @@ pub use self::dom_helpers::{
     DomError, document, document_body, get_element_by_id, input_event_target_value,
     textarea_event_target_value,
 };
+pub use self::one_of::NeverNode;
 pub use self::optional_action::{Action, OptionalAction};
 pub use self::pod::{AnyPod, Pod, PodFlags, PodMut};
-pub use self::pointer::{Pointer, PointerDetails, PointerMsg};
+pub use self::pointer::{Pointer, PointerDetails, PointerMsg, PointerState};
 
 pub use templated::{Templated, templated};
 
@@ -460,3 +456,25 @@ impl_dom_node_for_elements!(
     SvgfeTurbulenceElement,
     SvgmPathElement,
 );
+
+#[cfg(test)]
+mod debug_tests {
+    use crate::{elements::html, interfaces::Element as _};
+
+    #[test]
+    fn diagnostics_do_not_require_debug_or_browser_runtime() {
+        struct State(u32);
+        let element =
+            html::div::<State, (), _>("hello").on_click(|state: &mut State, _| state.0 += 1);
+        let rendered = format!("{element:?}");
+        assert!(rendered.contains("OnClick"), "identify the event view");
+        assert!(
+            rendered.contains("callback_type"),
+            "describe the opaque callback type"
+        );
+        assert!(
+            rendered.contains("passive: true"),
+            "include event registration configuration"
+        );
+    }
+}

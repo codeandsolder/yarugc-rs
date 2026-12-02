@@ -158,29 +158,27 @@ where
     }
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
-pub struct Noop(core::convert::Infallible);
+/// Uninhabited DOM node used for unused alternatives in typed view choices.
+#[derive(Debug)]
+pub struct NeverNode(core::convert::Infallible);
 
-impl<T> AsRef<T> for Noop {
+impl<T> AsRef<T> for NeverNode {
     fn as_ref(&self) -> &T {
         match self.0 {}
     }
 }
 
-impl<T> AsMut<T> for Noop {
+impl<T> AsMut<T> for NeverNode {
     fn as_mut(&mut self) -> &mut T {
         match self.0 {}
     }
 }
 
 impl PhantomElementCtx for ViewCtx {
-    type PhantomElement = Pod<Noop>;
+    type PhantomElement = Pod<NeverNode>;
 }
 
-impl DomNode for Noop {
+impl DomNode for NeverNode {
     fn apply_props(&self, _props: &mut Self::Props, _: &mut PodFlags) {
         match self.0 {}
     }

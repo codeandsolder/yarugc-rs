@@ -16,6 +16,15 @@ pub struct Interval<Callback, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<Callback, State, Action> std::fmt::Debug for Interval<Callback, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Interval")
+            .field("ms", &self.ms)
+            .field("callback_type", &std::any::type_name::<Callback>())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Start an interval which invokes `callback` every `ms` milliseconds
 ///
 /// Currently, when `ms` changes, the previous interval is cleared, and starts with the new interval.
@@ -55,13 +64,19 @@ where
     }
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+/// Retained timer registration and routing generation for an interval view.
 pub struct IntervalState {
     registration: Option<IntervalRegistration>,
     generation: u64,
+}
+
+impl std::fmt::Debug for IntervalState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IntervalState")
+            .field("has_registration", &self.registration.is_some())
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
 }
 
 struct IntervalRegistration {

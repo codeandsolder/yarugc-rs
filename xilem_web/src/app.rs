@@ -19,6 +19,25 @@ pub struct App<State: 'static, Fragment: DomFragment<State>, InitFragment>(
     Rc<RefCell<AppInner<State, Fragment, InitFragment>>>,
 );
 
+impl<State: 'static, Fragment: DomFragment<State>, InitFragment> std::fmt::Debug
+    for App<State, Fragment, InitFragment>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("App");
+        debug
+            .field("state_type", &std::any::type_name::<State>())
+            .field("fragment_type", &std::any::type_name::<Fragment>());
+        if let Ok(inner) = self.0.try_borrow() {
+            debug
+                .field("mounted", &inner.fragment.is_some())
+                .field("root_children", &inner.elements.len());
+        } else {
+            debug.field("updating", &true);
+        }
+        debug.finish_non_exhaustive()
+    }
+}
+
 struct AppInner<State: 'static, Fragment: DomFragment<State>, InitFragment> {
     data: State,
     root: web_sys::Node,

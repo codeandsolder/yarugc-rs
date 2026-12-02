@@ -18,6 +18,11 @@ pub struct Fill<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(Fill<V, State, Action> {
+    types { child_type: V }
+    fields { color }
+});
+
 /// Stroke geometry expressible by SVG, which uses a single cap for both ends.
 #[derive(Clone, Debug, PartialEq)]
 #[must_use = "use the configured stroke style in a view"]
@@ -72,6 +77,11 @@ pub struct Stroke<V, State, Action> {
     style: StrokeStyle,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
+
+crate::core::impl_view_debug!(Stroke<V, State, Action> {
+    types { child_type: V }
+    fields { color, style }
+});
 
 pub fn fill<State, Action, V>(child: V, color: impl Into<Color>) -> Fill<V, State, Action> {
     Fill {
