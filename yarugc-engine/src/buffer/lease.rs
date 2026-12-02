@@ -132,7 +132,7 @@ impl WriteRing {
             );
             ensure!(
                 !primary_usage.contains(wgpu::BufferUsages::UNIFORM)
-                    || size <= u64::from(device.limits().max_uniform_buffer_binding_size),
+                    || size <= device.limits().max_uniform_buffer_binding_size,
                 "write ring exceeds uniform binding limit"
             );
         }

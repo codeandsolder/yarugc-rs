@@ -3,7 +3,9 @@
 
 //! Hardware contract for the shared streaming-memory ownership ring.
 
-use std::num::NonZeroUsize;
+use std::{error::Error, num::NonZeroUsize};
+
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 use yarugc_engine::{
     buffer::{LeasePlacement, PublishedLease, WriteRing},
     readback::PendingMap,
@@ -11,37 +13,33 @@ use yarugc_engine::{
 
 const SLOT_BYTES: usize = 16;
 
-fn ring(device: &wgpu::Device, placement: LeasePlacement) -> anyhow::Result<WriteRing> {
-    WriteRing::new(
+fn ring(device: &wgpu::Device, placement: LeasePlacement) -> Result<WriteRing> {
+    Ok(WriteRing::new(
         device,
         "lease contract",
         placement,
         wgpu::BufferUsages::STORAGE,
         SLOT_BYTES,
         NonZeroUsize::new(3).unwrap_or(NonZeroUsize::MIN),
-    )
+    )?)
 }
 
-fn producer(ring: &mut WriteRing, value: u32) -> anyhow::Result<PublishedLease> {
-    let mut lease = ring
-        .try_acquire()?
-        .ok_or_else(|| anyhow::anyhow!("ring exhausted"))?;
+fn producer(ring: &mut WriteRing, value: u32) -> Result<PublishedLease> {
+    let mut lease = ring.try_acquire()?.ok_or("ring exhausted")?;
     // This is the ordinary producer hot path. The final byte intentionally
     // needs copy-word padding. A failed append cannot advance the cursor.
     assert!(lease.push(&[value, value + 1, value + 2]), "record fits");
     assert!(lease.append(&[0x5a]), "partial final word fits");
     assert!(!lease.append(&[0; 4]), "full slot returns backpressure");
     assert_eq!(lease.len(), 13, "failed append leaves length unchanged");
-    lease
-        .publish()
-        .ok_or_else(|| anyhow::anyhow!("missing published lease"))
+    Ok(lease.publish().ok_or("missing published lease")?)
 }
 
 fn readback(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     leases: &[PublishedLease],
-) -> anyhow::Result<Vec<u8>> {
+) -> Result<Vec<u8>> {
     let output = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("lease verification"),
         size: u64::try_from(SLOT_BYTES * leases.len())?,
@@ -56,11 +54,7 @@ fn readback(
     Ok(PendingMap::begin(&output, 0..output.size())?.wait(device, <[u8]>::to_vec)?)
 }
 
-fn exercise(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    placement: LeasePlacement,
-) -> anyhow::Result<()> {
+fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacement) -> Result<()> {
     let mut ring = ring(device, placement)?;
     assert_eq!(
         ring.allocated_bytes(),
@@ -69,9 +63,7 @@ fn exercise(
     );
     // Discarding an unpublished write does not unmap or lose the slot.
     {
-        let mut unused = ring
-            .try_acquire()?
-            .ok_or_else(|| anyhow::anyhow!("empty ring"))?;
+        let mut unused = ring.try_acquire()?.ok_or("empty ring")?;
         assert!(unused.append(&[0xff; SLOT_BYTES]), "fill discarded slot");
     }
     let published = std::thread::scope(|scope| {
@@ -79,10 +71,10 @@ fn exercise(
             .spawn(|| {
                 (0..3)
                     .map(|i| producer(&mut ring, i * 10))
-                    .collect::<anyhow::Result<Vec<_>>>()
+                    .collect::<Result<Vec<_>>>()
             })
             .join()
-            .map_err(|_| anyhow::anyhow!("producer panicked"))?
+            .map_err(|_| "producer panicked")?
     })?;
     assert!(
         ring.try_acquire()?.is_none(),
@@ -135,7 +127,7 @@ fn exercise(
 
 #[test]
 #[ignore = "requires a working wgpu adapter"]
-fn rotating_mapped_memory_ownership() -> anyhow::Result<()> {
+fn rotating_mapped_memory_ownership() -> Result<()> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
