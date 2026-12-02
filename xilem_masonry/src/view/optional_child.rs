@@ -215,7 +215,10 @@ mod tests {
                 ),
                 "an old asynchronous message must not reach the new child"
             );
-            assert_eq!(count, 0);
+            assert_eq!(
+                count, 0,
+                "old generation must not invoke the current child callback"
+            );
             assert!(
                 matches!(
                     state.message(Some(&view), &mut send(new_path), &mut element, &mut count),
@@ -223,7 +226,10 @@ mod tests {
                 ),
                 "the current generation must still receive actions"
             );
-            assert_eq!(count, 1);
+            assert_eq!(
+                count, 1,
+                "current generation invokes the callback exactly once"
+            );
         })
         .unwrap();
     }

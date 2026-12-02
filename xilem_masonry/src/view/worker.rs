@@ -320,7 +320,7 @@ mod tests {
                 started_rx.recv().await.unwrap(),
             ];
             started.sort_unstable();
-            assert_eq!(started, [0, 1]);
+            assert_eq!(started, [0, 1], "concurrency limit allows exactly the first two requests");
             tokio::task::yield_now().await;
             assert!(
                 started_rx.try_recv().is_err(),
@@ -339,7 +339,7 @@ mod tests {
                     .unwrap(),
             ];
             dropped.sort_unstable();
-            assert_eq!(dropped, [0, 1]);
+            assert_eq!(dropped, [0, 1], "dropping the worker cancels both active requests");
             assert!(
                 started_rx.try_recv().is_err(),
                 "cancellation must not start queued work"

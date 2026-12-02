@@ -325,12 +325,24 @@ mod tests {
     #[test]
     fn solid_color_to_string() {
         let transparent: Color = palette::css::TRANSPARENT.into();
-        assert_eq!(color_to_string(&transparent), "none");
+        assert_eq!(
+            color_to_string(&transparent),
+            "none",
+            "fully transparent paint is absent"
+        );
 
         let red: Color = palette::css::RED.into();
-        assert_eq!(color_to_string(&red), "#ff0000");
+        assert_eq!(
+            color_to_string(&red),
+            "#ff0000",
+            "opaque red uses an RGB hex value"
+        );
 
         let lime: Color = palette::css::LIME.with_alpha(0.5).into();
-        assert_eq!(color_to_string(&lime), "#00ff00");
+        assert_eq!(
+            color_to_string(&lime),
+            "#00ff00",
+            "alpha is carried separately from the RGB paint value"
+        );
     }
 }

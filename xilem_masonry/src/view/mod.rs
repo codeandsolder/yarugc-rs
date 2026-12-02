@@ -185,7 +185,10 @@ impl<'w, 's, W: masonry::core::Widget, E> CollectionSplice<'w, 's, W, E> {
         element: masonry::core::WidgetMut<'w, W>,
         scratch: &'s mut crate::core::AppendVec<E>,
     ) -> Self {
-        debug_assert!(scratch.is_empty());
+        debug_assert!(
+            scratch.is_empty(),
+            "collection splice must start without pending children"
+        );
         Self {
             idx: 0,
             element,
@@ -216,7 +219,10 @@ impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     {
         let mut splice = CollectionSplice::new(element, &mut self.scratch);
         sequence.seq_rebuild(prev, &mut self.seq_state, ctx, &mut splice, app_state);
-        debug_assert!(self.scratch.is_empty());
+        debug_assert!(
+            self.scratch.is_empty(),
+            "rebuild must consume all staged children"
+        );
     }
 
     fn teardown<State, Action, Seq, W>(
@@ -231,7 +237,10 @@ impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     {
         let mut splice = CollectionSplice::new(element, &mut self.scratch);
         sequence.seq_teardown(&mut self.seq_state, ctx, &mut splice);
-        debug_assert!(self.scratch.is_empty());
+        debug_assert!(
+            self.scratch.is_empty(),
+            "teardown must consume all staged children"
+        );
     }
 
     fn message<State, Action, Seq, W>(
@@ -248,7 +257,10 @@ impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     {
         let mut splice = CollectionSplice::new(element, &mut self.scratch);
         let result = sequence.seq_message(&mut self.seq_state, message, &mut splice, app_state);
-        debug_assert!(self.scratch.is_empty());
+        debug_assert!(
+            self.scratch.is_empty(),
+            "message routing must not leave staged children"
+        );
         result
     }
 }
