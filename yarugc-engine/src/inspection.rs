@@ -428,6 +428,7 @@ pub struct InspectionFrame {
 }
 
 #[derive(Debug)]
+/// Retained GPU mesh pipelines and compatible mesh binding layout.
 pub struct InspectionRenderer {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,

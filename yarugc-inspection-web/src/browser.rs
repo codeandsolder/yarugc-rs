@@ -362,7 +362,7 @@ impl InspectionViewport {
     }
 
     /// Whether the settings modal owns input.
-    pub const fn settings_open(&self) -> bool {
+    pub fn settings_open(&self) -> bool {
         self.settings_open
     }
 

@@ -66,7 +66,7 @@ impl SettingsOverlay {
             editor,
             theme,
             RenderRootOptions {
-                default_properties: Arc::new(xilem_masonry::masonry::theme::default_property_set()),
+                default_properties: Arc::new(masonry::theme::default_property_set()),
                 font_context: fonts,
                 diagnostics: RenderDiagnostics::default(),
                 size_policy: WindowSizePolicy::User,
@@ -106,8 +106,11 @@ impl SettingsOverlay {
         };
         #[expect(
             clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
             reason = "rounded and clamped to valid u32 physical extents"
+        )]
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "extent is clamped to positive values"
         )]
         let extent = std::array::from_fn(|i| {
             (f64::from([600, 680][i]) * scale)

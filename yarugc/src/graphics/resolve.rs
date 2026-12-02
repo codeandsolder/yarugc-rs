@@ -27,24 +27,15 @@ impl Default for TemporalTuning {
 }
 
 /// Invalid reconstruction configuration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReconstructionError {
     /// Scene or output extent is empty, unsupported, or inconsistent with the mode.
+    #[error("invalid reconstruction extent or scale")]
     InvalidExtent,
     /// Temporal settings require single-sample color and valid tuning.
+    #[error("invalid temporal reconstruction settings")]
     InvalidTemporalSettings,
 }
-
-impl std::fmt::Display for ReconstructionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::InvalidExtent => "invalid reconstruction extent or scale",
-            Self::InvalidTemporalSettings => "invalid temporal reconstruction settings",
-        })
-    }
-}
-
-impl std::error::Error for ReconstructionError {}
 
 #[derive(Debug)]
 struct Target {

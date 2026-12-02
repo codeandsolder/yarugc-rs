@@ -16,6 +16,7 @@ readouts = ["dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
 settings = ["dep:xilem_masonry", "dep:serde", "dep:keyboard-types"]
 
 [dependencies]
+thiserror = "2.0.18"
 bytemuck = "1.25.0"
 masonry_core.workspace = true
 masonry_imaging.workspace = true
