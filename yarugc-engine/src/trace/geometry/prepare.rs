@@ -591,19 +591,15 @@ impl Prepared {
             label: Some("prepare trace geometry and glyphs"),
             timestamp_writes: None,
         });
-        let mut current = None;
+        let pipeline = if self.directory.uses_array() {
+            self.array_pipeline
+                .as_ref()
+                .context("missing native trace array pipeline")?
+        } else {
+            &self.pipeline
+        };
+        pass.set_pipeline(pipeline);
         for dispatch in self.directory.dispatches() {
-            if current != Some(dispatch.array) {
-                let pipeline = if dispatch.array {
-                    self.array_pipeline
-                        .as_ref()
-                        .context("missing native trace array pipeline")?
-                } else {
-                    &self.pipeline
-                };
-                pass.set_pipeline(pipeline);
-                current = Some(dispatch.array);
-            }
             let binding = self.pages[dispatch.page]
                 .binding
                 .as_ref()

@@ -95,8 +95,8 @@ fn prepare_geometry(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups
     if lo != 0u { previous = batch.blocks[lo - 1u].group_end; }
     let candidate = (workgroup - previous) * 64u + lane_index;
     if candidate >= block.count { return; }
-    let event = load_interval(block.start + candidate, lo);
-    let rect = rectangle(event, lo);
+    let event = load_interval(block.start + candidate, block.source);
+    let rect = rectangle(event, block.source);
     write_rectangle(block.destination + candidate, rect);
     if !rect.visible || label_view.capacity == 0u || rect.bounds.z - rect.bounds.x < label_view.cell_size.x + 5.0 { return; }
     let scope = event.scope_id;

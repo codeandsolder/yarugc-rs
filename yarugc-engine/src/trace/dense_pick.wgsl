@@ -37,6 +37,6 @@ fn pick_pixel() {
     if lo >= batch.count { return; }
     let block = batch.blocks[lo];
     if rank < block.destination { return; }
-    let event = load_interval(block.start + rank - block.destination, lo);
+    let event = load_interval(block.start + (rank - block.destination), block.source);
     hit = Hit(event, block.epoch, block.lane_id, lane.clock, 1u, 0u);
 }

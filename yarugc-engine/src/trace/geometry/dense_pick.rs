@@ -199,19 +199,16 @@ impl DensePicker {
                 label: Some("inspect retained screen-space winner"),
                 timestamp_writes: None,
             });
-            let mut current = None;
-            for dispatch in prepared.pick_directory().dispatches() {
-                if current != Some(dispatch.array) {
-                    let pipeline = if dispatch.array {
-                        self.arrays
-                            .as_ref()
-                            .context("missing dense lease array pipeline")?
-                    } else {
-                        &self.ordinary
-                    };
-                    pass.set_pipeline(pipeline);
-                    current = Some(dispatch.array);
-                }
+            let directory = prepared.pick_directory();
+            let pipeline = if directory.uses_array() {
+                self.arrays
+                    .as_ref()
+                    .context("missing dense lease array pipeline")?
+            } else {
+                &self.ordinary
+            };
+            pass.set_pipeline(pipeline);
+            for dispatch in directory.dispatches() {
                 let page = self
                     .pages
                     .get(dispatch.page)

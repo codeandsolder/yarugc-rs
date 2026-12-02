@@ -5,7 +5,7 @@ struct BlockRange {
     group_end: u32,
     epoch: vec2u,
     lane_id: u32,
-    padding: u32,
+    source: u32,
 }
 
 struct Batch {
