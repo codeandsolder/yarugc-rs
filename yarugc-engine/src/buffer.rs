@@ -5,6 +5,8 @@
 
 use anyhow::{Context, Result, ensure};
 use std::ops::Range;
+mod lease;
+pub use lease::{HostWriteLease, LeasePlacement, PublishedLease, WriteRing};
 
 /// Minimal aligned upload span for an existing logical buffer.
 ///
