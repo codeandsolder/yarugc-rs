@@ -307,19 +307,26 @@ pub(super) fn clear_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
 mod tests {
     use super::*;
 
-    fn cell(id: u32, x: f32, y: f32, width: f32, height: f32) -> [[u32; 9]; 6] {
+    fn cell(id: u32, left: f32, top: f32, width: f32, height: f32) -> [[u32; 9]; 6] {
         let vertex = |x: f32, y: f32| {
-            let mut v = [0; 9];
-            v[0] = x.to_bits();
-            v[1] = y.to_bits();
-            v[4] = id;
-            v
+            let mut data = [0; 9];
+            data[0] = x.to_bits();
+            data[1] = y.to_bits();
+            data[4] = id;
+            data
         };
-        let a = vertex(x, y);
-        let b = vertex(x + width, y);
-        let c = vertex(x + width, y - height);
-        let d = vertex(x, y - height);
-        [a, b, c, a, c, d]
+        let top_left = vertex(left, top);
+        let top_right = vertex(left + width, top);
+        let bottom_right = vertex(left + width, top - height);
+        let bottom_left = vertex(left, top - height);
+        [
+            top_left,
+            top_right,
+            bottom_right,
+            top_left,
+            bottom_right,
+            bottom_left,
+        ]
     }
 
     #[test]

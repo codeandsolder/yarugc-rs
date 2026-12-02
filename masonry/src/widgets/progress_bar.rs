@@ -296,7 +296,7 @@ mod tests {
 
         harness
             .edit_widget(tag, |mut bar| {
-                ProgressBar::set_progress(&mut bar, Some(0.251))
+                ProgressBar::set_progress(&mut bar, Some(0.251));
             })
             .unwrap();
         let _ = harness.redraw();
@@ -314,7 +314,7 @@ mod tests {
 
         harness
             .edit_widget(tag, |mut bar| {
-                ProgressBar::set_progress(&mut bar, Some(0.26))
+                ProgressBar::set_progress(&mut bar, Some(0.26));
             })
             .unwrap();
         let _ = harness.redraw();

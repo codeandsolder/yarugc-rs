@@ -918,7 +918,7 @@ mod tests {
     #[test]
     fn button_list() {
         let button_3 = WidgetTag::named("button-3");
-        let button_13 = WidgetTag::named("button-13");
+        let last_button = WidgetTag::named("button-13");
 
         let widget = Portal::new(NewWidget::new(
             Flex::column()
@@ -934,7 +934,7 @@ mod tests {
                 .with_fixed(button("Item 10", 20., None))
                 .with_fixed(button("Item 11", 20., None))
                 .with_fixed(button("Item 12", 20., None))
-                .with_fixed(button("Item 13", 20., Some(button_13)))
+                .with_fixed(button("Item 13", 20., Some(last_button)))
                 .with_fixed(button("Item 14", 20., None))
                 .with_fixed_spacer(10.px()),
         ))
@@ -952,7 +952,7 @@ mod tests {
         harness.scroll_into_view(harness.get_widget(button_3).unwrap().id());
         assert_render_snapshot!(harness, "portal_button_list_scroll_to_item_3");
 
-        harness.scroll_into_view(harness.get_widget(button_13).unwrap().id());
+        harness.scroll_into_view(harness.get_widget(last_button).unwrap().id());
         assert_render_snapshot!(harness, "portal_button_list_scroll_to_item_13");
     }
 
@@ -1377,7 +1377,7 @@ mod tests {
 
         assert!(repr[end..].chars().all(|c| c == '_'));
 
-        (start as f64)..(end as f64)
+        crate::layout_count(start)..crate::layout_count(end)
     }
 
     #[test]

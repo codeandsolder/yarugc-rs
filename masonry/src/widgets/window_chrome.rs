@@ -1331,10 +1331,10 @@ mod tests {
 
     #[test]
     fn edges_have_disjoint_hit_regions_even_on_small_windows() {
-        let size = Size::new(100.0, 80.0);
         use ResizeDirection::{
             East, North, NorthEast, NorthWest, South, SouthEast, SouthWest, West,
         };
+        let size = Size::new(100.0, 80.0);
         for (x, y, expected) in [
             (0., 0., NorthWest),
             (50., 0., North),
@@ -1381,7 +1381,7 @@ mod tests {
                         visible: false,
                         ..Default::default()
                     },
-                )
+                );
             })
             .unwrap();
         assert_eq!(
@@ -1509,7 +1509,7 @@ mod tests {
         );
         harness
             .edit_root_widget(|mut workspace| {
-                assert!(ToolWorkspace::remove_window(&mut workspace, id))
+                assert!(ToolWorkspace::remove_window(&mut workspace, id));
             })
             .unwrap();
         assert!(harness.get_widget_with_id(content).is_none());

@@ -809,8 +809,8 @@ mod tests {
     use crate::theme::test_property_set;
     use crate::widgets::{Flex, SizedBox, Spinner};
 
-    fn pattern(values: &[usize]) -> Vec<Length> {
-        values.iter().map(|&v| Length::px(v as f64)).collect()
+    fn pattern(values: &[u32]) -> Vec<Length> {
+        values.iter().map(|&v| Length::px(f64::from(v))).collect()
     }
 
     #[test]

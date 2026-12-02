@@ -101,7 +101,7 @@ fn scroll_translation_updates_composed_geometry_without_layout() {
     let parent_tag = WidgetTag::unique();
     let child = NewWidget::new(
         ModularWidget::new(())
-            .measure_fn(|_, _, _, _, _, _| 10.3.px())
+            .measure_fn(|(), _, _, _, _, _| 10.3.px())
             .record(),
     )
     .with_tag(child_tag);

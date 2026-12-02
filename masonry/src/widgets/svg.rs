@@ -320,8 +320,10 @@ mod tests {
                 .image
                 .data
                 .as_ref()
-                .chunks_exact(4)
-                .all(|p| p == [255, 0, 0, 255])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255])
         );
     }
 
@@ -394,7 +396,7 @@ mod tests {
 
     #[test]
     fn brick_wall() {
-        let xml = r###"
+        let xml = r##"
             <svg xmlns="http://www.w3.org/2000/svg" width="852" height="320" viewBox="0 0 852 320">
                 <defs>
                     <!-- Clip the wall so we can reuse full bricks as edge half-bricks -->
@@ -450,7 +452,7 @@ mod tests {
                     <use href="#brick" x="770" y="244" />
                 </g>
                 </svg>
-        "###;
+        "##;
 
         let mut fontdb = Database::new();
         fontdb.load_font_data(ROBOTO.into());

@@ -165,7 +165,7 @@ mod tests {
                     .measured
                     .get(&index)
                     .copied()
-                    .unwrap_or(list.model().default_extent());
+                    .unwrap_or_else(|| list.model().default_extent());
                 assert!((list.extent_of(index) - expected_extent).abs() < 1e-10);
                 assert!((list.offset_of(index) - expected_offset).abs() < 1e-8);
                 expected_offset += expected_extent;
@@ -180,7 +180,7 @@ mod tests {
         let mut cache = ExtentCache::default();
         let geometry = (Axis::Vertical, Size::new(100., 100.));
         cache.sync(&mut list, geometry, 0, [(0, 10.), (1, 30.)].into_iter());
-        cache.sync(&mut list, geometry, 2, [(2, 60.)].into_iter());
+        cache.sync(&mut list, geometry, 2, std::iter::once((2, 60.)));
         assert_eq!(list.extent_of(0), 10.);
         assert_eq!(list.extent_of(1), 30.);
         assert_eq!(list.extent_of(2), 60.);
@@ -200,7 +200,7 @@ mod tests {
         list.set_len(far + 1);
         cache.truncate(far + 1);
         list.set_len(10_000);
-        cache.sync(&mut list, geometry, far, [(far, 20.)].into_iter());
+        cache.sync(&mut list, geometry, far, std::iter::once((far, 20.)));
         assert_eq!(cache.measured.len(), 1);
         assert_eq!(list.extent_of(far), 20.);
         assert_eq!(list.model().default_extent(), 20.);
@@ -209,7 +209,7 @@ mod tests {
             &mut list,
             (Axis::Horizontal, geometry.1),
             0,
-            [(0, 90.)].into_iter(),
+            std::iter::once((0, 90.)),
         );
         assert_eq!(cache.measured.len(), 1);
         assert_eq!(list.extent_of(far), 90.);

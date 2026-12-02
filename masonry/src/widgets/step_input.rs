@@ -2239,11 +2239,11 @@ mod tests {
         // These constants must match watch the function returns
         assert_eq!(
             GEAR_1_END_STEPS,
-            StepInput::<u64>::steps(GEAR_1_END).0 as f64
+            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_1_END).0).unwrap())
         );
         assert_eq!(
             GEAR_2_END_STEPS,
-            StepInput::<u64>::steps(GEAR_2_END).0 as f64
+            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_2_END).0).unwrap())
         );
     }
 
@@ -2538,16 +2538,15 @@ mod tests {
             expected: T,
         ) {
             let result = base.add_steps(step, count, snap);
-            if result != expected {
-                panic!(
-                    "base {base} \
+            assert!(
+                result == expected,
+                "base {base} \
                     step {step} \
                     count {count} \
                     snap {snap:?} \
                     expected {expected} \
                     got {result}"
-                );
-            }
+            );
         }
 
         // Signed ints
@@ -2596,9 +2595,9 @@ mod tests {
 
         // Floats
         assert_add::<f64>(-100., 0.1, None, 100, -90.);
-        assert_add::<f64>(-100., 0.0001, None, 100000, -90.);
-        assert_add::<f64>(-100., 0.0001, None, 1000000, 0.);
-        assert_add::<f64>(-100., 0.0001, None, 10000000, 900.);
+        assert_add::<f64>(-100., 0.0001, None, 100_000, -90.);
+        assert_add::<f64>(-100., 0.0001, None, 1_000_000, 0.);
+        assert_add::<f64>(-100., 0.0001, None, 10_000_000, 900.);
 
         assert_add::<f64>(-50., 0.1, Some(10.), -20, -50.);
         assert_add::<f64>(-50., 0.1, Some(10.), -60, -60.);
@@ -2610,9 +2609,7 @@ mod tests {
     fn steps_to() {
         fn assert_count<T: Steppable + Display>(base: T, step: T, target: T, expected: u64) {
             let result = base.steps_to(target, step);
-            if result != expected {
-                panic!("base {base} step {step} target {target} expected {expected} got {result}");
-            }
+            assert_eq!(result, expected, "base {base} step {step} target {target}");
         }
 
         // Signed ints
@@ -2678,26 +2675,33 @@ mod tests {
         // Max distance is beyond what the signed ticks can contain, ticks clamped at MAX
         assert_bounds(0, 1, 0, u64::MAX, 0, i64::MAX);
         // Max distance is still beyond signed potential, ticks clamped at MAX
-        assert_bounds(0, 1, 0, u64::MAX / TPS as u64, 0, i64::MAX);
+        assert_bounds(0, 1, 0, u64::MAX / TPS.unsigned_abs(), 0, i64::MAX);
         // Max distance is near or at the edge of signed potential, depending on TPS
-        assert_bounds(0, 1, 0, max_steps as u64, 0, max_steps * TPS);
+        assert_bounds(0, 1, 0, max_steps.unsigned_abs(), 0, max_steps * TPS);
         // Max distance is just slightly beyond signed potential, ticks clamped at MAX
-        assert_bounds(0, 1, 0, max_steps as u64 + 1, 0, i64::MAX);
+        assert_bounds(0, 1, 0, max_steps.unsigned_abs() + 1, 0, i64::MAX);
         // Max distance is guaranteed below signed potential
-        assert_bounds(0, 1, 0, max_steps as u64 - 1, 0, (max_steps - 1) * TPS);
+        assert_bounds(
+            0,
+            1,
+            0,
+            max_steps.unsigned_abs() - 1,
+            0,
+            (max_steps - 1) * TPS,
+        );
 
         // Min steps representable as a signed tick
         let min_steps = i64::MIN / TPS;
-        let min_steps_neg = min_steps.wrapping_neg() as u64;
+        let min_steps_neg = min_steps.unsigned_abs();
 
         // Min distance is beyond what the signed ticks can contain, ticks clamped at MIN
         assert_bounds(u64::MAX, 1, 0, u64::MAX, i64::MIN, 0);
         // Min distance is still beyond signed potential, ticks clamped at MIN
         assert_bounds(
-            u64::MAX / TPS as u64,
+            u64::MAX / TPS.unsigned_abs(),
             1,
             0,
-            u64::MAX / TPS as u64,
+            u64::MAX / TPS.unsigned_abs(),
             i64::MIN,
             0,
         );
@@ -2797,51 +2801,50 @@ mod tests {
         assert_eq!(widget.value, 0);
     }
 
+    #[derive(Debug, Copy, Clone)]
+    struct InitialState {
+        value: u64,
+        step: u64,
+        min: u64,
+        max: u64,
+        wrap: bool,
+    }
+
+    #[track_caller]
+    fn assert_update(
+        initial_state: InitialState,
+        delta: i64,
+        delta_unused: i64,
+        new_value: Option<u64>,
+        new_ticks: i64,
+    ) {
+        let mut si = StepInput::new(
+            initial_state.value,
+            initial_state.step,
+            initial_state.min,
+            initial_state.max,
+        );
+        si.wrap = initial_state.wrap;
+        let result = si.update_ticks(delta, false);
+        let result_new_value = result.1.then_some(si.value);
+
+        assert!(
+            result.0 == delta_unused && result_new_value == new_value && si.ticks == new_ticks,
+            "{initial_state:?}, delta: {delta}, \
+            expected (got) \
+            delta_unused: {delta_unused} ({}), \
+            new_value: {new_value:?} ({result_new_value:?}), \
+            new_ticks: {new_ticks} ({})",
+            result.0,
+            si.ticks,
+        );
+    }
+
     #[test]
-    fn update_ticks() {
-        #[derive(Debug, Copy, Clone)]
-        struct InitialState {
-            value: u64,
-            step: u64,
-            min: u64,
-            max: u64,
-            wrap: bool,
-        }
-
-        #[track_caller]
-        fn assert_update(
-            initial_state: InitialState,
-            delta: i64,
-            delta_unused: i64,
-            new_value: Option<u64>,
-            new_ticks: i64,
-        ) {
-            let mut si = StepInput::new(
-                initial_state.value,
-                initial_state.step,
-                initial_state.min,
-                initial_state.max,
-            );
-            si.wrap = initial_state.wrap;
-            let result = si.update_ticks(delta, false);
-            let result_new_value = result.1.then_some(si.value);
-
-            assert!(
-                result.0 == delta_unused && result_new_value == new_value && si.ticks == new_ticks,
-                "{initial_state:?}, delta: {delta}, \
-                expected (got) \
-                delta_unused: {delta_unused} ({}), \
-                new_value: {new_value:?} ({:?}), \
-                new_ticks: {new_ticks} ({})",
-                result.0,
-                result_new_value,
-                si.ticks,
-            );
-        }
-
+    fn update_ticks_clamps_at_bounds() {
         const TPS: i64 = TICKS_PER_STEP;
 
-        let mut is = InitialState {
+        let is = InitialState {
             value: 0,
             step: 5,
             min: 0,
@@ -2887,29 +2890,29 @@ mod tests {
         assert_update(is, TPS * 10 + 1, 1, Some(50), TPS * 10);
         // Elevent steps forward, clamped at max edge
         assert_update(is, TPS * 11, TPS, Some(50), TPS * 10);
+    }
+
+    #[test]
+    fn update_ticks_integer_limits() {
+        const TPS: i64 = TICKS_PER_STEP;
+        // Expected value might be off by one due to rounding
+        fn rounding(ticks: i64) -> u64 {
+            let remainder = (ticks % TPS).unsigned_abs();
+            u64::from(remainder > 0 && remainder * 2 >= TPS.unsigned_abs())
+        }
 
         // Test difficult int boundaries.
         // We set the value to the midpoint, so that the distance
         // to min is the signed minimum and that the distance
         // to max is the signed maximum.
-        let mid = i64::MAX as u64 + 1;
-        is = InitialState {
+        let mid = 1_u64 << 63;
+        let is = InitialState {
             value: mid,
             step: 1,
             min: u64::MIN,
             max: u64::MAX,
             wrap: false,
         };
-
-        // Expected value might be off by one due to rounding
-        fn rounding(ticks: i64) -> u64 {
-            let remainder = (ticks % TPS).unsigned_abs();
-            if remainder > 0 && remainder * 2 >= TPS as u64 {
-                1
-            } else {
-                0
-            }
-        }
 
         let min_effect = (i64::MIN / TPS).unsigned_abs();
 
@@ -2937,7 +2940,7 @@ mod tests {
         // One step forward from mid
         assert_update(is, TPS, 0, Some(mid + 1), TPS);
 
-        let max_effect = (i64::MAX / TPS) as u64;
+        let max_effect = (i64::MAX / TPS).unsigned_abs();
 
         // Two steps less than maximum
         assert_update(
@@ -2957,9 +2960,13 @@ mod tests {
         );
         // Maximum possible distance
         assert_update(is, i64::MAX, 0, Some(mid + max_effect), i64::MAX);
+    }
 
+    #[test]
+    fn update_ticks_wraps() {
+        const TPS: i64 = TICKS_PER_STEP;
         // Test wrapping forward
-        is = InitialState {
+        let mut is = InitialState {
             value: u64::MAX - 1,
             step: 1,
             min: u64::MIN,

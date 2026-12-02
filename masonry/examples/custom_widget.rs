@@ -240,9 +240,9 @@ mod tests {
             256 * 256 * 4,
             "RGBA8 image must have 256 rows and columns"
         );
-        for (row, y) in data.chunks_exact(256 * 4).zip(u8::MIN..=u8::MAX) {
-            for (pixel, x) in row.chunks_exact(4).zip(u8::MIN..=u8::MAX) {
-                assert_eq!(pixel, [x, y, !x, 127], "incorrect color at {x},{y}");
+        for (row, y) in data.as_chunks::<1024>().0.iter().zip(u8::MIN..=u8::MAX) {
+            for (pixel, x) in row.as_chunks::<4>().0.iter().zip(u8::MIN..=u8::MAX) {
+                assert_eq!(*pixel, [x, y, !x, 127], "incorrect color at {x},{y}");
             }
         }
     }
