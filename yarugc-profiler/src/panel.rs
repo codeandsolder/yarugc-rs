@@ -500,7 +500,7 @@ impl ProfilerPanel {
     ///
     /// # Errors
     /// Reports an inconsistent retained index.
-    pub fn adjust_budget(&mut self, memory: bool, increase: bool) -> Result<()> {
+    pub fn adjust_budget(&self, memory: bool, increase: bool) -> Result<()> {
         let mut limits = self.history_limits();
         if memory {
             let bytes = limits.bytes.get();
