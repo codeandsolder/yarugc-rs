@@ -8,9 +8,10 @@ use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use std::num::NonZeroU32;
 
-const BLOCKS: usize = 64;
+const BLOCKS: u32 = 64;
+const BLOCK_COUNT: usize = BLOCKS as usize;
 const WORKGROUP: u32 = 64;
-pub(super) const BYTES: u64 = (BLOCKS as u64 + 1) * 16;
+pub(super) const BYTES: u64 = ((BLOCK_COUNT + 1) * 16) as u64;
 pub(in crate::trace) const ARRAY_FEATURES: wgpu::Features = wgpu::Features::BUFFER_BINDING_ARRAY
     .union(wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY)
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
@@ -18,16 +19,16 @@ pub(in crate::trace) const ARRAY_FEATURES: wgpu::Features = wgpu::Features::BUFF
 pub(in crate::trace) fn available(adapter: &wgpu::Adapter) -> bool {
     adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
         && adapter.features().contains(ARRAY_FEATURES)
-        && adapter.limits().max_binding_array_elements_per_shader_stage >= BLOCKS as u32
+        && adapter.limits().max_binding_array_elements_per_shader_stage >= BLOCKS
 }
 
 pub(in crate::trace) fn array_limit(adapter: &wgpu::Adapter) -> u32 {
-    if available(adapter) { BLOCKS as u32 } else { 0 }
+    if available(adapter) { BLOCKS } else { 0 }
 }
 
 pub(super) fn layout(device: &wgpu::Device) -> Option<wgpu::BindGroupLayout> {
     if !device.features().contains(ARRAY_FEATURES)
-        || device.limits().max_binding_array_elements_per_shader_stage < BLOCKS as u32
+        || device.limits().max_binding_array_elements_per_shader_stage < BLOCKS
     {
         return None;
     }
@@ -38,7 +39,7 @@ pub(super) fn layout(device: &wgpu::Device) -> Option<wgpu::BindGroupLayout> {
         size_of::<crate::trace::Interval>() as u64,
         wgpu::ShaderStages::COMPUTE,
     );
-    entry.count = NonZeroU32::new(BLOCKS as u32);
+    entry.count = NonZeroU32::new(BLOCKS);
     Some(
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trace resident buffer array"),
@@ -83,7 +84,7 @@ pub(super) struct Directory {
 fn batch_end(draws: &[Draw], destinations: &[Destination], start: usize, arrays: bool) -> usize {
     let first = &draws[start];
     let page = destinations[start].page;
-    let last = (start + BLOCKS).min(draws.len());
+    let last = (start + BLOCK_COUNT).min(draws.len());
     (start + 1..last)
         .find(|&index| {
             let next = &draws[index];
@@ -108,7 +109,7 @@ fn array_binding(
         .features()
         .contains(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY)
     {
-        bindings.resize(BLOCKS, draws[0].buffer.as_entire_buffer_binding());
+        bindings.resize(BLOCK_COUNT, draws[0].buffer.as_entire_buffer_binding());
     }
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("trace batch source buffers"),

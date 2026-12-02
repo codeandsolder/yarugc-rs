@@ -156,30 +156,34 @@ fn storage_binding(buffer: &wgpu::Buffer, limit: u64) -> wgpu::BindingResource<'
     })
 }
 
+fn output_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let uniform = wgpu::BufferBindingType::Uniform;
+    let read = wgpu::BufferBindingType::Storage { read_only: true };
+    let write = wgpu::BufferBindingType::Storage { read_only: false };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trace geometry and glyph output"),
+        entries: &[
+            buffer_entry(
+                0,
+                uniform,
+                false,
+                size_of::<LabelView>() as u64,
+                wgpu::ShaderStages::COMPUTE,
+            ),
+            buffer_entry(1, read, false, 8, wgpu::ShaderStages::COMPUTE),
+            buffer_entry(2, read, false, 4, wgpu::ShaderStages::COMPUTE),
+            buffer_entry(3, write, false, 16, wgpu::ShaderStages::COMPUTE),
+            buffer_entry(4, write, false, 16, wgpu::ShaderStages::COMPUTE),
+            buffer_entry(5, uniform, true, batch::BYTES, wgpu::ShaderStages::COMPUTE),
+            buffer_entry(6, write, false, 4, wgpu::ShaderStages::COMPUTE),
+            buffer_entry(7, write, false, 4, wgpu::ShaderStages::COMPUTE),
+        ],
+    })
+}
+
 impl Prepared {
     pub(super) fn new(device: &wgpu::Device, geometry: &TraceGeometry) -> Self {
-        let uniform = wgpu::BufferBindingType::Uniform;
-        let read = wgpu::BufferBindingType::Storage { read_only: true };
-        let write = wgpu::BufferBindingType::Storage { read_only: false };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("trace geometry and glyph output"),
-            entries: &[
-                buffer_entry(
-                    0,
-                    uniform,
-                    false,
-                    size_of::<LabelView>() as u64,
-                    wgpu::ShaderStages::COMPUTE,
-                ),
-                buffer_entry(1, read, false, 8, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(2, read, false, 4, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(3, write, false, 16, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(4, write, false, 16, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(5, uniform, true, batch::BYTES, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(6, write, false, 4, wgpu::ShaderStages::COMPUTE),
-                buffer_entry(7, write, false, 4, wgpu::ShaderStages::COMPUTE),
-            ],
-        });
+        let layout = output_layout(device);
         let array_layout = batch::layout(device);
         let array_pipeline = array_layout.as_ref().map(|inputs| {
             geometry.compute_pipeline(

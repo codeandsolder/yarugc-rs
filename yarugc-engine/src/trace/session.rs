@@ -200,7 +200,7 @@ impl TraceCapture {
     }
 
     /// Raise the host's descriptor array limit for native shared leases.
-    /// Call alongside optional_features before opening the device.
+    /// Call alongside [`Self::optional_features`] before opening the device.
     pub fn configure_limits(adapter: &wgpu::Adapter, limits: &mut wgpu::Limits) {
         limits.max_binding_array_elements_per_shader_stage = limits
             .max_binding_array_elements_per_shader_stage
