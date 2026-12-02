@@ -24,6 +24,7 @@ env:
     --example variable_clock_android
     --example http_cats_android
     --example to_do_mvc_android
+    --example emoji_picker_android
   # Whether the workspace contains Rust code using the debug_assertions configuration option.
   USING_DEBUG_ASSERTIONS: "true"
 
@@ -474,7 +475,7 @@ jobs:
         uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@03ee99290c76d5fab70de1cf1744cfc617932175 # main
 
   check-stable-android:
-    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/') }}
     name: cargo check (aarch64-android)
     env:
       RUSTFLAGS: '-D warnings'
@@ -482,33 +483,52 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Select Android validation scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]] ||
+             ! git diff --quiet HEAD^1 HEAD -- xilem/examples xilem/Cargo.toml .github/workflows/ci.yml; then
+            echo "check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "check=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Resolve compiler
+        if: steps.scope.outputs.check == 'true'
         id: compiler
         uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@03ee99290c76d5fab70de1cf1744cfc617932175 # main
         with:
-          validation-tier: release
-          rust-toolchain: ${{ env.RUST_STABLE_VER }}
+          validation-tier: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'routine' }}
+          rust-toolchain: ${{ startsWith(github.ref, 'refs/tags/') && env.RUST_STABLE_VER || '' }}
 
       - name: Install resolved Rust toolchain
+        if: steps.scope.outputs.check == 'true'
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.compiler.outputs.channel }}
           targets: aarch64-linux-android
 
       - name: Setup mandatory sccache
+        if: steps.scope.outputs.check == 'true'
         uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@03ee99290c76d5fab70de1cf1744cfc617932175 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
       - name: Install cargo-apk
-        run: cargo install cargo-apk
+        if: steps.scope.outputs.check == 'true'
+        run: cargo install cargo-apk --locked
 
       - name: Run cargo apk check
+        if: steps.scope.outputs.check == 'true'
         run: cargo apk check --features async,svg ${{ env.ANDROID_TARGETS }}
 
       - name: Finalize mandatory sccache
-        if: always()
+        if: ${{ always() && steps.scope.outputs.check == 'true' }}
         uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@03ee99290c76d5fab70de1cf1744cfc617932175 # main
 
   check-msrv:
