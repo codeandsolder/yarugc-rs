@@ -323,6 +323,7 @@ impl Label {
     fn clear_cache(&mut self) {
         self.layouts.clear();
         self.active_layout = usize::MAX;
+        self.cache_time = 0;
     }
 
     /// Total number of text layouts to cache.
@@ -338,10 +339,13 @@ impl Label {
             let n = self.layouts.len();
             let mut idx: SmallVec<[usize; Self::CACHE_CAPACITY]> = (0..n).collect();
             idx.sort_unstable_by_key(|&i| self.layouts[i].last_used);
-            for (rank, &i) in idx.iter().enumerate() {
-                self.layouts[i].last_used = rank as u8;
+            // The cache holds at most CACHE_CAPACITY entries. Reuse the
+            // byte-sized clock to assign ranks without narrowing indices.
+            self.cache_time = 0;
+            for i in idx {
+                self.layouts[i].last_used = self.cache_time;
+                self.cache_time += 1;
             }
-            self.cache_time = Self::CACHE_CAPACITY as u8;
         } else {
             self.cache_time += 1;
         }
@@ -599,6 +603,47 @@ mod tests {
     use crate::testing::{TestHarness, assert_render_snapshot};
     use crate::theme::{ACCENT_COLOR, test_property_set};
     use crate::widgets::{Flex, SizedBox};
+
+    #[test]
+    fn cache_clock_renumbering_preserves_recency() {
+        let mut label = Label::new("cached");
+        label.layouts = [250, 12, 190, 80, 254]
+            .into_iter()
+            .map(|timestamp| TextLayout::new(None, timestamp))
+            .collect();
+        label.active_layout = 2;
+        label.cache_time = u8::MAX;
+
+        assert_eq!(
+            label.cache_time(),
+            5,
+            "new timestamp follows every retained entry"
+        );
+        assert_eq!(
+            label
+                .layouts
+                .iter()
+                .map(|layout| layout.last_used)
+                .collect::<Vec<_>>(),
+            [3, 0, 2, 1, 4],
+            "renumbering retains the original least-to-most-recent ordering"
+        );
+        assert_eq!(
+            label.active_layout, 2,
+            "renumbering does not move the active layout"
+        );
+        assert_eq!(
+            label.cache_time(),
+            6,
+            "ordinary timestamps resume after renumbering"
+        );
+        label.clear_cache();
+        assert_eq!(label.cache_time(), 1, "an empty cache starts a fresh clock");
+        assert!(
+            label.layouts.is_empty(),
+            "clearing drops all retained layouts"
+        );
+    }
 
     #[test]
     fn cache_matches_fresh_layout_across_wrap_boundaries() {

@@ -1335,101 +1335,98 @@ impl<T: Steppable> Widget for StepInput<T> {
         if !ctx.is_focus_target() {
             return;
         }
-        match event {
-            TextEvent::Keyboard(ke) => {
-                let mut value_changed = false;
+        if let TextEvent::Keyboard(ke) = event {
+            let mut value_changed = false;
 
-                // Snap based on modifier
-                let snap = if cfg!(target_os = "macos") {
-                    ke.modifiers.meta()
-                } else {
-                    ke.modifiers.ctrl()
-                };
+            // Snap based on modifier
+            let snap = if cfg!(target_os = "macos") {
+                ke.modifiers.meta()
+            } else {
+                ke.modifiers.ctrl()
+            };
 
-                if !snap {
-                    self.finish_snap();
-                }
-
-                match ke.key {
-                    // Update slide modifier so the visuals can change without pointer movement.
-                    Key::Named(NamedKey::Shift) => {
-                        let slide_faster = ke.state.is_down();
-                        if slide_faster != self.gearing.faster {
-                            self.gearing.faster = slide_faster;
-                            ctx.request_paint_only();
-                        }
-                    }
-                    // Update slide modifier so the visuals can change without pointer movement.
-                    Key::Named(NamedKey::Alt) => {
-                        let slide_slower = ke.state.is_down();
-                        if slide_slower != self.gearing.slower {
-                            self.gearing.slower = slide_slower;
-                            ctx.request_paint_only();
-                        }
-                    }
-                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.prev_snap()
-                            } else {
-                                self.prev_step()
-                            }
-                        }
-                    }
-                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.next_snap()
-                            } else {
-                                self.next_step()
-                            }
-                        }
-                    }
-                    Key::Named(NamedKey::Home) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            let previous = self.value;
-                            self.set_base_impl(self.min);
-                            value_changed = self.value != previous;
-                        }
-                    }
-                    Key::Named(NamedKey::End) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            let previous = self.value;
-                            self.set_base_impl(self.max);
-                            value_changed = self.value != previous;
-                        }
-                    }
-                    _ => match ke.code {
-                        Code::NumpadSubtract if ke.state.is_down() => {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.prev_snap()
-                            } else {
-                                self.prev_step()
-                            }
-                        }
-                        Code::NumpadAdd if ke.state.is_down() => {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.next_snap()
-                            } else {
-                                self.next_step()
-                            }
-                        }
-                        _ => (),
-                    },
-                }
-
-                // If the value was changed, we need to handle it
-                if value_changed {
-                    self.handle_updated_value::<Self::Action>(ctx);
-                }
+            if !snap {
+                self.finish_snap();
             }
-            _ => (),
+
+            match ke.key {
+                // Update slide modifier so the visuals can change without pointer movement.
+                Key::Named(NamedKey::Shift) => {
+                    let slide_faster = ke.state.is_down();
+                    if slide_faster != self.gearing.faster {
+                        self.gearing.faster = slide_faster;
+                        ctx.request_paint_only();
+                    }
+                }
+                // Update slide modifier so the visuals can change without pointer movement.
+                Key::Named(NamedKey::Alt) => {
+                    let slide_slower = ke.state.is_down();
+                    if slide_slower != self.gearing.slower {
+                        self.gearing.slower = slide_slower;
+                        ctx.request_paint_only();
+                    }
+                }
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.prev_snap()
+                        } else {
+                            self.prev_step()
+                        }
+                    }
+                }
+                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.next_snap()
+                        } else {
+                            self.next_step()
+                        }
+                    }
+                }
+                Key::Named(NamedKey::Home) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        let previous = self.value;
+                        self.set_base_impl(self.min);
+                        value_changed = self.value != previous;
+                    }
+                }
+                Key::Named(NamedKey::End) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        let previous = self.value;
+                        self.set_base_impl(self.max);
+                        value_changed = self.value != previous;
+                    }
+                }
+                _ => match ke.code {
+                    Code::NumpadSubtract if ke.state.is_down() => {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.prev_snap()
+                        } else {
+                            self.prev_step()
+                        }
+                    }
+                    Code::NumpadAdd if ke.state.is_down() => {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.next_snap()
+                        } else {
+                            self.next_step()
+                        }
+                    }
+                    _ => (),
+                },
+            }
+
+            // If the value was changed, we need to handle it
+            if value_changed {
+                self.handle_updated_value::<Self::Action>(ctx);
+            }
         }
     }
 

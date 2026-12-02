@@ -148,7 +148,13 @@ impl Svg {
         fit: ObjectFit,
     ) -> Option<RasterizedSvg> {
         let (width, height) = pixel_size;
-        let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+        if !logical_size.width.is_finite()
+            || !logical_size.height.is_finite()
+            || logical_size.width <= 0.0
+            || logical_size.height <= 0.0
+        {
+            return None;
+        }
         let svg_size = self.tree.size();
         let svg_size = Size::new(f64::from(svg_size.width()), f64::from(svg_size.height()));
         let logical_to_pixel = Affine::scale_non_uniform(
@@ -165,6 +171,12 @@ impl Svg {
             coeffs[4] as f32,
             coeffs[5] as f32,
         );
+        // The rasterizer accepts single-precision transforms. Reject overflow
+        // before allocating a pixmap or asking it to render non-finite geometry.
+        if !transform.is_finite() {
+            return None;
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
         let brush = ImageBrush::new(ImageData {
             data: pixmap.take().into(),
@@ -257,6 +269,32 @@ mod tests {
         let svg = Svg::new(Arc::new(tree)).prepare();
         let mut harness = TestHarness::create(test_property_set(), svg);
         let _ = harness.render().unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_raster_geometry_before_rendering() {
+        let tree = Tree::from_str(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#,
+            &usvg::Options::default(),
+        ).unwrap();
+        let svg = Svg::new(Arc::new(tree));
+        for size in [
+            Size::new(0.0, 10.0),
+            Size::new(-1.0, 10.0),
+            Size::new(f64::NAN, 10.0),
+            Size::new(10.0, f64::INFINITY),
+            Size::new(1e-100, 10.0),
+        ] {
+            assert!(
+                svg.rasterize(size, (10, 10), ObjectFit::None).is_none(),
+                "invalid or unrepresentable raster transform for {size:?}"
+            );
+        }
+        assert!(
+            svg.rasterize(Size::new(10.0, 10.0), (10, 10), ObjectFit::None)
+                .is_some(),
+            "valid geometry must continue to render"
+        );
     }
 
     #[test]

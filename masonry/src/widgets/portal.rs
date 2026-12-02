@@ -668,25 +668,24 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::RequestPanToChild { child, rect } if *child == self.child.id() => {
-                let portal_size = ctx.content_box().size();
-                let content_size = self.content_size;
+        if let Update::RequestPanToChild { child, rect } = event
+            && *child == self.child.id()
+        {
+            let portal_size = ctx.content_box().size();
+            let content_size = self.content_size;
 
-                self.pan_viewport_to_raw(
-                    portal_size,
-                    content_size,
-                    *rect + self.viewport_pos.to_vec2().round(),
-                );
-                ctx.request_compose();
+            self.pan_viewport_to_raw(
+                portal_size,
+                content_size,
+                *rect + self.viewport_pos.to_vec2().round(),
+            );
+            ctx.request_compose();
 
-                for (bar, viewport, content, progress) in
-                    self.scrollbar_states(portal_size, content_size)
-                {
-                    ScrollBar::synchronize_raw(ctx.get_raw_mut(bar), viewport, content, progress);
-                }
+            for (bar, viewport, content, progress) in
+                self.scrollbar_states(portal_size, content_size)
+            {
+                ScrollBar::synchronize_raw(ctx.get_raw_mut(bar), viewport, content, progress);
             }
-            _ => {}
         }
     }
 
