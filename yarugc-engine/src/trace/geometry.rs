@@ -126,7 +126,7 @@ const fn words(value: u64) -> [u32; 2] {
     ]
 }
 
-fn uniform_binding<T>(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+const fn uniform_binding<T>(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
         resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {

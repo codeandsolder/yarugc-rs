@@ -470,7 +470,7 @@ impl TraceCapture {
 
     /// Finish a host frame whose application commands were already submitted.
     ///
-    /// Prefer [Self::submit_frame] when a final encoder is available.
+    /// Prefer [`Self::submit_frame`] when a final encoder is available.
     ///
     /// # Errors
     /// A frame is inconsistent or an encoder region is left open.
@@ -490,7 +490,7 @@ impl TraceCapture {
 }
 
 impl State {
-    fn needs_boundary(&self) -> bool {
+    const fn needs_boundary(&self) -> bool {
         self.recorder.recording() || self.flush_pending
     }
 
