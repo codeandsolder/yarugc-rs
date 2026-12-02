@@ -182,6 +182,15 @@ fn allocate_history(
 }
 
 impl TraceCapture {
+    /// Optional host-device features for shared memory and hardware timing.
+    #[must_use = "Include supported features when creating the host device"]
+    pub fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+        LeasePlacement::optional_features(adapter)
+            | (adapter.features()
+                & (wgpu::Features::TIMESTAMP_QUERY
+                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
+    }
+
     /// Create a bounded session and begin host epoch zero.
     ///
     /// # Errors
@@ -451,6 +460,9 @@ impl TraceCapture {
             queue: &self.0.queue,
         };
         let boundary = state.finish_frame(gpu)?;
+        // Drive asynchronous ownership return; this does not wait for GPU
+        // timestamps or read interval contents.
+        gpu.device.poll(wgpu::PollType::Poll)?;
         Ok(Some(boundary))
     }
 }

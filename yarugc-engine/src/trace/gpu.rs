@@ -25,7 +25,7 @@ pub struct GpuInterval {
     pub end_tick: u64,
     /// Process-stable callsite index.
     pub scope_id: u32,
-    /// Nesting row, or u32::MAX for an invalid wrapped interval.
+    /// Nesting row, or `u32::MAX` for an invalid wrapped interval.
     pub depth: u32,
 }
 
@@ -59,7 +59,7 @@ pub struct GpuTraceBlock {
     pub first_record: u32,
     /// Number of submitted scope pairs.
     pub records: u32,
-    /// Record holding GPU-computed min/max ticks and valid count in scope_id.
+    /// Record holding GPU-computed min/max ticks and valid count in `scope_id`.
     pub summary_record: u32,
     /// Maximum submitted nesting depth.
     pub max_depth: u32,

@@ -50,6 +50,13 @@ fn next_token() -> u64 {
     NEXT_TOKEN.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Register the calling worker with the active native capture, if any.
+/// Use before a measured region to keep first-use allocation outside it.
+#[must_use = "Check that the worker has a recording lane"]
+pub fn prepare_thread() -> bool {
+    producer::prepare_current_thread(ACTIVE_TOKEN.load(Ordering::Acquire))
+}
+
 /// Monotonic host timestamp in nanoseconds, relative to a process-local origin.
 #[must_use = "Use the host trace timestamp"]
 pub fn now_ns() -> u64 {

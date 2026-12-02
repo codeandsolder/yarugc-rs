@@ -613,6 +613,15 @@ impl TraceGeometry {
         result
     }
 
+    /// Number of submitted interval candidates before GPU clipping.
+    #[must_use = "Use candidate count for diagnostics"]
+    pub fn candidate_count(&self) -> u32 {
+        self.draws
+            .iter()
+            .map(|draw| draw.records.end - draw.records.start)
+            .fold(0, u32::saturating_add)
+    }
+
     /// Draw GPU-positioned intervals into the host's existing render pass.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(global) = self.global.as_ref() else {

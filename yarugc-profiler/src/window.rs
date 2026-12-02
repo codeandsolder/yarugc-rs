@@ -15,7 +15,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::Renderer;
-use yarugc_engine::{gpu_work::GpuContext, profiler::Capture};
+use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_if};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 
@@ -139,7 +139,7 @@ impl ProfilerWindow {
         gpu: GpuContext<'_>,
         imaging: &mut Renderer,
         font: &FontData,
-        capture: Capture,
+        capture: TraceCapture,
         mut options: PanelOptions,
     ) -> Result<Self> {
         let size = target.window.inner_size();
@@ -199,7 +199,9 @@ impl ProfilerWindow {
     pub fn request_refresh(&self, now: Instant) -> Option<Instant> {
         if self.occluded
             || self.panel.view().extent.contains(&0)
-            || (!self.configure && self.displayed == Some(self.snapshot()))
+            || (!self.configure
+                && self.displayed == Some(self.snapshot())
+                && !self.panel.inspection_pending())
         {
             return None;
         }
@@ -212,7 +214,7 @@ impl ProfilerWindow {
 
     fn snapshot(&self) -> (u64, bool) {
         (
-            self.panel.history().revision(),
+            self.panel.capture().revision(),
             self.panel.capture().recording(),
         )
     }
@@ -341,7 +343,7 @@ impl ProfilerWindow {
         } else {
             match &event.logical_key {
                 Key::Named(NamedKey::Space) if !event.repeat => {
-                    self.panel.toggle_recording();
+                    self.panel.toggle_recording()?;
                 }
                 Key::Named(NamedKey::Home) => self.panel.reset_view(),
                 Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
@@ -386,11 +388,14 @@ impl ProfilerWindow {
         let now = Instant::now();
         let snapshot = self.snapshot();
         if mode == OverlayMode::Frame
-            && (!self.cadence.due(now) || (!self.configure && self.displayed == Some(snapshot)))
+            && (!self.cadence.due(now)
+                || (!self.configure
+                    && self.displayed == Some(snapshot)
+                    && !self.panel.inspection_pending()))
         {
             return Ok(());
         }
-        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler window");
+        trace_scope_if!(mode == OverlayMode::Frame, "Profiler window");
         if self.configure {
             self.target
                 .surface
@@ -438,10 +443,8 @@ impl ProfilerWindow {
             }),
             mode,
         )?;
-        if mode == OverlayMode::Frame {
-            self.panel.capture().resolve_gpu(&mut encoder);
-        }
         self.queue.submit([encoder.finish()]);
+        self.panel.after_submit()?;
         self.target.window.pre_present_notify();
         self.queue.present(frame);
         self.displayed = Some(snapshot);

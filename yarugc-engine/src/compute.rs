@@ -100,7 +100,7 @@ struct Task {
 impl Task {
     fn step(self) -> Option<Self> {
         #[cfg(not(test))]
-        puffin::profile_function!();
+        crate::trace_function!();
         let Self {
             id,
             class,
@@ -111,14 +111,14 @@ impl Task {
         if token.cancelled() {
             return None;
         }
-        // Each call site has its own static Puffin scope ID. A dynamic
+        // Each call site has its own static native scope ID. A dynamic
         // string argument to a named scope would only register its first value.
         let _task_scope = match class {
-            WorkClass::Terrain => puffin::profile_scope_custom!("Terrain"),
-            WorkClass::Scatter => puffin::profile_scope_custom!("Scatter"),
-            WorkClass::Prediction => puffin::profile_scope_custom!("Prediction"),
-            WorkClass::Causal => puffin::profile_scope_custom!("Causal simulation"),
-            WorkClass::Replay => puffin::profile_scope_custom!("Replay"),
+            WorkClass::Terrain => crate::trace_scope_guard!("Terrain"),
+            WorkClass::Scatter => crate::trace_scope_guard!("Scatter"),
+            WorkClass::Prediction => crate::trace_scope_guard!("Prediction"),
+            WorkClass::Causal => crate::trace_scope_guard!("Causal simulation"),
+            WorkClass::Replay => crate::trace_scope_guard!("Replay"),
         };
         match run {
             Work::Once(run) => {
@@ -193,7 +193,7 @@ impl Dispatcher {
     }
     fn dispatch(&mut self) {
         #[cfg(not(test))]
-        puffin::profile_function!();
+        crate::trace_function!();
         self.queued.retain(|task| !task.token.cancelled());
         while self.running.len() < CPU_WORKERS && !self.queued.is_empty() {
             let Some(index) = select_next(&self.queued, &self.running, self.last) else {
@@ -448,7 +448,7 @@ impl SharedCompute {
     /// Reports coordination lock failures.
     pub fn pump(&self) -> Result<()> {
         #[cfg(not(test))]
-        puffin::profile_function!();
+        crate::trace_function!();
         let runtime = self
             .runtime
             .lock()
@@ -494,7 +494,7 @@ impl SharedCompute {
         run: Work,
     ) -> Result<Ticket> {
         #[cfg(not(test))]
-        puffin::profile_function!();
+        crate::trace_function!();
         ensure!(priority.is_finite(), "nonfinite CPU task priority");
         ensure!(!owner.load(Ordering::Relaxed), "CPU task owner shut down");
         let id = self
