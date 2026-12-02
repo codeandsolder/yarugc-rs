@@ -25,7 +25,7 @@ struct Arguments {
 @group(2) @binding(6) var<storage, read_write> rectangles: array<u32>;
 @group(2) @binding(7) var<storage, read_write> winners: array<atomic<u32>>;
 
-fn write_rectangle(index: u32, rect: Rectangle) {
+fn write_rectangle(index: u32, rect: Rectangle, depth: u32) {
     let grid = label_view.grid;
     if grid.width == 0u {
         var result = empty_rectangle();
@@ -43,7 +43,10 @@ fn write_rectangle(index: u32, rect: Rectangle) {
     // record wins regardless of compute scheduling. Each page is resolved
     // independently and pages are drawn in original order.
     rectangles[index] = rect.color;
-    let row = u32((rect.bounds.y - 1.0 - f32(grid.top)) / grid.row_height);
+    // The grid and lanes are aligned integer pixel coordinates. Do not
+    // recover a row by truncating a floating-point quotient: reciprocal
+    // rounding can turn an exact row boundary into the preceding row.
+    let row = (u32(lane.top) - grid.top) / u32(grid.row_height) + (depth - lane.first_depth);
     let first = u32(clamp(ceil(rect.bounds.x - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
     let last = u32(clamp(ceil(rect.bounds.z - 0.5) - f32(grid.left), 0.0, f32(grid.width)));
     // The dyadic cover needs at most two nodes per level, even for
@@ -97,7 +100,7 @@ fn prepare_geometry(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups
     if candidate >= block.count { return; }
     let event = load_interval(block.start + candidate, lo);
     let rect = rectangle(event, lo);
-    write_rectangle(block.destination + candidate, rect);
+    write_rectangle(block.destination + candidate, rect, event.depth);
     if !rect.visible || label_view.capacity == 0u || rect.bounds.z - rect.bounds.x < label_view.cell_size.x + 5.0 { return; }
     let scope = event.scope_id;
     if scope >= label_view.range_count { return; }
