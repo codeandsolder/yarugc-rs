@@ -24,6 +24,9 @@ pub mod inspection;
 
 /// GPU queue admission and asynchronous completion.
 pub mod gpu_work;
+/// Native bounded trace capture and GPU timeline rendering.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profiler;
 /// Queue-ordered readback and staging-buffer mapping.
 pub mod readback;
 /// Scene render attachments and presentation geometry.

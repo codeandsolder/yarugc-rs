@@ -5,6 +5,7 @@ members = [
     "yarugc-engine",
     "yarugc-inspection-web",
     "yarugc-engine-tools",
+    "yarugc-profiler",
     "benchmarks/renderer-comparisons",
     "xilem",
     "xilem_core",

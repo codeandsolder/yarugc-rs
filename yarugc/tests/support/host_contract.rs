@@ -390,6 +390,142 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
 }
 
 #[cfg(feature = "readouts")]
+async fn render_runs(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    compositor: &Compositor,
+    runs: &mut yarugc::TextRunBatch,
+    surface: &Surface,
+    target: &Surface,
+) -> Vec<u8> {
+    runs.prepare().unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: surface.view(),
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        runs.draw(&mut pass);
+    }
+    queue.submit([encoder.finish()]);
+    let composition = compositor
+        .prepare(target.size(), &[Layer::at(surface, [0.0, 0.0])])
+        .unwrap();
+    read_composition(device, queue, compositor, &composition, target).await
+}
+
+#[cfg(feature = "readouts")]
+pub(super) async fn exercise_text_runs(device: &wgpu::Device, queue: &wgpu::Queue) {
+    use yarugc::{ReadoutRenderer, ReadoutStyle};
+
+    const EXTENT: [u32; 2] = [256, 96];
+    const FONT: &[u8] =
+        include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+    let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut renderer = Renderer::new(Backend::VelloHybrid).unwrap();
+    let font = peniko::FontData::new(peniko::Blob::new(Arc::new(FONT)), 0);
+    let readouts = ReadoutRenderer::new(
+        &mut renderer,
+        device,
+        queue,
+        &font,
+        ReadoutStyle {
+            font_size: 14.0,
+            advance: Some(12.0),
+            hint: true,
+            normalized_coords: &[],
+        },
+        ' '..='~',
+    )
+    .unwrap();
+    let mut runs = readouts.text_runs(wgpu::TextureFormat::Rgba8Unorm).unwrap();
+    let [cell, _] = runs.cell_size();
+    let surface = compositor
+        .create_surface(EXTENT, AlphaMode::Premultiplied)
+        .unwrap();
+    let target = compositor
+        .create_surface(EXTENT, AlphaMode::Premultiplied)
+        .unwrap();
+    let first = [8.0, 0.0, 256.0, 32.0];
+    let second = [8.0, 32.0, 256.0, 64.0];
+    let third = [8.0, 64.0, 256.0, 96.0];
+    let white = [255; 4];
+    // Cached and transient runs share the same atlas and GPU cell positioning.
+    runs.begin(EXTENT);
+    runs.text(first, "Scope 123", white).unwrap();
+    runs.text(second, "XY?", white).unwrap();
+    runs.text(third, "A B", white).unwrap();
+    let expected = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
+    assert!(
+        expected.as_chunks::<4>().0.iter().any(|p| p[0] > 0),
+        "actual glyphs must be painted"
+    );
+    runs.begin(EXTENT);
+    runs.cached_text(first, "Scope 123", white).unwrap();
+    runs.text(second, "XYµ", white).unwrap();
+    runs.cached_text(third, "A B", white).unwrap();
+    assert_eq!(
+        expected,
+        render_runs(device, queue, &compositor, &mut runs, &surface, &target).await,
+        "resident and transient IDs, including fallback and spaces, must render identically"
+    );
+
+    // Add a new cached string after transient text was submitted. Resident
+    // growth moves the transient suffix; old cached offsets stay stable.
+    runs.begin(EXTENT);
+    runs.text(second, "XY?", white).unwrap();
+    runs.cached_text(first, "Scope 123", white).unwrap();
+    runs.cached_text(third, "A B with more cached glyphs", white)
+        .unwrap();
+    let changed = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
+    runs.begin(EXTENT);
+    runs.text(first, "Scope 123", white).unwrap();
+    runs.text(second, "XY?", white).unwrap();
+    runs.text(third, "A B with more cached glyphs", white)
+        .unwrap();
+    assert_eq!(
+        changed,
+        render_runs(device, queue, &compositor, &mut runs, &surface, &target).await,
+        "resident growth must preserve both old cache entries and transient content"
+    );
+
+    // Compare shader clipping against the exact manually shortened run.
+    runs.begin(EXTENT);
+    runs.cached_text([8.0, 0.0, 8.0 + 2.5 * cell, 32.0], "ABCDE", white)
+        .unwrap();
+    runs.text([-cell, 32.0, 256.0, 64.0], "XBC", white).unwrap();
+    runs.cached_text([8.0, 64.0, 256.0, 65.0], "invisible", white)
+        .unwrap();
+    let clipped = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
+    runs.begin(EXTENT);
+    runs.text(first, "AB", white).unwrap();
+    runs.text([0.0, 32.0, 256.0, 64.0], "BC", white).unwrap();
+    assert_eq!(
+        clipped,
+        render_runs(device, queue, &compositor, &mut runs, &surface, &target).await,
+        "GPU clipping must suppress partial cells and preserve the original character index"
+    );
+    runs.begin(EXTENT);
+    let empty = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
+    assert!(
+        empty
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 0, 255, 255]),
+        "empty batch must not draw stale cells"
+    );
+}
+
+#[cfg(feature = "readouts")]
 pub(super) async fn exercise_readouts(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
