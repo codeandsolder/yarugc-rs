@@ -110,6 +110,12 @@ impl SettingsWindow {
         &self.editor
     }
 
+    /// Consume the user's request to close the modal.
+    pub fn take_close_request(&mut self) -> bool {
+        self.sync_actions();
+        self.editor.take_close_request()
+    }
+
     /// Change the host-owned theme without replacing the window or editor state.
     pub fn set_theme(&mut self, theme: SettingsTheme) {
         self.theme = theme;

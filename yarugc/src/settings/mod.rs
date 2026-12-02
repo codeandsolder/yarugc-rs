@@ -175,6 +175,7 @@ pub struct SettingsEditor {
     captured_release: Option<Code>,
     pending_modifier: Option<Shortcut>,
     apply_requested: Option<Settings>,
+    close_requested: bool,
     error: Option<String>,
 }
 
@@ -191,8 +192,20 @@ impl SettingsEditor {
             captured_release: None,
             pending_modifier: None,
             apply_requested: None,
+            close_requested: false,
             error: None,
         }
+    }
+
+    /// Request closing the modal without discarding staged edits.
+    pub fn request_close(&mut self) {
+        self.cancel_capture();
+        self.close_requested = true;
+    }
+
+    /// Consume the user's close request.
+    pub fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.close_requested)
     }
 
     /// Whether a keyboard shortcut is being captured.

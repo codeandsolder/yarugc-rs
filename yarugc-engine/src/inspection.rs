@@ -113,6 +113,11 @@ struct ViewUniform {
     y: [f32; 4],
     z: [f32; 4],
     color: [f32; 4],
+    previous_x: [f32; 4],
+    previous_y: [f32; 4],
+    previous_z: [f32; 4],
+    // Jitter in NDC; Z indicates valid previous geometry.
+    jitter: [f32; 4],
 }
 
 impl Camera {
@@ -144,6 +149,10 @@ impl Camera {
             y: [u[0] * sy, u[1] * sy, u[2] * sy, self.pan[1]],
             z: [f[0] * 0.25, f[1] * 0.25, f[2] * 0.25, 0.5],
             color: [color[0], color[1], color[2], f32::from(u8::from(wireframe))],
+            previous_x: [0.; 4],
+            previous_y: [0.; 4],
+            previous_z: [0.; 4],
+            jitter: [0.; 4],
         })
     }
 
@@ -401,6 +410,23 @@ impl InspectionMesh {
 }
 
 /// Shared solid/wireframe inspection pipeline for native or browser surfaces.
+/// Per-panel current/previous orthographic cameras and scene jitter.
+#[derive(Clone, Copy, Debug)]
+pub struct InspectionFrame {
+    /// Current unjittered camera.
+    pub camera: Camera,
+    /// Last submitted unjittered camera, or none for invalid history.
+    pub previous: Option<Camera>,
+    /// Current panel aspect ratio, before rounding internal resolution.
+    pub aspect: f32,
+    /// Camera projection jitter in NDC.
+    pub jitter_ndc: [f32; 2],
+    /// Panel palette.
+    pub color: [f32; 3],
+    /// Show triangle edges.
+    pub wireframe: bool,
+}
+
 #[derive(Debug)]
 pub struct InspectionRenderer {
     pipeline: wgpu::RenderPipeline,
@@ -410,7 +436,7 @@ pub struct InspectionRenderer {
 impl InspectionRenderer {
     /// Create a renderer matching the supplied scene attachments.
     #[must_use = "The renderer owns the shared GPU pipeline."]
-    pub fn new(device: &wgpu::Device, config: SceneConfig) -> Self {
+    pub fn new(device: &wgpu::Device, config: SceneConfig, temporal: bool) -> Self {
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -436,16 +462,43 @@ impl InspectionRenderer {
                 ),
             ],
         });
+        let pipeline = Self::pipeline(device, &layout, config, temporal);
+        Self { pipeline, layout }
+    }
+
+    /// Change sample count or temporal output without recreating resident mesh bindings.
+    pub fn configure(&mut self, device: &wgpu::Device, config: SceneConfig, temporal: bool) {
+        self.pipeline = Self::pipeline(device, &self.layout, config, temporal);
+    }
+
+    fn pipeline(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        config: SceneConfig,
+        temporal: bool,
+    ) -> wgpu::RenderPipeline {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("inspection pipeline layout"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("inspection shading"),
             source: wgpu::ShaderSource::Wgsl(include_str!("inspection.wgsl").into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let targets = [
+            Some(wgpu::ColorTargetState {
+                format: config.color,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            }),
+            Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba32Float,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            }),
+        ];
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("inspection geometry"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -460,11 +513,9 @@ impl InspectionRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs"),
+                entry_point: Some(if temporal { "fs_temporal" } else { "fs" }),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.color, blend: None, write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets[..if temporal { 2 } else { 1 }],
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -475,8 +526,7 @@ impl InspectionRenderer {
             multisample: wgpu::MultisampleState { count: config.samples, ..Default::default() },
             multiview_mask: None,
             cache: None,
-        });
-        Self { pipeline, layout }
+        })
     }
 
     /// Upload positions/normals (six floats per vertex) with one nonzero group per triangle.
@@ -565,21 +615,29 @@ impl InspectionRenderer {
         })
     }
 
-    /// Write only view state before recording the draw.
+    /// Write current and previous camera state before recording the draw.
     ///
     /// # Errors
     /// Rejects invalid camera state or aspect ratio.
     pub fn prepare(
         queue: &wgpu::Queue,
         mesh: &InspectionMesh,
-        camera: Camera,
-        aspect: f32,
-        color: [f32; 3],
-        wireframe: bool,
+        frame: InspectionFrame,
     ) -> Result<()> {
-        let uniform = camera
-            .uniform(aspect, color, wireframe)
+        let mut uniform = frame
+            .camera
+            .uniform(frame.aspect, frame.color, frame.wireframe)
             .ok_or_else(|| anyhow::anyhow!("invalid inspection camera"))?;
+        if let Some(previous) = frame.previous {
+            let previous = previous
+                .uniform(frame.aspect, frame.color, frame.wireframe)
+                .ok_or_else(|| anyhow::anyhow!("invalid previous inspection camera"))?;
+            uniform.previous_x = previous.x;
+            uniform.previous_y = previous.y;
+            uniform.previous_z = previous.z;
+            uniform.jitter[2] = 1.;
+        }
+        uniform.jitter[..2].copy_from_slice(&frame.jitter_ndc);
         queue.write_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&uniform));
         Ok(())
     }

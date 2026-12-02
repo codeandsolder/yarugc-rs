@@ -6934,10 +6934,14 @@ name = "yarugc-inspection-web"
 version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
+ "masonry_core",
+ "masonry_imaging",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "yarugc",
  "yarugc-engine",
 ]
 

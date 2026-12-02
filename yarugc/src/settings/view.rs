@@ -100,7 +100,10 @@ pub fn settings_view(
     let graphics = state.page == SettingsPage::Graphics;
     sized_box(
         flex_col((
-            label("Settings").text_size(theme.heading_size),
+            flex_row((
+                label("Settings").text_size(theme.heading_size).flex(1.0),
+                text_button("Close", SettingsEditor::request_close),
+            )),
             flex_row((
                 text_button("Graphics", |s: &mut SettingsEditor| {
                     s.set_page(SettingsPage::Graphics);
