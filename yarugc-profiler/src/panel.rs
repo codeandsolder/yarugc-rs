@@ -27,7 +27,7 @@ use yarugc_engine::{
 
 use crate::{
     chrome::Chrome,
-    view::{LaneKey, LaneLayout, TraceView, duration},
+    view::{LaneKey, LaneLayout, ScreenRect, TraceView, duration},
 };
 
 const WHITE: [u8; 4] = [231, 238, 247, 255];
@@ -232,6 +232,7 @@ impl ProfilerPanel {
             self.invalidate_inspection();
         }
         self.view.extent = extent;
+        self.hover(self.cursor);
         self.view.row_height = (self.text.cell_size()[1].ceil() as u32)
             .saturating_add(6)
             .max(20);
@@ -437,6 +438,7 @@ impl ProfilerPanel {
 
     /// Set hover location in physical pixels.
     pub fn hover(&mut self, cursor: Option<[u32; 2]>) {
+        let cursor = cursor.filter(|&point| self.view.contains(point));
         if self.cursor != cursor {
             self.hover_hit = None;
             self.last_pick = None;
@@ -526,13 +528,12 @@ impl ProfilerPanel {
 
     /// Click a lane header or request targeted GPU event inspection.
     pub fn click(&mut self, point: [u32; 2]) {
+        if !self.view.contains(point) {
+            return;
+        }
         let [x, y] = point;
-        if y >= self
-            .view
-            .header_height
-            .saturating_sub(self.view.row_height.saturating_mul(2))
-            && y < self.view.header_height.saturating_sub(self.view.row_height)
-        {
+        let [top, bottom] = self.view.history_band();
+        if (top..bottom).contains(&y) {
             let frame = self.view.overview_hit(&self.capture.history(), x);
             if let Some(frame) = frame {
                 self.select_frame(frame);
@@ -543,7 +544,7 @@ impl ProfilerPanel {
             let lane = self
                 .view
                 .rows(&self.lanes)
-                .find(|row| y >= row.y && y - row.y < self.view.row_height)
+                .find(|row| (row.y..row.bottom).contains(&y))
                 .map(|row| row.key);
             if let Some(lane) = lane {
                 if !self.view.collapsed.remove(&lane) {
@@ -950,45 +951,56 @@ impl ProfilerPanel {
         Ok(())
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels are converted to GPU f32 coordinates."
-    )]
     fn prepare_text(&mut self, key: &TextKey) -> Result<()> {
-        let [w, h] = self.view.extent.map(|v| v as f32);
-        let row_height = self.view.row_height as f32;
-        let header = self.view.header_height as f32;
-        let label_width = self.view.label_width as f32;
+        let [w, _] = self.view.extent;
+        let row_height = self.view.row_height;
+        let label_width = self.view.label_width;
+        let [history_top, history_bottom] = self.view.history_band();
+        let [ruler_top, ruler_bottom] = self.view.ruler_band();
+        let bounds = |pixels| ScreenRect::pixels(pixels).shader_bounds();
         self.text.begin(self.view.extent);
-        self.text
-            .text([8.0, 0.0, w - 8.0, row_height], &key.status, ACCENT)?;
-        let detail_bounds = [8.0, row_height, w - 8.0, row_height * 2.0];
+        self.text.text(
+            bounds([8, 0, w.saturating_sub(8), row_height]),
+            &key.status,
+            ACCENT,
+        )?;
+        let detail_bounds = bounds([
+            8,
+            row_height,
+            w.saturating_sub(8),
+            row_height.saturating_mul(2),
+        ]);
         if key.detail == CONTROLS {
             self.text.cached_text(detail_bounds, CONTROLS, WHITE)?;
         } else {
             self.text.text(detail_bounds, &key.detail, WHITE)?;
         }
         self.text.cached_text(
-            [
-                8.0,
-                2.0_f32.mul_add(-row_height, header),
-                label_width - 4.0,
-                header - row_height,
-            ],
+            bounds([
+                8,
+                history_top,
+                label_width.saturating_sub(4),
+                history_bottom,
+            ]),
             "FRAME HISTORY",
             MUTED,
         )?;
         self.text.cached_text(
-            [8.0, header - row_height, label_width - 4.0, header],
+            bounds([8, ruler_top, label_width.saturating_sub(4), ruler_bottom]),
             "THREAD / GPU QUEUE",
             MUTED,
         )?;
         for tick in self.view.ticks() {
-            let x = self.view.tick_pixel(tick) as f32;
+            let x = self.view.tick_pixel(tick);
             self.label_scratch.clear();
             write!(self.label_scratch, "{}", DurationDisplay(tick))?;
             self.text.text(
-                [x + 4.0, header - row_height, (x + 98.0).min(w), header],
+                bounds([
+                    x.saturating_add(4),
+                    ruler_top,
+                    x.saturating_add(98).min(w),
+                    ruler_bottom,
+                ]),
                 &self.label_scratch,
                 MUTED,
             )?;
@@ -999,7 +1011,6 @@ impl ProfilerPanel {
                 .iter()
                 .find(|lane| lane.key == row.key)
                 .context("missing visible lane")?;
-            let y = row.y as f32;
             let prefix = if row.key == LaneKey::Gpu {
                 "GPU*"
             } else {
@@ -1021,7 +1032,7 @@ impl ProfilerPanel {
                 write!(self.label_scratch, "    depth {}", row.depth)?;
             }
             self.text.cached_text(
-                [8.0, y, label_width - 4.0, (y + row_height).min(h)],
+                bounds([8, row.y, label_width.saturating_sub(4), row.bottom]),
                 &self.label_scratch,
                 if row.key == LaneKey::Gpu {
                     ACCENT
@@ -1074,7 +1085,10 @@ impl ProfilerPanel {
         let Some(point) = self.select_at.or(self.cursor) else {
             return Ok(());
         };
-        if point[0] < self.view.label_width || point[1] < self.view.header_height {
+        if !self.view.contains(point)
+            || point[0] < self.view.label_width
+            || point[1] < self.view.header_height
+        {
             return Ok(());
         }
         let request = PickRequest {

@@ -3,7 +3,7 @@
 
 //! Metadata-only timeline layout. Individual events stay on the GPU.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::collections::BTreeSet;
 use yarugc_engine::trace::{FrameBoundary, TraceHistory, TraceLaneRows};
 
 /// CPU thread or independent GPU queue identity.
@@ -27,6 +27,41 @@ pub(crate) struct Row {
     pub key: LaneKey,
     pub depth: u32,
     pub y: u32,
+    pub bottom: u32,
+}
+
+// Screen rectangles retain the exact integer pixel domain (and fractional
+// overview heights) until they cross the renderer's f32 attribute boundary.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScreenRect([f64; 4]);
+
+impl ScreenRect {
+    pub(crate) fn pixels(bounds: [u32; 4]) -> Self {
+        Self(bounds.map(f64::from))
+    }
+
+    pub(crate) const fn fractional(bounds: [f64; 4]) -> Self {
+        Self(bounds)
+    }
+
+    pub(crate) fn clip_space(self, extent: [u32; 2]) -> Self {
+        let [w, h] = extent.map(f64::from);
+        let [x0, y0, x1, y1] = self.0;
+        Self([
+            2.0 * x0 / w - 1.0,
+            1.0 - 2.0 * y0 / h,
+            2.0 * x1 / w - 1.0,
+            1.0 - 2.0 * y1 / h,
+        ])
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Both the rectangle and glyph renderers use f32 vertex coordinates."
+    )]
+    pub(crate) fn shader_bounds(self) -> [f32; 4] {
+        self.0.map(|value| value as f32)
+    }
 }
 
 /// Current metadata-only view of the resident trace.
@@ -68,39 +103,76 @@ impl TraceView {
     }
 
     pub(crate) fn row_count(&self, lanes: &[LaneLayout]) -> usize {
-        lanes.iter().map(|lane| self.depths(lane).len()).sum()
+        lanes.iter().fold(0_usize, |count, lane| {
+            let depths = u64::from(self.last_depth(lane)) + 1;
+            count.saturating_add(usize::try_from(depths).unwrap_or(usize::MAX))
+        })
     }
 
-    fn depths(&self, lane: &LaneLayout) -> Range<u32> {
-        0..if self.collapsed.contains(&lane.key) {
-            1
+    fn last_depth(&self, lane: &LaneLayout) -> u32 {
+        if self.collapsed.contains(&lane.key) {
+            0
         } else {
-            lane.max_depth.saturating_add(1)
+            lane.max_depth
         }
     }
 
     pub(crate) fn rows<'a>(&'a self, lanes: &'a [LaneLayout]) -> impl Iterator<Item = Row> + 'a {
+        // Skip complete lanes rather than visiting hidden depths. Inclusive
+        // ranges retain even the last representable u32 nesting depth.
+        let mut skip = self.first_row as u64;
         lanes
             .iter()
-            .flat_map(|lane| self.depths(lane).map(move |depth| (lane.key, depth)))
-            .skip(self.first_row)
+            .filter_map(move |lane| {
+                let last = self.last_depth(lane);
+                let count = u64::from(last) + 1;
+                if skip >= count {
+                    skip -= count;
+                    return None;
+                }
+                let first = u32::try_from(skip).ok()?;
+                skip = 0;
+                Some((first..=last).map(move |depth| (lane.key, depth)))
+            })
+            .flatten()
             .take(self.visible_rows())
             .enumerate()
             .filter_map(|(index, (key, depth))| {
+                let y = self
+                    .header_height
+                    .checked_add(u32::try_from(index).ok()?.checked_mul(self.row_height)?)?;
                 Some(Row {
                     key,
                     depth,
-                    y: self
-                        .header_height
-                        .checked_add(u32::try_from(index).ok()?.checked_mul(self.row_height)?)?,
+                    y,
+                    bottom: y.saturating_add(self.row_height).min(self.extent[1]),
                 })
             })
     }
 
-    pub(crate) fn visible_rows(&self) -> usize {
+    pub(crate) const fn visible_rows(&self) -> usize {
+        if self.row_height == 0 {
+            return 0;
+        }
         self.extent[1]
             .saturating_sub(self.header_height)
-            .div_ceil(self.row_height.max(1)) as usize
+            .div_ceil(self.row_height) as usize
+    }
+
+    pub(crate) const fn contains(&self, [x, y]: [u32; 2]) -> bool {
+        x < self.extent[0] && y < self.extent[1]
+    }
+
+    pub(crate) const fn history_band(&self) -> [u32; 2] {
+        [
+            self.header_height
+                .saturating_sub(self.row_height.saturating_mul(2)),
+            self.header_height.saturating_sub(self.row_height),
+        ]
+    }
+
+    pub(crate) const fn ruler_band(&self) -> [u32; 2] {
+        [self.history_band()[1], self.header_height]
     }
 
     pub(crate) fn lane_rows(
@@ -220,8 +292,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lane_rows_merge_visible_depths_and_preserve_identity() {
-        let view = TraceView {
+    fn screen_rect_preserves_pixel_and_clip_space_edges() {
+        let rect = ScreenRect::pixels([128, 64, 384, 192]);
+        assert_eq!(rect.shader_bounds(), [128.0, 64.0, 384.0, 192.0]);
+        assert_eq!(
+            rect.clip_space([512, 256]).shader_bounds(),
+            [-0.5, 0.5, 0.5, -0.5]
+        );
+        let fractional = ScreenRect::fractional([0.0, 63.5, 4.0, 64.0]);
+        assert_eq!(
+            fractional.clip_space([512, 256]).shader_bounds(),
+            [-1.0, 0.503_906_25, -0.984_375, 0.5]
+        );
+    }
+
+    fn test_view() -> TraceView {
+        TraceView {
             frame: None,
             origin: 0,
             gpu_anchor: None,
@@ -234,7 +320,57 @@ mod tests {
             first_row: 1,
             collapsed: BTreeSet::new(),
             filter: String::new(),
+        }
+    }
+
+    #[test]
+    fn large_hidden_depth_ranges_and_partial_rows_are_exact() {
+        let mut view = TraceView {
+            extent: [256, 39],
+            first_row: u32::MAX as usize,
+            ..test_view()
         };
+        let lanes = [
+            LaneLayout {
+                key: LaneKey::Cpu(1),
+                name: "deep".into(),
+                max_depth: u32::MAX,
+            },
+            LaneLayout {
+                key: LaneKey::Gpu,
+                name: "queue".into(),
+                max_depth: 0,
+            },
+        ];
+        let rows: Vec<_> = view
+            .rows(&lanes)
+            .map(|row| (row.key, row.depth, row.y, row.bottom))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (LaneKey::Cpu(1), u32::MAX, 16, 32),
+                (LaneKey::Gpu, 0, 32, 39)
+            ]
+        );
+        assert!(view.contains([255, 38]));
+        assert!(!view.contains([256, 38]));
+        assert!(!view.contains([255, 39]));
+        view.collapsed.insert(LaneKey::Cpu(1));
+        view.first_row = 1;
+        let rows: Vec<_> = view
+            .rows(&lanes)
+            .map(|row| (row.key, row.depth, row.y, row.bottom))
+            .collect();
+        assert_eq!(rows, [(LaneKey::Gpu, 0, 16, 32)]);
+        assert_eq!(view.row_count(&lanes), 2);
+        view.row_height = 0;
+        assert_eq!(view.rows(&lanes).count(), 0);
+    }
+
+    #[test]
+    fn lane_rows_merge_visible_depths_and_preserve_identity() {
+        let view = test_view();
         let lanes = [
             LaneLayout {
                 key: LaneKey::Cpu(7),

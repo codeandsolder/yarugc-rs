@@ -6,7 +6,7 @@
 //! The horizontal origin remains the nominal southwest grid corner; the
 //! tangent basis is anchored at the centre. All geometry uses small offsets
 //! rather than subtracting planet-sized f32 Cartesian coordinates.
-use super::{TICKS_PER_METRE, TerrainRequest, invalid};
+use super::{TICKS_PER_METRE, TerrainRequest, invalid, lattice};
 use i_love_proland::terrain::RegionChart;
 use std::io;
 
@@ -30,8 +30,10 @@ impl GridProjection {
         side: u32,
         elevation_bound: f64,
     ) -> io::Result<Self> {
+        let span = lattice::grid_span_ticks(side, request.spacing_ticks)
+            .ok_or_else(|| invalid("invalid terrain projection dimensions"))?;
         let spacing = f64::from(request.spacing_ticks) / TICKS_PER_METRE;
-        let half = f64::from(side - 1) * spacing * 0.5;
+        let half = f64::from(span) / (2.0 * TICKS_PER_METRE);
         let radius = chart.radius_m;
         let centre_y = f64::from(request.origin_ticks[1]) / TICKS_PER_METRE + half;
         let lat = chart.extent().mul_add(-0.5, centre_y) / radius + chart.latitude_rad;
