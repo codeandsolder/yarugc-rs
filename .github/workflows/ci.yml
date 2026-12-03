@@ -25,6 +25,7 @@ env:
     --example http_cats_android
     --example to_do_mvc_android
     --example emoji_picker_android
+    --example widgets_android
   # Whether the workspace contains Rust code using the debug_assertions configuration option.
   USING_DEBUG_ASSERTIONS: "true"
 
