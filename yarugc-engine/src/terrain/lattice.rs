@@ -17,7 +17,7 @@ use std::io;
     clippy::cast_sign_loss,
     reason = "Chart extent and clamped origin coordinates are nonnegative."
 )]
-fn floor_tick(value: f64) -> u32 {
+const fn floor_tick(value: f64) -> u32 {
     value.floor() as u32
 }
 
@@ -32,9 +32,10 @@ pub(super) fn chart_extent_ticks(chart: RegionChart) -> io::Result<u32> {
 /// lattice. The final partial chart interval is always rounded inward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerrainGridBounds {
-    span_ticks: u32,
-    alignment_ticks: u32,
-    max_origin_ticks: u32,
+    // All distances and addresses are in lattice ticks.
+    span: u32,
+    alignment: u32,
+    max_origin: u32,
 }
 
 impl TerrainGridBounds {
@@ -61,16 +62,16 @@ impl TerrainGridBounds {
             .checked_sub(span_ticks)
             .ok_or_else(|| invalid("terrain grid is wider than its chart"))?;
         Ok(Self {
-            span_ticks,
-            alignment_ticks,
-            max_origin_ticks: limit / alignment_ticks * alignment_ticks,
+            span: span_ticks,
+            alignment: alignment_ticks,
+            max_origin: limit / alignment_ticks * alignment_ticks,
         })
     }
 
     /// Largest aligned origin that keeps the entire grid inside the chart.
     #[must_use = "Use the maximum aligned origin for grid placement"]
     pub const fn max_origin_ticks(self) -> u32 {
-        self.max_origin_ticks
+        self.max_origin
     }
 
     /// Center the grid on a metric chart position, clamping to chart bounds
@@ -84,9 +85,9 @@ impl TerrainGridBounds {
         }
         Ok(center_m.map(|coordinate| {
             let origin = coordinate
-                .mul_add(TICKS_PER_METRE, -0.5 * f64::from(self.span_ticks))
-                .clamp(0.0, f64::from(self.max_origin_ticks));
-            floor_tick(origin) / self.alignment_ticks * self.alignment_ticks
+                .mul_add(TICKS_PER_METRE, -0.5 * f64::from(self.span))
+                .clamp(0.0, f64::from(self.max_origin));
+            floor_tick(origin) / self.alignment * self.alignment
         }))
     }
 }
