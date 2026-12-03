@@ -15,7 +15,9 @@ mod regeneration;
 // collision snapshot ownership, real channel samples, batched timings.
 use i_love_proland::terrain::{Reach, Region, RegionCell, RegionChart, Section};
 use std::{error::Error, io, path::Path, time::Instant};
-use yarugc_engine::terrain::{CollisionGrid, TerrainGpu, TerrainPointRequest, TerrainRequest};
+use yarugc_engine::terrain::{
+    CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -317,19 +319,13 @@ fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u1
     let mut gpu = TerrainGpu::new(device, region, side, 32)?;
     let extent = region.chart().extent();
     let spacing = 16;
-    let span = f64::from(side - 1);
+    let bounds = TerrainGridBounds::new(region.chart(), side, spacing, 1)?;
     let reach = region
         .reaches()
         .iter()
         .max_by(|a, b| a.a.width.total_cmp(&b.a.width));
     let center = reach.map_or([extent * 0.5; 2], |r| r.a.xy);
-    let center = center.map(|v| span.mul_add(-0.5, v).clamp(0.0, extent - span));
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "validated regional chart extent in integer ticks"
-    )]
-    #[expect(clippy::cast_sign_loss, reason = "clamped nonnegative chart origin")]
-    let base = center.map(|v| (v * 16.0).floor() as u32);
+    let base = bounds.centered_origin(center)?;
     let mut requests = Vec::new();
     for slot in 0..32 {
         requests.push(TerrainRequest {

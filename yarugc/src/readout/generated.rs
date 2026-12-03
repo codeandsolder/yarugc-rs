@@ -3,7 +3,7 @@
 
 //! Shared atlas rendering for GPU-produced glyph cells and indirect counts.
 
-use super::{ReadoutError, ReadoutRenderer};
+use super::{ReadoutError, ReadoutRenderer, TextViewport};
 use masonry_imaging::PreparedOutlineGlyphs;
 use std::{num::NonZeroU32, sync::Arc};
 use wgpu::util::DeviceExt;
@@ -145,10 +145,6 @@ impl GpuTextBatch {
     ///
     /// # Errors
     /// The viewport has zero extent.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels are GPU f32 coordinates."
-    )]
     pub fn begin(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -158,14 +154,9 @@ impl GpuTextBatch {
             return Err(ReadoutError::InvalidExtent);
         }
         if self.extent != extent {
-            let scale = [
-                2.0 / extent[0] as f32,
-                -2.0 / extent[1] as f32,
-                self.cell_size[0],
-                self.cell_size[1],
-            ];
+            let view = TextViewport::new(extent, self.cell_size)?;
             self.queue
-                .write_buffer(&self.viewport, 0, bytemuck::cast_slice(&scale));
+                .write_buffer(&self.viewport, 0, bytemuck::cast_slice(&view.scale_cell));
             self.extent = extent;
         }
         encoder.clear_buffer(
