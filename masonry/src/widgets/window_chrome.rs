@@ -45,27 +45,104 @@ pub enum ChromeAction {
     ShowMenu(Point),
 }
 
+/// Independent controls the host permits the window to expose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromeControls {
+    /// Whether a minimize control is available.
+    pub minimize: bool,
+    /// Whether a maximize control is available.
+    pub maximize: bool,
+    /// Whether a close control is available.
+    pub close: bool,
+}
+
+impl Default for ChromeControls {
+    fn default() -> Self {
+        Self {
+            minimize: true,
+            maximize: true,
+            close: true,
+        }
+    }
+}
+
+/// Presentation of window content, including the state restored after collapse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChromePresentation {
+    /// Content occupies the normal window bounds.
+    #[default]
+    Normal,
+    /// Content occupies the workspace.
+    Maximized,
+    /// Only the title bar is shown; expanding restores normal bounds.
+    CollapsedNormal,
+    /// Only the title bar is shown; expanding restores maximized bounds.
+    CollapsedMaximized,
+}
+
+impl ChromePresentation {
+    /// Whether the window is maximized or will restore to maximized bounds.
+    #[must_use = "Inspect the underlying maximized state"]
+    pub const fn is_maximized(self) -> bool {
+        matches!(self, Self::Maximized | Self::CollapsedMaximized)
+    }
+
+    /// Whether the embedded window is collapsed to its title bar.
+    #[must_use = "Inspect whether content is collapsed"]
+    pub const fn is_minimized(self) -> bool {
+        matches!(self, Self::CollapsedNormal | Self::CollapsedMaximized)
+    }
+
+    /// Set the underlying maximized state while retaining collapse state.
+    #[must_use = "Apply the updated presentation state"]
+    pub const fn with_maximized(self, maximized: bool) -> Self {
+        match (self.is_minimized(), maximized) {
+            (false, false) => Self::Normal,
+            (false, true) => Self::Maximized,
+            (true, false) => Self::CollapsedNormal,
+            (true, true) => Self::CollapsedMaximized,
+        }
+    }
+
+    /// Collapse or expand the window without losing its underlying bounds.
+    #[must_use = "Apply the updated presentation state"]
+    pub const fn with_minimized(self, minimized: bool) -> Self {
+        match (minimized, self.is_maximized()) {
+            (false, false) => Self::Normal,
+            (false, true) => Self::Maximized,
+            (true, false) => Self::CollapsedNormal,
+            (true, true) => Self::CollapsedMaximized,
+        }
+    }
+
+    const fn controls(self) -> [Control; 3] {
+        [
+            if self.is_minimized() {
+                Control::Expand
+            } else {
+                Control::Minimize
+            },
+            if self.is_maximized() {
+                Control::Restore
+            } else {
+                Control::Maximize
+            },
+            Control::Close,
+        ]
+    }
+}
+
 /// Capabilities and presentation state supplied by the window controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Host capability and presentation flags are independent; collapsed windows retain their underlying maximized state for restoration."
-)]
 pub struct ChromeState {
     /// Whether to show chrome at all.
     pub visible: bool,
     /// Whether resize handles are available.
     pub resizable: bool,
-    /// Whether a minimize control is available.
-    pub can_minimize: bool,
-    /// Whether a maximize control is available.
-    pub can_maximize: bool,
-    /// Whether a close control is available.
-    pub can_close: bool,
-    /// Whether this window is maximized.
-    pub maximized: bool,
-    /// Whether embedded content is collapsed to its title bar.
-    pub minimized: bool,
+    /// Controls available to the user.
+    pub controls: ChromeControls,
+    /// Current content presentation and underlying restoration state.
+    pub presentation: ChromePresentation,
     /// Whether this window is active.
     pub active: bool,
 }
@@ -75,11 +152,8 @@ impl Default for ChromeState {
         Self {
             visible: true,
             resizable: true,
-            can_minimize: true,
-            can_maximize: true,
-            can_close: true,
-            maximized: false,
-            minimized: false,
+            controls: ChromeControls::default(),
+            presentation: ChromePresentation::Normal,
             active: true,
         }
     }
@@ -375,7 +449,8 @@ impl WindowChrome {
                 .into_pod(),
             header: None,
             content: content.erased().into_pod(),
-            controls: [Control::Minimize, Control::Maximize, Control::Close]
+            controls: ChromePresentation::Normal
+                .controls()
                 .map(|control| ChromeButton::new(control).prepare().into_pod()),
             state: ChromeState::default(),
             metrics: ChromeMetrics::default(),
@@ -403,11 +478,16 @@ impl WindowChrome {
     /// Set initial host capabilities.
     #[must_use = "Use the configured chrome."]
     pub fn with_state(mut self, state: ChromeState) -> Self {
-        if state.minimized {
-            self.controls[0] = ChromeButton::new(Control::Expand).prepare().into_pod();
-        }
-        if state.maximized {
-            self.controls[1] = ChromeButton::new(Control::Restore).prepare().into_pod();
+        for (pod, (old, new)) in self.controls.iter_mut().zip(
+            self.state
+                .presentation
+                .controls()
+                .into_iter()
+                .zip(state.presentation.controls()),
+        ) {
+            if old != new {
+                *pod = ChromeButton::new(new).prepare().into_pod();
+            }
         }
         self.state = state;
         self
@@ -474,29 +554,19 @@ impl WindowChrome {
         }
         let previous = this.widget.state;
         this.widget.state = state;
-        if previous.minimized != state.minimized
-            && let Some(mut button) = this
-                .ctx
-                .get_mut::<ChromeButton>(this.widget.controls[0].id())
-        {
-            button.widget.control = if state.minimized {
-                Control::Expand
-            } else {
-                Control::Minimize
-            };
-            button.ctx.request_render();
-        }
-        if previous.maximized != state.maximized
-            && let Some(mut button) = this
-                .ctx
-                .get_mut::<ChromeButton>(this.widget.controls[1].id())
-        {
-            button.widget.control = if state.maximized {
-                Control::Restore
-            } else {
-                Control::Maximize
-            };
-            button.ctx.request_render();
+        for (pod, (old, new)) in this.widget.controls.iter().zip(
+            previous
+                .presentation
+                .controls()
+                .into_iter()
+                .zip(state.presentation.controls()),
+        ) {
+            if old != new
+                && let Some(mut button) = this.ctx.get_mut::<ChromeButton>(pod.id())
+            {
+                button.widget.control = new;
+                button.ctx.request_render();
+            }
         }
         if (ChromeState {
             active: state.active,
@@ -511,8 +581,8 @@ impl WindowChrome {
     const fn border(&self) -> f64 {
         if self.state.visible
             && self.state.resizable
-            && !self.state.maximized
-            && !self.state.minimized
+            && !self.state.presentation.is_maximized()
+            && !self.state.presentation.is_minimized()
         {
             self.metrics.resize_border.get()
         } else {
@@ -530,9 +600,9 @@ impl WindowChrome {
 
     fn buttons(&self) -> [bool; 3] {
         [
-            self.state.can_minimize,
-            self.state.can_maximize,
-            self.state.can_close,
+            self.state.controls.minimize,
+            self.state.controls.maximize,
+            self.state.controls.close,
         ]
         .map(|enabled| self.state.visible && enabled)
     }
@@ -622,7 +692,7 @@ impl Widget for WindowChrome {
             Axis::Horizontal => border + title,
             Axis::Vertical => border,
         };
-        let child = if self.state.minimized {
+        let child = if self.state.presentation.is_minimized() {
             Length::ZERO
         } else {
             ctx.measure_child(
@@ -663,8 +733,8 @@ impl Widget for WindowChrome {
             width,
             (2.0_f64.mul_add(-border, size.height) - title_height).max(0.0),
         );
-        ctx.set_stashed(&self.content, self.state.minimized);
-        if !self.state.minimized {
+        ctx.set_stashed(&self.content, self.state.presentation.is_minimized());
+        if !self.state.presentation.is_minimized() {
             ctx.run_layout(&self.content, content_size);
             ctx.place_child(&self.content, Point::new(border, border + title_height));
         }
@@ -796,7 +866,7 @@ impl Widget for WindowChrome {
                         if let Some(direction) = self.resize_direction(size, pos) {
                             ChromeAction::BeginResize(direction, root_pos)
                         } else if self.title_region(size, pos) {
-                            if event.state.count == 2 && self.state.can_maximize {
+                            if event.state.count == 2 && self.state.controls.maximize {
                                 ChromeAction::ToggleMaximized
                             } else {
                                 ChromeAction::BeginMove(root_pos)
@@ -917,11 +987,42 @@ impl ToolWindow {
         self.chrome.id()
     }
 
+    fn restore_for_move(&mut self, position: Point, workspace: Size) {
+        // A collapsed title bar already has normal-sized bounds. Moving it
+        // must preserve both its hidden content size and its expansion mode.
+        if self.state.presentation == ChromePresentation::Maximized {
+            // Restore before moving, keeping the pointer above the restored title strip.
+            let old = self.bounds(workspace);
+            let relative = ((position.x - old.x0) / old.width().max(1.0)).clamp(0.0, 1.0);
+            self.state.presentation = self.state.presentation.with_maximized(false);
+            let restored = self.bounds(workspace);
+            self.normal_bounds = fit_window(
+                Rect::from_origin_size(
+                    Point::new(
+                        restored.width().mul_add(-relative, position.x),
+                        self.metrics.title_height.get().mul_add(-0.5, position.y),
+                    ),
+                    restored.size(),
+                ),
+                self.minimum,
+                workspace,
+            );
+        }
+    }
+
+    fn set_drag_bounds(&mut self, bounds: Rect) {
+        self.normal_bounds = if self.state.presentation.is_minimized() {
+            Rect::from_origin_size(bounds.origin(), self.normal_bounds.size())
+        } else {
+            bounds
+        };
+    }
+
     fn bounds(&self, workspace: Size) -> Rect {
-        if self.state.maximized && !self.state.minimized {
+        if self.state.presentation.is_maximized() && !self.state.presentation.is_minimized() {
             return workspace.to_rect();
         }
-        if self.state.minimized {
+        if self.state.presentation.is_minimized() {
             let title_height = self.metrics.title_height.get();
             let bounds = Rect::from_origin_size(
                 self.normal_bounds.origin(),
@@ -1123,24 +1224,7 @@ impl ToolWorkspace {
         };
         match action {
             ChromeAction::BeginMove(position) => {
-                if entry.state.maximized {
-                    // Restore before moving, keeping the pointer above the restored title strip.
-                    let old = entry.bounds(workspace);
-                    let relative = ((position.x - old.x0) / old.width().max(1.0)).clamp(0.0, 1.0);
-                    entry.state.maximized = false;
-                    let restored = entry.bounds(workspace);
-                    entry.normal_bounds = fit_window(
-                        Rect::from_origin_size(
-                            Point::new(
-                                restored.width().mul_add(-relative, position.x),
-                                entry.metrics.title_height.get().mul_add(-0.5, position.y),
-                            ),
-                            restored.size(),
-                        ),
-                        entry.minimum,
-                        workspace,
-                    );
-                }
+                entry.restore_for_move(position, workspace);
                 this.widget.drag = Some(ToolDrag {
                     window: id,
                     start: position,
@@ -1149,7 +1233,9 @@ impl ToolWorkspace {
                 });
             }
             ChromeAction::BeginResize(direction, position)
-                if entry.state.resizable && !entry.state.maximized && !entry.state.minimized =>
+                if entry.state.resizable
+                    && !entry.state.presentation.is_maximized()
+                    && !entry.state.presentation.is_minimized() =>
             {
                 this.widget.drag = Some(ToolDrag {
                     window: id,
@@ -1160,18 +1246,13 @@ impl ToolWorkspace {
             }
             ChromeAction::Drag(position) | ChromeAction::EndDrag(position) => {
                 if let Some(drag) = this.widget.drag.filter(|drag| drag.window == id) {
-                    let minimum = if entry.state.minimized {
+                    let minimum = if entry.state.presentation.is_minimized() {
                         Size::new(entry.minimum.width, entry.metrics.title_height.get())
                     } else {
                         entry.minimum
                     };
                     let bounds = drag_bounds(drag, position, minimum, workspace);
-                    if entry.state.minimized {
-                        entry.normal_bounds =
-                            Rect::from_origin_size(bounds.origin(), entry.normal_bounds.size());
-                    } else {
-                        entry.normal_bounds = bounds;
-                    }
+                    entry.set_drag_bounds(bounds);
                     if matches!(action, ChromeAction::EndDrag(_)) {
                         this.widget.drag = None;
                     }
@@ -1179,23 +1260,22 @@ impl ToolWorkspace {
             }
             ChromeAction::CancelDrag => {
                 if let Some(drag) = this.widget.drag.filter(|drag| drag.window == id) {
-                    if entry.state.minimized {
-                        entry.normal_bounds = Rect::from_origin_size(
-                            drag.original.origin(),
-                            entry.normal_bounds.size(),
-                        );
-                    } else {
-                        entry.normal_bounds = drag.original;
-                    }
+                    entry.set_drag_bounds(drag.original);
                     this.widget.drag = None;
                 }
             }
-            ChromeAction::ToggleMaximized if entry.state.can_maximize => {
-                entry.state.minimized = false;
-                entry.state.maximized = !entry.state.maximized;
+            ChromeAction::ToggleMaximized if entry.state.controls.maximize => {
+                entry.state.presentation = entry
+                    .state
+                    .presentation
+                    .with_minimized(false)
+                    .with_maximized(!entry.state.presentation.is_maximized());
             }
-            ChromeAction::ToggleMinimized if entry.state.can_minimize => {
-                entry.state.minimized = !entry.state.minimized;
+            ChromeAction::ToggleMinimized if entry.state.controls.minimize => {
+                entry.state.presentation = entry
+                    .state
+                    .presentation
+                    .with_minimized(!entry.state.presentation.is_minimized());
             }
             _ => {}
         }
@@ -1360,6 +1440,41 @@ mod tests {
     }
 
     #[test]
+    fn presentation_preserves_restore_state_and_resets_builder_controls() {
+        let collapsed = ChromePresentation::Maximized.with_minimized(true);
+        assert_eq!(collapsed, ChromePresentation::CollapsedMaximized);
+        assert_eq!(
+            collapsed.with_minimized(false),
+            ChromePresentation::Maximized
+        );
+        assert_eq!(
+            collapsed.with_maximized(false),
+            ChromePresentation::CollapsedNormal
+        );
+
+        let chrome = WindowChrome::new("Title", Label::new("content").prepare())
+            .with_state(ChromeState {
+                presentation: collapsed,
+                ..Default::default()
+            })
+            .with_state(ChromeState::default())
+            .prepare();
+        let controls = chrome.widget.controls.each_ref().map(WidgetPod::id);
+        let harness = TestHarness::create_with_size(test_property_set(), chrome, (240, 160));
+        for (id, expected) in controls
+            .into_iter()
+            .zip(ChromePresentation::Normal.controls())
+        {
+            let button = harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .downcast::<ChromeButton>()
+                .unwrap();
+            assert_eq!(button.control, expected);
+        }
+    }
+
+    #[test]
     fn chrome_keeps_content_identity_when_visibility_changes() {
         let content = Label::new("content").prepare();
         let content_id = content.id();
@@ -1516,6 +1631,61 @@ mod tests {
             })
             .unwrap();
         assert!(harness.get_widget_with_id(content).is_none());
+    }
+
+    #[test]
+    fn embedded_collapse_restores_maximized_window() {
+        let normal = Rect::new(20., 20., 220., 170.);
+        let (window, content) = make_window("Tool", normal);
+        let id = window.id();
+        let chrome = ToolWorkspace::new(SizedBox::empty().prepare())
+            .with_window(window)
+            .prepare()
+            .with_props(Dimensions::STRETCH);
+        let mut harness = TestHarness::create_with_size(test_property_set(), chrome, (400, 300));
+        let controls = {
+            let widget = harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .downcast::<WindowChrome>()
+                .unwrap();
+            widget.controls.each_ref().map(WidgetPod::id)
+        };
+        harness.mouse_click_on(controls[1], PRIMARY).unwrap();
+        harness.mouse_click_on(controls[0], PRIMARY).unwrap();
+        assert_eq!(
+            harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .ctx()
+                .border_box()
+                .height(),
+            30.
+        );
+        harness.mouse_move((40., 35.));
+        harness.mouse_button_press(PRIMARY);
+        harness.mouse_move((80., 65.));
+        harness.mouse_button_release(PRIMARY);
+        let moved = Rect::new(60., 50., 260., 200.);
+        assert_eq!(
+            harness.root_widget().unwrap().normal_bounds(id),
+            Some(moved)
+        );
+        harness.mouse_click_on(controls[0], PRIMARY).unwrap();
+        assert_eq!(
+            harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .ctx()
+                .border_box()
+                .size(),
+            Size::new(400., 300.)
+        );
+        assert_eq!(
+            harness.root_widget().unwrap().normal_bounds(id),
+            Some(moved)
+        );
+        assert!(harness.get_widget_with_id(content).is_some());
     }
 
     #[test]
