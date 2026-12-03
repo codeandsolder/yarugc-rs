@@ -1588,26 +1588,6 @@ mod tests {
                 .size(),
             Size::new(400., 300.)
         );
-        harness.mouse_click_on(controls[0], PRIMARY).unwrap();
-        assert_eq!(
-            harness
-                .get_widget_with_id(id)
-                .unwrap()
-                .ctx()
-                .border_box()
-                .height(),
-            30.
-        );
-        harness.mouse_click_on(controls[0], PRIMARY).unwrap();
-        assert_eq!(
-            harness
-                .get_widget_with_id(id)
-                .unwrap()
-                .ctx()
-                .border_box()
-                .size(),
-            Size::new(400., 300.)
-        );
         harness.mouse_click_on(controls[1], PRIMARY).unwrap();
         assert_eq!(
             harness.root_widget().unwrap().normal_bounds(id),
@@ -1649,6 +1629,52 @@ mod tests {
             })
             .unwrap();
         assert!(harness.get_widget_with_id(content).is_none());
+    }
+
+    #[test]
+    fn embedded_collapse_restores_maximized_window() {
+        let normal = Rect::new(20., 20., 220., 170.);
+        let (window, content) = make_window("Tool", normal);
+        let id = window.id();
+        let chrome = ToolWorkspace::new(SizedBox::empty().prepare())
+            .with_window(window)
+            .prepare()
+            .with_props(Dimensions::STRETCH);
+        let mut harness = TestHarness::create_with_size(test_property_set(), chrome, (400, 300));
+        let controls = {
+            let widget = harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .downcast::<WindowChrome>()
+                .unwrap();
+            widget.controls.each_ref().map(WidgetPod::id)
+        };
+        harness.mouse_click_on(controls[1], PRIMARY).unwrap();
+        harness.mouse_click_on(controls[0], PRIMARY).unwrap();
+        assert_eq!(
+            harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .ctx()
+                .border_box()
+                .height(),
+            30.
+        );
+        harness.mouse_click_on(controls[0], PRIMARY).unwrap();
+        assert_eq!(
+            harness
+                .get_widget_with_id(id)
+                .unwrap()
+                .ctx()
+                .border_box()
+                .size(),
+            Size::new(400., 300.)
+        );
+        assert_eq!(
+            harness.root_widget().unwrap().normal_bounds(id),
+            Some(normal)
+        );
+        assert!(harness.get_widget_with_id(content).is_some());
     }
 
     #[test]
