@@ -360,17 +360,7 @@ impl TerrainGpu {
 
     fn valid_request(&self, request: TerrainRequest) -> bool {
         (request.slot as usize) < self.resident.len()
-            && request.spacing_ticks > 0
-            && request
-                .spacing_ticks
-                .checked_mul(self.side() - 1)
-                .is_some_and(|span| {
-                    request.origin_ticks.iter().all(|&origin| {
-                        origin
-                            .checked_add(span)
-                            .is_some_and(|end| end <= self.config.extent_ticks)
-                    })
-                })
+            && lattice::request_fits(request, self.side(), self.config.extent_ticks)
     }
 
     fn grid_request(&self, slot: u32) -> Option<TerrainRequest> {

@@ -287,7 +287,6 @@ struct StepConfig {
     slot: u32,
     count: u32,
     steps: u32,
-    spacing: f32,
     dt: f32,
     gravity: f32,
     slop: f32,
@@ -295,11 +294,11 @@ struct StepConfig {
     stop_at_contact: u32,
     record_contacts: u32,
     contact_stride: u32,
-
-    projection: GridProjection,
     first_tick_low: u32,
-    padding: [u32; 3],
+    projection: GridProjection,
 }
+
+const _: () = assert!(size_of::<StepConfig>() == 80, "physics step uniform layout");
 
 /// One batch of independent rigid bodies over a pinned terrain slot.
 ///
@@ -379,15 +378,15 @@ impl PhysicsGpu {
         });
         #[expect(
             clippy::cast_precision_loss,
-            reason = "bounded local lattice spacing and fixed integration frequency"
+            reason = "The validated frequency is at most 100 kHz, exactly representable in f32."
         )]
+        let dt = 1.0 / config.hz as f32;
         let params = StepConfig {
             side: terrain.side(),
             slot,
             count,
             steps: 0,
-            spacing: request.spacing_ticks as f32 / 16.0,
-            dt: 1.0 / config.hz as f32,
+            dt,
             gravity: config.gravity_m_s2,
             slop: config.contact_slop_m,
             iterations: config.solver_iterations,
@@ -398,9 +397,8 @@ impl PhysicsGpu {
                 .map(|body| body.metadata[1])
                 .max()
                 .unwrap_or(1),
-            projection: terrain.grid_projection(slot)?,
             first_tick_low: 0,
-            padding: [0; 3],
+            projection: terrain.grid_projection(slot)?,
         };
         Ok(Self {
             pipeline,
@@ -692,3 +690,44 @@ impl PhysicsGpu {
 
 mod presentation;
 pub use presentation::{POSE_WGSL, PresentationHistory, PresentationTime, RenderPose};
+
+#[cfg(test)]
+mod uniform_tests {
+    use super::*;
+    use std::mem::offset_of;
+
+    #[test]
+    fn physics_step_uniform_matches_shader_layout() -> anyhow::Result<()> {
+        let module = naga::front::wgsl::parse_str(STEP_WGSL)
+            .map_err(|error| anyhow::anyhow!(error.emit_to_string(STEP_WGSL)))?;
+        let ty = module
+            .types
+            .iter()
+            .find_map(|(_, ty)| (ty.name.as_deref() == Some("Config")).then_some(ty))
+            .ok_or_else(|| anyhow::anyhow!("missing physics step configuration"))?;
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            anyhow::bail!("physics step configuration is not a struct");
+        };
+        let offsets = [
+            offset_of!(StepConfig, side),
+            offset_of!(StepConfig, slot),
+            offset_of!(StepConfig, count),
+            offset_of!(StepConfig, steps),
+            offset_of!(StepConfig, dt),
+            offset_of!(StepConfig, gravity),
+            offset_of!(StepConfig, slop),
+            offset_of!(StepConfig, iterations),
+            offset_of!(StepConfig, stop_at_contact),
+            offset_of!(StepConfig, record_contacts),
+            offset_of!(StepConfig, contact_stride),
+            offset_of!(StepConfig, first_tick_low),
+            offset_of!(StepConfig, projection),
+        ];
+        assert_eq!(*span, u32::try_from(size_of::<StepConfig>())?);
+        assert_eq!(members.len(), offsets.len());
+        for (member, offset) in members.iter().zip(offsets) {
+            assert_eq!(member.offset, u32::try_from(offset)?, "{:?}", member.name);
+        }
+        Ok(())
+    }
+}

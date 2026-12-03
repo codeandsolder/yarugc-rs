@@ -3,7 +3,7 @@
 
 //! Canonical integer grid placement in the regional chart.
 
-use super::{TICKS_PER_METRE, invalid};
+use super::{TICKS_PER_METRE, TerrainRequest, invalid};
 use i_love_proland::terrain::RegionChart;
 use std::io;
 
@@ -26,6 +26,26 @@ pub(super) fn chart_extent_ticks(chart: RegionChart) -> io::Result<u32> {
         return Err(invalid("invalid GPU terrain chart extent"));
     }
     Ok(floor_tick(chart.extent() * TICKS_PER_METRE))
+}
+
+// Compute the span once in the canonical integer address space. All
+// regular-grid consumers use the same validation, including authored grids.
+pub(super) const fn grid_span_ticks(side: u32, spacing: u32) -> Option<u32> {
+    if side < 2 || spacing == 0 {
+        return None;
+    }
+    (side - 1).checked_mul(spacing)
+}
+
+pub(super) fn request_fits(request: TerrainRequest, side: u32, extent: u32) -> bool {
+    grid_span_ticks(side, request.spacing_ticks)
+        .and_then(|span| extent.checked_sub(span))
+        .is_some_and(|limit| {
+            request
+                .origin_ticks
+                .into_iter()
+                .all(|origin| origin <= limit)
+        })
 }
 
 /// Placement bounds for a square regular terrain grid on an aligned origin
@@ -52,12 +72,11 @@ impl TerrainGridBounds {
         spacing_ticks: u32,
         alignment_ticks: u32,
     ) -> io::Result<Self> {
-        if side < 2 || spacing_ticks == 0 || alignment_ticks == 0 {
-            return Err(invalid("invalid terrain grid dimensions or alignment"));
+        if alignment_ticks == 0 {
+            return Err(invalid("zero terrain grid alignment"));
         }
-        let span_ticks = u32::from(side - 1)
-            .checked_mul(spacing_ticks)
-            .ok_or_else(|| invalid("terrain grid span overflow"))?;
+        let span_ticks = grid_span_ticks(u32::from(side), spacing_ticks)
+            .ok_or_else(|| invalid("invalid terrain grid dimensions or span overflow"))?;
         let limit = chart_extent_ticks(chart)?
             .checked_sub(span_ticks)
             .ok_or_else(|| invalid("terrain grid is wider than its chart"))?;
@@ -117,6 +136,48 @@ mod tests {
         assert_eq!(fine.centered_origin([4.25, 4.31])?, [51, 51]);
         assert_eq!(aligned.centered_origin([4.25, 4.31])?, [48, 48]);
         assert_eq!(aligned.centered_origin([-1.0, 1000.0])?, [0, 112]);
+        Ok(())
+    }
+
+    #[test]
+    fn request_validation_agrees_with_aligned_placement_at_chart_edges() -> io::Result<()> {
+        let chart = chart(10.03);
+        let extent = chart_extent_ticks(chart)?;
+        for (side, spacing) in [(2, 1), (3, 17), (11, 16)] {
+            let bounds = TerrainGridBounds::new(chart, side, spacing, 1)?;
+            let limit = bounds.max_origin_ticks();
+            let request = TerrainRequest {
+                origin_ticks: [limit, limit],
+                spacing_ticks: spacing,
+                slot: 0,
+            };
+            assert!(request_fits(request, u32::from(side), extent));
+            for origin in [[limit + 1, limit], [limit, limit + 1], [u32::MAX, 0]] {
+                assert!(!request_fits(
+                    TerrainRequest {
+                        origin_ticks: origin,
+                        ..request
+                    },
+                    u32::from(side),
+                    extent
+                ));
+            }
+        }
+        let request = TerrainRequest {
+            origin_ticks: [0; 2],
+            spacing_ticks: u32::MAX,
+            slot: 0,
+        };
+        assert!(!request_fits(request, 3, extent));
+        assert!(!request_fits(request, 1, extent));
+        assert!(!request_fits(
+            TerrainRequest {
+                spacing_ticks: 0,
+                ..request
+            },
+            2,
+            extent
+        ));
         Ok(())
     }
 

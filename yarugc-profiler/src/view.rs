@@ -150,7 +150,7 @@ impl TraceView {
             })
     }
 
-    pub(crate) fn visible_rows(&self) -> usize {
+    pub(crate) const fn visible_rows(&self) -> usize {
         if self.row_height == 0 {
             return 0;
         }
