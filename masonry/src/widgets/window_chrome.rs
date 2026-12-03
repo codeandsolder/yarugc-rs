@@ -988,7 +988,9 @@ impl ToolWindow {
     }
 
     fn restore_for_move(&mut self, position: Point, workspace: Size) {
-        if self.state.presentation.is_maximized() {
+        // A collapsed title bar already has normal-sized bounds. Moving it
+        // must preserve both its hidden content size and its expansion mode.
+        if self.state.presentation == ChromePresentation::Maximized {
             // Restore before moving, keeping the pointer above the restored title strip.
             let old = self.bounds(workspace);
             let relative = ((position.x - old.x0) / old.width().max(1.0)).clamp(0.0, 1.0);
@@ -1660,6 +1662,15 @@ mod tests {
                 .height(),
             30.
         );
+        harness.mouse_move((40., 35.));
+        harness.mouse_button_press(PRIMARY);
+        harness.mouse_move((80., 65.));
+        harness.mouse_button_release(PRIMARY);
+        let moved = Rect::new(60., 50., 260., 200.);
+        assert_eq!(
+            harness.root_widget().unwrap().normal_bounds(id),
+            Some(moved)
+        );
         harness.mouse_click_on(controls[0], PRIMARY).unwrap();
         assert_eq!(
             harness
@@ -1672,7 +1683,7 @@ mod tests {
         );
         assert_eq!(
             harness.root_widget().unwrap().normal_bounds(id),
-            Some(normal)
+            Some(moved)
         );
         assert!(harness.get_widget_with_id(content).is_some());
     }
