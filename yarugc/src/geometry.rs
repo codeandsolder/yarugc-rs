@@ -521,7 +521,7 @@ mod tests {
             Rect::new(0.0, 0.0, 1e-300, 1.0),
         ] {
             assert_eq!(mesh.vertices(rect, rect).len(), 6);
-            assert_eq!(mesh.vertices(rect, invalid), []);
+            assert_eq!(mesh.vertices(rect, invalid), &[] as &[[f32; 4]]);
         }
         let mirrored = Rect::new(1.0, 0.0, 0.0, 1.0);
         assert!(
