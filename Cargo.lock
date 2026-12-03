@@ -1996,7 +1996,7 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=2ffc59dfd31f43f432e81ca9e71a7d40bf1a73b9#2ffc59dfd31f43f432e81ca9e71a7d40bf1a73b9"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=f78afffa38d5b70768fba031ea883eb0c9f7d283#f78afffa38d5b70768fba031ea883eb0c9f7d283"
 dependencies = [
  "lorax-rs",
 ]
