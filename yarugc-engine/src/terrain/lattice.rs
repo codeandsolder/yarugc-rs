@@ -11,8 +11,11 @@ use std::io;
 // its nonnegative, bounded tick domain. Round inward at the final address.
 #[expect(
     clippy::cast_possible_truncation,
+    reason = "Floor a finite coordinate bounded by the validated chart extent."
+)]
+#[expect(
     clippy::cast_sign_loss,
-    reason = "Floor a finite nonnegative coordinate bounded by the validated chart extent."
+    reason = "Chart extent and clamped origin coordinates are nonnegative."
 )]
 fn floor_tick(value: f64) -> u32 {
     value.floor() as u32
