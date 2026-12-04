@@ -104,15 +104,14 @@ fn call_place_child_before_layout() {
 fn call_child_layout_before_layout() {
     let parent_tag = WidgetTag::unique();
     let layout_count = Rc::new(Cell::new(0));
-    let layout_count_for_fn = layout_count.clone();
 
     let child = NewWidget::new(SizedBox::empty().width(20.px()).height(20.px()));
     let parent = ModularWidget::new_parent(child).layout_fn(move |child, ctx, _, size| {
-        if layout_count_for_fn.get() > 0 {
+        if layout_count.get() > 0 {
             let _ = ctx.child_layout(child);
         }
 
-        layout_count_for_fn.set(layout_count_for_fn.get() + 1);
+        layout_count.set(layout_count.get() + 1);
 
         let child_size = ctx.compute_size(child, SizeDef::fit(size), size.into());
         ctx.run_layout(child, child_size);
@@ -284,8 +283,8 @@ fn layout_insets() {
     let parent_tag = WidgetTag::named("parent");
 
     let child_widget = ModularWidget::new(())
-        .measure_fn(|_, _, _, _, _, _| BOX_WIDTH.px())
-        .layout_fn(|_, ctx, _, _| {
+        .measure_fn(|(), _, _, _, _, _| BOX_WIDTH.px())
+        .layout_fn(|(), ctx, _, _| {
             // this widget paints twenty points above and below its layout bounds
             ctx.set_paint_insets(Insets::uniform_xy(0., 20.));
         });
@@ -412,7 +411,7 @@ fn boxes_use_content_box_coordinates() {
     let tag = WidgetTag::unique();
 
     let child = ModularWidget::new(())
-        .layout_fn(|_, ctx, _, _| {
+        .layout_fn(|(), ctx, _, _| {
             ctx.set_paint_insets(Insets::new(5.9, 6.1, 7.4, 8.2));
         })
         .prepare()

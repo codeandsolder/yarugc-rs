@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod damage;
+mod generated;
+pub use generated::{GpuGlyphCell, GpuTextBatch, GpuTextOutput};
+mod runs;
+pub use runs::TextRunBatch;
 
 use damage::DamageGrid;
 pub use damage::ReadoutRasterStats;
@@ -75,6 +79,31 @@ impl std::fmt::Display for ReadoutError {
 
 impl std::error::Error for ReadoutError {}
 
+// Both generated glyphs and GPU-positioned runs use the same physical-pixel
+// to clip-space transform and fixed-cell dimensions in positioned_cell.
+#[derive(Clone, Copy, Debug)]
+struct TextViewport {
+    scale_cell: [f32; 4],
+    extent: [f32; 2],
+}
+
+impl TextViewport {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "The shared glyph shader consumes physical coordinates as f32."
+    )]
+    fn new(extent: [u32; 2], cell: [f32; 2]) -> Result<Self, ReadoutError> {
+        if extent.contains(&0) || cell.into_iter().any(|v| !v.is_finite() || v <= 0.0) {
+            return Err(ReadoutError::InvalidExtent);
+        }
+        let extent = extent.map(|value| value as f32);
+        Ok(Self {
+            scale_cell: [2.0 / extent[0], -2.0 / extent[1], cell[0], cell[1]],
+            extent,
+        })
+    }
+}
+
 /// Fixed-cell font policy, independent of geometry and current text.
 #[derive(Clone, Copy, Debug)]
 pub struct ReadoutStyle<'a> {
@@ -105,6 +134,7 @@ pub struct ReadoutRenderer {
     sampler: wgpu::Sampler,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    shader: wgpu::ShaderModule,
     clear_pipeline: wgpu::RenderPipeline,
 }
 
@@ -206,7 +236,14 @@ fn create_atlas_layout(
 fn create_pipeline(
     device: &wgpu::Device,
     pages: usize,
-) -> Result<(wgpu::BindGroupLayout, wgpu::RenderPipeline), ReadoutError> {
+) -> Result<
+    (
+        wgpu::BindGroupLayout,
+        wgpu::RenderPipeline,
+        wgpu::ShaderModule,
+    ),
+    ReadoutError,
+> {
     let (layout, source) = create_atlas_layout(device, pages)?;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("yarugc readout shader"),
@@ -246,7 +283,7 @@ fn create_pipeline(
             multiview_mask: None,
             cache: None,
         });
-    Ok((layout, pipeline))
+    Ok((layout, pipeline, shader))
 }
 
 impl ReadoutRenderer {
@@ -290,7 +327,7 @@ impl ReadoutRenderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let (layout, pipeline) = create_pipeline(device, atlas.pages().len())?;
+        let (layout, pipeline, shader) = create_pipeline(device, atlas.pages().len())?;
         Ok(Self {
             device: device.clone(),
             glyphs: Arc::new(GlyphMap::new(metrics.glyphs)),
@@ -302,6 +339,7 @@ impl ReadoutRenderer {
             sampler,
             layout,
             pipeline,
+            shader,
             clear_pipeline: damage::clear_pipeline(device),
         })
     }
@@ -877,6 +915,30 @@ fn ink_envelope(cell_size: [f32; 2], table: &[[u32; 8]]) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_viewport_preserves_shared_glyph_coordinate_mapping() -> Result<(), ReadoutError> {
+        let view = TextViewport::new([512, 256], [12.5, 24.0])?;
+        assert_eq!(view.extent, [512.0, 256.0]);
+        assert_eq!(view.scale_cell, [1.0 / 256.0, -1.0 / 128.0, 12.5, 24.0]);
+        let [sx, sy, _, _] = view.scale_cell;
+        assert_eq!(
+            [512.0_f32.mul_add(sx, -1.0), 256.0_f32.mul_add(sy, 1.0)],
+            [1.0, -1.0]
+        );
+        for extent in [[0, 256], [512, 0], [0, 0]] {
+            assert!(TextViewport::new(extent, [12.5, 24.0]).is_err());
+        }
+        for cell in [
+            [0.0, 24.0],
+            [12.5, -1.0],
+            [f32::NAN, 24.0],
+            [12.5, f32::INFINITY],
+        ] {
+            assert!(TextViewport::new([512, 256], cell).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn ink_envelope_contains_every_glyph_with_guard_and_cell_clipping() {

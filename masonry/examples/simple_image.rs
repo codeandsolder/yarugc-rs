@@ -8,18 +8,26 @@
 // On Windows platform, don't show a console when opening the app.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
-use masonry::core::{ErasedAction, NewWidget, PropertySet, WidgetId};
+#[cfg(not(test))]
+use masonry::core::{ErasedAction, WidgetId};
+use masonry::core::{NewWidget, PropertySet};
+#[cfg(not(test))]
 use masonry::dpi::LogicalSize;
 use masonry::peniko::ImageFormat;
 use masonry::peniko::{ImageAlphaType, ImageData};
 use masonry::properties::ObjectFit;
+#[cfg(not(test))]
 use masonry::theme::default_property_set;
 use masonry::widgets::Image;
+#[cfg(not(test))]
 use masonry_winit::app::{AppDriver, DriverCtx, NewWindow, WindowId};
+#[cfg(not(test))]
 use masonry_winit::winit::window::Window;
 
+#[cfg(not(test))]
 struct Driver;
 
+#[cfg(not(test))]
 impl AppDriver for Driver {
     fn on_action(
         &mut self,
@@ -50,6 +58,7 @@ pub fn make_image() -> Result<NewWidget<Image>, image::ImageError> {
     Ok(NewWidget::new(Image::new(png_data)).with_props(PropertySet::one(ObjectFit::Contain)))
 }
 
+#[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window_size = LogicalSize::new(650.0, 450.0);
     let window_attributes = Window::default_attributes()

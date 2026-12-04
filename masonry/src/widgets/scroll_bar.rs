@@ -42,6 +42,7 @@ use crate::widgets::AnimatedF32;
 ///
 /// Scrollbars are focusable and support basic keyboard navigation (arrow keys, PageUp/Down,
 /// Home/End depending on axis), and expose scroll state in the accessibility tree.
+#[derive(Debug)]
 pub struct ScrollBar {
     axis: Axis,
     cursor_progress: f64,

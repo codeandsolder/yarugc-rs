@@ -18,10 +18,6 @@ use winit::event_loop::OwnedDisplayHandle;
 ))]
 use copypasta::{ClipboardContext, ClipboardProvider};
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Restrict the window-system clipboard to its owning native host module."
-)]
 pub(super) enum NativeClipboard {
     #[cfg(any(
         target_os = "linux",
@@ -136,7 +132,10 @@ impl NativeClipboard {
                 target_os = "macos"
             ))]
             Self::System(clipboard) => clipboard.set_contents(text).map_err(io::Error::other),
-            Self::Unavailable(reason) => Err(io::Error::other(reason.clone())),
+            Self::Unavailable(reason) => {
+                drop(text);
+                Err(io::Error::other(reason.clone()))
+            }
         }
     }
 }

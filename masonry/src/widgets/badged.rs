@@ -52,6 +52,7 @@ impl BadgePlacement {
 ///
 /// The `Badged` widget's size is determined solely by its content; the badge does not
 /// affect layout and may overflow the content bounds.
+#[derive(Debug)]
 pub struct Badged {
     content: WidgetPod<dyn Widget>,
     badge: Option<WidgetPod<dyn Widget>>,

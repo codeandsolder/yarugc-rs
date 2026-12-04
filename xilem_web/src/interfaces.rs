@@ -1,7 +1,8 @@
 // Copyright 2024 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Opinionated extension traits roughly resembling their equivalently named DOM interfaces.
+//! Opinionated extension traits for typed DOM interfaces. Each trait constrains
+//! the underlying DOM node so element-specific modifiers are checked at compile time.
 //!
 //! It is used for DOM elements, e.g. created with [`html::span`](`crate::elements::html::span`) to modify the underlying element, such as [`Element::attr`] or [`Element::style`]
 //!
@@ -49,6 +50,7 @@ macro_rules! event_handler_mixin {
     };
 }
 
+/// A view whose DOM node implements the base element interface and retained element properties.
 pub trait Element<State: 'static, Action = ()>:
     Sized + DomView<State, Action, DomNode: DomNode<Props: WithElementProps> + AsRef<web_sys::Element>>
 {
@@ -391,6 +393,7 @@ where
 
 macro_rules! dom_interface {
     ($name:ident : $parent:ident => $target:ident { $($items:tt)* }) => {
+        #[doc = concat!("A view whose DOM node implements the browser `", stringify!($target), "` interface.")]
         pub trait $name<State: 'static, Action = ()>:
             $parent<State, Action, DomNode: AsRef<web_sys::$target>>
         {
@@ -414,36 +417,6 @@ dom_interface!(HtmlAreaElement: HtmlElement => HtmlAreaElement {
 
 dom_interface!(HtmlAudioElement: HtmlMediaElement => HtmlAudioElement {
 });
-
-// #[cfg(feature = "HtmlBaseElement")]
-// pub trait HtmlBaseElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlBaseElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlBaseElement")]
-// impl<State, Action, T> HtmlBaseElement<State, Action> for T
-// where
-//    State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlBaseElement>,
-// {
-// }
-
-// #[cfg(feature = "HtmlBodyElement")]
-// pub trait HtmlBodyElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlBodyElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlBodyElement")]
-// impl<State, Action, T> HtmlBodyElement<State, Action> for T
-// where
-//    State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlBodyElement>,
-// {
-// }
 
 dom_interface!(HtmlBrElement: HtmlElement => HtmlBrElement {
 });
@@ -474,21 +447,6 @@ dom_interface!(HtmlDetailsElement: HtmlElement => HtmlDetailsElement {
 dom_interface!(HtmlDialogElement: HtmlElement => HtmlDialogElement {
 });
 
-// #[cfg(feature = "HtmlDirectoryElement")]
-// pub trait HtmlDirectoryElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlDirectoryElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlDirectoryElement")]
-// impl<State, Action, T> HtmlDirectoryElement<State, Action> for T
-// where
-//    State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlDirectoryElement>,
-// {
-// }
-
 dom_interface!(HtmlDivElement: HtmlElement => HtmlDivElement {
 });
 
@@ -498,110 +456,20 @@ dom_interface!(HtmlDListElement: HtmlElement => HtmlDListElement {
 dom_interface!(HtmlElement: Element => HtmlElement {
 });
 
-// #[cfg(feature = "HtmlUnknownElement")]
-// pub trait HtmlUnknownElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlUnknownElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlUnknownElement")]
-// impl<State, Action, T> HtmlUnknownElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlUnknownElement>,
-// {
-// }
-
 dom_interface!(HtmlEmbedElement: HtmlElement => HtmlEmbedElement {
 });
 
 dom_interface!(HtmlFieldSetElement: HtmlElement => HtmlFieldSetElement {
 });
 
-// #[cfg(feature = "HtmlFontElement")]
-// pub trait HtmlFontElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlFontElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlFontElement")]
-// impl<State, Action, T> HtmlFontElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlFontElement>,
-// {
-// }
-
 dom_interface!(HtmlFormElement: HtmlElement => HtmlFormElement {
 });
-
-// #[cfg(feature = "HtmlFrameElement")]
-// pub trait HtmlFrameElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlFrameElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlFrameElement")]
-// impl<State, Action, T> HtmlFrameElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlFrameElement>,
-// {
-// }
-
-// #[cfg(feature = "HtmlFrameSetElement")]
-// pub trait HtmlFrameSetElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlFrameSetElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlFrameSetElement")]
-// impl<State, Action, T> HtmlFrameSetElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlFrameSetElement>,
-// {
-// }
-
-// #[cfg(feature = "HtmlHeadElement")]
-// pub trait HtmlHeadElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlHeadElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlHeadElement")]
-// impl<State, Action, T> HtmlHeadElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlHeadElement>,
-// {
-// }
 
 dom_interface!(HtmlHeadingElement: HtmlElement => HtmlHeadingElement {
 });
 
 dom_interface!(HtmlHrElement: HtmlElement => HtmlHrElement {
 });
-
-// #[cfg(feature = "HtmlHtmlElement")]
-// pub trait HtmlHtmlElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlHtmlElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlHtmlElement")]
-// impl<State, Action, T> HtmlHtmlElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlHtmlElement>,
-// {
-// }
 
 dom_interface!(HtmlIFrameElement: HtmlElement => HtmlIFrameElement {
     /// See <https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/src> for more details
@@ -618,7 +486,7 @@ dom_interface!(HtmlImageElement: HtmlElement => HtmlImageElement {
 });
 
 use crate::modifiers::html_input_element;
-// #[cfg(feature = "HtmlInputElement")]
+/// A view over an HTML input element with specialized retained form-control properties.
 pub trait HtmlInputElement<State: 'static, Action = ()>:
     HtmlElement<
         State,
@@ -743,7 +611,6 @@ pub trait HtmlInputElement<State: 'static, Action = ()>:
     }
 }
 
-// #[cfg(feature = "HtmlInputElement")]
 impl<State, Action, T> HtmlInputElement<State, Action> for T
 where
     State: 'static,
@@ -787,36 +654,6 @@ dom_interface!(HtmlMediaElement: HtmlElement => HtmlMediaElement {
 dom_interface!(HtmlMenuElement: HtmlElement => HtmlMenuElement {
 });
 
-// #[cfg(feature = "HtmlMenuItemElement")]
-// pub trait HtmlMenuItemElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlMenuItemElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlMenuItemElement")]
-// impl<State, Action, T> HtmlMenuItemElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlMenuItemElement>,
-// {
-// }
-
-// #[cfg(feature = "HtmlMetaElement")]
-// pub trait HtmlMetaElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlMetaElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlMetaElement")]
-// impl<State, Action, T> HtmlMetaElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlMetaElement>,
-// {
-// }
-
 dom_interface!(HtmlMeterElement: HtmlElement => HtmlMeterElement {
 });
 
@@ -856,21 +693,6 @@ dom_interface!(HtmlOutputElement: HtmlElement => HtmlOutputElement {
 dom_interface!(HtmlParagraphElement: HtmlElement => HtmlParagraphElement {
 });
 
-// #[cfg(feature = "HtmlParamElement")]
-// pub trait HtmlParamElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlParamElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlParamElement")]
-// impl<State, Action, T> HtmlParamElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlParamElement>,
-// {
-// }
-
 dom_interface!(HtmlPictureElement: HtmlElement => HtmlPictureElement {
 });
 
@@ -904,21 +726,6 @@ dom_interface!(HtmlSourceElement: HtmlElement => HtmlSourceElement {
 dom_interface!(HtmlSpanElement: HtmlElement => HtmlSpanElement {
 });
 
-// #[cfg(feature = "HtmlStyleElement")]
-// pub trait HtmlStyleElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlStyleElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlStyleElement")]
-// impl<State, Action, T> HtmlStyleElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlStyleElement>,
-// {
-// }
-
 dom_interface!(HtmlTableCaptionElement: HtmlElement => HtmlTableCaptionElement {
 });
 
@@ -950,21 +757,6 @@ dom_interface!(HtmlTextAreaElement: HtmlElement => HtmlTextAreaElement {
         FormValue::new(self, value)
     }
 });
-
-// #[cfg(feature = "HtmlTitleElement")]
-// pub trait HtmlTitleElement<State, Action = ()>:
-//     HtmlElement<State, Action, DomNode: AsRef<web_sys::HtmlTitleElement>>
-// {
-// }
-
-// #[cfg(feature = "HtmlTitleElement")]
-// impl<State, Action, T> HtmlTitleElement<State, Action> for T
-// where
-//     State:  ViewArgument,
-//     T: HtmlElement<State, Action>,
-//     T::DomNode: AsRef<web_sys::HtmlTitleElement>,
-// {
-// }
 
 dom_interface!(HtmlTrackElement: HtmlElement => HtmlTrackElement {
 });
@@ -1006,9 +798,11 @@ dom_interface!(SvgDescElement: SvgElement => SvgDescElement {
 });
 
 dom_interface!(SvgElement: Element => SvgElement {
+    /// Set the SVG fill color.
     fn fill(self, color: impl Into<peniko::Color>) -> crate::svg::Fill<Self, State, Action> {
         crate::svg::fill(self, color)
     }
+    /// Set the SVG stroke color and geometry.
     fn stroke(
         self,
         color: impl Into<peniko::Color>,

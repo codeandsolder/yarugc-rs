@@ -23,6 +23,14 @@ pub struct Pod<W: Widget + FromDynWidget + ?Sized> {
     pub new_widget: NewWidget<W>,
 }
 
+impl<W: Widget + FromDynWidget + ?Sized> std::fmt::Debug for Pod<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pod")
+            .field("new_widget", &self.new_widget)
+            .finish()
+    }
+}
+
 impl<W: Widget + FromDynWidget> Pod<W> {
     /// Create a new `Pod` from a `widget`.
     ///

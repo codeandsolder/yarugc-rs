@@ -4,10 +4,6 @@
 //! A recreation of todomvc in Xilem Web
 // TODO: Link
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "State is internal to the example under unreachable_pub."
-)]
 mod state;
 
 use state::{AppState, Filter, Todo, TodoAction};

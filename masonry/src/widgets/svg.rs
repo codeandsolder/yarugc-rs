@@ -35,7 +35,11 @@ const SVG_SCALE: f64 = 1.0;
 // Convert a validated, positive logical extent to an integer raster dimension.
 #[expect(
     clippy::cast_sign_loss,
-    reason = "Bounds and finiteness are checked before conversion."
+    reason = "The rounded extent is checked to be positive before conversion"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Ceil produces an integer and the u32 range is checked"
 )]
 fn raster_dimension(extent: f64) -> Option<u32> {
     let rounded = extent.ceil();
@@ -54,6 +58,20 @@ pub struct Svg {
     rasterized: Option<RasterizedSvg>,
     decorative: bool,
     alt_text: Option<ArcStr>,
+}
+
+impl std::fmt::Debug for Svg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Svg")
+            .field("intrinsic_size", &self.tree.size())
+            .field(
+                "raster_extent",
+                &self.rasterized.as_ref().map(|raster| raster.pixel_size),
+            )
+            .field("has_alt_text", &self.alt_text.is_some())
+            .field("decorative", &self.decorative)
+            .finish_non_exhaustive()
+    }
 }
 
 struct RasterizedSvg {
@@ -141,6 +159,10 @@ impl Svg {
 }
 
 impl Svg {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "tiny-skia uses f32 affine coefficients; reject nonfinite results before rendering"
+    )]
     fn rasterize(
         &self,
         logical_size: Size,
@@ -148,7 +170,13 @@ impl Svg {
         fit: ObjectFit,
     ) -> Option<RasterizedSvg> {
         let (width, height) = pixel_size;
-        let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+        if !logical_size.width.is_finite()
+            || !logical_size.height.is_finite()
+            || logical_size.width <= 0.0
+            || logical_size.height <= 0.0
+        {
+            return None;
+        }
         let svg_size = self.tree.size();
         let svg_size = Size::new(f64::from(svg_size.width()), f64::from(svg_size.height()));
         let logical_to_pixel = Affine::scale_non_uniform(
@@ -165,6 +193,12 @@ impl Svg {
             coeffs[4] as f32,
             coeffs[5] as f32,
         );
+        // The rasterizer accepts single-precision transforms. Reject overflow
+        // before allocating a pixmap or asking it to render non-finite geometry.
+        if !transform.is_finite() {
+            return None;
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
         let brush = ImageBrush::new(ImageData {
             data: pixmap.take().into(),
@@ -260,6 +294,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_raster_geometry_before_rendering() {
+        let tree = Tree::from_str(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#,
+            &usvg::Options::default(),
+        ).unwrap();
+        let svg = Svg::new(Arc::new(tree));
+        for size in [
+            Size::new(0.0, 10.0),
+            Size::new(-1.0, 10.0),
+            Size::new(f64::NAN, 10.0),
+            Size::new(10.0, f64::INFINITY),
+            Size::new(1e-100, 10.0),
+        ] {
+            assert!(
+                svg.rasterize(size, (10, 10), ObjectFit::None).is_none(),
+                "invalid or unrepresentable raster transform for {size:?}"
+            );
+        }
+        assert!(
+            svg.rasterize(Size::new(10.0, 10.0), (10, 10), ObjectFit::None)
+                .is_some(),
+            "valid geometry must continue to render"
+        );
+    }
+
+    #[test]
     fn compressed_svg_uses_the_same_renderer_as_plain_svg() {
         // A gzip-compressed 10x10 red rectangle; no extra codec dependency is needed.
         let compressed = [
@@ -282,8 +342,10 @@ mod tests {
                 .image
                 .data
                 .as_ref()
-                .chunks_exact(4)
-                .all(|p| p == [255, 0, 0, 255])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255])
         );
     }
 
@@ -356,7 +418,7 @@ mod tests {
 
     #[test]
     fn brick_wall() {
-        let xml = r###"
+        let xml = r##"
             <svg xmlns="http://www.w3.org/2000/svg" width="852" height="320" viewBox="0 0 852 320">
                 <defs>
                     <!-- Clip the wall so we can reuse full bricks as edge half-bricks -->
@@ -412,7 +474,7 @@ mod tests {
                     <use href="#brick" x="770" y="244" />
                 </g>
                 </svg>
-        "###;
+        "##;
 
         let mut fontdb = Database::new();
         fontdb.load_font_data(ROBOTO.into());

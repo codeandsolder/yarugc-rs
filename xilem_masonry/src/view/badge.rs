@@ -54,6 +54,11 @@ pub struct Badge<V, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(Badge<V, State, Action> {
+    types { child_type: V }
+    fields {  }
+});
+
 impl<V, State, Action> ViewMarker for Badge<V, State, Action> {}
 impl<V, State, Action> View<State, Action, ViewCtx> for Badge<V, State, Action>
 where
@@ -76,6 +81,14 @@ where
 #[must_use = "View values do nothing unless provided to Xilem."]
 pub struct BadgeText {
     text: ArcStr,
+}
+
+impl std::fmt::Debug for BadgeText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BadgeText")
+            .field("text_bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ViewMarker for BadgeText {}
@@ -128,6 +141,7 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for BadgeText {
 
 /// The [`View`] created by [`badge_count`].
 #[must_use = "View values do nothing unless provided to Xilem."]
+#[derive(Debug)]
 pub struct BadgeCount {
     count: u32,
     overflow: widgets::BadgeCountOverflow,

@@ -27,6 +27,20 @@ pub struct MemoizedAwait<State, Action, OA, InitFuture, Data, Callback, F, FOut>
     phantom: MemoizedPhantom<State, Action, OA, F, FOut>,
 }
 
+impl<State, Action, OA, InitFuture, Data, Callback, F, FOut> std::fmt::Debug
+    for MemoizedAwait<State, Action, OA, InitFuture, Data, Callback, F, FOut>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoizedAwait")
+            .field("init_future_type", &std::any::type_name::<InitFuture>())
+            .field("data_type", &std::any::type_name::<Data>())
+            .field("callback_type", &std::any::type_name::<Callback>())
+            .field("debounce_ms", &self.debounce_ms)
+            .field("reset_debounce_on_update", &self.reset_debounce_on_update)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, Action, OA, InitFuture, Data, Callback, F, FOut>
     MemoizedAwait<State, Action, OA, InitFuture, Data, Callback, F, FOut>
 where
@@ -121,14 +135,28 @@ where
     }
 }
 
+/// Retained generation and scheduling phase for a memoized asynchronous operation.
 #[derive(Default)]
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
 pub struct MemoizedAwaitState {
     generation: u64,
     phase: AwaitPhase,
+}
+
+impl std::fmt::Debug for MemoizedAwaitState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoizedAwaitState")
+            .field("generation", &self.generation)
+            .field(
+                "phase",
+                &match &self.phase {
+                    AwaitPhase::Idle => "Idle",
+                    AwaitPhase::Running { .. } => "Running",
+                    AwaitPhase::Scheduled { .. } => "Scheduled",
+                    AwaitPhase::Ready => "Ready",
+                },
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default)]

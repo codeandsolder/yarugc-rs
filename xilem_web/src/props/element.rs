@@ -17,8 +17,21 @@ pub struct Element {
     pub(crate) children: Vec<AnyPod>,
 }
 
+impl std::fmt::Debug for Element {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Element")
+            .field("has_attributes", &self.attributes.is_some())
+            .field("has_classes", &self.classes.is_some())
+            .field("has_styles", &self.styles.is_some())
+            .field("has_form_value", &self.form_value.is_some())
+            .field("child_count", &self.children.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Element {
     #[must_use = "Retain the properties associated with the element."]
+    /// Create retained element properties with children and capacity hints for each modifier collection.
     pub fn new(
         children: Vec<AnyPod>,
         attr_size_hint: usize,
@@ -36,6 +49,7 @@ impl Element {
 
     // All of this is slightly more complicated than it should be,
     // because we want to minimize DOM traffic as much as possible (that's basically the bottleneck)
+    /// Apply accumulated attributes, classes, styles and live form values in reconciliation order.
     pub fn update_element(&mut self, element: &web_sys::Element, flags: &mut PodFlags) {
         if let Some(attributes) = &mut self.attributes {
             Attributes::apply_changes(Modifier::new(attributes, flags), element);

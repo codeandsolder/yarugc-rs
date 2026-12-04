@@ -49,6 +49,19 @@ pub struct Prose<State, Action> {
     // TODO: add more attributes of `masonry::widgets::Prose`
 }
 
+impl<State, Action> std::fmt::Debug for Prose<State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prose")
+            .field("content_bytes", &self.content.len())
+            .field("text_color", &self.text_color)
+            .field("text_alignment", &self.text_alignment)
+            .field("text_size", &self.text_size)
+            .field("line_break_mode", &self.line_break_mode)
+            .field("weight", &self.weight)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, Action> Prose<State, Action> {
     /// Set the text's color.
     ///

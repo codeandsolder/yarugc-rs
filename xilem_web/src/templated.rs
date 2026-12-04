@@ -12,6 +12,15 @@ use crate::{DomView, PodMut, ViewCtx};
 /// This view creates an internally cached deep-clone of the underlying DOM node. When the inner view is created again, this will be done more efficiently.
 pub struct Templated<V>(Rc<V>);
 
+impl<V> std::fmt::Debug for Templated<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Templated")
+            .field("view_type", &std::any::type_name::<V>())
+            .field("shared_references", &Rc::strong_count(&self.0))
+            .finish_non_exhaustive()
+    }
+}
+
 impl<V> ViewMarker for Templated<V> {}
 impl<State, Action, V> View<State, Action, ViewCtx> for Templated<V>
 where

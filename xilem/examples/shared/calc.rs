@@ -1,0 +1,330 @@
+// Copyright 2024 the Xilem Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A simple calculator example
+
+use masonry::core::{PropertyStack, Selector};
+use masonry::layout::{AsUnit, Length};
+use masonry::properties::types::{CrossAxisAlignment, MainAxisAlignment};
+use masonry::theme::default_property_set;
+use winit::dpi::LogicalSize;
+use xilem::RunError;
+use xilem::style::{BorderColor, Style};
+use xilem::view::{
+    FlexSequence, FlexSpacer, GridExt, GridParams, GridSequence, GridTrackSize, button, flex_row,
+    grid, label, repeat_tracks, text_button,
+};
+use xilem::{Color, EventLoopBuilder, WidgetView, WindowOptions, Xilem, palette};
+
+#[derive(Copy, Clone)]
+enum MathOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+impl MathOperator {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Subtract => "\u{2212}",
+            Self::Multiply => "×",
+            Self::Divide => "÷",
+        }
+    }
+
+    fn perform_op(self, num1: f64, num2: f64) -> f64 {
+        match self {
+            Self::Add => num1 + num2,
+            Self::Subtract => num1 - num2,
+            Self::Multiply => num1 * num2,
+            Self::Divide => num1 / num2,
+        }
+    }
+}
+
+struct Calculator {
+    current_num_index: usize,
+    clear_current_entry_on_input: bool, // For instances of negation used on a result.
+    numbers: [String; 2],
+    result: Option<String>,
+    operation: Option<MathOperator>,
+}
+
+impl Calculator {
+    fn get_current_number(&self) -> String {
+        self.current_number().to_string()
+    }
+
+    fn current_number(&self) -> &str {
+        &self.numbers[self.current_num_index]
+    }
+
+    fn set_current_number(&mut self, new_num: String) {
+        self.numbers[self.current_num_index] = new_num;
+    }
+
+    fn clear_all(&mut self) {
+        self.current_num_index = 0;
+        self.result = None;
+        self.operation = None;
+        for num in &mut self.numbers {
+            num.clear();
+        }
+    }
+
+    fn clear_entry(&mut self) {
+        self.clear_current_entry_on_input = false;
+        if self.result.is_some() {
+            self.clear_all();
+            return;
+        }
+        self.set_current_number(String::new());
+    }
+
+    fn on_entered_digit(&mut self, digit: &str) {
+        if self.result.is_some() {
+            self.clear_all();
+        } else if self.clear_current_entry_on_input {
+            self.clear_entry();
+        }
+        let mut num = self.get_current_number();
+        // Special case: Don't allow more than one decimal.
+        if digit == "." {
+            if num.contains('.') {
+                // invalid action
+                return;
+            }
+            // Make it so you don't end up with just a decimal point
+            if num.is_empty() {
+                num = "0".into();
+            }
+            num += ".";
+        } else if num == "0" || num.is_empty() {
+            num = digit.to_string();
+        } else {
+            num += digit;
+        }
+        self.set_current_number(num);
+    }
+
+    fn on_entered_operator(&mut self, operator: MathOperator) {
+        self.clear_current_entry_on_input = false;
+        if self.operation.is_some() && !self.numbers[1].is_empty() {
+            if self.result.is_none() {
+                // All info is there to create a result, so calculate it.
+                self.on_equals();
+            }
+            // There is a result present, so put that on the left.
+            self.move_result_to_left();
+            self.current_num_index = 1;
+        } else if self.current_num_index == 0 {
+            if self.numbers[0].is_empty() {
+                // Not ready yet. Left number needed.
+                // invalid action
+                return;
+            }
+            self.current_num_index = 1;
+        }
+        self.operation = Some(operator);
+    }
+
+    /// For instances when you continue working with the prior result.
+    fn move_result_to_left(&mut self) {
+        let Some(result) = self.result.take() else {
+            return;
+        };
+        self.clear_current_entry_on_input = true;
+        self.numbers[0] = result;
+        self.numbers[1].clear();
+        self.operation = None;
+        self.current_num_index = 0; // Moved to left
+    }
+
+    fn on_equals(&mut self) {
+        // Requires both numbers be present
+        if self.numbers[0].is_empty() || self.numbers[1].is_empty() {
+            // invalid action
+            return; // Just abort.
+        }
+        let Some(operation) = self.operation else {
+            return;
+        };
+        if let Some(result) = &self.result {
+            self.numbers[0].clone_from(result);
+        }
+        self.current_num_index = 0;
+        let num1 = self.numbers[0].parse::<f64>();
+        let num2 = self.numbers[1].parse::<f64>();
+        // Display format error or display the result of the operation.
+        self.result = Some(match (num1, num2) {
+            (Ok(num1), Ok(num2)) => operation.perform_op(num1, num2).to_string(),
+            (Err(err), _) | (_, Err(err)) => err.to_string(),
+        });
+    }
+
+    fn on_delete(&mut self) {
+        if self.result.is_some() {
+            // Delete does not do anything with the result. Invalid action.
+            return;
+        }
+        let mut num = self.get_current_number();
+        if !num.is_empty() {
+            num.pop();
+            self.set_current_number(num);
+        } // else, invalid action
+    }
+
+    fn negate(&mut self) {
+        // If there is a result, negate that after clearing and moving it to the first number
+        if self.result.is_some() {
+            self.move_result_to_left();
+        }
+        let mut num = self.get_current_number();
+        if num.is_empty() {
+            // invalid action
+            return;
+        }
+        if num.starts_with('-') {
+            num.remove(0);
+        } else {
+            num = format!("-{num}");
+        }
+        self.set_current_number(num);
+    }
+}
+
+fn num_row(nums: [&'static str; 3]) -> impl GridSequence<Calculator> {
+    nums.map(digit_button)
+}
+
+const DISPLAY_FONT_SIZE: f32 = 30.;
+const GRID_GAP: Length = masonry::layout::length!(2.);
+fn app_logic(data: &mut Calculator) -> impl WidgetView<Calculator> + use<> {
+    grid((
+        // Display
+        centered_flex_row((
+            FlexSpacer::Flex(0.1),
+            display_label(data.numbers[0].as_ref()),
+            data.operation
+                .map(|operation| display_label(operation.as_str())),
+            display_label(data.numbers[1].as_ref()),
+            data.result.is_some().then(|| display_label("=")),
+            data.result
+                .as_ref()
+                .map(|result| display_label(result.as_ref())),
+            FlexSpacer::Flex(0.1),
+        ))
+        .grid_params(GridParams::new().with_width(4)),
+        // Top row
+        one_button(
+            label("CE").color(if data.get_current_number().is_empty() {
+                palette::css::MEDIUM_VIOLET_RED
+            } else {
+                palette::css::WHITE
+            }),
+            Calculator::clear_entry,
+        ),
+        one_button(label("C"), Calculator::clear_all),
+        one_button(label("DEL"), Calculator::on_delete),
+        operator_button(MathOperator::Divide),
+        num_row(["7", "8", "9"]),
+        operator_button(MathOperator::Multiply),
+        num_row(["4", "5", "6"]),
+        operator_button(MathOperator::Subtract),
+        num_row(["1", "2", "3"]),
+        operator_button(MathOperator::Add),
+        // bottom row
+        one_button(label("±"), Calculator::negate),
+        digit_button("0"),
+        one_button(label("."), |data: &mut Calculator| {
+            data.on_entered_digit(".");
+        }),
+        one_button(label("="), Calculator::on_equals),
+    ))
+    .columns(repeat_tracks(4, GridTrackSize::FRACTION))
+    .rows(repeat_tracks(6, GridTrackSize::FRACTION))
+    .gap(GRID_GAP)
+}
+
+/// Creates a horizontal centered flex row designed for the display portion of the calculator.
+fn centered_flex_row<State: 'static, Seq: FlexSequence<State> + Send + Sync + 'static>(
+    sequence: Seq,
+) -> impl WidgetView<State, ()> {
+    flex_row(sequence)
+        .cross_axis_alignment(CrossAxisAlignment::Center)
+        .main_axis_alignment(MainAxisAlignment::Start)
+        .gap(5.px())
+}
+
+/// Returns a label intended to be used in the calculator's top display.
+/// The default text size is out of proportion for this use case.
+fn display_label(text: &str) -> impl WidgetView<Calculator> + use<> {
+    label(text).text_size(DISPLAY_FONT_SIZE)
+}
+
+/// Returns one button
+fn one_button(
+    content: impl WidgetView<Calculator>,
+    callback: impl Fn(&mut Calculator) + Send + Sync + 'static,
+) -> impl WidgetView<Calculator> {
+    const BLUE: Color = Color::from_rgb8(0x00, 0x8d, 0xdd);
+    button(content, callback)
+        .background_color(BLUE)
+        .corner_radius(10.px())
+}
+
+/// Returns a button that triggers the calculator's operator handler,
+/// `on_entered_operator()`.
+fn operator_button(math_operator: MathOperator) -> impl WidgetView<Calculator> {
+    one_button(
+        label(math_operator.as_str()),
+        move |data: &mut Calculator| {
+            data.on_entered_operator(math_operator);
+        },
+    )
+}
+
+/// A button which adds `digit` to the current input when pressed
+fn digit_button(digit: &'static str) -> impl WidgetView<Calculator> {
+    const GRAY: Color = Color::from_rgb8(0x3a, 0x3a, 0x3a);
+
+    text_button(digit, |data: &mut Calculator| {
+        data.on_entered_digit(digit);
+    })
+    .background_color(GRAY)
+    .corner_radius(10.px())
+}
+
+pub(super) fn run(event_loop: EventLoopBuilder) -> Result<(), RunError> {
+    let data = Calculator {
+        current_num_index: 0,
+        clear_current_entry_on_input: false,
+        numbers: [String::new(), String::new()],
+        result: None,
+        operation: None,
+    };
+
+    // TODO - Find a more ergonomic way to express this in Xilem.
+    let mut default_properties = default_property_set();
+    let mut stack = PropertyStack::new();
+    stack.push_layer(Selector::new(), BorderColor::new(Color::TRANSPARENT));
+    stack.push_layer(
+        Selector::new().with_hovered(true),
+        BorderColor::new(Color::WHITE),
+    );
+    default_properties.insert_stack::<masonry::widgets::Button>(stack);
+
+    let min_window_size = LogicalSize::new(200., 200.);
+    let window_size = LogicalSize::new(400., 500.);
+    let window_options = WindowOptions::new("Calculator").with_min_inner_size(min_window_size);
+    // On iOS, winit has unsensible handling of `inner_size`
+    // See https://github.com/rust-windowing/winit/issues/2308 for more details
+    #[cfg(not(target_os = "ios"))]
+    let window_options = window_options.with_initial_inner_size(window_size);
+    let app = Xilem::new_simple(data, app_logic, window_options)
+        .with_default_properties(default_properties);
+    app.run_in(event_loop)?;
+    Ok(())
+}

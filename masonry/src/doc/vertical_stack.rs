@@ -9,8 +9,6 @@
 // TODO - Find some way to check that code chunks in docs
 // are up to date with this file.
 
-#![expect(missing_debug_implementations, reason = "Example code")]
-
 use crate as masonry;
 
 // Note: The "// ---" lines separate blocks of code which are included together in
@@ -40,6 +38,7 @@ use masonry::core::{
 
 // ---
 
+#[derive(Debug)]
 pub struct VerticalStack {
     children: Vec<WidgetPod<dyn Widget>>,
     gap: f64,

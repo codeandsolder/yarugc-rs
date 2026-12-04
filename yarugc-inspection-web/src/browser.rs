@@ -68,8 +68,8 @@ pub async fn create_viewport(
         })
         .await
         .map_err(error)?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+    let (device, queue) = yarugc_engine::device::DeviceRequest::default()
+        .open(&adapter)
         .await
         .map_err(error)?;
     let config = surface
@@ -183,10 +183,6 @@ impl InspectionViewport {
     ///
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Viewport dimensions and offsets are checked to be exactly representable in f32."
-    )]
     pub fn render(
         &mut self,
         width: u32,
@@ -209,13 +205,13 @@ impl InspectionViewport {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
         }
-        let indices: Vec<usize> = if let Ok(index) = usize::try_from(active) {
+        let indices = if let Ok(index) = usize::try_from(active) {
             if index >= self.meshes.len() {
                 return Err(error("invalid active panel"));
             }
-            vec![index]
+            index..index + 1
         } else {
-            (0..self.meshes.len()).collect()
+            0..self.meshes.len()
         };
         let count = u32::try_from(indices.len()).map_err(error)?;
         if width < count {
@@ -223,29 +219,26 @@ impl InspectionViewport {
         }
         let camera = camera(state, self.orientation)?;
         let palette = [[0.56, 0.70, 0.89], [0.33, 0.82, 0.72], [0.72, 0.59, 0.92]];
-        let mut draws = Vec::new();
-        for (i, &index) in indices.iter().enumerate() {
-            if let Some(mesh) = &self.meshes[index] {
-                let i = u32::try_from(i).map_err(error)?;
-                let left = width * i / count;
-                let right = width * (i + 1) / count;
-                let viewport = Viewport {
-                    x: left as f32,
-                    y: 0.,
-                    width: (right - left) as f32,
-                    height: height as f32,
-                };
-                InspectionRenderer::prepare(
-                    &self.queue,
-                    mesh,
-                    camera,
-                    viewport.width / viewport.height,
-                    palette[index % palette.len()],
-                    wireframe,
-                )
-                .map_err(error)?;
-                draws.push((mesh, viewport));
-            }
+        let panels = indices
+            .zip(0..count)
+            .filter_map(|(index, i)| {
+                self.meshes[index].as_ref().map(|mesh| {
+                    Viewport::horizontal_panel([width, height], count, i)
+                        .map(|viewport| (index, mesh, viewport))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error)?;
+        for &(index, mesh, viewport) in &panels {
+            InspectionRenderer::prepare(
+                &self.queue,
+                mesh,
+                camera,
+                viewport.aspect(),
+                palette[index % palette.len()],
+                wireframe,
+            )
+            .map_err(error)?;
         }
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -260,7 +253,7 @@ impl InspectionViewport {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = self.attachments.begin(&mut encoder, &view, None);
-            for (mesh, viewport) in draws {
+            for (_, mesh, viewport) in panels {
                 self.renderer.draw(&mut pass, mesh, viewport);
             }
         }

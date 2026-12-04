@@ -30,6 +30,11 @@ pub struct VirtualScroll<State, Action, ChildrenViews, F, G> {
     on_scroll: G,
 }
 
+crate::core::impl_view_debug!(VirtualScroll<State, Action, ChildrenViews, F, G> {
+    types { child_type: ChildrenViews, func_type: F, on_scroll_type: G }
+    fields { anchor_index, len, viewport, extent_revision, direction, scrolling }
+});
+
 /// A (vertical) virtual scrolling View, for Masonry's [`VirtualScroll`](widgets::VirtualScroll).
 ///
 /// Virtual scrolling is a technique to improve performance when scrolling through long lists, by
@@ -166,6 +171,8 @@ impl<State, Action, ChildrenViews, F, G> VirtualScroll<State, Action, ChildrenVi
     }
 }
 
+pub use private::VirtualScrollState;
+
 mod private {
     use std::{collections::BTreeMap, ops::Range};
 
@@ -178,14 +185,23 @@ mod private {
         MessageResult::Nop
     }
 
-    #[expect(
-        unnameable_types,
-        reason = "Not meaningful public API; required to be public due to design of View trait"
-    )]
+    /// Retained children, outstanding fetch and routing generations for virtual scrolling.
     pub struct VirtualScrollState<View, State> {
         pub(super) pending_action: Option<widgets::VirtualScrollFetchAction>,
         pub(super) children: BTreeMap<usize, ChildState<View, State>>,
         pub(super) next_generation: u64,
+    }
+
+    impl<View, State> std::fmt::Debug for VirtualScrollState<View, State> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("VirtualScrollState")
+                .field("view_type", &std::any::type_name::<View>())
+                .field("state_type", &std::any::type_name::<State>())
+                .field("retained_children", &self.children.len())
+                .field("pending_action", &self.pending_action)
+                .field("next_generation", &self.next_generation)
+                .finish_non_exhaustive()
+        }
     }
 
     pub(super) struct ChildState<View, State> {
@@ -220,7 +236,7 @@ where
 {
     fn rebuild_loaded(
         &self,
-        state: &mut private::VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>,
+        state: &mut VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>,
         ctx: &mut ViewCtx,
         element: &mut masonry::core::WidgetMut<'_, widgets::VirtualScroll>,
         app_state: &mut State,
@@ -265,7 +281,7 @@ where
 {
     type Element = Pod<widgets::VirtualScroll>;
 
-    type ViewState = private::VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>;
+    type ViewState = VirtualScrollState<ChildrenViews, ChildrenViews::ViewState>;
 
     fn build(&self, ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
         // TODO: How does the anchor interact with Xilem?
@@ -279,7 +295,7 @@ where
         ctx.record_action_source(pod.new_widget.id());
         (
             pod,
-            private::VirtualScrollState {
+            VirtualScrollState {
                 pending_action: None,
                 children: BTreeMap::default(),
                 next_generation: 0,
@@ -483,7 +499,7 @@ mod tests {
     #[test]
     fn growing_and_jumping_in_one_rebuild_uses_new_length() {
         let mut ctx = view_context();
-        let component = |_: &mut (), _| spinner();
+        let component = |(): &mut (), _| spinner();
         let original = virtual_scroll::<_, (), _, _>(1, component);
         let grown = virtual_scroll::<_, (), _, _>(100, component).jump_to(Some(80));
         let (pod, mut state) = original.build(&mut ctx, &mut ());
@@ -531,14 +547,14 @@ mod tests {
     #[test]
     fn shrink_regrow_rejects_messages_from_retired_generation() {
         let mut ctx = view_context();
-        let component = |_: &mut (), _| spinner();
+        let component = |(): &mut (), _| spinner();
         let original = virtual_scroll::<_, (), _, _>(3, component);
         let smaller = virtual_scroll::<_, (), _, _>(1, component);
         let (pod, mut state) = original.build(&mut ctx, &mut ());
         let (mut root, receive) = render_root(pod.new_widget, (100, 200));
         let initial = next_fetch(&receive);
         root.edit_base_layer(|mut element: masonry::core::WidgetMut<'_, widgets::VirtualScroll>| {
-            assert!(matches!(original.message(&mut state, &mut message(initial), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild));
+            assert!(matches!(original.message(&mut state, &mut message(initial), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild), "initial fetch must be accepted");
             original.rebuild(&original, &mut state, &mut ctx, element, &mut ());
         }).unwrap();
         let generation = state.children[&1].generation;
@@ -547,16 +563,16 @@ mod tests {
         root.edit_base_layer(|mut element: masonry::core::WidgetMut<'_, widgets::VirtualScroll>| {
             smaller.rebuild(&original, &mut state, &mut ctx, element.reborrow_mut(), &mut ());
             original.rebuild(&smaller, &mut state, &mut ctx, element.reborrow_mut(), &mut ());
-            assert!(matches!(original.message(&mut state, &mut stale_message(), element, &mut ()), MessageResult::Stale));
+            assert!(matches!(original.message(&mut state, &mut stale_message(), element, &mut ()), MessageResult::Stale), "retired child messages must be rejected before replacement");
         }).unwrap();
         let replacement = next_fetch(&receive);
-        assert_eq!(replacement.target(), replacement.old_active());
+        assert_eq!(replacement.target(), replacement.old_active(), "regrowth may request the same range with a new incarnation");
         root.edit_base_layer(|mut element: masonry::core::WidgetMut<'_, widgets::VirtualScroll>| {
-            assert!(matches!(original.message(&mut state, &mut message(replacement), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild));
+            assert!(matches!(original.message(&mut state, &mut message(replacement), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild), "replacement fetch must be accepted");
             original.rebuild(&original, &mut state, &mut ctx, element.reborrow_mut(), &mut ());
-            assert_ne!(state.children[&1].generation, generation);
-            assert_eq!(state.children[&0].generation, retained);
-            assert!(matches!(original.message(&mut state, &mut stale_message(), element, &mut ()), MessageResult::Stale));
+            assert_ne!(state.children[&1].generation, generation, "regrown child receives a distinct generation");
+            assert_eq!(state.children[&0].generation, retained, "retained child keeps its generation");
+            assert!(matches!(original.message(&mut state, &mut stale_message(), element, &mut ()), MessageResult::Stale), "replacement cannot revive a retired generation");
         }).unwrap();
     }
 
@@ -573,13 +589,13 @@ mod tests {
         let (pod, mut state) = original.build(&mut ctx, &mut calls);
         let (mut root, receive) = render_root(pod.new_widget, (100, 200));
         let old = next_fetch(&receive);
-        assert!(old.target().end > 1);
+        assert!(old.target().end > 1, "original fetch includes children that will be retired");
 
         root.edit_base_layer(|element| {
             assert!(matches!(
                 original.message(&mut state, &mut message(old.clone()), element, &mut calls),
                 MessageResult::RequestRebuild,
-            ));
+            ), "original fetch requests rebuild before shrink");
         })
         .unwrap();
 
@@ -587,10 +603,10 @@ mod tests {
             smaller.rebuild(&original, &mut state, &mut ctx, element, &mut calls);
         })
         .unwrap();
-        assert!(calls.is_empty());
-        assert!(state.children.is_empty());
+        assert!(calls.is_empty(), "stale fetch cannot invoke out-of-range components");
+        assert!(state.children.is_empty(), "invalidated request leaves no materialized child state");
         let current = next_fetch(&receive);
-        assert_eq!(current.target(), &(0..1));
+        assert_eq!(current.target(), &(0..1), "replacement request is constrained to the new length");
 
         root.edit_base_layer(
             |mut element: masonry::core::WidgetMut<'_, widgets::VirtualScroll>| {
@@ -602,7 +618,7 @@ mod tests {
                         &mut calls
                     ),
                     MessageResult::RequestRebuild,
-                ));
+                ), "valid replacement fetch is accepted");
                 assert!(matches!(
                     smaller.message(
                         &mut state,
@@ -611,19 +627,19 @@ mod tests {
                         &mut calls
                     ),
                     MessageResult::Stale,
-                ));
+                ), "outdated fetch is rejected");
                 smaller.rebuild(&smaller, &mut state, &mut ctx, element, &mut calls);
             },
         )
         .unwrap();
-        assert_eq!(calls, [0]);
-        assert_eq!(state.children.len(), 1);
+        assert_eq!(calls, [0], "only the remaining in-range component is invoked");
+        assert_eq!(state.children.len(), 1, "only the surviving child is materialized");
 
         root.edit_base_layer(|element| {
             assert!(matches!(
                 smaller.message(&mut state, &mut message(current), element, &mut calls),
                 MessageResult::Stale,
-            ));
+            ), "a committed fetch cannot be replayed");
         })
         .unwrap();
     }

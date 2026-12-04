@@ -17,6 +17,14 @@ pub struct MessageThunk {
     app_ref: Box<dyn AppRunner>,
 }
 
+impl std::fmt::Debug for MessageThunk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessageThunk")
+            .field("id_path", &self.id_path)
+            .finish_non_exhaustive()
+    }
+}
+
 impl MessageThunk {
     /// Sends a message to the [`View`](`crate::core::View`) this thunk was being created in.
     /// Reentrant messages are deferred by the app runtime.
@@ -52,6 +60,21 @@ pub struct ViewCtx {
     modifier_size_hints: Vec<VecMap<TypeId, usize>>,
     modifier_size_hint_stack_idx: usize,
     pub(crate) environment: Environment,
+}
+
+impl std::fmt::Debug for ViewCtx {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ViewCtx")
+            .field("id_path", &self.id_path)
+            .field("is_hydrating", &self.is_hydrating)
+            .field("hydration_depth", &self.hydration_node_stack.len())
+            .field("template_count", &self.templates.len())
+            .field(
+                "modifier_size_hint_stack_idx",
+                &self.modifier_size_hint_stack_idx,
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl ViewCtx {
@@ -134,6 +157,7 @@ impl ViewCtx {
         r
     }
 
+    /// Run a build closure with an existing DOM node as the hydration starting point.
     pub fn with_hydration_node<R>(
         &mut self,
         node: web_sys::Node,
@@ -186,6 +210,7 @@ impl ViewCtx {
     }
 
     #[inline]
+    /// Consume the accumulated capacity hint for modifier type `T` at this element. A later call returns zero until another hint is added.
     pub fn take_modifier_size_hint<T: 'static>(&mut self) -> usize {
         self.current_size_hints_mut()
             .get_mut(&TypeId::of::<T>())
@@ -212,6 +237,7 @@ impl ViewCtx {
     }
 
     #[inline]
+    /// Accumulate a modifier capacity hint for the current element before building its child view.
     pub fn with_size_hint<T: 'static, R>(
         &mut self,
         size: usize,

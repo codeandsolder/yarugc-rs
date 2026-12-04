@@ -5,8 +5,7 @@
 
 use xilem_core::{AnyView, DynMessage, MessageResult, View};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 type AnyNoopView = dyn AnyView<(), Action, TestCtx, TestElement>;
 
@@ -14,7 +13,8 @@ type AnyNoopView = dyn AnyView<(), Action, TestCtx, TestElement>;
 fn messages_to_inner_view() {
     let view: Box<AnyNoopView> = Box::new(OperationView::<0>(0));
     let mut ctx = TestCtx::default();
-    let (mut element, mut state) = view.build(&mut ctx, &mut ());
+    let (mut element, mut state): (_, xilem_core::state::AnyViewState) =
+        view.build(&mut ctx, &mut ());
     ctx.assert_empty();
     assert_eq!(element.operations, &[Operation::Build(0)]);
     ctx.with_message_context(element.view_path.clone(), DynMessage::new(()), |ctx| {

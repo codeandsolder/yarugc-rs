@@ -13,6 +13,7 @@ use crate::imaging::Painter;
 use crate::kurbo::{Axis, Rect, Size};
 use crate::layout::{LayoutSize, LenReq, Length, SizeDef, UnitPoint};
 
+#[derive(Debug)]
 struct Child {
     widget: WidgetPod<dyn Widget>,
     alignment: ChildAlignment,
@@ -53,6 +54,7 @@ impl Child {
     include_doc_path!("screenshots/zstack_alignment_default.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct ZStack {
     children: Vec<Child>,
     alignment: UnitPoint,

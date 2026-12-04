@@ -40,6 +40,7 @@ pub const fn spinner() -> Spinner {
 ///
 /// See `spinner`'s docs for more details.
 #[must_use = "View values do nothing unless provided to Xilem."]
+#[derive(Debug)]
 pub struct Spinner;
 
 impl ViewMarker for Spinner {}

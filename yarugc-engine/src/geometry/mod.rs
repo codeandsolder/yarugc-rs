@@ -9,6 +9,8 @@
 
 /// View-dependent error projection and ordered level-of-detail selection.
 pub mod lod;
+/// Precise floating-origin positions and projected material phases.
+pub mod position;
 use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
@@ -89,24 +91,6 @@ fn storage_size<T>(len: usize, limit: u64) -> io::Result<u64> {
     Ok(bytes)
 }
 
-fn dispatch_shape(count: u32, limit: u32) -> io::Result<[u32; 3]> {
-    if count == 0 {
-        return Ok([0, 1, 1]);
-    }
-    if limit == 0 {
-        return Err(invalid("device has no compute workgroup capacity"));
-    }
-    let groups = count.div_ceil(WORKGROUP_SIZE);
-    let columns = groups.min(limit);
-    let rows = groups.div_ceil(columns);
-    if rows > limit {
-        return Err(invalid(
-            "cluster count exceeds two-dimensional dispatch capacity",
-        ));
-    }
-    Ok([columns, rows, 1])
-}
-
 fn validate_geometry<V>(
     vertices: &[V],
     indices: &[u32],
@@ -138,7 +122,7 @@ fn validate_geometry<V>(
             || cluster.sphere[3] < 0.0
             || cluster.cone[3] > 1.0
             || (cluster.cone[3] > 0.0
-                && !unit_normal([cluster.cone[0], cluster.cone[1], cluster.cone[2]]))
+                && !unit_direction([cluster.cone[0], cluster.cone[1], cluster.cone[2]]))
         {
             return Err(invalid("invalid resident cluster bounds"));
         }
@@ -213,7 +197,10 @@ impl ResidentClusters {
         let command_bytes =
             storage_size::<wgpu::util::DrawIndexedIndirectArgs>(clusters.len(), limit)?;
         let capacity = u32::try_from(clusters.len()).map_err(io::Error::other)?;
-        dispatch_shape(capacity, limits.max_compute_workgroups_per_dimension)?;
+        Kernel::dispatch_shape(
+            capacity.div_ceil(WORKGROUP_SIZE),
+            limits.max_compute_workgroups_per_dimension,
+        )?;
         let vertex = upload(
             device,
             "resident cluster vertices",
@@ -304,7 +291,8 @@ impl ResidentClusters {
         self.selected_count
     }
 
-    /// Publish an ordered hierarchy cut and its camera without reuploading geometry.
+    /// Publish an ordered hierarchy cut without reuploading geometry.
+    /// A missing view emits all selected draws without visibility rejection.
     ///
     /// # Errors
     /// Rejects invalid IDs, count, camera or dispatch dimensions.
@@ -312,14 +300,16 @@ impl ResidentClusters {
         &mut self,
         queue: &wgpu::Queue,
         selected: &[u32],
-        view: CullView,
+        view: Option<CullView>,
     ) -> io::Result<()> {
         let count = u32::try_from(selected.len()).map_err(io::Error::other)?;
         if count > self.capacity || selected.iter().any(|&id| id >= self.capacity) {
             return Err(invalid("selected cluster IDs exceed resident capacity"));
         }
-        let dispatch = dispatch_shape(count, self.dispatch_limit)?;
-        validate_view(view)?;
+        let dispatch = Kernel::dispatch_shape(count.div_ceil(WORKGROUP_SIZE), self.dispatch_limit)?;
+        if let Some(view) = view {
+            validate_view(view)?;
+        }
         if count > 0 {
             queue.write_buffer(&self.selected, 0, bytemuck::cast_slice(selected));
         }
@@ -329,31 +319,33 @@ impl ResidentClusters {
         Ok(())
     }
 
-    /// Change the camera while retaining the currently selected hierarchy cut.
+    /// Change the camera or disable culling while retaining the selected cut.
     ///
     /// # Errors
     /// Rejects nonfinite camera coordinates or planes.
-    pub fn set_view(&self, queue: &wgpu::Queue, view: CullView) -> io::Result<()> {
-        validate_view(view)?;
+    pub fn set_view(&self, queue: &wgpu::Queue, view: Option<CullView>) -> io::Result<()> {
+        if let Some(view) = view {
+            validate_view(view)?;
+        }
         self.write_view(queue, view);
         Ok(())
     }
 
-    fn write_view(&self, queue: &wgpu::Queue, view: CullView) {
-        let [x, y, z] = view.eye;
-        queue.write_buffer(
-            &self.uniform,
-            0,
-            bytemuck::bytes_of(&CullUniform {
-                planes: view.planes,
-                eye: [x, y, z, 1.0],
-                count: [self.selected_count, 0, 0, 0],
-            }),
-        );
+    fn write_view(&self, queue: &wgpu::Queue, view: Option<CullView>) {
+        let mut uniform = CullUniform::zeroed();
+        uniform.count[0] = self.selected_count;
+        if let Some(view) = view {
+            let [x, y, z] = view.eye;
+            uniform.planes = view.planes;
+            uniform.eye = [x, y, z, 1.0];
+            uniform.count[1] = 1;
+        }
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }
 
-    /// Record visibility and indirect command generation for the current cut.
-    pub fn encode_cull(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Record indirect command generation for the current cut, applying visibility
+    /// rejection only when a view was supplied.
+    pub fn encode_commands(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.selected_count != 0 {
             self.kernel.dispatch(
                 encoder,
@@ -383,7 +375,7 @@ impl ResidentClusters {
     }
 }
 
-fn unit_normal(normal: [f32; 3]) -> bool {
+pub(super) fn unit_direction(normal: [f32; 3]) -> bool {
     let squared = normal
         .into_iter()
         .map(|x| f64::from(x).powi(2))
@@ -405,7 +397,7 @@ fn validate_view(view: CullView) -> io::Result<()> {
         if normal.into_iter().all(|x| x == 0.0) {
             plane[3] < 0.0
         } else {
-            !unit_normal(normal)
+            !unit_direction(normal)
         }
     }) {
         return Err(invalid(
@@ -468,14 +460,17 @@ mod tests {
 
     #[test]
     fn dispatch_covers_large_cuts_without_overflow() -> io::Result<()> {
-        assert_eq!(dispatch_shape(0, 2)?, [0, 1, 1]);
-        assert_eq!(dispatch_shape(64, 2)?, [1, 1, 1]);
-        assert_eq!(dispatch_shape(129, 2)?, [2, 2, 1]);
+        assert_eq!(Kernel::dispatch_shape(0, 2)?, [0, 1, 1]);
+        assert_eq!(Kernel::dispatch_shape(1, 2)?, [1, 1, 1]);
+        assert_eq!(Kernel::dispatch_shape(3, 2)?, [2, 2, 1]);
         assert!(
-            dispatch_shape(257, 2).is_err(),
+            Kernel::dispatch_shape(5, 2).is_err(),
             "device workgroup capacity must be enforced"
         );
-        assert_eq!(dispatch_shape(u32::MAX, 65_535)?, [65_535, 1_025, 1]);
+        assert_eq!(
+            Kernel::dispatch_shape(u32::MAX.div_ceil(WORKGROUP_SIZE), 65_535)?,
+            [65_535, 1_025, 1]
+        );
         Ok(())
     }
 

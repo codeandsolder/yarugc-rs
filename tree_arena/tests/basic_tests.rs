@@ -127,10 +127,10 @@ fn mem_swap() {
     let mut tree_p: TreeArena<char> = TreeArena::new();
     let mut roots_p = tree_p.roots_mut();
 
-    let mut first_root = roots_p.insert(1_u64, 'a');
-    first_root.children.insert(2_u64, 'b');
-    let mut first_branch = first_root.children.insert(3_u64, 'c');
-    first_branch.children.insert(4_u64, 'd');
+    let mut source_root = roots_p.insert(1_u64, 'a');
+    source_root.children.insert(2_u64, 'b');
+    let mut source_branch = source_root.children.insert(3_u64, 'c');
+    source_branch.children.insert(4_u64, 'd');
 
     // P: >-- 1(a) -- 2(b)
     //             |
@@ -139,26 +139,26 @@ fn mem_swap() {
     let mut tree_q: TreeArena<char> = TreeArena::new();
     let mut roots_q = tree_q.roots_mut();
 
-    let mut other_root = roots_q.insert(4_u64, 'e');
-    other_root.children.insert(3_u64, 'f');
-    let mut other_branch = other_root.children.insert(2_u64, 'g');
-    other_branch.children.insert(1_u64, 'h');
+    let mut destination_root = roots_q.insert(4_u64, 'e');
+    destination_root.children.insert(3_u64, 'f');
+    let mut destination_branch = destination_root.children.insert(2_u64, 'g');
+    destination_branch.children.insert(1_u64, 'h');
 
     // Q: >-- 4(e) -- 3(f)
     //             |
     //             |- 2(g)
 
-    std::mem::swap(&mut first_root.children, &mut other_root.children);
+    std::mem::swap(&mut source_root.children, &mut destination_root.children);
 
     // The specifics that follow don't matter too much.
     // We mostly want to ensure this doesn't crash and MIRI doesn't detect
     // undefined behavior.
 
-    // The first_root handle we've thus created still has the value 'a',
+    // The source_root handle we've thus created still has the value 'a',
     // and keeps its own id while gaining access to the children of node Q4.
-    assert_eq!(first_root.id(), 1_u64);
-    assert_eq!(first_root.item, &'a');
-    assert_eq!(first_root.children.item(2_u64).unwrap().item, &'g',);
+    assert_eq!(source_root.id(), 1_u64);
+    assert_eq!(source_root.item, &'a');
+    assert_eq!(source_root.children.item(2_u64).unwrap().item, &'g',);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn reparent_node_simple() {
     arena.reparent(3_u64, 2_u64).expect("valid reparenting");
 
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         Node(0, '0', vec![
             Node(1, '1', vec![]),
             Node(2, '2', vec![
@@ -238,7 +238,7 @@ fn reparent_node_with_children() {
     arena.reparent(1_u64, 2_u64).expect("valid reparenting");
 
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         Node(0, '0', vec![
             Node(2, '2', vec![
                 Node(1, '1', vec![
@@ -271,7 +271,7 @@ fn reparent_node_to_great_grandparent() {
     arena.reparent(3_u64, 0_u64).expect("valid reparenting");
 
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         Node(0, '0', vec![
             Node(1, '1', vec![
                 Node(2, '2' ,vec![]),
@@ -294,7 +294,7 @@ fn reparent_node_to_parent() {
     arena.reparent(1_u64, 0_u64).expect("valid reparenting");
 
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         // Nothing changed.
         Node(0, '0', vec![
             Node(1, '1', vec![]),
@@ -317,7 +317,7 @@ fn reparent_between_roots() {
     arena.reparent(2_u64, 1_u64).expect("valid reparenting");
 
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         Node(0, '0', vec![]),
         Node(1, '1', vec![
             Node(2, '2', vec![]),
@@ -333,7 +333,10 @@ fn reparent_child_not_found() {
         arena.reparent(1_u64, 0_u64),
         Err(ReparentError::MissingChild(1))
     );
-    assert_eq!(to_nodes(&arena).unwrap(), vec![Node(0, '0', vec![])]);
+    assert_eq!(
+        to_nodes(&arena).expect("all indexed nodes must exist"),
+        vec![Node(0, '0', vec![])]
+    );
 }
 
 #[test]
@@ -345,7 +348,7 @@ fn reparent_new_parent_not_found() {
         Err(ReparentError::MissingParent(2))
     );
     assert_eq!(
-        to_nodes(&arena).unwrap(),
+        to_nodes(&arena).expect("all indexed nodes must exist"),
         vec![Node(0, '0', vec![Node(1, '1', vec![])])]
     );
 }
@@ -374,7 +377,7 @@ fn reparent_cycle() {
             ]),
         ]),
     );
-    let before = to_nodes(&arena).unwrap();
+    let before = to_nodes(&arena).expect("all indexed nodes must exist");
     assert_eq!(
         arena.reparent(0_u64, 2_u64),
         Err(ReparentError::Cycle {
@@ -382,7 +385,10 @@ fn reparent_cycle() {
             new_parent: 2
         })
     );
-    assert_eq!(to_nodes(&arena).unwrap(), before);
+    assert_eq!(
+        to_nodes(&arena).expect("all indexed nodes must exist"),
+        before
+    );
 }
 
 #[test]
@@ -393,7 +399,7 @@ fn reparent_root_into_other_root() {
     // Move root 0 under root 1.
     arena.reparent(0_u64, 1_u64).expect("valid reparenting");
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         Node(1, '1', vec![
             Node(0, '0', vec![]),
         ]),
@@ -414,7 +420,7 @@ fn reparent_root_into_non_root() {
     // Move root 20 under node 11 (non-root).
     arena.reparent(20_u64, 11_u64).expect("valid reparenting");
     #[rustfmt::skip]
-    assert_eq!(to_nodes(&arena).unwrap(), vec![
+    assert_eq!(to_nodes(&arena).expect("all indexed nodes must exist"), vec![
         Node(10, 'A', vec![
             Node(11, 'B', vec![
                 Node(20, 'C', vec![]),
@@ -439,22 +445,19 @@ fn add_children<T>(children: Vec<Node<T>>, mut parent_mut: ArenaMut<'_, T>) {
     }
 }
 
-fn to_nodes<T: Copy>(arena: &TreeArena<T>) -> Option<Vec<Node<T>>> {
+fn to_nodes<T: Copy>(arena: &TreeArena<T>) -> Result<Vec<Node<T>>, u64> {
     sorted(arena.root_ids())
         .into_iter()
-        .map(|root_id| to_node(arena.find(root_id)?))
+        .map(|root_id| to_node(arena.find(root_id).ok_or(root_id)?))
         .collect()
 }
 
-fn to_node<T: Copy>(a: ArenaRef<'_, T>) -> Option<Node<T>> {
-    Some(Node(
-        a.id(),
-        *a.item,
-        sorted(a.child_ids())
-            .iter()
-            .map(|id| to_node(a.children.find(*id)?))
-            .collect::<Option<Vec<_>>>()?,
-    ))
+fn to_node<T: Copy>(node: ArenaRef<'_, T>) -> Result<Node<T>, u64> {
+    let children = sorted(node.child_ids())
+        .into_iter()
+        .map(|id| to_node(node.children.find(id).ok_or(id)?))
+        .collect::<Result<_, _>>()?;
+    Ok(Node(node.id(), *node.item, children))
 }
 
 fn sorted(iter: impl IntoIterator<Item = u64>) -> Vec<u64> {
@@ -594,7 +597,11 @@ fn removal_preserves_topology_if_a_descendant_destructor_panics() {
     assert_eq!(drops.get(), 3);
     for id in 2_u64..=4 {
         assert!(arena.find(id).is_none());
-        assert_eq!(arena.get_id_path(id), [] as [u64; 0]);
+        assert_eq!(
+            arena.get_id_path(id),
+            [] as [u64; 0],
+            "removed node {id} must have no path"
+        );
         arena.roots_mut().insert(id, payload(false));
     }
     arena.reparent(4_u64, 2_u64).unwrap();

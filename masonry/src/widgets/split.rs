@@ -148,6 +148,23 @@ where
     child2: WidgetPod<ChildB>,
 }
 
+impl<A: Widget + ?Sized, B: Widget + ?Sized> std::fmt::Debug for Split<A, B> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Split")
+            .field("axis", &self.axis)
+            .field("chosen_point", &self.chosen_point)
+            .field("min_lengths", &self.min_lengths)
+            .field("bar_thickness", &self.bar_thickness)
+            .field("min_bar_area", &self.min_bar_area)
+            .field("solid", &self.solid)
+            .field("draggable", &self.draggable)
+            .field("click_offset", &self.click_offset)
+            .field("child1", &self.child1)
+            .field("child2", &self.child2)
+            .finish()
+    }
+}
+
 // --- MARK: BUILDERS
 impl<ChildA: Widget + ?Sized, ChildB: Widget + ?Sized> Split<ChildA, ChildB> {
     /// Creates a new split panel.

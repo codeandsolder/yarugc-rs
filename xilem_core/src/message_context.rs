@@ -167,7 +167,7 @@ mod tests {
         let env = Environment::new();
         let path = vec![ViewId::new(1)];
 
-        let mut ctx = MessageCtx::new(env, path.clone(), DynMessage::new(()));
+        let mut ctx = MessageCtx::new(env, path, DynMessage::new(()));
         assert!(ctx.take_message::<()>().is_none());
         assert_eq!(ctx.take_first(), Some(ViewId::new(1)));
         assert!(ctx.take_message::<()>().is_some());
@@ -178,7 +178,7 @@ mod tests {
         let env = Environment::new();
         let path = vec![];
 
-        let mut ctx = MessageCtx::new(env, path.clone(), DynMessage::new(()));
+        let mut ctx = MessageCtx::new(env, path, DynMessage::new(()));
         let took = ctx.take_message::<u32>();
         assert!(took.is_none());
         let () = *ctx.take_message::<()>().unwrap();
@@ -189,7 +189,7 @@ mod tests {
         let env = Environment::new();
         let path = vec![];
 
-        let mut ctx = MessageCtx::new(env, path.clone(), DynMessage::new(()));
+        let mut ctx = MessageCtx::new(env, path, DynMessage::new(()));
         let () = *ctx.take_message::<()>().unwrap();
         assert!(ctx.take_message::<()>().is_none());
     }
@@ -199,7 +199,7 @@ mod tests {
         let env = Environment::new();
         let path = vec![];
 
-        let mut ctx = MessageCtx::new(env, path.clone(), DynMessage::new(10_u32));
+        let mut ctx = MessageCtx::new(env, path, DynMessage::new(10_u32));
         ctx.maybe_take_message::<u32>(|x| {
             assert_eq!(*x, 10);
             false

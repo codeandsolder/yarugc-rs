@@ -68,6 +68,23 @@ pub struct Divider<State, Action, V = Spinner> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
+impl<State, Action, V> std::fmt::Debug for Divider<State, Action, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Divider")
+            .field("axis", &self.axis)
+            .field("thickness", &self.thickness)
+            .field("dash_fit", &self.dash_fit)
+            .field("dash_pattern", &self.dash_pattern)
+            .field("start_cap", &self.start_cap)
+            .field("end_cap", &self.end_cap)
+            .field("placement", &self.placement)
+            .field("pad", &self.pad)
+            .field("content_type", &std::any::type_name::<V>())
+            .field("has_content", &self.content.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State: 'static, Action, V: WidgetView<State, Action>> Divider<State, Action, V> {
     masonry::divider_style_builders!();
 }

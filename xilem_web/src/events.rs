@@ -1,6 +1,8 @@
 // Copyright 2023 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
+//! Event views and the lifecycle of DOM event listener registrations.
+
 use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -23,7 +25,7 @@ type EventPhantom<State, Action, Event> = PhantomData<fn() -> (State, Action, Ev
 /// Wraps a [`View`] `V` and attaches an event listener.
 ///
 /// The event type `Event` should inherit from [`web_sys::Event`]
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct OnEvent<V, State, Action, Event, Callback> {
     pub(crate) dom_view: V,
     pub(crate) event: Cow<'static, str>,
@@ -33,10 +35,26 @@ pub struct OnEvent<V, State, Action, Event, Callback> {
     pub(crate) phantom_event_ty: EventPhantom<State, Action, Event>,
 }
 
+impl<V, State, Action, Event, Callback> std::fmt::Debug
+    for OnEvent<V, State, Action, Event, Callback>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnEvent")
+            .field("event", &self.event)
+            .field("capture", &self.capture)
+            .field("passive", &self.passive)
+            .field("event_type", &std::any::type_name::<Event>())
+            .field("view_type", &std::any::type_name::<V>())
+            .field("callback_type", &std::any::type_name::<Callback>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<V, State, Action, Event, Callback> OnEvent<V, State, Action, Event, Callback>
 where
     Event: JsCast + 'static,
 {
+    /// Attach a named DOM event with a typed callback. The listener is passive and non-capturing by default.
     pub fn new(dom_view: V, event: impl Into<Cow<'static, str>>, handler: Callback) -> Self {
         Self {
             dom_view,
@@ -170,19 +188,24 @@ fn create_event_listener<Event: JsCast + AnyDebug>(
 
 mod hidden {
     use super::{EventListener, Rc};
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
     /// State for the `OnEvent` view.
     pub struct OnEventState<S> {
         pub(crate) child_state: S,
         pub(crate) listener: Option<EventListener>,
         pub(crate) registration: Rc<()>,
     }
+
+    impl<S> std::fmt::Debug for OnEventState<S> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("OnEventState")
+                .field("child_state_type", &std::any::type_name::<S>())
+                .field("has_listener", &self.listener.is_some())
+                .finish_non_exhaustive()
+        }
+    }
 }
 
-use hidden::OnEventState;
+pub use hidden::OnEventState;
 
 // These (boilerplatey) functions are there to reduce the boilerplate created by the macro-expansion below.
 
@@ -395,6 +418,7 @@ where
 macro_rules! event_definitions {
     ($(($ty_name:ident, $event_name:literal, $web_sys_ty:ident)),*) => {
         $(
+        #[doc = concat!("View attaching a `", $event_name, "` event listener.")]
         pub struct $ty_name<V, State, Action, Callback> {
             pub(crate) dom_view: V,
             pub(crate) capture: bool,
@@ -403,8 +427,21 @@ macro_rules! event_definitions {
             pub(crate) phantom_event_ty: PhantomData<fn() -> (State, Action)>,
         }
 
+        impl<V, State, Action, Callback> std::fmt::Debug for $ty_name<V, State, Action, Callback> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($ty_name))
+                    .field("event", &$event_name)
+                    .field("capture", &self.capture)
+                    .field("passive", &self.passive)
+                    .field("view_type", &std::any::type_name::<V>())
+                    .field("callback_type", &std::any::type_name::<Callback>())
+                    .finish_non_exhaustive()
+            }
+        }
+
         impl<V, State, Action, Callback> ViewMarker for $ty_name<V, State, Action, Callback> {}
         impl<V, State, Action, Callback> $ty_name<V, State, Action, Callback> {
+            /// Create this event view with a passive, non-capturing listener.
             pub fn new(dom_view: V, handler: Callback) -> Self {
                 Self {
                     dom_view,
@@ -589,20 +626,37 @@ event_definitions!(
     (OnWheel, "wheel", WheelEvent)
 );
 
+/// A view that observes changes to the size of its underlying DOM element.
 pub struct OnResize<V, State, Action, Callback> {
     pub(crate) dom_view: V,
     pub(crate) handler: Callback,
     pub(crate) phantom_event_ty: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(OnResize<V, State, Action, Callback> {
+    types { view_type: V, callback_type: Callback }
+    fields {  }
+});
+
+/// Retained child state and resize observer registration. The registration is disconnected on teardown or drop.
 pub struct OnResizeState<VState> {
     child_state: VState,
-    #[expect(
-        dead_code,
-        reason = "Closures are retained so they can be called by environment"
-    )]
-    callback: Closure<dyn FnMut(js_sys::Array)>,
+    // Keep the JavaScript callback alive for the lifetime of the observer.
+    _callback: Closure<dyn FnMut(js_sys::Array)>,
     observer: web_sys::ResizeObserver,
+}
+
+crate::core::impl_view_debug!(OnResizeState<VState> {
+    types { child_state_type: VState }
+    fields {  }
+});
+
+impl<VState> Drop for OnResizeState<VState> {
+    fn drop(&mut self) {
+        // Explicit teardown disconnects before removing the child; dropping
+        // state without teardown must also stop callbacks before releasing them.
+        self.observer.disconnect();
+    }
 }
 
 impl<V, State, Action, Callback> ViewMarker for OnResize<V, State, Action, Callback> {}
@@ -635,7 +689,7 @@ where
 
             let state = OnResizeState {
                 child_state,
-                callback,
+                _callback: callback,
                 observer,
             };
 

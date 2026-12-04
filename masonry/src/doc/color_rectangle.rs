@@ -9,8 +9,6 @@
 // TODO - Find some way to check that code chunks in docs
 // are up to date with this file.
 
-#![expect(missing_debug_implementations, reason = "Example code")]
-
 use crate as masonry;
 
 // Note: The "// ---" lines separate blocks of code which are included together in
@@ -39,9 +37,12 @@ use masonry::core::{ChildrenIds, RegisterCtx};
 // ---
 use masonry::core::WidgetMut;
 // ---
-use masonry::properties::Background;
+use masonry::core::{NoAction, UsesProperty};
+use masonry::properties::ContentColor;
+use std::any::TypeId;
 // ---
 
+#[derive(Debug)]
 pub struct ColorRectangle {
     color: Color,
 }
@@ -76,11 +77,8 @@ impl Widget for ColorRectangle {
         _props: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
-        match event {
-            PointerEvent::Down(_) => {
-                ctx.submit_action::<Self::Action>(ColorRectanglePress);
-            }
-            _ => {}
+        if matches!(event, PointerEvent::Down(_)) {
+            ctx.submit_action::<Self::Action>(ColorRectanglePress);
         }
     }
 
@@ -98,11 +96,8 @@ impl Widget for ColorRectangle {
         _props: &mut PropertiesMut<'_>,
         event: &AccessEvent,
     ) {
-        match event.action {
-            accesskit::Action::Click => {
-                ctx.submit_action::<Self::Action>(ColorRectanglePress);
-            }
-            _ => {}
+        if matches!(event.action, accesskit::Action::Click) {
+            ctx.submit_action::<Self::Action>(ColorRectanglePress);
         }
     }
 
@@ -134,13 +129,7 @@ impl Widget for ColorRectangle {
         len_req: LenReq,
         _cross_length: Option<Length>,
     ) -> Length {
-        match len_req {
-            LenReq::Min | LenReq::Max => match axis {
-                Axis::Horizontal => 200.px(),
-                Axis::Vertical => 100.px(),
-            },
-            LenReq::Fit(space) => space,
-        }
+        rectangle_length(axis, len_req)
     }
 
     fn layout(&mut self, _ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, _size: Size) {}
@@ -205,11 +194,8 @@ impl Widget for ColorRectangle {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::HoveredChanged(_) => {
-                ctx.request_render();
-            }
-            _ => {}
+        if matches!(event, Update::HoveredChanged(_)) {
+            ctx.request_render();
         }
     }
 }
@@ -217,36 +203,63 @@ impl Widget for ColorRectangle {
 // ---
 
 // Implementation from "Reading widget properties" tutorial.
-#[expect(dead_code, reason = "example code")]
-impl ColorRectangle {
-    #[expect(clippy::unused_self, reason = "Tutorial mirrors Widget::paint")]
-    #[expect(
-        clippy::needless_pass_by_ref_mut,
-        reason = "Tutorial mirrors Widget::paint"
-    )]
+
+/// The property-based rectangle from the properties tutorial. Its content color
+/// comes from the widget's property set rather than a dedicated state field.
+#[derive(Debug)]
+pub struct PropertyRectangle;
+
+impl UsesProperty<ContentColor> for PropertyRectangle {}
+
+impl Widget for PropertyRectangle {
+    type Action = NoAction;
+
+    fn register_children(&mut self, _ctx: &mut RegisterCtx<'_>) {}
+
+    fn children_ids(&self) -> ChildrenIds {
+        ChildrenIds::new()
+    }
+
+    fn measure(
+        &mut self,
+        _ctx: &mut MeasureCtx<'_>,
+        _props: &PropertiesRef<'_>,
+        axis: Axis,
+        len_req: LenReq,
+        _cross_length: Option<Length>,
+    ) -> Length {
+        rectangle_length(axis, len_req)
+    }
+
+    fn layout(&mut self, _ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, _size: Size) {}
+
+    fn property_changed(&mut self, ctx: &mut UpdateCtx<'_>, property_type: TypeId) {
+        ContentColor::prop_changed(ctx, property_type);
+    }
+
     fn paint(
         &mut self,
         ctx: &mut PaintCtx<'_>,
         props: &PropertiesRef<'_>,
         painter: &mut Painter<'_>,
     ) {
-        let cache = ctx.property_cache();
-        let background = props.get::<Background>(cache);
-        let rect = ctx.content_box();
-        painter
-            .fill(rect, &background.get_peniko_brush_for_rect(rect))
-            .draw();
+        let color = props.get::<ContentColor>(ctx.property_cache()).color;
+        painter.fill(ctx.content_box(), color).draw();
+    }
+
+    fn accessibility_role(&self) -> Role {
+        Role::GenericContainer
     }
 }
 
-// ---
-
-#[expect(dead_code, reason = "example code")]
-fn set_bg(color_rectangle_mut: WidgetMut<'_, ColorRectangle>) {
-    let mut color_rectangle_mut: WidgetMut<'_, ColorRectangle> = color_rectangle_mut;
-
-    let bg = Background::Color(masonry::palette::css::BLUE);
-    color_rectangle_mut.insert_prop(bg);
+fn rectangle_length(axis: Axis, len_req: LenReq) -> Length {
+    match len_req {
+        LenReq::Min | LenReq::Max => match axis {
+            Axis::Horizontal => 200.px(),
+            Axis::Vertical => 100.px(),
+        },
+        LenReq::Fit(space) => space,
+    }
 }
 
 // ---
@@ -319,6 +332,38 @@ mod tests {
     }
 
     // ---
+
+    #[test]
+    fn property_rectangle_repaints_when_content_color_changes() {
+        let widget = PropertyRectangle
+            .prepare()
+            .with_props(Dimensions::MIN)
+            .with_props(ContentColor::new(masonry::palette::css::RED));
+        let mut harness = TestHarness::create_with_size(default_property_set(), widget, (200, 100));
+        let before = harness.render().unwrap();
+
+        harness
+            .edit_root_widget(|mut rectangle| {
+                rectangle.insert_prop(ContentColor::new(masonry::palette::css::BLUE));
+            })
+            .unwrap();
+        let after = harness.render().unwrap();
+
+        // Honor the test harness's existing skip-render setting on unsupported platforms.
+        if !std::env::var("SKIP_RENDER_TESTS").is_ok_and(|value| !value.is_empty()) {
+            let (width, height) = before.dimensions();
+            assert_eq!(
+                before.get_pixel(width / 2, height / 2).0,
+                [255, 0, 0, 255],
+                "initial content color is painted"
+            );
+            assert_eq!(
+                after.get_pixel(width / 2, height / 2).0,
+                [0, 0, 255, 255],
+                "property mutation schedules a repaint with the new color"
+            );
+        }
+    }
 
     #[test]
     fn on_click() {

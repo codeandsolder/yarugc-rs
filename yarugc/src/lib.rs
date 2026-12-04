@@ -22,6 +22,7 @@ pub use masonry_imaging;
 pub use masonry_imaging::AlphaMode;
 #[cfg(feature = "readouts")]
 pub use readout::{
-    ReadoutBatch, ReadoutError, ReadoutRasterStats, ReadoutRenderer, ReadoutSlot, ReadoutStyle,
+    GpuGlyphCell, GpuTextBatch, GpuTextOutput, ReadoutBatch, ReadoutError, ReadoutRasterStats,
+    ReadoutRenderer, ReadoutSlot, ReadoutStyle, TextRunBatch,
 };
 pub use window::{CachedWindow, Refresh, RefreshError};

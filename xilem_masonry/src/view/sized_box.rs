@@ -56,6 +56,11 @@ pub struct SizedBox<V, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(SizedBox<V, State, Action> {
+    types { inner_type: V }
+    fields { width, height }
+});
+
 impl<V, State, Action> SizedBox<V, State, Action> {
     /// Set container's width.
     pub const fn fixed_width(mut self, width: Length) -> Self {

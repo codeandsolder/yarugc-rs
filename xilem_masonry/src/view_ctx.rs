@@ -23,6 +23,17 @@ pub struct ViewCtx {
     environment: Environment,
 }
 
+impl std::fmt::Debug for ViewCtx {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ViewCtx")
+            .field("action_sources", &self.widget_map.len())
+            .field("id_path", &self.id_path)
+            .field("changed_properties", &self.props_changed.len())
+            .field("changed_transforms", &self.transforms_changed.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ViewPathTracker for ViewCtx {
     fn push_id(&mut self, id: ViewId) {
         self.id_path.push(id);

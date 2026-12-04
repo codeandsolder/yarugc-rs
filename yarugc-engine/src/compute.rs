@@ -98,8 +98,9 @@ struct Task {
     run: Work,
 }
 impl Task {
-    #[cfg_attr(not(test), profiling::function)]
     fn step(self) -> Option<Self> {
+        #[cfg(not(test))]
+        crate::trace_function!();
         let Self {
             id,
             class,
@@ -110,6 +111,15 @@ impl Task {
         if token.cancelled() {
             return None;
         }
+        // Each call site has its own static native scope ID. A dynamic
+        // string argument to a named scope would only register its first value.
+        let _task_scope = match class {
+            WorkClass::Terrain => crate::trace_scope_guard!("Terrain"),
+            WorkClass::Scatter => crate::trace_scope_guard!("Scatter"),
+            WorkClass::Prediction => crate::trace_scope_guard!("Prediction"),
+            WorkClass::Causal => crate::trace_scope_guard!("Causal simulation"),
+            WorkClass::Replay => crate::trace_scope_guard!("Replay"),
+        };
         match run {
             Work::Once(run) => {
                 run(token);
@@ -181,8 +191,9 @@ impl Dispatcher {
             self.queued.push(task);
         }
     }
-    #[cfg_attr(not(test), profiling::function)]
     fn dispatch(&mut self) {
+        #[cfg(not(test))]
+        crate::trace_function!();
         self.queued.retain(|task| !task.token.cancelled());
         while self.running.len() < CPU_WORKERS && !self.queued.is_empty() {
             let Some(index) = select_next(&self.queued, &self.running, self.last) else {
@@ -435,8 +446,9 @@ impl SharedCompute {
     ///
     /// # Errors
     /// Reports coordination lock failures.
-    #[cfg_attr(not(test), profiling::function)]
     pub fn pump(&self) -> Result<()> {
+        #[cfg(not(test))]
+        crate::trace_function!();
         let runtime = self
             .runtime
             .lock()
@@ -474,7 +486,6 @@ impl SharedCompute {
         self.enqueue(owner, class, priority, Work::Resumable(Box::new(run)))
     }
 
-    #[cfg_attr(not(test), profiling::function)]
     fn enqueue(
         self: &Arc<Self>,
         owner: &Arc<AtomicBool>,
@@ -482,6 +493,8 @@ impl SharedCompute {
         priority: f64,
         run: Work,
     ) -> Result<Ticket> {
+        #[cfg(not(test))]
+        crate::trace_function!();
         ensure!(priority.is_finite(), "nonfinite CPU task priority");
         ensure!(!owner.load(Ordering::Relaxed), "CPU task owner shut down");
         let id = self
@@ -687,20 +700,29 @@ mod tests {
         let pool = Arc::new(SharedCompute::new().unwrap());
         let owner = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
         let (wake_tx, wake_rx) = mpsc::channel();
         pool.set_completion_waker(Arc::new(move || {
             let _ = wake_tx.send(());
         }))
         .unwrap();
+        let mut first = true;
         let ticket = pool
             .submit_resumable(&owner, WorkClass::Terrain, 1.0, move |_| {
                 tx.send(()).unwrap();
+                // Cancellation is cooperative. Hold the first slice until
+                // the test has cancelled it, rather than racing the automatic
+                // dispatcher after an already-completed slice.
+                if std::mem::take(&mut first) {
+                    gate.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
                 true
             })
             .unwrap();
-        wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         ticket.cancel().unwrap();
+        release.send(()).unwrap();
+        wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         pool.pump().unwrap();
         assert!(
             rx.recv_timeout(Duration::from_millis(30)).is_err(),

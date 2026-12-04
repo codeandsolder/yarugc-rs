@@ -3,11 +3,6 @@
 
 //! The context types that are passed into various widget methods.
 
-#![expect(
-    missing_debug_implementations,
-    reason = "Not sure if it's worth the effort"
-)]
-
 use std::any::TypeId;
 use std::collections::hash_map::Entry;
 
@@ -164,6 +159,42 @@ pub struct AccessCtx<'a> {
     pub(crate) widget_state: &'a mut WidgetState,
     pub(crate) children: ArenaMutList<'a, WidgetArenaNode>,
     pub(crate) tree_update: &'a mut TreeUpdate,
+}
+
+// Contexts borrow the render tree. Debug output should identify the current
+// widget and the operation, not recursively format the tree or expose callbacks.
+macro_rules! impl_context_debug {
+    ($context:ident $(, $field:ident)*) => {
+        impl std::fmt::Debug for $context<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($context))
+                    .field("widget_id", &self.widget_state.id)
+                    $(.field(stringify!($field), &self.$field))*
+                    .finish_non_exhaustive()
+            }
+        }
+    };
+}
+
+impl_context_debug!(MutateCtx);
+impl_context_debug!(ActionCtx, is_handled);
+impl_context_debug!(QueryCtx);
+impl_context_debug!(RawCtx);
+impl_context_debug!(EventCtx, target, pointer_press, is_handled);
+impl_context_debug!(UpdateCtx);
+impl_context_debug!(MeasureCtx, auto_length, context_size, cache_result);
+impl_context_debug!(LayoutCtx);
+impl_context_debug!(ComposeCtx);
+impl_context_debug!(PaintCtx, layer_mode);
+impl_context_debug!(AccessCtx);
+
+impl std::fmt::Debug for RegisterCtx<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("RegisterCtx");
+        #[cfg(debug_assertions)]
+        debug.field("registered_ids", &self.registered_ids);
+        debug.finish_non_exhaustive()
+    }
 }
 
 // --- MARK: GETTERS

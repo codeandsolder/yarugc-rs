@@ -144,63 +144,156 @@ impl SceneAttachments {
     }
 }
 
-/// A viewport in pixels inside a single presentation target.
+/// A validated, positive viewport in pixels inside a presentation target.
+///
+/// Integer target coordinates are exact up to the binary32 pixel limit.
+/// Aspect fitting and subdivision use host precision until the final
+/// inward-bounded conversion to the GPU viewport ABI.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
-    /// Left edge in pixels.
-    pub x: f32,
-    /// Top edge in pixels.
-    pub y: f32,
-    /// Width in pixels.
-    pub width: f32,
-    /// Height in pixels.
-    pub height: f32,
+    rect: [f32; 4],
 }
+
+fn surface_size(surface: [u32; 2]) -> Result<[f64; 2]> {
+    ensure!(
+        surface.into_iter().all(|n| (1..=1 << 24).contains(&n)),
+        "invalid viewport surface dimensions"
+    );
+    Ok(surface.map(f64::from))
+}
+
+fn fit_size(available: [f64; 2], source: [u32; 2]) -> Result<[f64; 2]> {
+    ensure!(!source.contains(&0), "empty viewport source");
+    let [width, height] = available;
+    let [sw, sh] = source.map(f64::from);
+    if width * sh > height * sw {
+        Ok([height * sw / sh, height])
+    } else {
+        Ok([width, width * sh / sw])
+    }
+}
+
 impl Viewport {
-    /// Maintain the source aspect ratio within the available rectangle.
-    #[must_use = "Use the aspect-correct content rectangle"]
+    // The target or containing rectangle is already validated. Narrow the
+    // origin and then bound the dimension by the actual remaining distance:
+    // independent rounding of an origin and width can cross the right edge.
     #[expect(
-        clippy::cast_precision_loss,
-        reason = "device texture dimensions fit exactly in f32"
+        clippy::cast_possible_truncation,
+        reason = "The final physical rectangle is represented by the GPU f32 viewport ABI."
     )]
-    pub fn letterbox(surface: [u32; 2], source: [u32; 2]) -> Self {
-        let [sw, sh] = surface.map(|v| v as f32);
-        let aspect = source[0] as f32 / source[1] as f32;
-        let (width, height) = if sw / sh > aspect {
-            (sh * aspect, sh)
-        } else {
-            (sw, sw / aspect)
+    fn bounded(origin: [f64; 2], size: [f64; 2], end: [f64; 2]) -> Result<Self> {
+        let [x, y] = origin.map(|v| v as f32);
+        let [width, height] = std::array::from_fn(|axis| {
+            let room = end[axis] - f64::from([x, y][axis]);
+            let maximum = size[axis].min(room);
+            let rounded = maximum as f32;
+            if f64::from(rounded) > maximum {
+                rounded.next_down()
+            } else {
+                rounded
+            }
+        });
+        ensure!(
+            [x, y, width, height].into_iter().all(f32::is_finite)
+                && x >= 0.0
+                && y >= 0.0
+                && width > 0.0
+                && height > 0.0
+                && (width / height).is_finite()
+                && width / height > 0.0,
+            "viewport cannot be represented inside its bounds"
+        );
+        Ok(Self {
+            rect: [x, y, width, height],
+        })
+    }
+
+    /// Maintain the source aspect ratio within the available rectangle.
+    ///
+    /// # Errors
+    /// Rejects empty source or target dimensions, targets outside the exact
+    /// binary32 integer pixel range, and unrepresentable viewport geometry.
+    pub fn letterbox(surface: [u32; 2], source: [u32; 2]) -> Result<Self> {
+        let available = surface_size(surface)?;
+        let size = fit_size(available, source)?;
+        let origin = std::array::from_fn(|axis| (available[axis] - size[axis]) * 0.5);
+        Self::bounded(origin, size, available)
+    }
+
+    /// Partition a target into adjacent horizontal panels without gaps,
+    /// overlaps or overflow in the integer edge calculation.
+    ///
+    /// # Errors
+    /// Rejects invalid targets, zero panels, more panels than pixels,
+    /// or an index outside the requested partition.
+    pub fn horizontal_panel(surface: [u32; 2], count: u32, index: u32) -> Result<Self> {
+        let available = surface_size(surface)?;
+        ensure!(
+            count > 0 && count <= surface[0] && index < count,
+            "invalid viewport panel"
+        );
+        let edge = |i| -> Result<f64> {
+            Ok(f64::from(u32::try_from(
+                u64::from(surface[0]) * u64::from(i) / u64::from(count),
+            )?))
         };
-        Self {
-            x: (sw - width) * 0.5,
-            y: (sh - height) * 0.5,
-            width,
-            height,
-        }
+        let left = edge(index)?;
+        let right = edge(index + 1)?;
+        Self::bounded(
+            [left, 0.0],
+            [right - left, available[1]],
+            [right, available[1]],
+        )
     }
 
     /// Fit a picture-in-picture window inside the foreground rectangle.
     /// At most a third of either dimension, with a proportional inset.
-    #[must_use = "Apply this viewport only to the popup draw"]
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "device texture dimensions fit exactly in f32"
-    )]
-    pub fn corner(self, source: [u32; 2]) -> Self {
-        let aspect = source[0] as f32 / source[1] as f32;
-        let width = (self.width / 3.0).min(self.height / 3.0 * aspect);
-        let inset = self.width.min(self.height) * 0.025;
-        Self {
-            x: self.x + inset,
-            y: self.y + inset,
-            width,
-            height: width / aspect,
-        }
+    ///
+    /// # Errors
+    /// Rejects empty sources and unrepresentably small popup geometry.
+    pub fn corner(self, source: [u32; 2]) -> Result<Self> {
+        let [x, y, width, height] = self.rect.map(f64::from);
+        let size = fit_size([width / 3.0, height / 3.0], source)?;
+        let inset = width.min(height) * 0.025;
+        Self::bounded([x + inset, y + inset], size, [x + width, y + height])
+    }
+
+    /// Select a positive subrectangle in normalized viewport coordinates.
+    /// The edges are ordered left, top, right, bottom, in the unit square.
+    ///
+    /// # Errors
+    /// Rejects nonfinite, reversed, empty or out-of-range edges, and
+    /// subrectangles too small for the GPU coordinate representation.
+    pub fn subrect(self, edges: [f64; 4]) -> Result<Self> {
+        let [left, top, right, bottom] = edges;
+        ensure!(
+            edges.into_iter().all(|v| (0.0..=1.0).contains(&v)) && left < right && top < bottom,
+            "invalid normalized viewport rectangle"
+        );
+        let [x, y, width, height] = self.rect.map(f64::from);
+        Self::bounded(
+            [left.mul_add(width, x), top.mul_add(height, y)],
+            [(right - left) * width, (bottom - top) * height],
+            [right.mul_add(width, x), bottom.mul_add(height, y)],
+        )
+    }
+
+    /// Physical origin and dimensions: x, y, width, height.
+    #[must_use = "Use the physical viewport coordinates"]
+    pub const fn rect(self) -> [f32; 4] {
+        self.rect
+    }
+
+    /// Aspect ratio of the actual GPU viewport.
+    #[must_use = "Use the same aspect ratio for projection and presentation"]
+    pub const fn aspect(self) -> f32 {
+        self.rect[2] / self.rect[3]
     }
 
     /// Set this viewport on an active render pass.
     pub fn apply(self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_viewport(self.x, self.y, self.width, self.height, 0.0, 1.0);
+        let [x, y, width, height] = self.rect;
+        pass.set_viewport(x, y, width, height, 0.0, 1.0);
     }
 }
 
@@ -294,12 +387,90 @@ mod tests {
     }
 
     #[test]
-    fn corner_stays_inside_letterboxed_foreground() {
-        let foreground = Viewport::letterbox([1920, 1080], [1000, 1000]);
-        let popup = foreground.corner([480, 270]);
-        assert!(popup.x > foreground.x && popup.y > foreground.y);
-        assert!(popup.x + popup.width < foreground.x + foreground.width);
-        assert!(popup.y + popup.height < foreground.y + foreground.height);
-        assert!((popup.width / popup.height - 16.0 / 9.0).abs() < 1e-6);
+    fn corner_stays_inside_letterboxed_foreground() -> Result<()> {
+        let foreground = Viewport::letterbox([1920, 1080], [1000, 1000])?;
+        let popup = foreground.corner([480, 270])?;
+        let [x, y, w, h] = foreground.rect();
+        let [px, py, pw, ph] = popup.rect();
+        assert!(px > x && py > y);
+        assert!(px + pw < x + w && py + ph < y + h);
+        assert!((popup.aspect() - 16.0 / 9.0).abs() < 1e-6);
+        let [lx, ly, lw, lh] = popup.subrect([0.0, 0.85, 1.0, 1.0])?.rect();
+        assert_eq!(lx.to_bits(), px.to_bits());
+        assert!(ly > py && lw <= pw && ly + lh <= py + ph);
+        Ok(())
+    }
+
+    #[test]
+    fn letterbox_rejects_empty_and_unrepresentable_dimensions() {
+        for surface in [[0, 1], [1, 0], [(1 << 24) + 1, 1]] {
+            assert!(Viewport::letterbox(surface, [1, 1]).is_err());
+        }
+        for source in [[0, 1], [1, 0], [0, 0]] {
+            assert!(Viewport::letterbox([1, 1], source).is_err());
+        }
+    }
+
+    #[test]
+    fn letterbox_preserves_aspect_and_target_bounds() -> Result<()> {
+        for surface in [
+            [1200, 800],
+            [800, 1200],
+            [1, 1],
+            [1 << 24, 1 << 24],
+            [17, 319],
+        ] {
+            for source in [[960, 660], [1, 1], [u32::MAX, 1], [1, u32::MAX]] {
+                let viewport = Viewport::letterbox(surface, source)?;
+                let [x, y, w, h] = viewport.rect().map(f64::from);
+                let [sw, sh] = surface.map(f64::from);
+                let [iw, ih] = source.map(f64::from);
+                assert!(x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0);
+                assert!(x + w <= sw && y + h <= sh);
+                assert!(((w / h) / (iw / ih) - 1.0).abs() < 4.0 * f64::from(f32::EPSILON));
+                assert!((2.0_f64.mul_add(x, w) - sw).abs() <= sw * f64::from(f32::EPSILON));
+                assert!((2.0_f64.mul_add(y, h) - sh).abs() <= sh * f64::from(f32::EPSILON));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn horizontal_partitions_use_exact_integer_edges() -> Result<()> {
+        for (width, count) in [(7, 3), (16_777_216, 1025), (1, 1)] {
+            let mut end = 0.0_f32;
+            for index in 0..count {
+                let [x, y, w, h] = Viewport::horizontal_panel([width, 7], count, index)?.rect();
+                assert_eq!(x.to_bits(), end.to_bits());
+                assert_eq!([y, h], [0.0, 7.0]);
+                assert!(w >= 1.0);
+                end = x + w;
+            }
+            assert_eq!(f64::from(end).to_bits(), f64::from(width).to_bits());
+        }
+        for (count, index) in [(0, 0), (8, 0), (3, 3)] {
+            assert!(Viewport::horizontal_panel([7, 7], count, index).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn normalized_subrect_rejects_invalid_edges() -> Result<()> {
+        let parent = Viewport::letterbox([200, 100], [2, 1])?;
+        for edges in [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.5, 0.0, 0.25, 1.0],
+            [-0.1, 0.0, 1.0, 1.0],
+            [0.0, 0.0, 1.0, f64::NAN],
+            [0.0, 0.0, 1.0, 1.1],
+        ] {
+            assert!(parent.subrect(edges).is_err());
+        }
+        assert_eq!(
+            parent.subrect([0.25, 0.5, 0.75, 1.0])?.rect(),
+            [50.0, 50.0, 100.0, 50.0]
+        );
+        assert_eq!(parent.subrect([0.0, 0.0, 1.0, 1.0])?, parent);
+        Ok(())
     }
 }

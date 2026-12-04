@@ -21,7 +21,9 @@ use crate::peniko::Gradient;
 use crate::properties::{BackwardColor, ContentColor, ForwardColor, HeatColor, StepInputStyle};
 use crate::theme;
 use crate::widgets::Label;
-use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, step_sum};
+use crate::widgets::numeric_grid::{
+    EXACT_GRID_LIMIT, grid_phase, integral_step_count, integral_step_sum, ticks_as_float,
+};
 
 /// How much accidental sliding is allowed to still consider it a simple click.
 ///
@@ -141,30 +143,36 @@ pub struct StepInput<T> {
     label_x_end: f64,
 }
 
-#[derive(Default)]
+impl<T: Debug> Debug for StepInput<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StepInput")
+            .field("base", &self.base)
+            .field("step", &self.step)
+            .field("snap", &self.snap)
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("value", &self.value)
+            .field("ticks", &self.ticks)
+            .field("snap_active", &self.snap_active)
+            .field("min_ticks", &self.min_ticks)
+            .field("max_ticks", &self.max_ticks)
+            .field("wrap", &self.wrap)
+            .field("label", &self.label)
+            .field("custom_display", &self.display.is_some())
+            .field("drag_start", &self.drag_start)
+            .field("slide_last", &self.slide_last)
+            .field("gearing", &self.gearing)
+            .field("hover_backward", &self.hover_backward)
+            .field("label_x_start", &self.label_x_start)
+            .field("label_x_end", &self.label_x_end)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Default)]
 struct SlideGearing {
     slower: bool,
     faster: bool,
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Floating-point step and pointer math necessarily rounds large tick counts"
-)]
-const fn ticks_as_float(ticks: i64) -> f64 {
-    ticks as f64
-}
-
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "The saturating conversion follows a positive count check"
-)]
-fn nonnegative_steps(value: f64) -> u64 {
-    if value.is_nan() || value <= 0. {
-        0
-    } else {
-        value.ceil() as u64
-    }
 }
 
 // Float Display uses the shortest round-tripping decimal representation in
@@ -402,13 +410,7 @@ fn snap_float(value: f64, snap: f64) -> f64 {
     let snapped = if index < EXACT_GRID_LIMIT {
         index.round() * snap
     } else {
-        let remainder = magnitude % snap;
-        let up = snap - remainder;
-        if remainder < up {
-            magnitude - remainder
-        } else {
-            magnitude + up
-        }
+        magnitude - grid_phase(0.0, magnitude, snap)
     };
     snapped.copysign(value)
 }
@@ -434,14 +436,17 @@ const fn adjacent_grid_by_remainder(value: f64, interval: f64, forward: bool) ->
     }
 }
 
-fn float_step_count(base: f64, target: f64, step: f64) -> u64 {
-    let delta = target - base;
-    let count = if delta.is_finite() {
-        delta / step
+// Round to the nearest step, ties away from zero, without adding a bias
+// to the original signed tick count (which can overflow at either end).
+const fn round_ticks(ticks: i64, ticks_per_step: i64) -> i64 {
+    let quotient = ticks / ticks_per_step;
+    let remainder = ticks % ticks_per_step;
+    let threshold = ticks_per_step / 2 + ticks_per_step % 2;
+    if remainder.abs() >= threshold {
+        quotient + remainder.signum()
     } else {
-        base.mul_add(-0.5, target * 0.5) / (step * 0.5)
-    };
-    nonnegative_steps(count)
+        quotient
+    }
 }
 
 /// Implement `Steppable` for float types.
@@ -456,7 +461,7 @@ macro_rules! impl_steppable_float {
                 fn zero() -> Self { 0.0 }
 
                 fn add_steps(&self, step: Self, count: i64, snap: Option<Self>) -> Self {
-                    let value = step_sum($widen(*self), $widen(step), ticks_as_float(count));
+                    let value = integral_step_sum($widen(*self), $widen(step), count);
                     let value = value.clamp($widen(Self::MIN), $widen(Self::MAX));
                     let value = snap.map_or(value, |snap| snap_float(value, $widen(snap)));
                     $narrow(value.clamp($widen(Self::MIN), $widen(Self::MAX)))
@@ -492,7 +497,7 @@ macro_rules! impl_steppable_float {
                 }
 
                 fn steps_to(&self, target: Self, step: Self) -> u64 {
-                    float_step_count($widen(*self), $widen(target), $widen(step))
+                    integral_step_count($widen(*self), $widen(target), $widen(step))
                 }
 
                 fn min_step() -> Self {
@@ -508,6 +513,10 @@ macro_rules! impl_steppable_float {
     };
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "StepInput<f32> rounds widened grid arithmetic to the selected value type"
+)]
 const fn narrow_step_float(value: f64) -> f32 {
     value as f32
 }
@@ -826,6 +835,10 @@ impl<T: Steppable> StepInput<T> {
 // --- MARK: METHODS
 impl<T: Steppable> StepInput<T> {
     fn handle_pointer_move(&mut self, ctx: &mut EventCtx<'_>, state: &PointerState) {
+        let pos = state.logical_point();
+        if !pos.is_finite() {
+            return;
+        }
         // If we're hovered, highlight the correct side's button.
         if ctx.is_hovered() {
             let content_box_center_x = ctx.content_box().center().x;
@@ -847,7 +860,6 @@ impl<T: Steppable> StepInput<T> {
 
         // We do slide math in logical pixels, because we don't want
         // the scale factor (i.e. high DPI screens) to affect the speed.
-        let pos = state.logical_point();
         let distance = (pos - drag_start).x;
 
         // Determine the movement delta since the last slide update.
@@ -865,8 +877,12 @@ impl<T: Steppable> StepInput<T> {
         };
 
         // Calculate the steps delta that this latest movement results in.
-        let (steps, drift) = Self::steps(distance);
-        let (steps_last, _) = Self::steps(distance_last);
+        let (Some((steps, drift)), Some((steps_last, _))) =
+            (Self::steps(distance), Self::steps(distance_last))
+        else {
+            // Invalid or unrepresentable movement must not poison the drag origin.
+            return;
+        };
         let steps_delta = steps.saturating_sub(steps_last);
 
         let mut ticks_per_step = TICKS_PER_STEP;
@@ -960,7 +976,7 @@ impl<T: Steppable> StepInput<T> {
     /// [`clamp_value`]: Self::clamp_value
     fn calculate_value(base: T, step: T, ticks: i64) -> T {
         // We round the ticks for smoother sliding and symmetry when going in both directions.
-        let step_count = ticks.saturating_add(TICKS_PER_STEP / 2 * ticks.signum()) / TICKS_PER_STEP;
+        let step_count = round_ticks(ticks, TICKS_PER_STEP);
         base.add_steps(step, step_count, None)
     }
 
@@ -986,7 +1002,7 @@ impl<T: Steppable> StepInput<T> {
     /// Returns the `steps` as negative ticks.
     fn steps_to_negative_ticks(steps: u64) -> i64 {
         steps
-            .checked_mul(TICKS_PER_STEP as u64)
+            .checked_mul(TICKS_PER_STEP.cast_unsigned())
             .map_or(i64::MIN, |t| {
                 if t >= i64::MIN.cast_unsigned() {
                     i64::MIN
@@ -1246,7 +1262,14 @@ impl<T: Steppable> StepInput<T> {
     /// negative drift means that more than `distance` was used.
     ///
     /// We use distance based gearing. The bigger the distance, the faster the steps will grow.
-    fn steps(distance: f64) -> (i64, f64) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The signed step count is rounded to an integer and checked against the exact i64 domain"
+    )]
+    fn steps(distance: f64) -> Option<(i64, f64)> {
+        if !distance.is_finite() {
+            return None;
+        }
         let direction = distance.signum();
         let distance = distance.abs();
 
@@ -1266,8 +1289,14 @@ impl<T: Steppable> StepInput<T> {
         let steps = steps_raw.round();
         let drift = (steps_raw - steps) * ratio.recip();
 
-        // Return the steps with the correct direction
-        ((steps * direction) as i64, drift * direction)
+        // The positive limit is exclusive: i64::MAX rounds to 2^63 as f64.
+        // Do not accept saturated counts paired with an unrelated drift.
+        let signed_steps = steps * direction;
+        let lower = ticks_as_float(i64::MIN);
+        if !drift.is_finite() || signed_steps < lower || signed_steps >= -lower {
+            return None;
+        }
+        Some((signed_steps as i64, drift * direction))
     }
 
     /// Returns the distance covered by the given `steps`.
@@ -1335,101 +1364,98 @@ impl<T: Steppable> Widget for StepInput<T> {
         if !ctx.is_focus_target() {
             return;
         }
-        match event {
-            TextEvent::Keyboard(ke) => {
-                let mut value_changed = false;
+        if let TextEvent::Keyboard(ke) = event {
+            let mut value_changed = false;
 
-                // Snap based on modifier
-                let snap = if cfg!(target_os = "macos") {
-                    ke.modifiers.meta()
-                } else {
-                    ke.modifiers.ctrl()
-                };
+            // Snap based on modifier
+            let snap = if cfg!(target_os = "macos") {
+                ke.modifiers.meta()
+            } else {
+                ke.modifiers.ctrl()
+            };
 
-                if !snap {
-                    self.finish_snap();
-                }
-
-                match ke.key {
-                    // Update slide modifier so the visuals can change without pointer movement.
-                    Key::Named(NamedKey::Shift) => {
-                        let slide_faster = ke.state.is_down();
-                        if slide_faster != self.gearing.faster {
-                            self.gearing.faster = slide_faster;
-                            ctx.request_paint_only();
-                        }
-                    }
-                    // Update slide modifier so the visuals can change without pointer movement.
-                    Key::Named(NamedKey::Alt) => {
-                        let slide_slower = ke.state.is_down();
-                        if slide_slower != self.gearing.slower {
-                            self.gearing.slower = slide_slower;
-                            ctx.request_paint_only();
-                        }
-                    }
-                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.prev_snap()
-                            } else {
-                                self.prev_step()
-                            }
-                        }
-                    }
-                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.next_snap()
-                            } else {
-                                self.next_step()
-                            }
-                        }
-                    }
-                    Key::Named(NamedKey::Home) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            let previous = self.value;
-                            self.set_base_impl(self.min);
-                            value_changed = self.value != previous;
-                        }
-                    }
-                    Key::Named(NamedKey::End) => {
-                        if ke.state.is_down() {
-                            ctx.set_handled();
-                            let previous = self.value;
-                            self.set_base_impl(self.max);
-                            value_changed = self.value != previous;
-                        }
-                    }
-                    _ => match ke.code {
-                        Code::NumpadSubtract if ke.state.is_down() => {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.prev_snap()
-                            } else {
-                                self.prev_step()
-                            }
-                        }
-                        Code::NumpadAdd if ke.state.is_down() => {
-                            ctx.set_handled();
-                            value_changed = if snap {
-                                self.next_snap()
-                            } else {
-                                self.next_step()
-                            }
-                        }
-                        _ => (),
-                    },
-                }
-
-                // If the value was changed, we need to handle it
-                if value_changed {
-                    self.handle_updated_value::<Self::Action>(ctx);
-                }
+            if !snap {
+                self.finish_snap();
             }
-            _ => (),
+
+            match ke.key {
+                // Update slide modifier so the visuals can change without pointer movement.
+                Key::Named(NamedKey::Shift) => {
+                    let slide_faster = ke.state.is_down();
+                    if slide_faster != self.gearing.faster {
+                        self.gearing.faster = slide_faster;
+                        ctx.request_paint_only();
+                    }
+                }
+                // Update slide modifier so the visuals can change without pointer movement.
+                Key::Named(NamedKey::Alt) => {
+                    let slide_slower = ke.state.is_down();
+                    if slide_slower != self.gearing.slower {
+                        self.gearing.slower = slide_slower;
+                        ctx.request_paint_only();
+                    }
+                }
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowDown) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.prev_snap()
+                        } else {
+                            self.prev_step()
+                        }
+                    }
+                }
+                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowUp) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.next_snap()
+                        } else {
+                            self.next_step()
+                        }
+                    }
+                }
+                Key::Named(NamedKey::Home) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        let previous = self.value;
+                        self.set_base_impl(self.min);
+                        value_changed = self.value != previous;
+                    }
+                }
+                Key::Named(NamedKey::End) => {
+                    if ke.state.is_down() {
+                        ctx.set_handled();
+                        let previous = self.value;
+                        self.set_base_impl(self.max);
+                        value_changed = self.value != previous;
+                    }
+                }
+                _ => match ke.code {
+                    Code::NumpadSubtract if ke.state.is_down() => {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.prev_snap()
+                        } else {
+                            self.prev_step()
+                        }
+                    }
+                    Code::NumpadAdd if ke.state.is_down() => {
+                        ctx.set_handled();
+                        value_changed = if snap {
+                            self.next_snap()
+                        } else {
+                            self.next_step()
+                        }
+                    }
+                    _ => (),
+                },
+            }
+
+            // If the value was changed, we need to handle it
+            if value_changed {
+                self.handle_updated_value::<Self::Action>(ctx);
+            }
         }
     }
 
@@ -1446,8 +1472,11 @@ impl<T: Steppable> Widget for StepInput<T> {
                 // TODO: Once we get editable input support,
                 //       stop starting the slide from the edit area.
 
-                self.finish_slide();
                 let pos = pbe.state.logical_point();
+                if !pos.is_finite() {
+                    return;
+                }
+                self.finish_slide();
                 self.drag_start = Some(pos);
                 ctx.capture_pointer();
                 ctx.request_focus();
@@ -1472,6 +1501,15 @@ impl<T: Steppable> Widget for StepInput<T> {
                     && pbe.button.is_none_or(|btn| btn == PointerButton::Primary) =>
             {
                 ctx.set_handled();
+                if !pbe.state.logical_point().is_finite()
+                    || self.drag_start.is_some_and(|start| {
+                        Self::steps(pbe.state.logical_point().x - start.x).is_none()
+                    })
+                {
+                    self.finish_slide();
+                    ctx.request_paint_only();
+                    return;
+                }
                 self.handle_pointer_move(ctx, &pbe.state);
                 // Regular click handling happens only if:
                 // * There is no slide in progress
@@ -1861,6 +1899,10 @@ impl<T: Steppable> StepInput<T> {
         painter.stroke(plus_v, &style, *plus_color).draw();
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The normalized visual speed determines f32 color opacity"
+    )]
     fn paint_speed_lines(&self, painter: &mut Painter<'_>, geometry: SpeedLineGeometry) {
         let SpeedLineGeometry {
             size,
@@ -1932,10 +1974,11 @@ impl<T: Steppable> StepInput<T> {
         );
 
         // Outer lines only go up to 80% opacity based on speed.
-        let style1_gradient_max = speed as f32 * 0.8;
+        let speed_alpha = speed as f32;
+        let style1_gradient_max = speed_alpha * 0.8;
         let style1_gradient = Gradient::new_linear((style1_x_start, 0.), (style1_x_end, 0.));
         // Inner lines go up to 100% opacity based on speed.
-        let style2_gradient_max = speed as f32;
+        let style2_gradient_max = speed_alpha;
         let style2_gradient = Gradient::new_linear((style2_x_start, 0.), (style2_x_end, 0.));
 
         // Create the gradients.
@@ -2001,6 +2044,10 @@ impl<T: Steppable> StepInput<T> {
     }
 
     // Paint controls in the flow style.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The radial gradient radius is saturated to the finite f32 paint domain"
+    )]
     fn paint_flow(
         &self,
         ctx: &mut PaintCtx<'_>,
@@ -2058,7 +2105,7 @@ impl<T: Steppable> StepInput<T> {
         // Radial gradient located at the tip of the arrow.
         // As the speed grows, more of the arrow will start glowing, spreading from its tip.
         let gradient = sliding.then(|| {
-            let radius = (1.5 * speed * arrow_height).max(1.) as f32;
+            let radius = (1.5 * speed * arrow_height).clamp(1., f64::from(f32::MAX)) as f32;
             let gradient = Gradient::new_radial(arrow_tip, radius);
             if backward {
                 gradient.with_stops([color_heat.0, color_backward.0])
@@ -2242,11 +2289,11 @@ mod tests {
         // These constants must match watch the function returns
         assert_eq!(
             GEAR_1_END_STEPS,
-            StepInput::<u64>::steps(GEAR_1_END).0 as f64
+            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_1_END).unwrap().0).unwrap())
         );
         assert_eq!(
             GEAR_2_END_STEPS,
-            StepInput::<u64>::steps(GEAR_2_END).0 as f64
+            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_2_END).unwrap().0).unwrap())
         );
     }
 
@@ -2320,6 +2367,19 @@ mod tests {
         assert!(widget.next_step());
         assert_eq!(widget.value.to_bits(), max.to_bits());
         assert!(!widget.next_step());
+    }
+
+    #[test]
+    fn floating_steppable_retains_large_integer_counts_and_reachable_bounds() {
+        let base = -9_223_372_036_854_775_808.0_f64;
+        assert_eq!(base.add_steps(1.0, i64::MAX, None), -1.0);
+        let base = -9_223_372_036_854_775_808.0_f32;
+        assert_eq!(base.add_steps(1.0, i64::MAX, None), -1.0);
+        let mut widget = StepInput::new(0.0_f64, f64::MAX, 0.0, f64::from_bits(1));
+        assert!(widget.next_step());
+        assert_eq!(widget.value.to_bits(), 1);
+        assert!(widget.prev_step());
+        assert_eq!(widget.value.to_bits(), 0);
     }
 
     #[test]
@@ -2541,16 +2601,15 @@ mod tests {
             expected: T,
         ) {
             let result = base.add_steps(step, count, snap);
-            if result != expected {
-                panic!(
-                    "base {base} \
+            assert!(
+                result == expected,
+                "base {base} \
                     step {step} \
                     count {count} \
                     snap {snap:?} \
                     expected {expected} \
                     got {result}"
-                );
-            }
+            );
         }
 
         // Signed ints
@@ -2599,9 +2658,9 @@ mod tests {
 
         // Floats
         assert_add::<f64>(-100., 0.1, None, 100, -90.);
-        assert_add::<f64>(-100., 0.0001, None, 100000, -90.);
-        assert_add::<f64>(-100., 0.0001, None, 1000000, 0.);
-        assert_add::<f64>(-100., 0.0001, None, 10000000, 900.);
+        assert_add::<f64>(-100., 0.0001, None, 100_000, -90.);
+        assert_add::<f64>(-100., 0.0001, None, 1_000_000, 0.);
+        assert_add::<f64>(-100., 0.0001, None, 10_000_000, 900.);
 
         assert_add::<f64>(-50., 0.1, Some(10.), -20, -50.);
         assert_add::<f64>(-50., 0.1, Some(10.), -60, -60.);
@@ -2613,9 +2672,7 @@ mod tests {
     fn steps_to() {
         fn assert_count<T: Steppable + Display>(base: T, step: T, target: T, expected: u64) {
             let result = base.steps_to(target, step);
-            if result != expected {
-                panic!("base {base} step {step} target {target} expected {expected} got {result}");
-            }
+            assert_eq!(result, expected, "base {base} step {step} target {target}");
         }
 
         // Signed ints
@@ -2681,26 +2738,33 @@ mod tests {
         // Max distance is beyond what the signed ticks can contain, ticks clamped at MAX
         assert_bounds(0, 1, 0, u64::MAX, 0, i64::MAX);
         // Max distance is still beyond signed potential, ticks clamped at MAX
-        assert_bounds(0, 1, 0, u64::MAX / TPS as u64, 0, i64::MAX);
+        assert_bounds(0, 1, 0, u64::MAX / TPS.unsigned_abs(), 0, i64::MAX);
         // Max distance is near or at the edge of signed potential, depending on TPS
-        assert_bounds(0, 1, 0, max_steps as u64, 0, max_steps * TPS);
+        assert_bounds(0, 1, 0, max_steps.unsigned_abs(), 0, max_steps * TPS);
         // Max distance is just slightly beyond signed potential, ticks clamped at MAX
-        assert_bounds(0, 1, 0, max_steps as u64 + 1, 0, i64::MAX);
+        assert_bounds(0, 1, 0, max_steps.unsigned_abs() + 1, 0, i64::MAX);
         // Max distance is guaranteed below signed potential
-        assert_bounds(0, 1, 0, max_steps as u64 - 1, 0, (max_steps - 1) * TPS);
+        assert_bounds(
+            0,
+            1,
+            0,
+            max_steps.unsigned_abs() - 1,
+            0,
+            (max_steps - 1) * TPS,
+        );
 
         // Min steps representable as a signed tick
         let min_steps = i64::MIN / TPS;
-        let min_steps_neg = min_steps.wrapping_neg() as u64;
+        let min_steps_neg = min_steps.unsigned_abs();
 
         // Min distance is beyond what the signed ticks can contain, ticks clamped at MIN
         assert_bounds(u64::MAX, 1, 0, u64::MAX, i64::MIN, 0);
         // Min distance is still beyond signed potential, ticks clamped at MIN
         assert_bounds(
-            u64::MAX / TPS as u64,
+            u64::MAX / TPS.unsigned_abs(),
             1,
             0,
-            u64::MAX / TPS as u64,
+            u64::MAX / TPS.unsigned_abs(),
             i64::MIN,
             0,
         );
@@ -2729,7 +2793,7 @@ mod tests {
             let direction = steps.signum();
             let steps = steps.abs();
 
-            let expected_steps = (steps.round() * direction) as i64;
+            let expected_steps = steps.round() * direction;
             let expected_drift = if steps > GEAR_2_END_STEPS {
                 (steps - steps.round()) / GEAR_3_RATIO
             } else if steps > GEAR_1_END_STEPS {
@@ -2739,10 +2803,11 @@ mod tests {
             } * direction;
 
             // Make sure the steps function meets expectations
-            let result = StepInput::<u64>::steps(distance);
+            let result = StepInput::<u64>::steps(distance).unwrap();
 
             assert!(
-                result.0 == expected_steps && (result.1 - expected_drift).abs() <= 1e-10,
+                (ticks_as_float(result.0) - expected_steps).abs() < 0.5
+                    && (result.1 - expected_drift).abs() <= 1e-10,
                 "assert_sync({}) => \
 				for {distance} expected ({expected_steps}, {expected_drift}), got {result:?}",
                 steps * direction,
@@ -2790,6 +2855,28 @@ mod tests {
     }
 
     #[test]
+    fn invalid_drag_distances_do_not_produce_saturated_steps_or_nonfinite_drift() {
+        for distance in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MAX,
+            -f64::MAX,
+            1e20,
+            -1e20,
+        ] {
+            assert!(
+                StepInput::<u64>::steps(distance).is_none(),
+                "invalid or unrepresentable movement: {distance}"
+            );
+        }
+        for distance in [0.0, -1.0, GEAR_1_END, -GEAR_2_END] {
+            let (_, drift) = StepInput::<u64>::steps(distance).unwrap();
+            assert!(drift.is_finite(), "valid movement retains finite drift");
+        }
+    }
+
+    #[test]
     fn wrapping_large_deltas_are_constant_time() {
         let mut widget = StepInput::new(0_u32, 1, 0, 2).with_wrap(true);
         let cycle = 3 * TICKS_PER_STEP;
@@ -2800,51 +2887,50 @@ mod tests {
         assert_eq!(widget.value, 0);
     }
 
+    #[derive(Debug, Copy, Clone)]
+    struct InitialState {
+        value: u64,
+        step: u64,
+        min: u64,
+        max: u64,
+        wrap: bool,
+    }
+
+    #[track_caller]
+    fn assert_update(
+        initial_state: InitialState,
+        delta: i64,
+        delta_unused: i64,
+        new_value: Option<u64>,
+        new_ticks: i64,
+    ) {
+        let mut si = StepInput::new(
+            initial_state.value,
+            initial_state.step,
+            initial_state.min,
+            initial_state.max,
+        );
+        si.wrap = initial_state.wrap;
+        let result = si.update_ticks(delta, false);
+        let result_new_value = result.1.then_some(si.value);
+
+        assert!(
+            result.0 == delta_unused && result_new_value == new_value && si.ticks == new_ticks,
+            "{initial_state:?}, delta: {delta}, \
+            expected (got) \
+            delta_unused: {delta_unused} ({}), \
+            new_value: {new_value:?} ({result_new_value:?}), \
+            new_ticks: {new_ticks} ({})",
+            result.0,
+            si.ticks,
+        );
+    }
+
     #[test]
-    fn update_ticks() {
-        #[derive(Debug, Copy, Clone)]
-        struct InitialState {
-            value: u64,
-            step: u64,
-            min: u64,
-            max: u64,
-            wrap: bool,
-        }
-
-        #[track_caller]
-        fn assert_update(
-            initial_state: InitialState,
-            delta: i64,
-            delta_unused: i64,
-            new_value: Option<u64>,
-            new_ticks: i64,
-        ) {
-            let mut si = StepInput::new(
-                initial_state.value,
-                initial_state.step,
-                initial_state.min,
-                initial_state.max,
-            );
-            si.wrap = initial_state.wrap;
-            let result = si.update_ticks(delta, false);
-            let result_new_value = result.1.then_some(si.value);
-
-            assert!(
-                result.0 == delta_unused && result_new_value == new_value && si.ticks == new_ticks,
-                "{initial_state:?}, delta: {delta}, \
-                expected (got) \
-                delta_unused: {delta_unused} ({}), \
-                new_value: {new_value:?} ({:?}), \
-                new_ticks: {new_ticks} ({})",
-                result.0,
-                result_new_value,
-                si.ticks,
-            );
-        }
-
+    fn update_ticks_clamps_at_bounds() {
         const TPS: i64 = TICKS_PER_STEP;
 
-        let mut is = InitialState {
+        let is = InitialState {
             value: 0,
             step: 5,
             min: 0,
@@ -2890,13 +2976,40 @@ mod tests {
         assert_update(is, TPS * 10 + 1, 1, Some(50), TPS * 10);
         // Elevent steps forward, clamped at max edge
         assert_update(is, TPS * 11, TPS, Some(50), TPS * 10);
+    }
+
+    #[test]
+    fn tick_rounding_matches_widened_reference_at_every_signed_boundary()
+    -> Result<(), std::num::TryFromIntError> {
+        for divisor in [1, 2, 3, 7, 10, i64::MAX] {
+            for anchor in [i64::MIN, -16, 0, 16, i64::MAX - 32] {
+                for offset in 0..=32 {
+                    let ticks = anchor + offset;
+                    let exact = (i128::from(ticks)
+                        + i128::from(divisor / 2) * i128::from(ticks.signum()))
+                        / i128::from(divisor);
+                    assert_eq!(round_ticks(ticks, divisor), i64::try_from(exact)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn update_ticks_integer_limits() {
+        const TPS: i64 = TICKS_PER_STEP;
+        // Expected value might be off by one due to rounding
+        fn rounding(ticks: i64) -> u64 {
+            let remainder = (ticks % TPS).unsigned_abs();
+            u64::from(remainder > 0 && remainder * 2 >= TPS.unsigned_abs())
+        }
 
         // Test difficult int boundaries.
         // We set the value to the midpoint, so that the distance
         // to min is the signed minimum and that the distance
         // to max is the signed maximum.
-        let mid = i64::MAX as u64 + 1;
-        is = InitialState {
+        let mid = 1_u64 << 63;
+        let is = InitialState {
             value: mid,
             step: 1,
             min: u64::MIN,
@@ -2904,20 +3017,16 @@ mod tests {
             wrap: false,
         };
 
-        // Expected value might be off by one due to rounding
-        fn rounding(ticks: i64) -> u64 {
-            let remainder = (ticks % TPS).unsigned_abs();
-            if remainder > 0 && remainder * 2 >= TPS as u64 {
-                1
-            } else {
-                0
-            }
-        }
-
         let min_effect = (i64::MIN / TPS).unsigned_abs();
 
         // Minimum possible distance
-        assert_update(is, i64::MIN, 0, Some(mid - min_effect), i64::MIN);
+        assert_update(
+            is,
+            i64::MIN,
+            0,
+            Some(mid - min_effect - rounding(i64::MIN)),
+            i64::MIN,
+        );
         // One step less than minimum
         assert_update(
             is,
@@ -2940,7 +3049,7 @@ mod tests {
         // One step forward from mid
         assert_update(is, TPS, 0, Some(mid + 1), TPS);
 
-        let max_effect = (i64::MAX / TPS) as u64;
+        let max_effect = (i64::MAX / TPS).unsigned_abs();
 
         // Two steps less than maximum
         assert_update(
@@ -2959,10 +3068,20 @@ mod tests {
             i64::MAX - TPS,
         );
         // Maximum possible distance
-        assert_update(is, i64::MAX, 0, Some(mid + max_effect), i64::MAX);
+        assert_update(
+            is,
+            i64::MAX,
+            0,
+            Some(mid + max_effect + rounding(i64::MAX)),
+            i64::MAX,
+        );
+    }
 
+    #[test]
+    fn update_ticks_wraps() {
+        const TPS: i64 = TICKS_PER_STEP;
         // Test wrapping forward
-        is = InitialState {
+        let mut is = InitialState {
             value: u64::MAX - 1,
             step: 1,
             min: u64::MIN,

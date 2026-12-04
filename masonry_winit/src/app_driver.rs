@@ -94,7 +94,6 @@ pub enum WgpuLimits {
 ///
 /// When launching your app with [`crate::app::run`], you need to provide
 /// a type that implements this trait.
-#[expect(unused_variables, reason = "Default impls doesn't use arguments")]
 pub trait AppDriver {
     /// A hook which will be executed when a widget emits an `action`.
     ///
@@ -115,28 +114,28 @@ pub trait AppDriver {
     /// [`MasonryUserEvent::AsyncAction`]: crate::app::MasonryUserEvent::AsyncAction
     fn on_async_action(
         &mut self,
-        window_id: WindowId,
-        ctx: &mut DriverCtx<'_>,
-        action: ErasedAction,
+        _window_id: WindowId,
+        _ctx: &mut DriverCtx<'_>,
+        _action: ErasedAction,
     ) {
     }
 
     /// Called exactly once, after the first resume and initial window setup.
     ///
     /// This is also called if the application starts without any windows.
-    fn on_start(&mut self, state: &mut MasonryState) {}
+    fn on_start(&mut self, _state: &mut MasonryState) {}
 
     /// Called once for every successfully created window, before its first
     /// frame or any queued actions are delivered to the driver.
-    fn on_window_created(&mut self, window_id: WindowId, window: &mut Window) {}
+    fn on_window_created(&mut self, _window_id: WindowId, _window: &mut Window) {}
 
     /// Called when a queued window could not be created after resuming.
     ///
     /// Immediate creation failures are returned directly by the creation method.
-    fn on_window_creation_failed(&mut self, window_id: WindowId, error: &WindowCreationError) {}
+    fn on_window_creation_failed(&mut self, _window_id: WindowId, _error: &WindowCreationError) {}
 
     /// A hook called when a user has requested to close a window.
-    fn on_close_requested(&mut self, window_id: WindowId, ctx: &mut DriverCtx<'_>) {
+    fn on_close_requested(&mut self, _window_id: WindowId, ctx: &mut DriverCtx<'_>) {
         ctx.exit();
     }
 
@@ -148,7 +147,7 @@ pub trait AppDriver {
 
     /// Called once when a previously announced GPU device is lost.
     /// Release application-owned resources associated with this identity.
-    fn on_wgpu_lost(&mut self, id: GpuDeviceId) {}
+    fn on_wgpu_lost(&mut self, _id: GpuDeviceId) {}
 }
 
 impl DriverCtx<'_> {

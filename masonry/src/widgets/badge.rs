@@ -38,6 +38,7 @@ use crate::widgets::Label;
 ///
 /// [`Background`]: crate::properties::Background
 /// [`CornerRadius`]: crate::properties::CornerRadius
+#[derive(Debug)]
 pub struct Badge {
     child: WidgetPod<dyn Widget>,
 }
