@@ -395,6 +395,28 @@ pub async fn create_viewport(
 }
 
 impl InspectionViewport {
+    fn apply_pending_settings(&mut self, output: [u32; 2], active: i32, count: u32) {
+        let scene = &mut self.scene;
+        let device = &self.device;
+        let updated = &mut self.updated_settings;
+        self.settings.window().apply_pending(|settings| {
+            let serialized = serde_json::to_string(settings).map_err(|e| e.to_string())?;
+            if settings.graphics != scene.graphics {
+                scene
+                    .configure(device, settings.graphics, output, active, count)
+                    .map_err(|e| {
+                        e.as_string()
+                            .unwrap_or_else(|| "invalid graphics settings".into())
+                    })?;
+            }
+            *updated = Some(serialized);
+            Ok(())
+        });
+        if self.settings.window().take_close_request() {
+            self.set_settings_open(false);
+        }
+    }
+
     fn invalidate_frame(&mut self) {
         self.presented = None;
         self.invalidate_pick();
@@ -532,12 +554,12 @@ impl InspectionViewport {
 
     /// Whether the settings modal owns input.
     #[must_use = "Route host input according to modal visibility."]
-    pub fn settings_open(&self) -> bool {
+    pub const fn settings_open(&self) -> bool {
         self.settings_open
     }
 
     /// Return the normalized startup snapshot and each subsequently accepted configuration.
-    pub fn take_settings_update(&mut self) -> Option<String> {
+    pub const fn take_settings_update(&mut self) -> Option<String> {
         self.updated_settings.take()
     }
 
@@ -697,25 +719,7 @@ impl InspectionViewport {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
         }
-        let scene = &mut self.scene;
-        let device = &self.device;
-        let updated = &mut self.updated_settings;
-        self.settings.window().apply_pending(|settings| {
-            let serialized = serde_json::to_string(settings).map_err(|e| e.to_string())?;
-            if settings.graphics != scene.graphics {
-                scene
-                    .configure(device, settings.graphics, output, active, count)
-                    .map_err(|e| {
-                        e.as_string()
-                            .unwrap_or_else(|| "invalid graphics settings".into())
-                    })?;
-            }
-            *updated = Some(serialized);
-            Ok(())
-        });
-        if self.settings.window().take_close_request() {
-            self.set_settings_open(false);
-        }
+        self.apply_pending_settings(output, active, count);
         if self.scene.previous_wireframe != wireframe {
             self.scene.invalidate();
         }

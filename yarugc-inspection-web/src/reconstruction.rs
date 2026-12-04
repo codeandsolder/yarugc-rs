@@ -60,7 +60,7 @@ impl Panel {
         })
     }
 
-    pub(crate) fn invalidate(&mut self) {
+    pub(crate) const fn invalidate(&mut self) {
         self.reconstruction.invalidate_history();
         self.previous = None;
     }
@@ -77,7 +77,7 @@ impl Panel {
     }
 }
 
-pub(crate) fn temporal(graphics: GraphicsSettings) -> bool {
+pub(crate) const fn temporal(graphics: GraphicsSettings) -> bool {
     matches!(
         graphics.reconstruction,
         Reconstruction::TemporalAa | Reconstruction::TemporalUpscale
