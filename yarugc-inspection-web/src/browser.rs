@@ -417,6 +417,32 @@ impl InspectionViewport {
         }
     }
 
+    fn record_presented(
+        &mut self,
+        camera: Camera,
+        start: usize,
+        state_bits: [u32; 5],
+        wireframe: bool,
+    ) {
+        let presented = PresentedFrame {
+            camera,
+            panels: self
+                .scene
+                .panels
+                .iter()
+                .enumerate()
+                .map(|(i, panel)| (start + i, panel.viewport))
+                .collect(),
+        };
+        if self.presented.as_ref() != Some(&presented) {
+            self.invalidate_pick();
+        }
+        self.presented = (!self.settings_open).then_some(presented);
+        self.scene.previous_state = Some(state_bits);
+        self.scene.previous_wireframe = wireframe;
+        self.scene.settle = self.scene.settle.saturating_sub(1);
+    }
+
     fn invalidate_frame(&mut self) {
         self.presented = None;
         self.invalidate_pick();
@@ -770,23 +796,7 @@ impl InspectionViewport {
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
-        let presented = PresentedFrame {
-            camera,
-            panels: self
-                .scene
-                .panels
-                .iter()
-                .enumerate()
-                .map(|(i, panel)| (start + i, panel.viewport))
-                .collect(),
-        };
-        if self.presented.as_ref() != Some(&presented) {
-            self.invalidate_pick();
-        }
-        self.presented = (!self.settings_open).then_some(presented);
-        self.scene.previous_state = Some(state_bits);
-        self.scene.previous_wireframe = wireframe;
-        self.scene.settle = self.scene.settle.saturating_sub(1);
+        self.record_presented(camera, start, state_bits, wireframe);
         Ok(temporal(self.scene.graphics) && self.scene.settle > 0)
     }
 }
