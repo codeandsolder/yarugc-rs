@@ -471,6 +471,23 @@ jobs:
           wasm-bindgen --target web --out-dir "$output" --out-name browser_gpu "$wasm"
           node yarugc/tests/browser/gpu.mjs "$output" "$(command -v google-chrome)"
 
+      # SwiftShader cannot supply the canvas swapchain used by this test.
+      - name: Install software Vulkan driver for inspection viewport
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary
+
+      - name: Run inspection viewport GPU picking in Chromium
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/yarugc-inspection-browser"
+          mkdir -p "$output"
+          cargo build --locked --profile ci --target wasm32-unknown-unknown -p yarugc-inspection-web --lib --message-format=json > "$output/build.jsonl"
+          wasm=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "yarugc_inspection_web") | .filenames[] | select(endswith(".wasm"))' "$output/build.jsonl")
+          wasm-bindgen --target web --out-dir "$output" --out-name yarugc_inspection_web "$wasm"
+          node yarugc-inspection-web/test-browser.mjs "$output" "$(command -v google-chrome)"
+
       - name: Finalize mandatory sccache
         if: always()
         uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@03ee99290c76d5fab70de1cf1744cfc617932175 # main
