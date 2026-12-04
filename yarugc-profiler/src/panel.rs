@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use anyhow::{Context, Result};
+use num_traits::ToPrimitive;
 use peniko::FontData;
 use std::{
     cell::Ref,
@@ -219,21 +220,16 @@ impl ProfilerPanel {
     }
 
     /// Change the viewport dimensions, in physical pixels.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "The validated positive glyph cell size determines physical pixel spacing."
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "The validated positive glyph cell size determines physical pixel spacing."
-    )]
     pub fn resize(&mut self, extent: [u32; 2]) {
         if self.view.extent != extent {
             self.invalidate_inspection();
         }
         self.view.extent = extent;
         self.hover(self.cursor);
-        self.view.row_height = (self.text.cell_size()[1].ceil() as u32)
+        self.view.row_height = self.text.cell_size()[1]
+            .ceil()
+            .to_u32()
+            .unwrap_or(u32::MAX)
             .saturating_add(6)
             .max(20);
         self.view.header_height = self.view.row_height.saturating_mul(4);

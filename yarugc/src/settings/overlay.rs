@@ -3,6 +3,7 @@
 
 //! A modal settings overlay shared by native and browser hosts.
 
+use num_traits::ToPrimitive;
 use std::sync::Arc;
 
 use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
@@ -18,6 +19,19 @@ use masonry_imaging::texture_render::{Backend, Renderer};
 
 use super::{SettingsEditor, SettingsTheme, SettingsWindow};
 use crate::{Composition, Compositor, InputRouter, Layer, PlacedWindow, Placement, Refresh};
+
+// A finite positive scale can still overflow when multiplied by the
+// preferred logical size. Clamp the rounded extent to the physical target.
+fn overlay_extent(viewport: [u32; 2], scale: f64) -> [u32; 2] {
+    std::array::from_fn(|i| {
+        let limit = viewport[i].max(1);
+        (f64::from([600, 680][i]) * scale)
+            .round()
+            .to_u32()
+            .unwrap_or(u32::MAX)
+            .clamp(1, limit)
+    })
+}
 
 const POINTER: PointerInfo = PointerInfo {
     pointer_id: Some(PointerId::PRIMARY),
@@ -96,27 +110,15 @@ impl SettingsOverlay {
 
     /// Update geometry in physical pixels and maintain a centered, DPI-aware panel.
     pub fn resize(&mut self, viewport: [u32; 2], scale: f64) {
-        if viewport == self.viewport && scale.to_bits() == self.scale.to_bits() {
-            return;
-        }
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
             1.0
         };
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "rounded and clamped to valid u32 physical extents"
-        )]
-        #[expect(
-            clippy::cast_sign_loss,
-            reason = "extent is clamped to positive values"
-        )]
-        let extent = std::array::from_fn(|i| {
-            (f64::from([600, 680][i]) * scale)
-                .round()
-                .clamp(1.0, f64::from(viewport[i].max(1))) as u32
-        });
+        if viewport == self.viewport && scale.to_bits() == self.scale.to_bits() {
+            return;
+        }
+        let extent = overlay_extent(viewport, scale);
         self.origin =
             std::array::from_fn(|i| f64::from(viewport[i].saturating_sub(extent[i])) * 0.5);
         let root = self.window.window().root();
@@ -305,5 +307,28 @@ impl SettingsOverlay {
             self.compositor.draw(&mut pass, composition)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overlay_extent;
+
+    #[test]
+    fn overlay_dimensions_round_and_clamp_before_allocation() {
+        for (viewport, scale, expected) in [
+            ([1024, 960], 1.25, [750, 850]),
+            ([1024, 960], 1.001, [601, 681]),
+            ([100, 800], 1.25, [100, 800]),
+            ([0, 0], 1.0, [1, 1]),
+            ([1024, 960], f64::from_bits(1), [1, 1]),
+            ([u32::MAX, u32::MAX], f64::MAX, [u32::MAX, u32::MAX]),
+        ] {
+            assert_eq!(
+                overlay_extent(viewport, scale),
+                expected,
+                "viewport {viewport:?}, scale {scale}"
+            );
+        }
     }
 }

@@ -5,27 +5,17 @@
 
 use super::{TICKS_PER_METRE, TerrainRequest, invalid};
 use i_love_proland::terrain::RegionChart;
+use num_traits::ToPrimitive;
 use std::io;
-
-// All callers have already validated the chart or clamped a coordinate to
-// its nonnegative, bounded tick domain. Round inward at the final address.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Floor a finite coordinate bounded by the validated chart extent."
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Chart extent and clamped origin coordinates are nonnegative."
-)]
-const fn floor_tick(value: f64) -> u32 {
-    value.floor() as u32
-}
 
 pub(super) fn chart_extent_ticks(chart: RegionChart) -> io::Result<u32> {
     if !chart.is_valid() {
         return Err(invalid("invalid GPU terrain chart extent"));
     }
-    Ok(floor_tick(chart.extent() * TICKS_PER_METRE))
+    (chart.extent() * TICKS_PER_METRE)
+        .floor()
+        .to_u32()
+        .ok_or_else(|| invalid("terrain chart extent exceeds integer lattice"))
 }
 
 // Compute the span once in the canonical integer address space. All
@@ -102,12 +92,17 @@ impl TerrainGridBounds {
         if !center_m.into_iter().all(f64::is_finite) {
             return Err(invalid("nonfinite terrain grid center"));
         }
-        Ok(center_m.map(|coordinate| {
+        let place = |coordinate: f64| {
             let origin = coordinate
                 .mul_add(TICKS_PER_METRE, -0.5 * f64::from(self.span))
                 .clamp(0.0, f64::from(self.max_origin));
-            floor_tick(origin) / self.alignment * self.alignment
-        }))
+            let tick = origin
+                .floor()
+                .to_u32()
+                .ok_or_else(|| invalid("terrain grid origin exceeds integer lattice"))?;
+            Ok::<_, io::Error>(tick / self.alignment * self.alignment)
+        };
+        Ok([place(center_m[0])?, place(center_m[1])?])
     }
 }
 

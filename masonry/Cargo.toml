@@ -22,6 +22,7 @@ svg = ["dep:resvg"]
 testing = ["dep:masonry_testing"]
 
 [dependencies]
+num-traits.workspace = true
 accesskit.workspace = true
 masonry_core.workspace = true
 masonry_testing = { workspace = true, optional = true, default-features = false }

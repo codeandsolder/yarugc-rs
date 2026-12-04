@@ -1,6 +1,7 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use num_traits::ToPrimitive;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -493,20 +494,17 @@ impl ProfilerWindow {
     }
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Select the containing integer pixel after validating the viewport."
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Only coordinates inside the nonnegative physical viewport are converted."
-)]
 fn viewport_pixel(position: [f64; 2], extent: [u32; 2]) -> Option<[u32; 2]> {
-    position
-        .into_iter()
-        .zip(extent)
-        .all(|(coordinate, limit)| (0.0..f64::from(limit)).contains(&coordinate))
-        .then(|| position.map(|coordinate| coordinate as u32))
+    let coordinate = |value: f64, limit: u32| {
+        if !(0.0..f64::from(limit)).contains(&value) {
+            return None;
+        }
+        value.to_u32()
+    };
+    Some([
+        coordinate(position[0], extent[0])?,
+        coordinate(position[1], extent[1])?,
+    ])
 }
 
 #[cfg(test)]
@@ -528,6 +526,12 @@ mod tests {
             assert_eq!(viewport_pixel(point, extent), None);
         }
         assert_eq!(viewport_pixel([0.0; 2], [0, 64]), None);
+        let edge = f64::from(u32::MAX);
+        assert_eq!(
+            viewport_pixel([edge.next_down(), 0.0], [u32::MAX, 1]),
+            Some([u32::MAX - 1, 0])
+        );
+        assert_eq!(viewport_pixel([edge, 0.0], [u32::MAX, 1]), None);
     }
 
     #[test]

@@ -12,6 +12,7 @@ readme = "README.md"
 publish = false
 
 [dependencies]
+num-traits.workspace = true
 anyhow = "1"
 bytemuck = { version = "1.25.0", features = ["derive"] }
 yarugc-engine = { path = "../yarugc-engine" }
