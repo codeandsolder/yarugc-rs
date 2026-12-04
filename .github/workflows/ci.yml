@@ -471,6 +471,13 @@ jobs:
           wasm-bindgen --target web --out-dir "$output" --out-name browser_gpu "$wasm"
           node yarugc/tests/browser/gpu.mjs "$output" "$(command -v google-chrome)"
 
+      # SwiftShader cannot supply the canvas swapchain used by this test.
+      - name: Install software Vulkan driver for inspection viewport
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary
+
       - name: Run inspection viewport GPU picking in Chromium
         run: |
           set -euo pipefail

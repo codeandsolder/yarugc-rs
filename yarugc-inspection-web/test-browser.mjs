@@ -3,7 +3,7 @@
 import {runBrowserTest} from "../.github/scripts/browser-test.mjs";
 
 const [directory,chromium="chromium"]=process.argv.slice(2);
-await runBrowserTest({directory,chromium,webgpu:"swiftshader",script:`
+await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
     const {default:init,create_viewport}=await import("/yarugc_inspection_web.js");
     await init();
     const canvas=document.createElement("canvas");
