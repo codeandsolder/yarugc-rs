@@ -183,10 +183,6 @@ impl InspectionViewport {
     ///
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Viewport dimensions and offsets are checked to be exactly representable in f32."
-    )]
     pub fn render(
         &mut self,
         width: u32,
@@ -223,29 +219,22 @@ impl InspectionViewport {
         }
         let camera = camera(state, self.orientation)?;
         let palette = [[0.56, 0.70, 0.89], [0.33, 0.82, 0.72], [0.72, 0.59, 0.92]];
-        let panel_viewport = |i: u32| {
-            let left = width * i / count;
-            let right = width * (i + 1) / count;
-            Viewport {
-                x: left as f32,
-                y: 0.,
-                width: (right - left) as f32,
-                height: height as f32,
-            }
-        };
-        let draw_panels = || {
-            indices.clone().zip(0..count).filter_map(|(index, i)| {
-                self.meshes[index]
-                    .as_ref()
-                    .map(|mesh| (index, mesh, panel_viewport(i)))
+        let panels = indices
+            .zip(0..count)
+            .filter_map(|(index, i)| {
+                self.meshes[index].as_ref().map(|mesh| {
+                    Viewport::horizontal_panel([width, height], count, i)
+                        .map(|viewport| (index, mesh, viewport))
+                })
             })
-        };
-        for (index, mesh, viewport) in draw_panels() {
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error)?;
+        for &(index, mesh, viewport) in &panels {
             InspectionRenderer::prepare(
                 &self.queue,
                 mesh,
                 camera,
-                viewport.width / viewport.height,
+                viewport.aspect(),
                 palette[index % palette.len()],
                 wireframe,
             )
@@ -264,7 +253,7 @@ impl InspectionViewport {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = self.attachments.begin(&mut encoder, &view, None);
-            for (_, mesh, viewport) in draw_panels() {
+            for (_, mesh, viewport) in panels {
                 self.renderer.draw(&mut pass, mesh, viewport);
             }
         }
