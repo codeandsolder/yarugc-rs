@@ -145,6 +145,7 @@ impl SceneAttachments {
 }
 
 /// A validated, positive viewport in pixels inside a presentation target.
+///
 /// Integer target coordinates are exact up to the binary32 pixel limit.
 /// Aspect fitting and subdivision use host precision until the final
 /// inward-bounded conversion to the GPU viewport ABI.
