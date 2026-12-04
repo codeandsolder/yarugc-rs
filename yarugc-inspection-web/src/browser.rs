@@ -554,12 +554,20 @@ impl InspectionViewport {
 
     /// Whether the settings modal owns input.
     #[must_use = "Route host input according to modal visibility."]
-    pub const fn settings_open(&self) -> bool {
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exported methods."
+    )]
+    pub fn settings_open(&self) -> bool {
         self.settings_open
     }
 
     /// Return the normalized startup snapshot and each subsequently accepted configuration.
-    pub const fn take_settings_update(&mut self) -> Option<String> {
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exported methods."
+    )]
+    pub fn take_settings_update(&mut self) -> Option<String> {
         self.updated_settings.take()
     }
 
