@@ -21,7 +21,7 @@ use crate::peniko::Gradient;
 use crate::properties::{BackwardColor, ContentColor, ForwardColor, HeatColor, StepInputStyle};
 use crate::theme;
 use crate::widgets::Label;
-use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, step_sum};
+use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, grid_index, grid_phase, step_sum};
 
 /// How much accidental sliding is allowed to still consider it a simple click.
 ///
@@ -432,13 +432,7 @@ fn snap_float(value: f64, snap: f64) -> f64 {
     let snapped = if index < EXACT_GRID_LIMIT {
         index.round() * snap
     } else {
-        let remainder = magnitude % snap;
-        let up = snap - remainder;
-        if remainder < up {
-            magnitude - remainder
-        } else {
-            magnitude + up
-        }
+        magnitude - grid_phase(0.0, magnitude, snap)
     };
     snapped.copysign(value)
 }
@@ -465,13 +459,20 @@ const fn adjacent_grid_by_remainder(value: f64, interval: f64, forward: bool) ->
 }
 
 fn float_step_count(base: f64, target: f64, step: f64) -> u64 {
-    let delta = target - base;
-    let count = if delta.is_finite() {
-        delta / step
+    nonnegative_steps(grid_index(base, target, step))
+}
+
+// Round to the nearest step, ties away from zero, without adding a bias
+// to the original signed tick count (which can overflow at either end).
+const fn round_ticks(ticks: i64, ticks_per_step: i64) -> i64 {
+    let quotient = ticks / ticks_per_step;
+    let remainder = ticks % ticks_per_step;
+    let threshold = ticks_per_step / 2 + ticks_per_step % 2;
+    if remainder.abs() >= threshold {
+        quotient + remainder.signum()
     } else {
-        base.mul_add(-0.5, target * 0.5) / (step * 0.5)
-    };
-    nonnegative_steps(count)
+        quotient
+    }
 }
 
 /// Implement `Steppable` for float types.
@@ -1001,7 +1002,7 @@ impl<T: Steppable> StepInput<T> {
     /// [`clamp_value`]: Self::clamp_value
     fn calculate_value(base: T, step: T, ticks: i64) -> T {
         // We round the ticks for smoother sliding and symmetry when going in both directions.
-        let step_count = ticks.saturating_add(TICKS_PER_STEP / 2 * ticks.signum()) / TICKS_PER_STEP;
+        let step_count = round_ticks(ticks, TICKS_PER_STEP);
         base.add_steps(step, step_count, None)
     }
 
@@ -2991,6 +2992,23 @@ mod tests {
     }
 
     #[test]
+    fn tick_rounding_matches_widened_reference_at_every_signed_boundary()
+    -> Result<(), std::num::TryFromIntError> {
+        for divisor in [1, 2, 3, 7, 10, i64::MAX] {
+            for anchor in [i64::MIN, -16, 0, 16, i64::MAX - 32] {
+                for offset in 0..=32 {
+                    let ticks = anchor + offset;
+                    let exact = (i128::from(ticks)
+                        + i128::from(divisor / 2) * i128::from(ticks.signum()))
+                        / i128::from(divisor);
+                    assert_eq!(round_ticks(ticks, divisor), i64::try_from(exact)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn update_ticks_integer_limits() {
         const TPS: i64 = TICKS_PER_STEP;
         // Expected value might be off by one due to rounding
@@ -3015,7 +3033,13 @@ mod tests {
         let min_effect = (i64::MIN / TPS).unsigned_abs();
 
         // Minimum possible distance
-        assert_update(is, i64::MIN, 0, Some(mid - min_effect), i64::MIN);
+        assert_update(
+            is,
+            i64::MIN,
+            0,
+            Some(mid - min_effect - rounding(i64::MIN)),
+            i64::MIN,
+        );
         // One step less than minimum
         assert_update(
             is,
@@ -3057,7 +3081,13 @@ mod tests {
             i64::MAX - TPS,
         );
         // Maximum possible distance
-        assert_update(is, i64::MAX, 0, Some(mid + max_effect), i64::MAX);
+        assert_update(
+            is,
+            i64::MAX,
+            0,
+            Some(mid + max_effect + rounding(i64::MAX)),
+            i64::MAX,
+        );
     }
 
     #[test]
