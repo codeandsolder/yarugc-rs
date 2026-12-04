@@ -3,7 +3,7 @@
 import {runBrowserTest} from "../.github/scripts/browser-test.mjs";
 
 const [directory,chromium="chromium"]=process.argv.slice(2);
-await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
+await runBrowserTest({directory,chromium,webgpu:"swiftshader",script:`
     const {default:init,create_viewport}=await import("/yarugc_inspection_web.js");
     await init();
     const canvas=document.createElement("canvas");
@@ -98,6 +98,13 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         await hit(84.99,128,0,0,"last pixel of first panel");
         await hit(85,128,1,0,"first pixel of second panel");
         assert(await viewport.pick(257,128)===undefined,"odd-width right edge outside");
+        viewport.set_mesh(1,new Float32Array(),new Uint32Array(),0);
+        render(-1);
+        const emptyPick=viewport.pick(106,136);
+        const currentPick=viewport.pick(235,136);
+        assert(await emptyPick===undefined,"superseded empty panel pick escaped");
+        assert((await currentPick)?.[1]===34,"empty panel supersession lost latest pick");
+        await hit(106,136,1,0,"empty panel miss");
         render(2);
         await hit(64,153,2,33,"active panel index retained in full viewport");
         const oldFramePick=viewport.pick(64,153);

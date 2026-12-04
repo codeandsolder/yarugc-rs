@@ -220,17 +220,21 @@ impl InspectionViewport {
         let hit = move |group: u32| -> JsValue {
             Array::of2(&JsValue::from(panel_id), &JsValue::from(group)).into()
         };
-        let Some(mesh) = self.meshes[panel].as_ref() else {
-            return Ok(Promise::resolve(&hit(0)));
-        };
-        let pending = self
-            .renderer
-            .request_pick(&self.device, &self.queue, mesh, frame.camera, query)
+        let pending = self.meshes[panel]
+            .as_ref()
+            .map(|mesh| {
+                self.renderer
+                    .request_pick(&self.device, &self.queue, mesh, frame.camera, query)
+            })
+            .transpose()
             .map_err(error)?;
         let epoch = Rc::clone(&self.selection_epoch);
         let requested = epoch.get();
         Ok(future_to_promise(async move {
-            let result = pending.read().await;
+            let result = match pending {
+                Some(pending) => pending.read().await,
+                None => Ok(0),
+            };
             if epoch.get() == requested {
                 result.map(hit).map_err(error)
             } else {

@@ -227,6 +227,13 @@ impl PendingPick {
     ///
     /// # Errors
     /// Reports failed or disconnected mappings.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::future_not_send,
+            reason = "WebGPU buffer mappings are confined to the JavaScript thread"
+        )
+    )]
     pub fn read(self) -> impl Future<Output = std::io::Result<u32>> {
         self.0.read(decode_group)
     }
