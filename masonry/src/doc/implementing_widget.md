@@ -67,6 +67,7 @@ First, let's create our struct:
 use masonry::kurbo::Size;
 use masonry::peniko::Color;
 
+#[derive(Debug)]
 struct ColorRectangle {
     color: Color,
 }
@@ -98,23 +99,17 @@ impl Widget for ColorRectangle {
     type Action = ColorRectanglePress;
 
     fn on_pointer_event(&mut self, ctx: &mut EventCtx<'_>, _props: &mut PropertiesMut<'_>, event: &PointerEvent) {
-        match event {
-            PointerEvent::Down(_) => {
-                ctx.submit_action::<Self::Action>(ColorRectanglePress);
-            }
-            _ => {},
+        if matches!(event, PointerEvent::Down(_)) {
+            ctx.submit_action::<Self::Action>(ColorRectanglePress);
         }
     }
 
     fn on_text_event(&mut self, _ctx: &mut EventCtx<'_>, _props: &mut PropertiesMut<'_>, _event: &TextEvent) {}
 
     fn on_access_event(&mut self, ctx: &mut EventCtx<'_>, _props: &mut PropertiesMut<'_>, event: &AccessEvent) {
-            match event.action {
-                accesskit::Action::Click => {
-                    ctx.submit_action::<Self::Action>(ColorRectanglePress);
-                }
-                _ => {}
-            }
+        if matches!(event.action, accesskit::Action::Click) {
+            ctx.submit_action::<Self::Action>(ColorRectanglePress);
+        }
     }
 
     // ...
@@ -388,11 +383,8 @@ impl Widget for ColorRectangle {
     // ...
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::HoveredChanged(_) => {
-                ctx.request_render();
-            }
-            _ => {}
+        if matches!(event, Update::HoveredChanged(_)) {
+            ctx.request_render();
         }
     }
 

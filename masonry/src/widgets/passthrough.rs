@@ -37,6 +37,7 @@ use crate::core::{NewWidget, NoAction, Widget, WidgetId, WidgetPod};
 /// [`Dimensions`]: crate::properties::Dimensions
 /// [`Dimensions::fixed`]: crate::properties::Dimensions::fixed
 /// [`Dimensions::MAX`]: crate::properties::Dimensions::MAX
+#[derive(Debug)]
 pub struct Passthrough {
     inner: WidgetPod<dyn Widget>,
 }

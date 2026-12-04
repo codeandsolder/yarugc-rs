@@ -61,32 +61,147 @@ mod tests {
         },
     };
 
+    use yarugc_engine::device::{
+        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+    };
+
     fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        Ok(pollster::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor::default()),
-        )?)
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        Ok(pollster::block_on(DeviceRequest::default().open(&adapter))?)
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn native_adapter_and_device_requirements_are_enforced() -> Result<()> {
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        let info = adapter.get_info();
+        let named = pollster::block_on(instance.select(
+            AdapterSelection::Name(&info.name),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        assert_eq!(named.get_info().name, info.name);
+        assert!(
+            pollster::block_on(instance.select(
+                AdapterSelection::Name(""),
+                None,
+                wgpu::Features::empty()
+            ))
+            .is_err()
+        );
+        let request = DeviceRequest {
+            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            maximum_buffer_capacity: true,
+            ..Default::default()
+        };
+        let (device, _) = pollster::block_on(request.open(&adapter))?;
+        assert_eq!(
+            device.limits().max_buffer_size,
+            adapter.limits().max_buffer_size
+        );
+        assert_eq!(
+            device.limits().max_storage_buffer_binding_size,
+            adapter.limits().max_storage_buffer_binding_size
+        );
+        assert_eq!(
+            device.features().contains(ENCODER_TIMESTAMPS),
+            adapter.features().contains(ENCODER_TIMESTAMPS)
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn texture_readback_preserves_subregion_layers_and_reuse() -> Result<()> {
+        use yarugc_engine::readback::TextureReadback;
+        let (device, queue) = vulkan_device()?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("readback fixture"),
+            size: wgpu::Extent3d {
+                width: 10,
+                height: 8,
+                depth_or_array_layers: 3,
+            },
+            mip_level_count: 2,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Uint,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let extent = wgpu::Extent3d {
+            width: 3,
+            height: 2,
+            depth_or_array_layers: 2,
+        };
+        let source = wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 1,
+            origin: wgpu::Origin3d { x: 1, y: 1, z: 1 },
+            aspect: wgpu::TextureAspect::All,
+        };
+        let readback = TextureReadback::new(&device, source, extent)?;
+        assert!(
+            TextureReadback::new(&device, source, wgpu::Extent3d { width: 5, ..extent }).is_err()
+        );
+        for seed in [0_u8, 48] {
+            let pixels = (seed..seed + 48).collect::<Vec<_>>();
+            queue.write_texture(
+                source,
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(12),
+                    rows_per_image: Some(2),
+                },
+                extent,
+            );
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            readback.record(&mut encoder);
+            queue.submit([encoder.finish()]);
+            readback.begin()?.wait(&device, |rows| {
+                assert_eq!(rows.rows().len(), 4);
+                let (expected_rows, remainder) = pixels.as_chunks::<12>();
+                assert!(remainder.is_empty(), "texture contains complete rows");
+                for (actual, expected) in rows.rows().zip(expected_rows) {
+                    assert_eq!(actual, expected);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     #[test]
     #[ignore = "requires Vulkan timestamps"]
     fn timestamp_ring_reservations_release_and_preserve_metadata() -> Result<()> {
         use yarugc_engine::timing::{TimestampRing, timestamp_buffers};
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::TIMESTAMP_QUERY
-                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            ENCODER_TIMESTAMPS,
+        ))?;
+        let (device, queue) = pollster::block_on(
+            DeviceRequest {
+                descriptor: wgpu::DeviceDescriptor {
+                    required_features: ENCODER_TIMESTAMPS,
+                    ..Default::default()
+                },
                 ..Default::default()
-            }))?;
+            }
+            .open(&adapter),
+        )?;
         assert!(
             timestamp_buffers(&device, 0, "invalid").is_err(),
             "zero queries rejected"
@@ -947,19 +1062,31 @@ mod tests {
             eye: [0.0, 0.0, -1.0],
         };
         let selection = [2, 0, 1];
-        mesh.select(&queue, &selection, view)?;
+        mesh.select(&queue, &selection, Some(view))?;
         let commands = read_commands(&device, &queue, &mesh)?;
         assert_eq!(
             commands,
             [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [0, 1, 3, 0, 0]],
             "wide cone intersects the visible hemisphere; only the narrow back-facing cluster may be rejected"
         );
+        mesh.set_view(&queue, None)?;
+        assert_eq!(
+            read_commands(&device, &queue, &mesh)?,
+            [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [3, 1, 3, 0, 0]],
+            "unculled command generation preserves all selected ranges"
+        );
+        mesh.set_view(&queue, Some(view))?;
+        assert_eq!(
+            read_commands(&device, &queue, &mesh)?,
+            commands,
+            "re-enabling culling restores the previous visibility without changing the cut"
+        );
         mesh.set_view(
             &queue,
-            CullView {
+            Some(CullView {
                 eye: [0.0, 0.0, 1.0],
                 ..view
-            },
+            }),
         )?;
         let commands = read_commands(&device, &queue, &mesh)?;
         assert_eq!(
@@ -968,7 +1095,7 @@ mod tests {
             "front-facing view must preserve all selected ranges and their ordering"
         );
         assert!(
-            mesh.select(&queue, &[3], view).is_err(),
+            mesh.select(&queue, &[3], Some(view)).is_err(),
             "invalid cut must not overwrite the current selection"
         );
         assert_eq!(
@@ -976,7 +1103,7 @@ mod tests {
             3,
             "rejected update must retain the previous cut"
         );
-        mesh.select(&queue, &[], view)?;
+        mesh.select(&queue, &[], Some(view))?;
         assert_eq!(
             mesh.selected_count(),
             0,
@@ -998,7 +1125,7 @@ mod tests {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        mesh.encode_cull(&mut encoder);
+        mesh.encode_commands(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
         queue.submit([encoder.finish()]);
         Ok(PendingMap::begin(&staging, 0..size)?.wait(device, |bytes| {

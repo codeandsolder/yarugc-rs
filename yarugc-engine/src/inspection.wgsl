@@ -3,6 +3,7 @@ struct View {
     y: vec4f,
     z: vec4f,
     color: vec4f,
+    pick_window: vec4f,
     previous_x: vec4f,
     previous_y: vec4f,
     previous_z: vec4f,
@@ -10,6 +11,7 @@ struct View {
 }
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> selected: array<u32>;
+@group(0) @binding(2) var<storage, read> triangle_groups: array<u32>;
 
 struct Output {
     @builtin(position) position: vec4f,
@@ -20,17 +22,22 @@ struct Output {
     @location(4) previous: vec3f,
 }
 
-@vertex
-fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) group: u32,
-      @builtin(vertex_index) i: u32) -> Output {
+fn clip_position(p: vec3f) -> vec4f {
     let h = vec4f(p, 1.0);
+    return vec4f(dot(view.x,h),dot(view.y,h),dot(view.z,h),1.0);
+}
+
+@vertex
+fn vs(@location(0) p: vec3f, @location(1) n: vec3f,
+      @builtin(vertex_index) i: u32) -> Output {
     var out: Output;
-    out.current = vec3f(dot(view.x,h), dot(view.y,h), dot(view.z,h));
+    out.current = clip_position(p).xyz;
+    let h = vec4f(p, 1.0);
     out.previous = vec3f(dot(view.previous_x,h), dot(view.previous_y,h), dot(view.previous_z,h));
     out.position = vec4f(out.current.xy + view.jitter.xy, out.current.z, 1.0);
     out.normal = vec3f(dot(normalize(view.x.xyz),n), dot(normalize(view.y.xyz),n), dot(normalize(view.z.xyz),n));
     out.bary = vec3f(select(0.0,1.0,i % 3u == 0u),select(0.0,1.0,i % 3u == 1u),select(0.0,1.0,i % 3u == 2u));
-    out.group = group;
+    out.group = triangle_groups[i / 3u];
     return out;
 }
 
@@ -68,4 +75,23 @@ fn fs_temporal(input: Output, @builtin(front_facing) front: bool) -> TemporalOut
     let previous_depth = select(0.0, input.previous.z + 1.0,
         view.jitter.z > 0.5 && input.previous.z >= 0.0 && input.previous.z <= 1.0);
     return TemporalOutput(shade(input, front), vec4f(delta, previous_depth, input.current.z + 1.0));
+}
+
+struct PickOutput {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) group: u32,
+}
+
+@vertex
+fn vs_pick(@location(0) p: vec3f,@builtin(vertex_index) i: u32) -> PickOutput {
+    let clip = clip_position(p);
+    var out: PickOutput;
+    out.position = vec4f((clip.xy - view.pick_window.xy)*view.pick_window.zw,clip.zw);
+    out.group = triangle_groups[i / 3u];
+    return out;
+}
+
+@fragment
+fn fs_pick(input: PickOutput) -> @location(0) u32 {
+    return input.group;
 }

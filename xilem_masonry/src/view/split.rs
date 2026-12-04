@@ -80,6 +80,22 @@ pub struct Split<ChildA, ChildB, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<ChildA, ChildB, State, Action> std::fmt::Debug for Split<ChildA, ChildB, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Split")
+            .field("axis", &self.axis)
+            .field("point", &self.point)
+            .field("min_lengths", &self.min_lengths)
+            .field("bar_thickness", &self.bar_thickness)
+            .field("min_bar_area", &self.min_bar_area)
+            .field("solid_bar", &self.solid_bar)
+            .field("draggable", &self.draggable)
+            .field("child1_type", &std::any::type_name::<ChildA>())
+            .field("child2_type", &std::any::type_name::<ChildB>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<ChildA, ChildB, State, Action> Split<ChildA, ChildB, State, Action> {
     /// Set the split axis.
     ///

@@ -8,14 +8,19 @@ use crate::core::{MessageCtx, MessageResult, ViewId, ViewPathTracker};
 use crate::{ViewCtx, WidgetView};
 
 /// State for a dynamically present child, including its incarnation in the routing path.
-#[doc(hidden)]
-#[expect(
-    unnameable_types,
-    reason = "Associated view state is an implementation detail."
-)]
 pub struct OptionalChildState<T> {
     state: Option<T>,
     generation: u64,
+}
+
+impl<T> std::fmt::Debug for OptionalChildState<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OptionalChildState")
+            .field("state_type", &std::any::type_name::<T>())
+            .field("has_state", &self.state.is_some())
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) trait OptionalChildParent: Widget + FromDynWidget {
@@ -215,7 +220,10 @@ mod tests {
                 ),
                 "an old asynchronous message must not reach the new child"
             );
-            assert_eq!(count, 0);
+            assert_eq!(
+                count, 0,
+                "old generation must not invoke the current child callback"
+            );
             assert!(
                 matches!(
                     state.message(Some(&view), &mut send(new_path), &mut element, &mut count),
@@ -223,7 +231,10 @@ mod tests {
                 ),
                 "the current generation must still receive actions"
             );
-            assert_eq!(count, 1);
+            assert_eq!(
+                count, 1,
+                "current generation invokes the callback exactly once"
+            );
         })
         .unwrap();
     }

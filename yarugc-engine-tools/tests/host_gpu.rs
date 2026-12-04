@@ -83,7 +83,12 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
         "retained leases cannot be overwritten"
     );
     let bytes = readback(device, queue, &published)?;
-    for (index, chunk) in bytes.chunks_exact(SLOT_BYTES).enumerate() {
+    let (slots, remainder) = bytes.as_chunks::<SLOT_BYTES>();
+    assert!(
+        remainder.is_empty(),
+        "readback contains only complete slots"
+    );
+    for (index, chunk) in slots.iter().enumerate() {
         let value = u32::try_from(index)? * 10;
         assert_eq!(
             &chunk[..12],
@@ -128,22 +133,50 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
 }
 
 fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    device_with_features(wgpu::Features::empty())
+}
+
+fn device_with_features(
+    features: wgpu::Features,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    device_with_trace_arrays(features, false)
+}
+
+fn device_with_trace_arrays(
+    features: wgpu::Features,
+    arrays: bool,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let mut required_features =
+        LeasePlacement::optional_features(&adapter) | (features & adapter.features());
+    let mut required_limits = wgpu::Limits::default();
+    if arrays {
+        required_features |= yarugc_engine::trace::TraceCapture::optional_features(&adapter);
+        yarugc_engine::trace::TraceCapture::configure_limits(&adapter, &mut required_limits);
+    }
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: LeasePlacement::optional_features(&adapter),
+        required_features,
+        required_limits,
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
 }
 
+#[path = "support/inspection.rs"]
+mod inspection;
+
 #[path = "support/direct_trace.rs"]
 mod direct_trace;
+#[path = "support/gpu_trace.rs"]
+mod gpu_trace;
 #[path = "support/trace_geometry.rs"]
 mod trace_geometry;
+#[path = "support/trace_session.rs"]
+mod trace_session;
 
 #[test]
 #[ignore = "requires a working wgpu adapter"]

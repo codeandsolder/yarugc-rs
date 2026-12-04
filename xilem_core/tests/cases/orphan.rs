@@ -4,14 +4,11 @@
 //! Test for the behaviour of [`OrphanView<V, State, Action>`] where `V` is a view that suffers from the orphan rules.
 //! This is more of a showcase how to use the `OrphanView` than a real test, as its implementation is trivial.
 //!
-//! This is an integration test so that it can use the infrastructure in [`common`].
-
-#![expect(clippy::missing_assert_message, reason = "Deferred: Noisy")]
+//! This is an integration test so that it can use the infrastructure in [`crate::common`].
 
 use xilem_core::{MessageCtx, MessageResult, Mut, OrphanView, View, ViewPathTracker};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 /// Simple string view that increments its "generation", when it has changed.
 /// This is more for documentation purposes then an actual test
@@ -44,7 +41,11 @@ impl<State: 'static, Action> OrphanView<&'static str, State, Action> for TestCtx
         element: Mut<'_, Self::OrphanElement>,
         _app_state: &mut State,
     ) {
-        assert_eq!(&*element.view_path, ctx.view_path());
+        assert_eq!(
+            &*element.view_path,
+            ctx.view_path(),
+            "Lifecycle must run at the element's recorded path"
+        );
 
         let old_generation = *generation;
 
@@ -85,7 +86,11 @@ fn str_as_orphan_view() {
     let (mut element, mut generation) = View::<(), (), TestCtx>::build(&view1, &mut ctx, &mut ());
 
     let view2 = "This string is now an updated view";
-    assert_eq!(element.operations[0], Operation::Build(0));
+    assert_eq!(
+        element.operations[0],
+        Operation::Build(0),
+        "Initial orphan build starts at generation zero"
+    );
     View::<(), (), TestCtx>::rebuild(
         &view1,
         &view2,
@@ -94,7 +99,15 @@ fn str_as_orphan_view() {
         &mut element,
         &mut (),
     );
-    assert_eq!(element.operations[1], Operation::Rebuild { from: 0, to: 1 });
+    assert_eq!(
+        element.operations[1],
+        Operation::Rebuild { from: 0, to: 1 },
+        "Changing the string must advance its generation"
+    );
     View::<(), (), TestCtx>::teardown(&view1, &mut generation, &mut ctx, &mut element);
-    assert_eq!(element.operations[2], Operation::Teardown(1));
+    assert_eq!(
+        element.operations[2],
+        Operation::Teardown(1),
+        "Teardown must use the current generation"
+    );
 }

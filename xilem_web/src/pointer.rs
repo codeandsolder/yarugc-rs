@@ -29,10 +29,12 @@ pub struct Pointer<V, T, A, F> {
     phantom: PhantomData<fn() -> (T, A)>,
 }
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+crate::core::impl_view_debug!(Pointer<V, T, A, F> {
+    types { child_type: V, callback_type: F }
+    fields {  }
+});
+
+/// Retained pointer registrations and active gestures for a pointer view.
 pub struct PointerState<S> {
     listeners: Option<[EventListener; 5]>,
     registration: Rc<()>,
@@ -40,11 +42,24 @@ pub struct PointerState<S> {
     child_state: S,
 }
 
+impl<S> std::fmt::Debug for PointerState<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PointerState")
+            .field("child_state_type", &std::any::type_name::<S>())
+            .field("has_listeners", &self.listeners.is_some())
+            .field("active_pointers", &self.active.len())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 /// A message representing a pointer event.
 pub enum PointerMsg {
+    /// A pointer begins an interaction.
     Down(PointerDetails),
+    /// A pointer changes position or button state.
     Move(PointerDetails),
+    /// A pointer ends an active interaction.
     Up(PointerDetails),
     /// A started gesture was cancelled or lost its capture.
     Cancel(PointerDetails),
@@ -87,10 +102,13 @@ impl PointerMsg {
 #[derive(Clone, Copy, Debug)]
 /// Details of a pointer event.
 pub struct PointerDetails {
+    /// Browser-assigned pointer identifier.
     pub id: i32,
+    /// Button whose state changed, or -1 when no button changed.
     pub button: i16,
     /// All currently pressed buttons, using the DOM `MouseEvent.buttons` bitmask.
     pub buttons: u16,
+    /// Position in viewport CSS pixels.
     pub position: Point,
 }
 
@@ -146,7 +164,7 @@ fn track_pointer(active: &mut Vec<PointerDetails>, event: PointerMsg) -> Option<
     Some(event)
 }
 
-pub fn pointer<T: 'static, A, F: Fn(&mut T, PointerMsg), V: Element<T, A>>(
+pub(crate) fn pointer<T: 'static, A, F: Fn(&mut T, PointerMsg), V: Element<T, A>>(
     child: V,
     callback: F,
 ) -> Pointer<V, T, A, F> {
@@ -324,23 +342,51 @@ mod tests {
         let mut active = Vec::new();
         let first = details(1, 1);
         let second = details(2, 2);
-        assert!(track_pointer(&mut active, PointerMsg::Down(first)).is_some());
-        assert!(track_pointer(&mut active, PointerMsg::Down(second)).is_some());
+        assert!(
+            track_pointer(&mut active, PointerMsg::Down(first)).is_some(),
+            "first pointer press is accepted"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Down(second)).is_some(),
+            "second pointer press is accepted independently"
+        );
         let moved = PointerDetails {
             position: Point::new(20.0, 30.0),
             buttons: 3,
             ..first
         };
-        assert!(track_pointer(&mut active, PointerMsg::Move(moved)).is_some());
+        assert!(
+            track_pointer(&mut active, PointerMsg::Move(moved)).is_some(),
+            "moving an active pointer updates its last position"
+        );
         let cancelled = track_pointer(&mut active, PointerMsg::Cancel(first));
         assert!(
-            matches!(cancelled, Some(PointerMsg::Cancel(p)) if p.buttons == 0 && p.position == moved.position)
+            matches!(cancelled, Some(PointerMsg::Cancel(p)) if p.buttons == 0 && p.position == moved.position),
+            "cancellation uses the latest tracked position and clears buttons"
         );
-        assert!(track_pointer(&mut active, PointerMsg::Cancel(first)).is_none());
-        assert!(track_pointer(&mut active, PointerMsg::Up(first)).is_none());
-        assert!(track_pointer(&mut active, PointerMsg::Up(second)).is_some());
-        assert!(track_pointer(&mut active, PointerMsg::Cancel(second)).is_none());
-        assert!(active.is_empty());
-        assert!(track_pointer(&mut active, PointerMsg::Move(first)).is_some());
+        assert!(
+            track_pointer(&mut active, PointerMsg::Cancel(first)).is_none(),
+            "repeated cancellation must be ignored"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Up(first)).is_none(),
+            "release after cancellation must be ignored"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Up(second)).is_some(),
+            "the other pointer is still active"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Cancel(second)).is_none(),
+            "cancellation after release must be ignored"
+        );
+        assert!(
+            active.is_empty(),
+            "both terminal events remove their pointers"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Move(first)).is_some(),
+            "hover movement remains valid after cancellation"
+        );
     }
 }

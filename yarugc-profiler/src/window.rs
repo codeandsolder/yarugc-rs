@@ -15,7 +15,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use yarugc::masonry_imaging::texture_render::Renderer;
-use yarugc_engine::{gpu_work::GpuContext, profiler::Capture};
+use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 
@@ -139,7 +139,7 @@ impl ProfilerWindow {
         gpu: GpuContext<'_>,
         imaging: &mut Renderer,
         font: &FontData,
-        capture: Capture,
+        capture: TraceCapture,
         mut options: PanelOptions,
     ) -> Result<Self> {
         let size = target.window.inner_size();
@@ -199,7 +199,9 @@ impl ProfilerWindow {
     pub fn request_refresh(&self, now: Instant) -> Option<Instant> {
         if self.occluded
             || self.panel.view().extent.contains(&0)
-            || (!self.configure && self.displayed == Some(self.snapshot()))
+            || (!self.configure
+                && self.displayed == Some(self.snapshot())
+                && !self.panel.inspection_pending())
         {
             return None;
         }
@@ -212,7 +214,7 @@ impl ProfilerWindow {
 
     fn snapshot(&self) -> (u64, bool) {
         (
-            self.panel.history().revision(),
+            self.panel.capture().revision(),
             self.panel.capture().recording(),
         )
     }
@@ -226,6 +228,12 @@ impl ProfilerWindow {
 
     fn resize(&mut self, width: u32, height: u32) {
         self.panel.resize([width, height]);
+        if self
+            .cursor
+            .is_some_and(|point| !self.panel.view().contains(point))
+        {
+            self.clear_pointer();
+        }
         if width != 0 && height != 0 {
             self.target.config.width = width;
             self.target.config.height = height;
@@ -253,21 +261,10 @@ impl ProfilerWindow {
             }
             WindowEvent::Occluded(value) => self.occluded = *value,
             WindowEvent::CursorMoved { position, .. } => {
-                let point = [pixel(position.x), pixel(position.y)];
-                if let Some((last, moved)) = &mut self.drag
-                    && (*moved || last[0].abs_diff(point[0]) >= 3)
-                {
-                    self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
-                    *last = point;
-                    *moved = true;
-                }
-                self.cursor = Some(point);
-                self.panel.hover(self.cursor);
+                self.pointer_moved([position.x, position.y]);
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
-                self.cursor = None;
-                self.drag = None;
-                self.panel.hover(None);
+                self.clear_pointer();
             }
             WindowEvent::MouseInput {
                 state,
@@ -287,7 +284,7 @@ impl ProfilerWindow {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
                     MouseScrollDelta::PixelDelta(point) => point.y,
                 };
-                if dy != 0.0 {
+                if dy.is_finite() && dy != 0.0 {
                     let x = self
                         .cursor
                         .map_or_else(|| self.panel.view().extent[0] / 2, |p| p[0]);
@@ -308,6 +305,28 @@ impl ProfilerWindow {
         }
         self.request_redraw();
         Ok(WindowAction::Continue)
+    }
+
+    fn clear_pointer(&mut self) {
+        self.cursor = None;
+        self.drag = None;
+        self.panel.hover(None);
+    }
+
+    fn pointer_moved(&mut self, position: [f64; 2]) {
+        let Some(point) = viewport_pixel(position, self.panel.view().extent) else {
+            self.clear_pointer();
+            return;
+        };
+        if let Some((last, moved)) = &mut self.drag
+            && (*moved || last[0].abs_diff(point[0]) >= 3)
+        {
+            self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
+            *last = point;
+            *moved = true;
+        }
+        self.cursor = Some(point);
+        self.panel.hover(self.cursor);
     }
 
     fn handle_key(&mut self, event: &KeyEvent) -> Result<()> {
@@ -341,7 +360,7 @@ impl ProfilerWindow {
         } else {
             match &event.logical_key {
                 Key::Named(NamedKey::Space) if !event.repeat => {
-                    self.panel.toggle_recording();
+                    self.panel.toggle_recording()?;
                 }
                 Key::Named(NamedKey::Home) => self.panel.reset_view(),
                 Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
@@ -350,6 +369,9 @@ impl ProfilerWindow {
                 Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
                 Key::Character(c) if c.eq_ignore_ascii_case("f") => {
                     self.panel.follow_live();
+                }
+                Key::Character(c) if c.eq_ignore_ascii_case("h") => {
+                    self.panel.fit_history();
                 }
                 Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
                 Key::Character(c) if c.eq_ignore_ascii_case("b") => {
@@ -375,22 +397,40 @@ impl ProfilerWindow {
         Ok(())
     }
 
-    /// Render directly into the swapchain with no blocking device poll.
+    /// Finish one host frame, drawing the previous completed history when due.
+    ///
+    /// When the overlay presents, append capture publication to its existing
+    /// command encoder. If presentation is skipped, publish the trace alone.
+    /// The caller must not finish the same host frame again.
     ///
     /// # Errors
-    /// Reports resource preparation errors or unrecoverable surface loss.
-    pub fn redraw(&mut self, mode: OverlayMode) -> Result<()> {
+    /// Reports capture, resource preparation or surface failures.
+    pub fn finish_host_frame(&mut self) -> Result<()> {
+        if !self.redraw(OverlayMode::Frame)? {
+            self.panel.capture().finish_frame()?;
+        }
+        Ok(())
+    }
+
+    fn redraw(&mut self, mode: OverlayMode) -> Result<bool> {
         if self.occluded || self.panel.view().extent.contains(&0) {
-            return Ok(());
+            return Ok(false);
         }
         let now = Instant::now();
         let snapshot = self.snapshot();
         if mode == OverlayMode::Frame
-            && (!self.cadence.due(now) || (!self.configure && self.displayed == Some(snapshot)))
+            && (!self.cadence.due(now)
+                || (!self.configure
+                    && self.displayed == Some(snapshot)
+                    && !self.panel.inspection_pending()))
         {
-            return Ok(());
+            return Ok(false);
         }
-        puffin::profile_scope_if!(mode == OverlayMode::Frame, "Profiler window");
+        let timing = if mode == OverlayMode::Frame {
+            trace_scope_guard!("Profiler window encode")
+        } else {
+            None
+        };
         if self.configure {
             self.target
                 .surface
@@ -405,12 +445,12 @@ impl ProfilerWindow {
             }
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
                 self.cadence.defer(Instant::now());
-                return Ok(());
+                return Ok(false);
             }
             CurrentSurfaceTexture::Outdated => {
                 self.configure = true;
                 self.cadence.defer(Instant::now());
-                return Ok(());
+                return Ok(false);
             }
             other => anyhow::bail!("profiler swapchain failed: {other:?}"),
         };
@@ -438,33 +478,57 @@ impl ProfilerWindow {
             }),
             mode,
         )?;
+        drop(timing);
         if mode == OverlayMode::Frame {
-            self.panel.capture().resolve_gpu(&mut encoder);
+            self.panel.capture().submit_frame(encoder)?;
+        } else {
+            self.queue.submit([encoder.finish()]);
         }
-        self.queue.submit([encoder.finish()]);
+        self.panel.after_submit()?;
         self.target.window.pre_present_notify();
         self.queue.present(frame);
         self.displayed = Some(snapshot);
         self.cadence.presented(now, mode);
-        Ok(())
+        Ok(true)
     }
 }
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "The physical pointer position is clamped to the unsigned pixel domain."
+    reason = "Select the containing integer pixel after validating the viewport."
 )]
 #[expect(
     clippy::cast_sign_loss,
-    reason = "The physical pointer position is clamped to the unsigned pixel domain."
+    reason = "Only coordinates inside the nonnegative physical viewport are converted."
 )]
-fn pixel(value: f64) -> u32 {
-    value.clamp(0.0, f64::from(u32::MAX)) as u32
+fn viewport_pixel(position: [f64; 2], extent: [u32; 2]) -> Option<[u32; 2]> {
+    position
+        .into_iter()
+        .zip(extent)
+        .all(|(coordinate, limit)| (0.0..f64::from(limit)).contains(&coordinate))
+        .then(|| position.map(|coordinate| coordinate as u32))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_coordinates_are_never_clamped_into_the_viewport() {
+        let extent = [128, 64];
+        assert_eq!(viewport_pixel([0.0, 0.0], extent), Some([0, 0]));
+        assert_eq!(viewport_pixel([127.999, 63.999], extent), Some([127, 63]));
+        for point in [
+            [-0.01, 0.0],
+            [128.0, 0.0],
+            [0.0, 64.0],
+            [f64::NAN, 1.0],
+            [1.0, f64::INFINITY],
+        ] {
+            assert_eq!(viewport_pixel(point, extent), None);
+        }
+        assert_eq!(viewport_pixel([0.0; 2], [0, 64]), None);
+    }
 
     #[test]
     fn frame_cadence_preserves_phase_and_inspection_resets_it() {

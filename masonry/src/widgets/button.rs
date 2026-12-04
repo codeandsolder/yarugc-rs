@@ -27,6 +27,7 @@ use crate::widgets::Label;
     include_doc_path!("screenshots/button_hello.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Button {
     child: WidgetPod<dyn Widget>,
     activation: Activation,

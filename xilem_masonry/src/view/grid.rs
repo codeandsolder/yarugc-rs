@@ -44,7 +44,7 @@ pub use masonry::widgets::{GridParams, GridTrackSize};
 /// .gap(GRID_GAP)
 /// # ;
 /// ```
-/// Also see Calculator example [here](https://github.com/linebender/xilem/blob/main/xilem/examples/calc.rs) to learn more about grid layout.
+/// Also see Calculator example [here](https://github.com/codeandsolder/yarugc-rs/blob/main/xilem/examples/shared/calc.rs) to learn more about grid layout.
 pub fn grid<State: 'static, Action, Seq: GridSequence<State, Action>>(
     sequence: Seq,
 ) -> Grid<Seq, (), (), State, Action> {
@@ -79,6 +79,11 @@ pub struct Grid<Seq, Col, Row, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(Grid<Seq, Col, Row, State, Action> {
+    types { sequence_type: Seq, columns_type: Col, rows_type: Row }
+    fields {  }
+});
+
 impl<Seq, Col, Row, State, Action> Grid<Seq, Col, Row, State, Action> {
     /// Sets the column widths. See [`GridTrackSize`] for more info.
     pub fn columns<NewCol>(self, columns: NewCol) -> Grid<Seq, NewCol, Row, State, Action> {
@@ -107,7 +112,7 @@ mod hidden {
     #[doc(hidden)]
     #[expect(
         unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
+        reason = "Only the built-in grid track compositions and repeat_tracks are intended to implement this sealed trait."
     )]
     pub trait GridTracks {
         fn to_tracks(&self) -> impl Iterator<Item = GridTrackSize>;
@@ -354,6 +359,7 @@ pub trait GridExt<State: 'static, Action>: WidgetView<State, Action> {
 impl<State: 'static, Action, V: WidgetView<State, Action>> GridExt<State, Action> for V {}
 
 /// A child widget within a [`Grid`] view.
+#[derive(Debug)]
 pub struct GridElement {
     /// The child widget.
     child: Pod<dyn Widget>,
@@ -362,6 +368,7 @@ pub struct GridElement {
 }
 
 /// A mutable reference to a [`GridElement`], used internally by Xilem traits.
+#[derive(Debug)]
 pub struct GridElementMut<'w> {
     parent: WidgetMut<'w, widgets::Grid>,
     idx: usize,
@@ -375,6 +382,11 @@ pub struct GridItem<V, State, Action> {
     params: GridParams,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
+
+crate::core::impl_view_debug!(GridItem<V, State, Action> {
+    types { view_type: V }
+    fields { params }
+});
 
 /// Creates a [`GridItem`] from a view and [`GridParams`].
 pub fn grid_item<V, State, Action>(view: V, params: GridParams) -> GridItem<V, State, Action>

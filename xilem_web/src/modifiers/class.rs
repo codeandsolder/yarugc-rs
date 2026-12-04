@@ -19,7 +19,9 @@ type CowStr = std::borrow::Cow<'static, str>;
 ///
 /// It's used in [`Classes`].
 pub enum ClassModifier {
+    /// Add the named class to the element.
     Add(CowStr),
+    /// Remove the named class from the element.
     Remove(CowStr),
 }
 
@@ -93,6 +95,17 @@ pub struct Classes {
     modifiers: Vec<ClassModifier>,
     idx: usize,
     dirty: bool,
+}
+
+impl Debug for Classes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Classes")
+            .field("class_count", &self.names.len())
+            .field("modifier_count", &self.modifiers.len())
+            .field("idx", &self.idx)
+            .field("dirty", &self.dirty)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Classes {

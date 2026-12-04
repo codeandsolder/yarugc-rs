@@ -111,6 +111,21 @@ pub struct TextArea<const USER_EDITABLE: bool> {
     anim_elapsed: u64,
 }
 
+impl<const EDITABLE: bool> std::fmt::Debug for TextArea<EDITABLE> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextArea")
+            .field("editable", &EDITABLE)
+            .field("composing", &self.editor.is_composing())
+            .field("text_alignment", &self.text_alignment)
+            .field("word_wrap", &self.word_wrap)
+            .field("last_max_advance", &self.last_max_advance)
+            .field("hint", &self.hint)
+            .field("insert_newline", &self.insert_newline)
+            .field("anim_cursor_visible", &self.anim_cursor_visible)
+            .finish_non_exhaustive()
+    }
+}
+
 // --- MARK: BUILDERS
 impl TextArea<true> {
     /// Creates a new `TextArea` which can be edited.
@@ -858,19 +873,23 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
                 state,
                 ..
             }) => {
-                let cursor_pos = ctx.local_position(state.position);
+                let Some((x, y)) =
+                    super::text_layout::parley_point(ctx.local_position(state.position))
+                else {
+                    return;
+                };
                 let (fctx, lctx) = ctx.text_contexts();
                 let mut drv = self.editor.driver(fctx, lctx);
                 match state.count {
-                    2 => drv.select_word_at_point(cursor_pos.x as f32, cursor_pos.y as f32),
+                    2 => drv.select_word_at_point(x, y),
                     3 => {
-                        drv.select_hard_line_at_point(cursor_pos.x as f32, cursor_pos.y as f32);
+                        drv.select_hard_line_at_point(x, y);
                     }
                     _ => {
                         if state.modifiers.shift() {
-                            drv.shift_click_extension(cursor_pos.x as f32, cursor_pos.y as f32);
+                            drv.shift_click_extension(x, y);
                         } else {
-                            drv.move_to_point(cursor_pos.x as f32, cursor_pos.y as f32);
+                            drv.move_to_point(x, y);
                         }
                     }
                 }
@@ -884,11 +903,15 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
                 ctx.capture_pointer();
             }
             PointerEvent::Move(PointerUpdate { current, .. }) if ctx.is_active() => {
-                let cursor_pos = ctx.local_position(current.position);
+                let Some((x, y)) =
+                    super::text_layout::parley_point(ctx.local_position(current.position))
+                else {
+                    return;
+                };
                 let (fctx, lctx) = ctx.text_contexts();
                 self.editor
                     .driver(fctx, lctx)
-                    .extend_selection_to_point(cursor_pos.x as f32, cursor_pos.y as f32);
+                    .extend_selection_to_point(x, y);
                 let new_generation = self.editor.generation();
                 if new_generation != self.rendered_generation {
                     ctx.request_render();
@@ -1038,7 +1061,7 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
         // so we hardcode the assumption that inline axis is horizontal.
         let inline = Axis::Horizontal;
 
-        let inline_space = size.get_coord(inline) as f32;
+        let inline_space = super::text_layout::parley_width(size.get_coord(inline));
 
         let max_advance = if self.word_wrap {
             Some(inline_space)
@@ -1435,7 +1458,7 @@ mod tests {
                     .expect("character index out of bounds");
                 let boxes = position.to_degenerate_range().bounding_boxes();
                 let caret = boxes.first().expect("missing box for position");
-                ((caret.x0 + caret.x1) / 2.0, (caret.y0 + caret.y1) / 2.0)
+                (caret.x0.midpoint(caret.x1), caret.y0.midpoint(caret.y1))
             };
 
             // selecting "llo w"

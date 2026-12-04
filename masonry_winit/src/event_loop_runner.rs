@@ -8,7 +8,9 @@ use std::sync::{Arc, mpsc};
 
 use crate::clipboard::NativeClipboard;
 use accesskit_winit::Adapter;
-use masonry::widgets::{ChromeAction, ChromePalette, ChromeState, WindowChrome};
+use masonry::widgets::{
+    ChromeAction, ChromeControls, ChromePalette, ChromePresentation, ChromeState, WindowChrome,
+};
 use masonry_core::app::{
     PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
@@ -116,6 +118,14 @@ impl Default for DecorationMode {
     }
 }
 
+const fn chrome_controls(buttons: WindowButtons) -> ChromeControls {
+    ChromeControls {
+        minimize: buttons.contains(WindowButtons::MINIMIZE),
+        maximize: buttons.contains(WindowButtons::MAXIMIZE),
+        close: buttons.contains(WindowButtons::CLOSE),
+    }
+}
+
 #[derive(Debug)]
 struct NativeChrome {
     id: WidgetId,
@@ -208,11 +218,8 @@ impl NewWindow {
         let state = ChromeState {
             visible: requested_visible && self.attributes.fullscreen.is_none(),
             resizable: self.attributes.resizable,
-            can_minimize: buttons.contains(WindowButtons::MINIMIZE),
-            can_maximize: buttons.contains(WindowButtons::MAXIMIZE),
-            can_close: buttons.contains(WindowButtons::CLOSE),
-            maximized: self.attributes.maximized,
-            minimized: false,
+            controls: chrome_controls(buttons),
+            presentation: ChromePresentation::Normal.with_maximized(self.attributes.maximized),
             active: self.attributes.active,
         };
         self.attributes.decorations = false;
@@ -366,9 +373,7 @@ impl Window {
     pub fn set_enabled_buttons(&mut self, buttons: WindowButtons) {
         self.handle.set_enabled_buttons(buttons);
         if let Some(chrome) = &mut self.chrome {
-            chrome.state.can_minimize = buttons.contains(WindowButtons::MINIMIZE);
-            chrome.state.can_maximize = buttons.contains(WindowButtons::MAXIMIZE);
-            chrome.state.can_close = buttons.contains(WindowButtons::CLOSE);
+            chrome.state.controls = chrome_controls(buttons);
             self.sync_chrome();
         }
     }
@@ -379,7 +384,9 @@ impl Window {
         };
         let mut state = chrome.state;
         state.visible = chrome.requested_visible && self.handle.fullscreen().is_none();
-        state.maximized = self.handle.is_maximized();
+        state.presentation = state
+            .presentation
+            .with_maximized(self.handle.is_maximized());
         state.active = self.handle.has_focus();
         if state == chrome.applied {
             return;

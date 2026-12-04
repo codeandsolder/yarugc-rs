@@ -8,10 +8,6 @@
 
 /// Example widgets and their snapshot tests.
 #[cfg(test)]
-#[expect(
-    dead_code,
-    reason = "The standalone example entry points are not called by snapshot integration tests"
-)]
 #[path = "../examples"]
 pub mod others {
     /// Calculator example.

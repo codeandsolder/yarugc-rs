@@ -117,6 +117,25 @@ pub struct TextInput<State: 'static, Action> {
     // TODO: add more attributes of `masonry::widgets::TextInput`
 }
 
+impl<State: 'static, Action> std::fmt::Debug for TextInput<State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextInput")
+            .field("contents_bytes", &self.contents.len())
+            .field("has_on_enter", &self.on_enter.is_some())
+            .field("has_on_cancel", &self.on_cancel.is_some())
+            .field("placeholder_bytes", &self.placeholder.len())
+            .field("text_color", &self.text_color)
+            .field("text_alignment", &self.text_alignment)
+            .field("text_size", &self.text_size)
+            .field("weight", &self.weight)
+            .field("font", &self.font)
+            .field("insert_newline", &self.insert_newline)
+            .field("disabled", &self.disabled)
+            .field("clip", &self.clip)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State: 'static, Action: 'static> TextInput<State, Action> {
     /// Set the text's color.
     ///
@@ -354,10 +373,9 @@ impl<State: 'static, Action: 'static> View<State, Action, ViewCtx> for TextInput
         _: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        debug_assert!(
-            message.remaining_path().is_empty(),
-            "id path should be empty in TextInput::message"
-        );
+        if !message.remaining_path().is_empty() {
+            return MessageResult::Stale;
+        }
         let Some(action) = message.take_message::<TextAction>() else {
             tracing::error!(?message, "Wrong message type in TextInput::message");
             return MessageResult::Stale;

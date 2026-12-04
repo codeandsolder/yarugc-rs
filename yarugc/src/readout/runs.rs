@@ -3,7 +3,7 @@
 
 //! GPU-positioned fixed-cell text runs sharing the retained readout atlas.
 
-use super::{GlyphMap, ReadoutError, ReadoutRenderer};
+use super::{GlyphMap, ReadoutError, ReadoutRenderer, TextViewport};
 use bytemuck::Zeroable;
 use masonry_imaging::PreparedOutlineGlyphs;
 use std::{collections::HashMap, sync::Arc};
@@ -271,7 +271,10 @@ pub struct TextRunBatch {
     count: u32,
 }
 
-const fn buffer_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
+pub(super) const fn buffer_entry(
+    binding: u32,
+    ty: wgpu::BufferBindingType,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::VERTEX,
@@ -337,7 +340,7 @@ impl ReadoutRenderer {
             contents: bytemuck::bytes_of(&Viewport::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let pipeline = self.run_pipeline(format, &layout);
+        let pipeline = self.text_pipeline(format, &layout, "vs_run");
         let runs = Storage::new(device, "text run descriptors");
         let ids = Storage::new(device, "resident and transient text glyph IDs");
         let binding = run_binding(device, &layout, &viewport, &runs.buffer, &ids.buffer);
@@ -363,10 +366,11 @@ impl ReadoutRenderer {
         })
     }
 
-    fn run_pipeline(
+    pub(super) fn text_pipeline(
         &self,
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
+        entry: &str,
     ) -> wgpu::RenderPipeline {
         let pipeline_layout = self
             .device
@@ -381,7 +385,7 @@ impl ReadoutRenderer {
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &self.shader,
-                    entry_point: Some("vs_run"),
+                    entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &[],
                 },
@@ -462,10 +466,6 @@ impl TextRunBatch {
     ///
     /// # Errors
     /// Reports unsupported extents or buffer limits.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels are GPU f32 coordinates."
-    )]
     pub fn prepare(&mut self) -> Result<(), ReadoutError> {
         if self.extent.contains(&0) {
             return Err(ReadoutError::InvalidExtent);
@@ -479,15 +479,10 @@ impl TextRunBatch {
             self.ids
                 .capacity(&self.device, &self.store.resident, &self.store.transient)?;
         if self.uploaded_view != (self.extent, count, resident_cells) {
-            let extent = self.extent.map(|v| v as f32);
+            let view = TextViewport::new(self.extent, self.cell)?;
             let viewport = Viewport {
-                scale_cell: [
-                    2.0 / extent[0],
-                    -2.0 / extent[1],
-                    self.cell[0],
-                    self.cell[1],
-                ],
-                extent,
+                scale_cell: view.scale_cell,
+                extent: view.extent,
                 runs: count,
                 resident_cells,
             };

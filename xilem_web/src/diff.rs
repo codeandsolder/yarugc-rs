@@ -17,13 +17,18 @@ pub fn diff_iters<T, I: Iterator<Item = T>>(old: I, new: I) -> DiffIterator<T, I
 ///
 /// `Remove` and `Skip` contain the count of elements that were deleted/skipped
 pub enum Diff<T> {
+    /// Append one item from the new sequence.
     Add(T),
+    /// Remove the specified number of old items.
     Remove(usize),
+    /// Replace the next old item with the new value.
     Change(T),
+    /// Retain the specified number of equal items.
     Skip(usize),
 }
 
 /// An [`Iterator`] that diffs between two iterators with `Diff` as its [`Iterator::Item`]
+#[derive(Debug)]
 pub struct DiffIterator<T, I: Iterator<Item = T>> {
     prev: Peekable<I>,
     next: Peekable<I>,
@@ -71,19 +76,23 @@ mod tests {
     fn preserves_equal_prefix_before_end_and_suffix() {
         assert_eq!(
             diff_iters(vec![1, 2, 3].into_iter(), vec![1, 2, 3].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(3)]
+            [Diff::Skip(3)],
+            "identical sequences are represented by one skip"
         );
         assert_eq!(
             diff_iters(vec![1, 2].into_iter(), vec![1, 2, 3].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(2), Diff::Add(3)]
+            [Diff::Skip(2), Diff::Add(3)],
+            "equal prefix is preserved before adding a suffix"
         );
         assert_eq!(
             diff_iters(vec![1, 2, 3].into_iter(), vec![1, 2].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(2), Diff::Remove(1)]
+            [Diff::Skip(2), Diff::Remove(1)],
+            "equal prefix is preserved before removing a suffix"
         );
         assert_eq!(
             diff_iters(vec![1, 2, 3].into_iter(), vec![1, 4, 3].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(1), Diff::Change(4), Diff::Skip(1)]
+            [Diff::Skip(1), Diff::Change(4), Diff::Skip(1)],
+            "a changed item must not consume equal neighbors"
         );
     }
 }

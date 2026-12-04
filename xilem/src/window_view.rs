@@ -23,6 +23,17 @@ pub struct WindowView<State: 'static> {
     pub(crate) default_properties: Option<Arc<DefaultProperties>>,
 }
 
+impl<State> std::fmt::Debug for WindowView<State> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowView")
+            .field("id", &self.id)
+            .field("options", &self.options)
+            .field("base_color", &self.base_color)
+            .field("has_default_properties", &self.default_properties.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 pub(crate) type WindowViewState = <Box<AnyWidgetView<(), ()>> as View<(), (), ViewCtx>>::ViewState;
 
 /// A view representing a window.
@@ -75,6 +86,7 @@ impl<State> WindowView<State> {
 }
 
 /// A newtype wrapper around [`NewWindow`] for implementing [`ViewElement`].
+#[derive(Debug)]
 pub struct PodWindow(pub NewWindow);
 
 impl ViewElement for PodWindow {

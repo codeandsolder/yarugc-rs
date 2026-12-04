@@ -28,7 +28,7 @@ impl Panel {
         presenter: &ScenePresenter,
         graphics: GraphicsSettings,
         scene: SceneConfig,
-        left: u32,
+        placement: Viewport,
         extent: [u32; 2],
     ) -> Result<Self, JsValue> {
         let output = graphics
@@ -50,13 +50,7 @@ impl Panel {
             .output_views()
             .map(|view| presenter.bind(device, view))
             .collect();
-        let mut viewport = Viewport::letterbox(extent, output);
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "validated texture extents fit exactly in f32"
-        )]
-        let offset = left as f32;
-        viewport.x += offset;
+        let viewport = placement.fit(output).map_err(error)?;
         Ok(Self {
             reconstruction,
             attachments,
@@ -71,24 +65,15 @@ impl Panel {
         self.previous = None;
     }
 
-    pub(crate) fn render_viewport(&self) -> Viewport {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "validated texture extents fit exactly in f32"
-        )]
-        let [width, height] = self.reconstruction.scene_extent().map(|n| n as f32);
-        Viewport {
-            x: 0.,
-            y: 0.,
-            width,
-            height,
-        }
+    pub(crate) fn render_viewport(&self) -> Result<Viewport, JsValue> {
+        let extent = self.reconstruction.scene_extent();
+        Viewport::letterbox(extent, extent).map_err(error)
     }
 
-    pub(crate) fn jitter(&self) -> [f32; 2] {
-        let view = self.render_viewport();
+    pub(crate) fn jitter(&self, view: Viewport) -> [f32; 2] {
+        let [_, _, width, height] = view.rect();
         let [x, y] = self.reconstruction.jitter_pixels();
-        [2. * x / view.width, -2. * y / view.height]
+        [2. * x / width, -2. * y / height]
     }
 }
 

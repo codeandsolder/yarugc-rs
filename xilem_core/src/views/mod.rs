@@ -14,6 +14,7 @@ mod run_once;
 
 pub use self::any_view::*;
 pub use self::fork::*;
+pub use self::impl_rc::SharedViewState;
 pub use self::lens::*;
 pub use self::map_message::*;
 pub use self::map_state::*;

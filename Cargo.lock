@@ -592,12 +592,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "byteorder"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
-
-[[package]]
 name = "byteorder-lite"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2005,7 +1999,7 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=36b9c53d761c4de3490f57121cd7d0c8f0b93fa4#36b9c53d761c4de3490f57121cd7d0c8f0b93fa4"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=98a994a73132397a0ead6a3ce7228627ecd7a9be#98a994a73132397a0ead6a3ce7228627ecd7a9be"
 dependencies = [
  "lorax-rs",
 ]
@@ -3746,7 +3740,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "planetmap"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/planetmap?rev=585d9f9cba15b4c6ade95d9e2427aa39bf839fb9#585d9f9cba15b4c6ade95d9e2427aa39bf839fb9"
+source = "git+https://github.com/codeandsolder/planetmap?rev=e668bb2d8af57ca445725d2daa02f24169d3c2a4#e668bb2d8af57ca445725d2daa02f24169d3c2a4"
 dependencies = [
  "hashbrown 0.17.2",
  "nalgebra",
@@ -3870,19 +3864,6 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
-
-[[package]]
-name = "puffin"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84b514d95a258be801fde8a1ff1c974f4a4841d9750f5d1d6690fc07a5ad4049"
-dependencies = [
- "anyhow",
- "byteorder",
- "cfg-if",
- "itertools 0.14.0",
- "parking_lot",
-]
 
 [[package]]
 name = "pxfm"
@@ -6194,17 +6175,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wgpu-profiler"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a15a635a2a2ec0b9787589f17dbbffaa7960e779bcf0348a67f73c3e7665f9eb"
-dependencies = [
- "parking_lot",
- "thiserror 2.0.21",
- "wgpu",
-]
-
-[[package]]
 name = "wgpu-types"
 version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6920,16 +6890,15 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "futures-channel",
  "i-love-proland",
  "naga",
  "nalgebra",
  "planetmap",
- "puffin",
  "rayon",
  "tokio",
  "web-time",
  "wgpu",
- "wgpu-profiler",
 ]
 
 [[package]]
@@ -6965,9 +6934,9 @@ name = "yarugc-profiler"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "peniko",
  "pollster",
- "puffin",
  "wgpu",
  "winit",
  "yarugc",

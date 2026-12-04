@@ -11,12 +11,18 @@ use crate::core::{Mut, View, ViewElement, ViewMarker};
 use crate::modifiers::{AttributeModifier, Attributes, Modifier, WithModifier};
 use crate::{DomView, ViewCtx};
 
+/// A view that sets the fill color of an SVG element.
 pub struct Fill<V, State, Action> {
     child: V,
     // This could reasonably be static Cow also, but keep things simple
     color: Color,
     phantom: PhantomData<fn() -> (State, Action)>,
 }
+
+crate::core::impl_view_debug!(Fill<V, State, Action> {
+    types { child_type: V }
+    fields { color }
+});
 
 /// Stroke geometry expressible by SVG, which uses a single cap for both ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +71,7 @@ impl StrokeStyle {
     }
 }
 
+/// A view that sets the stroke color and geometry of an SVG element.
 pub struct Stroke<V, State, Action> {
     child: V,
     // This could reasonably be static Cow also, but keep things simple
@@ -73,6 +80,12 @@ pub struct Stroke<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(Stroke<V, State, Action> {
+    types { child_type: V }
+    fields { color, style }
+});
+
+/// Wrap an SVG view with the supplied fill color.
 pub fn fill<State, Action, V>(child: V, color: impl Into<Color>) -> Fill<V, State, Action> {
     Fill {
         child,
@@ -81,6 +94,7 @@ pub fn fill<State, Action, V>(child: V, color: impl Into<Color>) -> Fill<V, Stat
     }
 }
 
+/// Wrap an SVG view with the supplied stroke color and geometry.
 pub fn stroke<State, Action, V>(
     child: V,
     color: impl Into<Color>,
@@ -324,13 +338,25 @@ mod tests {
 
     #[test]
     fn solid_color_to_string() {
-        let transparent: Color = palette::css::TRANSPARENT.into();
-        assert_eq!(color_to_string(&transparent), "none");
+        let transparent: Color = palette::css::TRANSPARENT;
+        assert_eq!(
+            color_to_string(&transparent),
+            "none",
+            "fully transparent paint is absent"
+        );
 
-        let red: Color = palette::css::RED.into();
-        assert_eq!(color_to_string(&red), "#ff0000");
+        let red: Color = palette::css::RED;
+        assert_eq!(
+            color_to_string(&red),
+            "#ff0000",
+            "opaque red uses an RGB hex value"
+        );
 
-        let lime: Color = palette::css::LIME.with_alpha(0.5).into();
-        assert_eq!(color_to_string(&lime), "#00ff00");
+        let lime: Color = palette::css::LIME.with_alpha(0.5);
+        assert_eq!(
+            color_to_string(&lime),
+            "#00ff00",
+            "alpha is carried separately from the RGB paint value"
+        );
     }
 }

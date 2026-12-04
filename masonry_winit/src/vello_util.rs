@@ -612,10 +612,13 @@ mod tests {
     #[test]
     #[ignore = "requires a working wgpu adapter"]
     fn surface_alpha_conversion_gpu() {
+        use AlphaMode::{Premultiplied, Straight};
         let instance = Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .unwrap();
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let size = wgpu::Extent3d {
             width: 2,
             height: 1,
@@ -641,7 +644,6 @@ mod tests {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        use AlphaMode::{Premultiplied, Straight};
         let straight = [200, 100, 50, 128, 180, 90, 45, 0];
         let premultiplied = [100, 50, 25, 128, 0, 0, 0, 0];
         let unpremultiplied = [199, 100, 50, 128, 0, 0, 0, 0];
@@ -664,12 +666,16 @@ mod tests {
             let blitter = SurfaceBlitter::new(
                 &device,
                 TextureFormat::Rgba8Unorm,
-                &source.create_view(&Default::default()),
+                &source.create_view(&wgpu::TextureViewDescriptor::default()),
                 src,
                 dst,
             );
-            let mut encoder = device.create_command_encoder(&Default::default());
-            blitter.copy(&mut encoder, &target.create_view(&Default::default()));
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            blitter.copy(
+                &mut encoder,
+                &target.create_view(&wgpu::TextureViewDescriptor::default()),
+            );
             encoder.copy_texture_to_buffer(
                 target.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {

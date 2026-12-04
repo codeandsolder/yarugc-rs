@@ -35,6 +35,11 @@ pub struct Portal<V, State, Action> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
+crate::core::impl_view_debug!(Portal<V, State, Action> {
+    types { child_type: V }
+    fields { constrain_horizontal, constrain_vertical, must_fill }
+});
+
 impl<V, State, Action> Portal<V, State, Action> {
     /// Set horizontal constraining of the child.
     ///

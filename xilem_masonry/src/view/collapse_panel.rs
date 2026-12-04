@@ -33,6 +33,11 @@ pub struct CollapsePanel<State, Action, V> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
+crate::core::impl_view_debug!(CollapsePanel<State, Action, V> {
+    types { child_type: V }
+    fields { collapsed, header }
+});
+
 impl<State, Action, V> CollapsePanel<State, Action, V> {
     /// Set the collapsed state of the widget.
     #[must_use = "Use the configured view."]

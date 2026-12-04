@@ -50,6 +50,16 @@ pub struct Switch<State, Action, F> {
     phantom: PhantomData<fn(State) -> Action>,
 }
 
+impl<State, Action, F> std::fmt::Debug for Switch<State, Action, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Switch")
+            .field("on", &self.on)
+            .field("disabled", &self.disabled)
+            .field("callback_type", &std::any::type_name::<F>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, Action, F> Switch<State, Action, F> {
     /// Set the disabled state of the widget.
     pub const fn disabled(mut self, disabled: bool) -> Self {

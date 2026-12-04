@@ -28,6 +28,7 @@ use crate::theme;
     ")",
 )]
 /// Non-positive or non-finite animation durations pause rotation.
+#[derive(Debug)]
 pub struct Spinner {
     rotation_progress: f64,
 }
@@ -88,11 +89,8 @@ impl Widget for Spinner {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::WidgetAdded => {
-                ctx.request_anim_frame();
-            }
-            _ => (),
+        if matches!(event, Update::WidgetAdded) {
+            ctx.request_anim_frame();
         }
     }
 

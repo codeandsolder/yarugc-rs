@@ -1,11 +1,6 @@
 // Copyright 2025 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-#![expect(
-    missing_debug_implementations,
-    reason = "Widgets are not expected to implement Debug"
-)]
-
 use std::any::TypeId;
 
 use masonry_core::accesskit::{Node, Role};
@@ -74,6 +69,16 @@ pub struct ModularWidget<S> {
     role: Option<Box<RoleFn<S>>>,
     access: Option<Box<AccessFn<S>>>,
     children: Option<Box<ChildrenFn<S>>>,
+}
+
+impl<S> std::fmt::Debug for ModularWidget<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModularWidget")
+            .field("state_type", &std::any::type_name::<S>())
+            .field("icon", &self.icon)
+            .field("interaction", &self.interaction)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<S> ModularWidget<S> {

@@ -9,15 +9,21 @@ use masonry_core::dpi::PhysicalPosition;
 use masonry_core::parley::fontique::{FallbackKey, Script};
 use masonry_core::peniko::Blob;
 use masonry_imaging::texture_render::Backend;
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{
+    future_to_promise,
+    js_sys::{Array, Promise},
+};
 use yarugc::{
     graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
     settings::{Binding, Settings, SettingsEditor, SettingsOverlay, SettingsTheme, Shortcut},
 };
 use yarugc_engine::{
-    inspection::{Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation},
-    scene::SceneConfig,
+    inspection::{
+        Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation, PickQuery,
+    },
+    scene::{SceneConfig, Viewport},
 };
 
 use crate::reconstruction::{Panel, temporal};
@@ -64,16 +70,10 @@ impl Scene {
         };
         (0..count)
             .map(|i| {
-                let left = output[0] * i / count;
-                let right = output[0] * (i + 1) / count;
-                Panel::new(
-                    device,
-                    &self.presenter,
-                    graphics,
-                    config,
-                    left,
-                    [right - left, output[1]],
-                )
+                let (_, extent) =
+                    Viewport::horizontal_partition(output, count, i).map_err(error)?;
+                let placement = Viewport::horizontal_panel(output, count, i).map_err(error)?;
+                Panel::new(device, &self.presenter, graphics, config, placement, extent)
             })
             .collect()
     }
@@ -92,7 +92,8 @@ impl Scene {
         {
             self.config.samples = graphics.samples;
             self.renderer
-                .configure(device, self.config, temporal(graphics));
+                .configure(device, graphics.samples, temporal(graphics))
+                .map_err(error)?;
         }
         self.panels = panels;
         self.graphics = graphics;
@@ -130,7 +131,7 @@ impl Scene {
         for (i, panel) in self.panels.iter_mut().enumerate() {
             let index = frame.start + i;
             let mesh = meshes.get(index).and_then(Option::as_ref);
-            let viewport = panel.render_viewport();
+            let viewport = panel.render_viewport()?;
             if let Some(mesh) = mesh {
                 InspectionRenderer::prepare(
                     queue,
@@ -138,8 +139,8 @@ impl Scene {
                     InspectionFrame {
                         camera: frame.camera,
                         previous: panel.previous,
-                        aspect: panel.viewport.width / panel.viewport.height,
-                        jitter_ndc: panel.jitter(),
+                        aspect: panel.viewport.aspect(),
+                        jitter_ndc: panel.jitter(viewport),
                         color: PALETTE[index % PALETTE.len()],
                         wireframe: frame.wireframe,
                     },
@@ -209,6 +210,22 @@ pub struct InspectionViewport {
     settings: SettingsOverlay,
     settings_open: bool,
     updated_settings: Option<String>,
+    selection_epoch: Rc<Cell<u64>>,
+    presented: Option<PresentedFrame>,
+}
+
+#[derive(Debug, PartialEq)]
+struct PresentedFrame {
+    camera: Camera,
+    panels: Vec<(usize, Viewport)>,
+}
+
+impl PresentedFrame {
+    fn pick(&self, point: [f64; 2]) -> Option<(usize, PickQuery)> {
+        self.panels.iter().find_map(|&(panel, viewport)| {
+            PickQuery::at_pixel(viewport, point).map(|query| (panel, query))
+        })
+    }
 }
 
 fn camera(state: &[f32], orientation: Orientation) -> Result<Camera, JsValue> {
@@ -264,7 +281,8 @@ fn create_scene(
         retain_depth: false,
     };
     let mut scene = Scene {
-        renderer: InspectionRenderer::new(device, scene_config, temporal(graphics)),
+        renderer: InspectionRenderer::new(device, scene_config, temporal(graphics))
+            .map_err(error)?,
         presenter: ScenePresenter::new(device, format),
         config: scene_config,
         graphics,
@@ -309,8 +327,8 @@ pub async fn create_viewport(
         })
         .await
         .map_err(error)?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+    let (device, queue) = yarugc_engine::device::DeviceRequest::default()
+        .open(&adapter)
         .await
         .map_err(error)?;
     let config = surface
@@ -371,7 +389,21 @@ pub async fn create_viewport(
         settings,
         settings_open: false,
         updated_settings,
+        selection_epoch: Rc::new(Cell::new(0)),
+        presented: None,
     })
+}
+
+impl InspectionViewport {
+    fn invalidate_frame(&mut self) {
+        self.presented = None;
+        self.invalidate_pick();
+    }
+
+    fn invalidate_pick(&self) {
+        self.selection_epoch
+            .set(self.selection_epoch.get().wrapping_add(1));
+    }
 }
 
 #[wasm_bindgen]
@@ -385,6 +417,7 @@ impl InspectionViewport {
         };
         self.orientation = Orientation::from_rows([*first, *second, *third]).map_err(error)?;
         self.scene.invalidate();
+        self.invalidate_frame();
         Ok(())
     }
 
@@ -413,6 +446,7 @@ impl InspectionViewport {
             )
         };
         self.scene.invalidate();
+        self.invalidate_frame();
         Ok(())
     }
 
@@ -420,39 +454,75 @@ impl InspectionViewport {
     pub fn clear(&mut self) {
         self.meshes.fill_with(|| None);
         self.scene.invalidate();
+        self.invalidate_frame();
     }
 
     /// Update the selection flags of a panel.
     pub fn select(&mut self, panel: usize, groups: &[u32]) {
+        self.invalidate_pick();
         if let Some(Some(mesh)) = self.meshes.get_mut(panel) {
             mesh.select(&self.queue, groups);
             self.scene.invalidate();
         }
     }
 
-    /// Return the frontmost group at normalized device coordinates.
+    /// Pick the displayed framebuffer pixel asynchronously.
+    ///
+    /// Resolves to a pair of panel index and group ID (zero for a miss).
+    /// Resolves to undefined when the frame is absent, the pointer is
+    /// outside, or the query is superseded. The promise owns its staging
+    /// map and does not borrow the viewport across the await.
+    ///
     /// # Errors
-    /// Rejects malformed camera state.
-    #[must_use = "The returned group identifies the visible selection."]
-    pub fn pick(
-        &self,
-        panel: usize,
-        aspect: f32,
-        px: f32,
-        py: f32,
-        state: &[f32],
-    ) -> Result<u32, JsValue> {
-        let camera = camera(state, self.orientation)?;
-        Ok(self
-            .meshes
-            .get(panel)
-            .and_then(Option::as_ref)
-            .map_or(0, |mesh| mesh.pick(camera, aspect, [px, py])))
+    /// Reports GPU query setup or mapping failure.
+    pub fn pick(&self, x: f64, y: f64) -> Result<Promise, JsValue> {
+        self.invalidate_pick();
+        if self.settings_open {
+            return Ok(Promise::resolve(&JsValue::UNDEFINED));
+        }
+        let Some((frame, panel, query)) = self.presented.as_ref().and_then(|frame| {
+            frame
+                .pick([x, y])
+                .map(|(panel, query)| (frame, panel, query))
+        }) else {
+            return Ok(Promise::resolve(&JsValue::UNDEFINED));
+        };
+        let panel_id = u32::try_from(panel).map_err(error)?;
+        let hit = move |group: u32| -> JsValue {
+            Array::of2(&JsValue::from(panel_id), &JsValue::from(group)).into()
+        };
+        let pending = self.meshes[panel]
+            .as_ref()
+            .map(|mesh| {
+                self.scene.renderer.request_pick(
+                    &self.device,
+                    &self.queue,
+                    mesh,
+                    frame.camera,
+                    query,
+                )
+            })
+            .transpose()
+            .map_err(error)?;
+        let epoch = Rc::clone(&self.selection_epoch);
+        let requested = epoch.get();
+        Ok(future_to_promise(async move {
+            let result = match pending {
+                Some(pending) => pending.read().await,
+                None => Ok(0),
+            };
+            if epoch.get() == requested {
+                result.map(hit).map_err(error)
+            } else {
+                Ok(JsValue::UNDEFINED)
+            }
+        }))
     }
 
     /// Show or hide the shared modal settings window.
     pub fn set_settings_open(&mut self, open: bool) {
         self.settings_open = open;
+        self.invalidate_frame();
         if open {
             self.settings.focus();
         } else {
@@ -587,6 +657,7 @@ impl InspectionViewport {
         scale: f64,
     ) -> Result<bool, JsValue> {
         if width == 0 || height == 0 {
+            self.invalidate_frame();
             return Ok(false);
         }
         let limit = self.device.limits().max_texture_dimension_2d.min(1 << 24);
@@ -603,6 +674,7 @@ impl InspectionViewport {
             0
         };
         if active < 0 && width < count {
+            self.invalidate_frame();
             return Ok(false);
         }
         let output = [width, height];
@@ -616,6 +688,7 @@ impl InspectionViewport {
         ]
         .map(f32::to_bits);
         if self.scene.output != output || self.scene.active != active {
+            self.invalidate_frame();
             self.scene
                 .configure(&self.device, self.scene.graphics, output, active, count)?;
         }
@@ -685,6 +758,20 @@ impl InspectionViewport {
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+        let presented = PresentedFrame {
+            camera,
+            panels: self
+                .scene
+                .panels
+                .iter()
+                .enumerate()
+                .map(|(i, panel)| (start + i, panel.viewport))
+                .collect(),
+        };
+        if self.presented.as_ref() != Some(&presented) {
+            self.invalidate_pick();
+        }
+        self.presented = (!self.settings_open).then_some(presented);
         self.scene.previous_state = Some(state_bits);
         self.scene.previous_wireframe = wireframe;
         self.scene.settle = self.scene.settle.saturating_sub(1);

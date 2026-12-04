@@ -130,14 +130,25 @@ where
 pub struct DomChildrenSplice<'a, 'b, 'c, 'd> {
     scratch: &'a mut AppendVec<AnyPod>,
     children: VecSplice<'b, 'c, AnyPod>,
-    ix: usize,
     parent: &'d web_sys::Node,
     fragment: Rc<web_sys::DocumentFragment>,
     parent_was_removed: bool,
     in_hydration: bool,
 }
 
+impl std::fmt::Debug for DomChildrenSplice<'_, '_, '_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DomChildrenSplice")
+            .field("cursor", &self.children.index())
+            .field("append_scratch", &self.scratch.index())
+            .field("parent_was_removed", &self.parent_was_removed)
+            .field("in_hydration", &self.in_hydration)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a, 'b, 'c, 'd> DomChildrenSplice<'a, 'b, 'c, 'd> {
+    /// Create a splice over retained children and reusable scratch buffers. The parent indicates the DOM node whose children are being reconciled.
     pub fn new(
         scratch: &'a mut AppendVec<AnyPod>,
         children: &'b mut Vec<AnyPod>,
@@ -150,7 +161,6 @@ impl<'a, 'b, 'c, 'd> DomChildrenSplice<'a, 'b, 'c, 'd> {
         Self {
             scratch,
             children: VecSplice::new(children, vec_splice_scratch),
-            ix: 0,
             parent,
             fragment,
             parent_was_removed: parent_was_deleted,
@@ -172,13 +182,12 @@ impl ElementSplice<AnyPod> for DomChildrenSplice<'_, '_, '_, '_> {
                         .unwrap_throw();
                 }
                 self.children.insert(element);
-                self.ix += 1;
             }
             if add_dom_children_to_parent {
                 self.parent
                     .insert_before(
                         self.fragment.as_ref(),
-                        self.children.next_mut().map(|p| p.node.as_ref()),
+                        self.children.peek().map(|p| p.node.as_ref()),
                     )
                     .unwrap_throw();
             }
@@ -190,10 +199,9 @@ impl ElementSplice<AnyPod> for DomChildrenSplice<'_, '_, '_, '_> {
         self.parent
             .insert_before(
                 element.node.as_ref(),
-                self.children.next_mut().map(|p| p.node.as_ref()),
+                self.children.peek().map(|p| p.node.as_ref()),
             )
             .unwrap_throw();
-        self.ix += 1;
         self.children.insert(element);
     }
 
@@ -202,18 +210,15 @@ impl ElementSplice<AnyPod> for DomChildrenSplice<'_, '_, '_, '_> {
             .children
             .mutate()
             .expect_throw("Element splice mutated beyond remaining children");
-        let ret = f(child.as_mut(self.parent, self.parent_was_removed));
-        self.ix += 1;
-        ret
+        f(child.as_mut(self.parent, self.parent_was_removed))
     }
 
     fn skip(&mut self, n: usize) {
         self.children.skip(n);
-        self.ix += n;
     }
 
     fn index(&self) -> usize {
-        self.ix
+        self.children.index()
     }
 
     fn delete<R>(&mut self, f: impl FnOnce(Mut<'_, AnyPod>) -> R) -> R {
@@ -237,8 +242,19 @@ pub struct ElementState {
     vec_splice_scratch: Vec<AnyPod>,
 }
 
+impl std::fmt::Debug for ElementState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ElementState")
+            .field("seq_state_type_id", &self.seq_state.as_ref().type_id())
+            .field("append_scratch", &self.append_scratch.index())
+            .field("splice_scratch", &self.vec_splice_scratch.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl ElementState {
     #[must_use = "Retain the state for rebuilding the child sequence."]
+    /// Initialize retained child-sequence state and empty reconciliation scratch buffers.
     pub fn new(seq_state: Box<dyn Any>) -> Self {
         Self {
             seq_state,
@@ -304,6 +320,7 @@ pub(crate) fn rebuild_element<State, Action, Element>(
         &mut dom_children_splice,
         app_state,
     );
+    drop(dom_children_splice);
     drop(element);
 }
 
@@ -327,6 +344,7 @@ pub(crate) fn teardown_element<State, Action, Element>(
         ctx.is_hydrating(),
     );
     children.dyn_seq_teardown(&mut state.seq_state, ctx, &mut dom_children_splice);
+    drop(dom_children_splice);
     drop(element);
 }
 
@@ -360,6 +378,7 @@ where
         &mut dom_children_splice,
         app_state,
     );
+    drop(dom_children_splice);
     drop(element);
     result
 }
@@ -369,6 +388,15 @@ pub struct CustomElement<Children, State, Action> {
     name: Cow<'static, str>,
     children: Box<dyn DomViewSequence<State, Action>>,
     phantom: PhantomData<Children>,
+}
+
+impl<Children, State, Action> std::fmt::Debug for CustomElement<Children, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustomElement")
+            .field("name", &self.name)
+            .field("children_type", &std::any::type_name::<Children>())
+            .finish_non_exhaustive()
+    }
 }
 
 /// An element that can change its tag, it's useful for autonomous custom elements (i.e. web components)
@@ -469,9 +497,20 @@ macro_rules! define_element {
         define_element!($ns, ($ty_name, $name, $dom_interface, stringify!($name)));
     };
     ($ns:expr, ($ty_name:ident, $name:ident, $dom_interface:ident, $tag_name:expr)) => {
+        #[doc = concat!("View of a `", $tag_name, "` DOM element.")]
         pub struct $ty_name<Children, State, Action> {
             children: Box<dyn DomViewSequence<State, Action>>,
             phantom: PhantomData<Children>,
+        }
+
+        impl<Children, State, Action> std::fmt::Debug for $ty_name<Children, State, Action> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($ty_name))
+                    .field("tag", &$tag_name)
+                    .field("namespace", &$ns)
+                    .field("children_type", &std::any::type_name::<Children>())
+                    .finish_non_exhaustive()
+            }
         }
 
         /// Builder function for a

@@ -8,7 +8,7 @@
 //! generator.
 use super::{TerrainRequest, invalid};
 use crate::terrain::TerrainGpu;
-use crate::terrain::{GridProjection, TerrainSample};
+use crate::terrain::{GridProjection, TerrainSample, lattice};
 use i_love_proland::terrain::RegionChart;
 use std::io;
 use wgpu::util::DeviceExt;
@@ -68,22 +68,15 @@ impl PinnedGrid {
     ) -> io::Result<Self> {
         if !(2..=257).contains(&side)
             || request.slot != 0
-            || request.spacing_ticks == 0
             || usize::try_from(side.pow(2)).map_err(io::Error::other)? != samples.len()
-            || !chart.is_valid()
         {
             return Err(invalid("invalid pinned terrain dimensions"));
         }
-        let span = request
-            .spacing_ticks
-            .checked_mul(side - 1)
-            .ok_or_else(|| invalid("terrain extent overflow"))?;
-        if !request.origin_ticks.iter().all(|&v| {
-            v.checked_add(span)
-                .is_some_and(|end| f64::from(end) <= chart.extent() * 16.0)
-        }) || samples
-            .iter()
-            .any(|s| !s.bed_m.is_finite() || !s.water_m.is_finite() || s.water_kind > 2)
+        let extent = lattice::chart_extent_ticks(chart)?;
+        if !lattice::request_fits(request, side, extent)
+            || samples
+                .iter()
+                .any(|s| !s.bed_m.is_finite() || !s.water_m.is_finite() || s.water_kind > 2)
         {
             return Err(invalid("invalid pinned terrain sample or address"));
         }

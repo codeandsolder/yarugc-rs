@@ -35,6 +35,19 @@ pub struct MasonryDriver<State: 'static, Logic> {
     start_callback: Option<StartCallback>,
 }
 
+impl<State, Logic> Debug for MasonryDriver<State, Logic> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MasonryDriver")
+            .field("state_type", &std::any::type_name::<State>())
+            .field("logic_type", &std::any::type_name::<Logic>())
+            .field("window_count", &self.windows.len())
+            .field("default_base_color", &self.default_base_color)
+            .field("font_count", &self.fonts.len())
+            .field("has_start_callback", &self.start_callback.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 struct Window<State: 'static> {
     view: WindowView<State>,
     view_ctx: ViewCtx,
@@ -434,7 +447,7 @@ mod tests {
         let id = WindowId::next();
         let (driver, windows) = MasonryDriver::new(
             (),
-            move |_: &mut ()| {
+            move |(): &mut ()| {
                 [
                     crate::window(id, "First", crate::view::label("first")),
                     crate::window(id, "Second", crate::view::label("second")),

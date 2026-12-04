@@ -218,7 +218,7 @@ impl SettingsEditor {
     }
 
     /// Request closing the modal without discarding staged edits.
-    pub fn request_close(&mut self) {
+    pub const fn request_close(&mut self) {
         self.cancel_capture();
         self.close_requested = true;
     }
@@ -302,7 +302,7 @@ impl SettingsEditor {
     }
 
     /// Select a page and cancel any active shortcut capture.
-    pub fn set_page(&mut self, page: SettingsPage) {
+    pub const fn set_page(&mut self, page: SettingsPage) {
         self.page = page;
         self.cancel_capture();
     }

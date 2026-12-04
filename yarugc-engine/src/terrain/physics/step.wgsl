@@ -4,10 +4,9 @@
 // coordinates, no CPU collision contacts, no water collision surface.
 struct Config {
     side:u32, slot:u32, count:u32, steps:u32,
-    spacing:f32, dt:f32, gravity:f32, slop:f32,
-    iterations:u32, stop_at_contact:u32, record_contacts:u32, contact_stride:u32,
+    dt:f32, gravity:f32, slop:f32, iterations:u32,
+    stop_at_contact:u32, record_contacts:u32, contact_stride:u32, first_tick_low:u32,
     projection:GridProjection,
-    first_tick_low:u32, pad0:u32, pad1:u32, pad2:u32,
 }
 struct Contact { normal:vec3<f32>, depth:f32, point:vec3<f32>, material:u32 }
 struct Constraint {
@@ -106,8 +105,8 @@ fn terrain_contact(s:ShapePose)->Contact{
     // Triangle-sphere intersection there is exact even on edges/slopes.
     // Convert the contact normal back with the inverse transpose.
     let margin=vec2<f32>(s.radius)+config.projection.grid.zw;
-    let lo=vec2<i32>(floor((s.center.xy-margin)/config.spacing));
-    let hi=vec2<i32>(floor((s.center.xy+margin)/config.spacing));
+    let lo=vec2<i32>(floor((s.center.xy-margin)/config.projection.grid.x));
+    let hi=vec2<i32>(floor((s.center.xy+margin)/config.projection.grid.x));
     let limit=i32(config.side)-2;
     var best=Contact(vec3<f32>(0.0,0.0,1.0),0.0,vec3<f32>(0.0),0u);
     let bottom=s.center.z-support_height(s,vec3<f32>(0.0,0.0,1.0));
@@ -234,7 +233,7 @@ fn solve(b:ptr<function,Body>,constraint:Constraint)->Constraint{
     return c;
 }
 fn covered(b:Body)->bool{
-    let extent=f32(config.side-1u)*config.spacing;
+    let extent=2.0*config.projection.grid.y;
     for(var j=0u;j<b.metadata.y;j+=1u){
         let s=shape_pose(b,shapes[b.metadata.x+j]);
         let margin=vec2<f32>(support_height(s,vec3<f32>(1.0,0.0,0.0)),support_height(s,vec3<f32>(0.0,1.0,0.0)))+config.projection.grid.zw;

@@ -8,7 +8,7 @@ use super::Modifier;
 /// Only the outermost modifier affects the DOM property. Reconciliation visits
 /// inner modifiers first and then the outer ones. There is no need to retain
 /// shadowed values; each view supplies its current value on rebuild.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct OverwriteBool {
     // Rebuild walks down by decrementing the cursor; build/rebuild then advances
     // it on the way out. A memoized child may retain its existing cursor prefix.
@@ -19,6 +19,7 @@ pub struct OverwriteBool {
 }
 
 impl OverwriteBool {
+    /// Rewind the cursor by the number of modifiers contributed by the previous view before rebuilding them.
     pub const fn rebuild(&mut self, prev_len: usize) {
         self.idx -= prev_len;
     }
@@ -66,7 +67,8 @@ impl OverwriteBool {
 /// A macro to create a boolean overwrite modifier.
 macro_rules! overwrite_bool_modifier {
     ($modifier: ident) => {
-        #[derive(Default)]
+        #[derive(Debug, Default)]
+        #[doc = concat!("Retained boolean modifier for `", stringify!($modifier), "`.")]
         pub struct $modifier($crate::modifiers::OverwriteBool);
 
         impl $modifier {
@@ -76,6 +78,7 @@ macro_rules! overwrite_bool_modifier {
                 $crate::modifiers::Modifier::new(&mut this.modifier.0, this.flags)
             }
 
+            /// Apply the effective boolean when it has changed.
             pub fn apply_changes(&mut self, f: impl FnOnce(Option<bool>)) {
                 self.0.apply_changes(f);
             }
@@ -87,13 +90,24 @@ macro_rules! overwrite_bool_modifier {
 /// A macro to create a boolean overwrite modifier view for a modifier that's in the parent module with the same name.
 macro_rules! overwrite_bool_modifier_view {
     ($modifier: ident) => {
+        #[doc = concat!("View applying the boolean `", stringify!($modifier), "` modifier.")]
         pub struct $modifier<V, State, Action> {
             value: bool,
             inner: V,
             phantom: std::marker::PhantomData<fn() -> (State, Action)>,
         }
 
+        impl<V, State, Action> std::fmt::Debug for $modifier<V, State, Action> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($modifier))
+                    .field("value", &self.value)
+                    .field("inner_type", &std::any::type_name::<V>())
+                    .finish_non_exhaustive()
+            }
+        }
+
         impl<V, State, Action> $modifier<V, State, Action> {
+            /// Wrap the inner view and set the boolean property to the supplied value.
             pub fn new(inner: V, value: bool) -> Self {
                 $modifier {
                     inner,
@@ -186,30 +200,51 @@ mod tests {
         let mut modifier = OverwriteBool::default();
         let mut flags = PodFlags::new(false);
         let m = &mut Modifier::new(&mut modifier, &mut flags);
-        assert!(!m.flags.needs_update());
+        assert!(
+            !m.flags.needs_update(),
+            "fresh modifier has no pending write"
+        );
         for i in 0..257 {
             OverwriteBool::push(m, i % 2 == 0);
         }
         let mut applied = Vec::new();
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(true)]);
+        assert_eq!(
+            applied,
+            [Some(true)],
+            "outermost initial value wins even with hundreds of nested modifiers"
+        );
         m.flags.clear();
 
         m.modifier.rebuild(257);
         for i in 0..256 {
             OverwriteBool::update(m, i % 2 != 0);
         }
-        assert!(!m.flags.needs_update());
+        assert!(
+            !m.flags.needs_update(),
+            "shadowed inner values must not request a DOM update"
+        );
         OverwriteBool::update(m, true);
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(true)]);
+        assert_eq!(
+            applied,
+            [Some(true)],
+            "unchanged effective value must not be written again"
+        );
 
         // A memoized inner subtree may retain a prefix of modifiers.
         m.modifier.rebuild(1);
         OverwriteBool::update(m, false);
-        assert!(m.flags.needs_update());
+        assert!(
+            m.flags.needs_update(),
+            "changed outermost value requests reconciliation"
+        );
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(true), Some(false)]);
+        assert_eq!(
+            applied,
+            [Some(true), Some(false)],
+            "only the changed outermost value is applied"
+        );
     }
 
     #[test]
@@ -221,6 +256,10 @@ mod tests {
         let mut applied = Vec::new();
         m.modifier.apply_changes(|value| applied.push(value));
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(false)]);
+        assert_eq!(
+            applied,
+            [Some(false)],
+            "fresh false value is applied exactly once"
+        );
     }
 }

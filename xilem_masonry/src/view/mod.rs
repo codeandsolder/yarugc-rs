@@ -185,7 +185,10 @@ impl<'w, 's, W: masonry::core::Widget, E> CollectionSplice<'w, 's, W, E> {
         element: masonry::core::WidgetMut<'w, W>,
         scratch: &'s mut crate::core::AppendVec<E>,
     ) -> Self {
-        debug_assert!(scratch.is_empty());
+        debug_assert!(
+            scratch.is_empty(),
+            "collection splice must start without pending children"
+        );
         Self {
             idx: 0,
             element,
@@ -199,6 +202,15 @@ impl<'w, 's, W: masonry::core::Widget, E> CollectionSplice<'w, 's, W, E> {
 pub struct CollectionState<S, E> {
     seq_state: S,
     scratch: crate::core::AppendVec<E>,
+}
+
+impl<S, E> std::fmt::Debug for CollectionState<S, E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CollectionState")
+            .field("seq_state_type", &std::any::type_name::<S>())
+            .field("scratch_elements", &self.scratch.index())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
@@ -216,7 +228,10 @@ impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     {
         let mut splice = CollectionSplice::new(element, &mut self.scratch);
         sequence.seq_rebuild(prev, &mut self.seq_state, ctx, &mut splice, app_state);
-        debug_assert!(self.scratch.is_empty());
+        debug_assert!(
+            self.scratch.is_empty(),
+            "rebuild must consume all staged children"
+        );
     }
 
     fn teardown<State, Action, Seq, W>(
@@ -231,7 +246,10 @@ impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     {
         let mut splice = CollectionSplice::new(element, &mut self.scratch);
         sequence.seq_teardown(&mut self.seq_state, ctx, &mut splice);
-        debug_assert!(self.scratch.is_empty());
+        debug_assert!(
+            self.scratch.is_empty(),
+            "teardown must consume all staged children"
+        );
     }
 
     fn message<State, Action, Seq, W>(
@@ -248,7 +266,10 @@ impl<S, E: crate::core::ViewElement> CollectionState<S, E> {
     {
         let mut splice = CollectionSplice::new(element, &mut self.scratch);
         let result = sequence.seq_message(&mut self.seq_state, message, &mut splice, app_state);
-        debug_assert!(self.scratch.is_empty());
+        debug_assert!(
+            self.scratch.is_empty(),
+            "message routing must not leave staged children"
+        );
         result
     }
 }
@@ -459,6 +480,7 @@ macro_rules! image_view_lifecycle {
 }
 
 mod optional_child;
+pub use optional_child::OptionalChildState;
 
 // Declare and re-export each public view in one place, including its feature gate.
 macro_rules! export_views {

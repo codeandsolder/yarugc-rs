@@ -50,6 +50,11 @@ pub struct ZStack<Seq> {
     alignment: UnitPoint,
 }
 
+crate::core::impl_view_debug!(ZStack<Seq> {
+    types { sequence_type: Seq }
+    fields { alignment }
+});
+
 impl<Seq> ZStack<Seq> {
     /// Changes the alignment of the children.
     pub fn alignment(mut self, alignment: impl Into<UnitPoint>) -> Self {
@@ -131,6 +136,11 @@ pub struct ZStackItem<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(ZStackItem<V, State, Action> {
+    types { view_type: V }
+    fields { alignment }
+});
+
 /// Constructs a new `ZStackItem`.
 /// See also [`ZStackExt::alignment`], for constructing a `ZStackItem` from an existing view.
 pub fn zstack_item<V, State, Action>(
@@ -172,12 +182,14 @@ where
 // --- MARK: ZStackElement
 
 /// A struct implementing [`ViewElement`] for a `ZStack`.
+#[derive(Debug)]
 pub struct ZStackElement {
     widget: Pod<dyn Widget>,
     alignment: ChildAlignment,
 }
 
 /// A mutable version of `ZStackElement`.
+#[derive(Debug)]
 pub struct ZStackElementMut<'w> {
     parent: WidgetMut<'w, widgets::ZStack>,
     idx: usize,

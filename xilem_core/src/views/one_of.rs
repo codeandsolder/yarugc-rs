@@ -3,7 +3,7 @@
 
 //! Statically typed alternatives to the type-erased [`AnyView`](`crate::AnyView`).
 
-use hidden::OneOfState;
+pub use hidden::OneOfState;
 
 // Build the selected variant for both initial construction and replacement.
 macro_rules! build_variant {
@@ -142,16 +142,24 @@ pub trait PhantomElementCtx: ViewPathTracker {
 /// A [`View`] which can be one of nine inner view types.
 #[derive(Debug)]
 #[must_use = "View values do nothing unless provided to Xilem."]
-#[expect(missing_docs, reason = "No need to document all variants")]
 pub enum OneOf<A = (), B = (), C = (), D = (), E = (), F = (), G = (), H = (), I = ()> {
+    /// The view in type position 1.
     A(A),
+    /// The view in type position 2.
     B(B),
+    /// The view in type position 3.
     C(C),
+    /// The view in type position 4.
     D(D),
+    /// The view in type position 5.
     E(E),
+    /// The view in type position 6.
     F(F),
+    /// The view in type position 7.
     G(G),
+    /// The view in type position 8.
     H(H),
+    /// The view in type position 9.
     I(I),
 }
 
@@ -413,9 +421,8 @@ where
         view_state.generation = view_state.generation.wrapping_add(1);
 
         // And rebuild the new one
-        #[expect(clippy::shadow_unrelated, reason = "The old value is no longer valid")]
-        let id = ViewId::new(view_state.generation);
-        let (new_element, state) = ctx.with_id(id, |ctx| build_variant!(self, ctx, app_state));
+        let new_id = ViewId::new(view_state.generation);
+        let (new_element, state) = ctx.with_id(new_id, |ctx| build_variant!(self, ctx, app_state));
         view_state.inner_state = state;
         Context::update_one_of_element_mut(&mut element, new_element);
     }
@@ -534,10 +541,6 @@ mod hidden {
         }
     }
     /// The state used to implement `View` for `OneOfN`
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
     #[derive(Debug)]
     pub struct OneOfState<A, B, C, D, E, F, G, H, I> {
         /// The current state of the inner view or view sequence.

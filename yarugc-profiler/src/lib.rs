@@ -6,9 +6,12 @@
 //! Capture and clocks live in the engine; the panel and native event routing
 //! are deliberately independent of the application being profiled.
 
+pub(crate) mod chrome;
 mod panel;
+pub(crate) mod view;
 mod window;
 
 pub use panel::{OverlayMode, PanelOptions, ProfilerPanel};
+pub use view::{LaneKey, TraceView};
 pub use window::{ProfilerWindow, WindowAction, WindowTarget};
-pub use yarugc_engine::profiler;
+pub use yarugc_engine::trace;

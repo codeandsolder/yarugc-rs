@@ -52,6 +52,18 @@ pub struct TextInput {
     clip: bool,
 }
 
+impl std::fmt::Debug for TextInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextInput")
+            .field("text", &self.text)
+            .field("placeholder", &self.placeholder)
+            .field("text_alignment", &self.text_alignment)
+            .field("clip", &self.clip)
+            .field("placeholder_bytes", &self.placeholder_text.len())
+            .finish_non_exhaustive()
+    }
+}
+
 // --- MARK: BUILDERS
 impl TextInput {
     /// Creates a new `TextInput` with the given text.
@@ -195,16 +207,16 @@ impl Widget for TextInput {
         _props: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
-        match event {
+        if matches!(
+            event,
             PointerEvent::Down(PointerButtonEvent {
                 button: None | Some(PointerButton::Primary),
                 ..
-            }) => {
-                // If the user clicks the padding area around the text,
-                // we still want to focus the text area.
-                ctx.set_focus(self.text.id());
-            }
-            _ => {}
+            })
+        ) {
+            // If the user clicks the padding area around the text,
+            // we still want to focus the text area.
+            ctx.set_focus(self.text.id());
         }
     }
 
@@ -214,15 +226,12 @@ impl Widget for TextInput {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        match event {
-            TextEvent::WindowFocusChange(focused) => {
-                if *focused {
-                    ctx.remove_class("#unfocused");
-                } else {
-                    ctx.add_class("#unfocused");
-                }
+        if let TextEvent::WindowFocusChange(focused) = event {
+            if *focused {
+                ctx.remove_class("#unfocused");
+            } else {
+                ctx.add_class("#unfocused");
             }
-            _ => {}
         }
     }
 

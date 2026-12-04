@@ -37,7 +37,7 @@ fn layout(text: &str, width: Option<f32>) -> Layout<BrushIndex> {
     result
 }
 
-fn update() -> TreeUpdate {
+const fn update() -> TreeUpdate {
     TreeUpdate {
         nodes: Vec::new(),
         tree: None,

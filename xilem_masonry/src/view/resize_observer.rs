@@ -79,6 +79,11 @@ pub struct ResizeObserver<V, F, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(ResizeObserver<V, F, State, Action> {
+    types { inner_type: V, on_resize_type: F }
+    fields {  }
+});
+
 // Use a distinctive number here, to be able to catch bugs.
 /// This is a randomly generated 32 bit number - 2850384319 in decimal.
 const RESIZE_OBSERVER_CONTENT_VIEW_ID: ViewId = ViewId::new(0xa9e5_69bf);

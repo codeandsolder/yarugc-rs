@@ -8,11 +8,6 @@
 //! Note: Some of these types are undocumented. They're meant to help maintainers of
 //! Masonry, not to be user-facing.
 
-#![expect(
-    missing_debug_implementations,
-    reason = "Widgets are not expected to implement Debug"
-)]
-
 use std::any::TypeId;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -137,6 +132,15 @@ impl Recording {
 
     fn push(&self, event: Record) {
         self.0.borrow_mut().push_back(event);
+    }
+}
+
+impl<W: Widget> std::fmt::Debug for Recorder<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Recorder")
+            .field("recording", &self.recording)
+            .field("child_type", &self.child.short_type_name())
+            .finish_non_exhaustive()
     }
 }
 

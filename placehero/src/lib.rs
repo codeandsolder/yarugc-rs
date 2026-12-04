@@ -31,30 +31,10 @@ use xilem::view::{
 };
 use xilem::{EventLoopBuilder, ViewCtx, WidgetView, WindowOptions, Xilem};
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod actions;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod avatars;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod components;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod html_content;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod login_flow;
 
 pub(crate) use avatars::Avatars;
@@ -64,10 +44,6 @@ use crate::actions::Navigation;
 use crate::components::{Timeline, thread};
 use crate::login_flow::PlaceheroWithLogin;
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod mastodon;
 
 /// Execute the app in the given winit event loop.
@@ -90,10 +66,9 @@ pub fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
 ///
 /// This requires some quite gnarly refactors, so for now we built it "alongside"
 /// the main Placehero.
-#[expect(clippy::large_enum_variant, reason = "Not passed around.")]
 enum MainState {
     Selecting(Option<String>),
-    Old(Placehero),
+    Old(Box<Placehero>),
     New(PlaceheroWithLogin),
 }
 
@@ -112,7 +87,7 @@ fn select_app(
                 flex_row((
                     text_button("Browse Anonymously", |state: &mut MainState| {
                         *state = match Placehero::new() {
-                            Ok(app) => MainState::Old(app),
+                            Ok(app) => MainState::Old(Box::new(app)),
                             Err(err) => MainState::Selecting(Some(format!("Could not initialize Mastodon client: {err}"))),
                         };
                     }),
@@ -130,7 +105,7 @@ fn select_app(
             let MainState::Old(placehero) = state else {
                 unreachable!()
             };
-            placehero
+            placehero.as_mut()
         }))
         },
         MainState::New(_) => OneOf::C(lens(login_flow::app_logic, |state: &mut MainState| {

@@ -20,10 +20,10 @@ use crate::widgets::{Button, ButtonPress};
 /// 2. The action should not be propagated at all if the source was deleted before propagation.
 #[test]
 fn action_source_removed() {
-    let ok = Arc::new(AtomicBool::new(false));
-
     #[derive(Debug)]
     struct ArbitraryAction;
+
+    let ok = Arc::new(AtomicBool::new(false));
 
     let action_source = ModularWidget::new(ok.clone())
         .pointer_event_fn(|ok, ctx, _, _| {
@@ -55,14 +55,11 @@ fn action_source_removed() {
             }
         })
         .measure_fn(move |child, ctx, _props, axis, len_req, cross_length| {
-            if let Some(child) = child {
+            child.as_mut().map_or(Length::ZERO, |child| {
                 let auto_length = len_req.into();
                 let context_size = LayoutSize::maybe(axis.cross(), cross_length);
-
                 ctx.compute_length(child, auto_length, context_size, axis, cross_length)
-            } else {
-                Length::ZERO
-            }
+            })
         })
         .layout_fn(move |child, ctx, _props, size| {
             if let Some(child) = child {
