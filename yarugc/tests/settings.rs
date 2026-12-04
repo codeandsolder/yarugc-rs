@@ -34,15 +34,21 @@ fn button(widget: WidgetRef<'_, dyn Widget>, caption: &str) -> Option<WidgetId> 
         .find_map(|child| button(child, caption))
 }
 
-fn layout_button(root: &mut masonry_core::app::RenderRoot, caption: &str) -> WidgetId {
+fn layout_button(
+    root: &mut masonry_core::app::RenderRoot,
+    caption: &str,
+) -> Result<WidgetId, String> {
     let _ = root.redraw();
-    button(root.get_content_root().unwrap(), caption)
-        .unwrap_or_else(|| panic!("button not found: {caption}"))
+    button(
+        root.get_content_root().ok_or("content root missing")?,
+        caption,
+    )
+    .ok_or_else(|| format!("button not found: {caption}"))
 }
 
-fn click(window: &mut SettingsWindow, caption: &str) {
+fn click(window: &mut SettingsWindow, caption: &str) -> Result<(), String> {
     let root = window.window().root();
-    let id = layout_button(root, caption);
+    let id = layout_button(root, caption)?;
     root.handle_access_event(ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
@@ -50,6 +56,7 @@ fn click(window: &mut SettingsWindow, caption: &str) {
         data: None,
     });
     window.sync_actions();
+    Ok(())
 }
 
 fn editor() -> SettingsEditor {
@@ -84,7 +91,7 @@ fn fonts() -> masonry_core::parley::FontContext {
 }
 
 #[test]
-fn widget_actions_stage_and_apply_settings() {
+fn widget_actions_stage_and_apply_settings() -> Result<(), String> {
     let mut window = SettingsWindow::new(
         editor(),
         SettingsTheme::default(),
@@ -98,7 +105,7 @@ fn widget_actions_stage_and_apply_settings() {
         },
         |_| {},
     );
-    click(&mut window, "SSAA");
+    click(&mut window, "SSAA")?;
     assert_eq!(
         window.editor().draft().graphics.reconstruction,
         Reconstruction::Supersample
@@ -107,22 +114,23 @@ fn widget_actions_stage_and_apply_settings() {
         window.editor().applied().graphics.reconstruction,
         Reconstruction::Native
     );
-    click(&mut window, "Apply");
+    click(&mut window, "Apply")?;
     window.apply_pending(|_| Err("simulated failure".into()));
     assert!(window.editor().dirty());
-    click(&mut window, "Apply");
+    click(&mut window, "Apply")?;
     window.apply_pending(|_| Ok(()));
     assert!(!window.editor().dirty());
-    click(&mut window, "Key bindings");
-    click(&mut window, "Unbound");
-    click(&mut window, "Graphics");
-    click(&mut window, "Restore defaults");
+    click(&mut window, "Key bindings")?;
+    click(&mut window, "Unbound")?;
+    click(&mut window, "Graphics")?;
+    click(&mut window, "Restore defaults")?;
     assert_eq!(
         window.editor().draft().graphics.reconstruction,
         Reconstruction::Native
     );
-    click(&mut window, "Revert");
+    click(&mut window, "Revert")?;
     assert!(!window.editor().dirty());
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -131,22 +139,27 @@ fn overlay_pointer(
     caption: &str,
     origin: [f64; 2],
     scale: f64,
-) {
+) -> Result<(), String> {
     let position = {
         let root = overlay.window().window().root();
-        let id = layout_button(root, caption);
-        root.get_widget(id).unwrap().ctx().bounding_box().center()
+        let id = layout_button(root, caption)?;
+        root.get_widget(id)
+            .ok_or_else(|| format!("button {caption} disappeared"))?
+            .ctx()
+            .bounding_box()
+            .center()
     };
     overlay.cursor(
         position.x.mul_add(scale, origin[0]),
         position.y.mul_add(scale, origin[1]),
     );
+    Ok(())
 }
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 #[ignore = "requires a working wgpu adapter"]
-fn modal_overlay_routes_fractional_dpi_and_restores_focus() {
+fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String> {
     use masonry_core::core::{
         TextEvent,
         keyboard::{Code, KeyState, KeyboardEvent},
@@ -184,7 +197,7 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() {
     queue.submit([encoder.finish()]);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 
-    overlay_pointer(&mut overlay, "SSAA", origin, scale);
+    overlay_pointer(&mut overlay, "SSAA", origin, scale)?;
     overlay.click(true);
     overlay.cancel_pointers();
     overlay.click(false);
@@ -199,16 +212,16 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() {
         overlay.window().editor().draft().graphics.reconstruction,
         Reconstruction::Supersample
     );
-    overlay_pointer(&mut overlay, "Apply", origin, scale);
+    overlay_pointer(&mut overlay, "Apply", origin, scale)?;
     overlay.click(true);
     overlay.click(false);
     overlay.window().apply_pending(|_| Ok(()));
     assert!(!overlay.window().editor().dirty());
 
-    overlay_pointer(&mut overlay, "Key bindings", origin, scale);
+    overlay_pointer(&mut overlay, "Key bindings", origin, scale)?;
     overlay.click(true);
     overlay.click(false);
-    overlay_pointer(&mut overlay, "Unbound", origin, scale);
+    overlay_pointer(&mut overlay, "Unbound", origin, scale)?;
     overlay.click(true);
     overlay.click(false);
     assert!(overlay.window().editor().capturing());
@@ -217,7 +230,7 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() {
     assert!(!overlay.window().window().root().window_focused());
     overlay.focus();
     assert!(overlay.window().window().root().window_focused());
-    overlay_pointer(&mut overlay, "Unbound", origin, scale);
+    overlay_pointer(&mut overlay, "Unbound", origin, scale)?;
     overlay.click(true);
     overlay.click(false);
     assert!(overlay.window().editor().capturing());
@@ -235,4 +248,5 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() {
             .code(),
         Code::KeyX
     );
+    Ok(())
 }

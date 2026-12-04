@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 struct Params {
-    output: vec2<f32>,
+    output: vec2<u32>,
     jitter: vec2<f32>,
     // History weight, relative depth tolerance, absolute tolerance, valid.
     temporal: vec4<f32>,
@@ -29,7 +29,7 @@ fn scene_texel(p: vec2<i32>) -> vec4<f32> {
 @fragment
 fn ssaa(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let source = vec2<f32>(textureDimensions(scene));
-    let ratio = source / params.output;
+    let ratio = source / vec2<f32>(params.output);
     let lo = (pixel.xy - vec2<f32>(0.5)) * ratio;
     let hi = min(lo + ratio, source);
     let first = vec2<i32>(floor(lo));
@@ -62,7 +62,7 @@ struct TemporalResult {
 @fragment
 fn temporal(@builtin(position) pixel: vec4<f32>) -> TemporalResult {
     let source = vec2<f32>(textureDimensions(scene));
-    let uv = pixel.xy / params.output;
+    let uv = pixel.xy / vec2<f32>(params.output);
     // Positive jitter means that geometry moved right/down in the scene.
     // Undo that offset while reconstructing the unjittered output grid.
     let sample_at = uv * source + params.jitter - 0.5;
@@ -77,7 +77,7 @@ fn temporal(@builtin(position) pixel: vec4<f32>) -> TemporalResult {
 
     // Reject each history tap independently; interpolating depth first would
     // allow colors from disoccluded geometry to leak across silhouette edges.
-    let history_at = previous_uv * params.output - 0.5;
+    let history_at = previous_uv * vec2<f32>(params.output) - 0.5;
     let base = vec2<i32>(floor(history_at));
     let f = fract(history_at);
     let max_coord = vec2<i32>(params.output) - 1;

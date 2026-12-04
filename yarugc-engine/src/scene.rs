@@ -363,7 +363,10 @@ impl Viewport {
         let [x, y, width, height] = self.rect.map(f64::from);
         let size = fit_size([width, height], source)?;
         Self::bounded(
-            [x + (width - size[0]) * 0.5, y + (height - size[1]) * 0.5],
+            [
+                (width - size[0]).mul_add(0.5, x),
+                (height - size[1]).mul_add(0.5, y),
+            ],
             size,
             [x + width, y + height],
         )

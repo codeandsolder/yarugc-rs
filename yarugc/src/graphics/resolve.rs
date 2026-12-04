@@ -72,6 +72,16 @@ impl Target {
     }
 }
 
+// Exact host/WGSL uniform layout: integer dimensions, subpixel jitter and
+// four temporal coefficients. The shader converts dimensions only for UV math.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ResolveParams {
+    output: [u32; 2],
+    jitter: [f32; 2],
+    temporal: [f32; 4],
+}
+
 #[derive(Debug)]
 struct Resolve {
     pipeline: wgpu::RenderPipeline,
@@ -238,22 +248,17 @@ impl FrameReconstruction {
         };
         let index = resolve.next;
         let temporal = resolve.motion.is_some();
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "texture extent is exactly representable in f32"
-        )]
-        let output = self.output.map(|n| n as f32);
-        let params = [
-            output[0],
-            output[1],
-            jitter[0],
-            jitter[1],
-            self.tuning.history_weight,
-            self.tuning.depth_relative_tolerance,
-            self.tuning.depth_absolute_tolerance,
-            f32::from(u8::from(resolve.valid)),
-        ];
-        queue.write_buffer(&resolve.params, 0, bytemuck::cast_slice(&params));
+        let params = ResolveParams {
+            output: self.output,
+            jitter,
+            temporal: [
+                self.tuning.history_weight,
+                self.tuning.depth_relative_tolerance,
+                self.tuning.depth_absolute_tolerance,
+                f32::from(u8::from(resolve.valid)),
+            ],
+        };
+        queue.write_buffer(&resolve.params, 0, bytemuck::bytes_of(&params));
         let attachment = |view| wgpu::RenderPassColorAttachment {
             view,
             resolve_target: None,
@@ -454,7 +459,7 @@ impl Resolve {
         });
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene reconstruction parameters"),
-            contents: bytemuck::cast_slice(&[0.0_f32; 8]),
+            contents: bytemuck::bytes_of(&<ResolveParams as bytemuck::Zeroable>::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let (layout, pipeline) = resolve_pipeline(device, format, temporal);
