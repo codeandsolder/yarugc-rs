@@ -166,6 +166,9 @@ fn device_with_trace_arrays(
     Ok((adapter, device, queue))
 }
 
+#[path = "support/inspection.rs"]
+mod inspection;
+
 #[path = "support/direct_trace.rs"]
 mod direct_trace;
 #[path = "support/gpu_trace.rs"]
