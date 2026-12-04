@@ -54,7 +54,7 @@ pub(super) fn integral_step_sum(base: f64, step: f64, count: i64) -> f64 {
 
 /// Count steps to reach an upper bound, saturating at the integer limit.
 ///
-/// Keep ordinary rounded decimal-grid indices consistent with step_sum.
+/// Keep ordinary rounded decimal-grid indices consistent with `step_sum`.
 /// Large indices use the exact binary difference and divisor instead of a
 /// binary64 quotient that cannot distinguish adjacent integer counts.
 pub(super) fn integral_step_count(base: f64, target: f64, step: f64) -> u64 {
