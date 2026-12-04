@@ -1,6 +1,7 @@
 // Copyright 2026 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use num_traits::ToPrimitive;
 use std::any::TypeId;
 use std::fmt::{Debug, Display};
 
@@ -1262,10 +1263,6 @@ impl<T: Steppable> StepInput<T> {
     /// negative drift means that more than `distance` was used.
     ///
     /// We use distance based gearing. The bigger the distance, the faster the steps will grow.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "The signed step count is rounded to an integer and checked against the exact i64 domain"
-    )]
     fn steps(distance: f64) -> Option<(i64, f64)> {
         if !distance.is_finite() {
             return None;
@@ -1289,14 +1286,11 @@ impl<T: Steppable> StepInput<T> {
         let steps = steps_raw.round();
         let drift = (steps_raw - steps) * ratio.recip();
 
-        // The positive limit is exclusive: i64::MAX rounds to 2^63 as f64.
-        // Do not accept saturated counts paired with an unrelated drift.
-        let signed_steps = steps * direction;
-        let lower = ticks_as_float(i64::MIN);
-        if !drift.is_finite() || signed_steps < lower || signed_steps >= -lower {
+        // A saturated count would no longer describe the measured drift.
+        if !drift.is_finite() {
             return None;
         }
-        Some((signed_steps as i64, drift * direction))
+        Some(((steps * direction).to_i64()?, drift * direction))
     }
 
     /// Returns the distance covered by the given `steps`.

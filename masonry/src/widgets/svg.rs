@@ -1,6 +1,7 @@
 // Copyright 2020 the Xilem Authors and the Druid Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use num_traits::ToPrimitive;
 use std::any::TypeId;
 use std::sync::Arc;
 
@@ -33,21 +34,8 @@ use super::image_common::{image_metadata_methods, image_widget_methods};
 const SVG_SCALE: f64 = 1.0;
 
 // Convert a validated, positive logical extent to an integer raster dimension.
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "The rounded extent is checked to be positive before conversion"
-)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Ceil produces an integer and the u32 range is checked"
-)]
 fn raster_dimension(extent: f64) -> Option<u32> {
-    let rounded = extent.ceil();
-    if rounded > 0. && rounded <= f64::from(u32::MAX) {
-        Some(rounded as u32)
-    } else {
-        None
-    }
+    extent.ceil().to_u32().filter(|&value| value != 0)
 }
 
 /// A widget that renders an SVG.
@@ -283,6 +271,26 @@ mod tests {
     use super::*;
     use crate::testing::{ROBOTO, TestHarness, assert_render_snapshot};
     use crate::theme::test_property_set;
+
+    #[test]
+    fn raster_extent_is_rounded_outward_and_rejects_unrepresentable_dimensions() {
+        let max = f64::from(u32::MAX);
+        for (extent, expected) in [
+            (f64::from_bits(1), Some(1)),
+            (1.0, Some(1)),
+            (1.0_f64.next_up(), Some(2)),
+            (max.next_down(), Some(u32::MAX)),
+            (max, Some(u32::MAX)),
+            (max.next_up(), None),
+            (0.0, None),
+            (-0.5, None),
+            (f64::NAN, None),
+            (f64::INFINITY, None),
+            (f64::NEG_INFINITY, None),
+        ] {
+            assert_eq!(raster_dimension(extent), expected, "raster extent {extent}");
+        }
+    }
 
     #[test]
     fn empty_tree() {
