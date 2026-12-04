@@ -5,7 +5,7 @@
 
 use super::{Result, device};
 use yarugc_engine::{
-    inspection::{Camera, InspectionMesh, InspectionRenderer, PickQuery},
+    inspection::{Camera, InspectionFrame, InspectionMesh, InspectionRenderer, PickQuery},
     readback::TextureReadback,
     scene::{SceneAttachments, SceneConfig, Viewport},
 };
@@ -33,6 +33,7 @@ impl<'a> Probe<'a> {
             samples: 1,
             clear_color: wgpu::Color::TRANSPARENT,
             clear_depth: 1.,
+            retain_depth: false,
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("inspection color contract"),
@@ -68,7 +69,7 @@ impl<'a> Probe<'a> {
             queue,
             view,
             readback,
-            renderer: InspectionRenderer::new(device, config)?,
+            renderer: InspectionRenderer::new(device, config, false)?,
             attachments: SceneAttachments::new(device, [256, 256], config)?,
             viewport: Viewport::horizontal_panel([256, 256], 1, 0)?,
         })
@@ -90,10 +91,14 @@ impl<'a> Probe<'a> {
         InspectionRenderer::prepare(
             self.queue,
             mesh,
-            camera,
-            self.viewport.aspect(),
-            [0.56, 0.7, 0.89],
-            wireframe,
+            InspectionFrame {
+                camera,
+                previous: None,
+                aspect: self.viewport.aspect(),
+                jitter_ndc: [0.; 2],
+                color: [0.56, 0.7, 0.89],
+                wireframe,
+            },
         )?;
         let query =
             PickQuery::at_pixel(self.viewport, [64., 153.]).ok_or("invalid sample pixel")?;

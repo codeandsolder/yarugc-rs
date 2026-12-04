@@ -9,6 +9,8 @@
 
 mod compositor;
 mod geometry;
+/// Scene resolution and GPU reconstruction, independent of UI extent.
+pub mod graphics;
 mod input;
 #[cfg(feature = "readouts")]
 mod readout;
@@ -26,3 +28,7 @@ pub use readout::{
     ReadoutRenderer, ReadoutSlot, ReadoutStyle, TextRunBatch,
 };
 pub use window::{CachedWindow, Refresh, RefreshError};
+
+/// Native, themeable settings views and host-owned settings state.
+#[cfg(feature = "settings")]
+pub mod settings;

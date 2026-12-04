@@ -18,7 +18,7 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         const state=new Float32Array([0,0,1,0,0]);
         const ids=new Uint32Array([31,32]);
         const assert=(condition,message)=>{if(!condition)throw Error(message);};
-        const render=(active=0,view=state)=>viewport.render(canvas.width,canvas.height,view,false,active);
+        const render=(active=0,view=state)=>viewport.render(canvas.width,canvas.height,view,false,active,1);
         const hit=async(x,y,panel,group,message)=>{
             const result=await viewport.pick(x,y);
             assert(result?.[0]===panel&&result?.[1]===group,message+": "+JSON.stringify(result));
@@ -63,7 +63,7 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         render();
         viewport.set_mesh(0,stream,new Uint32Array([32,31]),64);
         viewport.select(0,new Uint32Array([32]));
-        viewport.render(256,256,state,true,0);
+        viewport.render(256,256,state,true,0,1);
         await hit(64,153,0,32,"replacement group identity in wireframe");
         // A non-divisible framebuffer width has exact, uneven panel edges.
         canvas.width=257;
@@ -84,9 +84,34 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         await hit(106,136,1,0,"empty panel miss");
         render(2);
         await hit(64,153,2,33,"active panel index retained in full viewport");
+        const modalPick=viewport.pick(64,153);
+        viewport.set_settings_open(true);
+        render(2);
+        assert(await modalPick===undefined,"opening settings did not cancel pending pick");
+        assert(await viewport.pick(64,153)===undefined,"settings modal allowed a scene pick");
+        viewport.set_settings_open(false);
+        render(2);
+        await hit(64,153,2,33,"closing settings restored scene picking");
         const oldFramePick=viewport.pick(64,153);
-        viewport.render(0,0,state,false,2);
+        viewport.render(0,0,state,false,2,1);
         assert(await oldFramePick===undefined,"empty frame did not supersede pick");
+        const saved=JSON.parse(viewport.take_settings_update());
+        saved.graphics.reconstruction="TemporalAa";
+        saved.graphics.samples=1;
+        saved.graphics.scale_percent=100;
+        const temporalCanvas=document.createElement("canvas");
+        temporalCanvas.width=256;temporalCanvas.height=256;
+        document.body.append(temporalCanvas);
+        const temporalViewport=await create_viewport(temporalCanvas,1,JSON.stringify(saved));
+        try {
+            assert(JSON.parse(temporalViewport.take_settings_update()).graphics.reconstruction==="TemporalAa","temporal mode unavailable on regression adapter");
+            temporalViewport.set_mesh(0,stream,ids,64);
+            assert(temporalViewport.render(256,256,state,false,0,1),"temporal history did not settle");
+            const pending=temporalViewport.pick(64,153);
+            temporalViewport.render(256,256,state,false,0,1);
+            assert((await pending)?.[1]===31,"temporal jitter invalidated an unchanged geometry pick");
+            assert((await temporalViewport.pick(192,153))?.[1]===32,"temporal color pipeline broke ID picking");
+        }finally{temporalViewport.free();}
     }finally{viewport.free();}
 `});
 console.log("Inspection viewport: GPU ID/depth picking, stale-query cancellation, triangle group replacement and wireframe picking passed");

@@ -1,0 +1,355 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Read back actual GPU reconstruction results on hosts with a wgpu adapter.
+#![cfg(not(target_arch = "wasm32"))]
+
+use yarugc::graphics::{
+    DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, Reconstruction,
+    TemporalTuning,
+};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    reconstruction: &mut FrameReconstruction,
+    pixels: &[[u16; 4]],
+    metadata: [f64; 4],
+) -> TestResult<Vec<u16>> {
+    let scene = reconstruction.scene_texture();
+    queue.write_texture(
+        scene.as_image_copy(),
+        bytemuck::cast_slice(pixels),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(scene.width() * 8),
+            rows_per_image: Some(scene.height()),
+        },
+        scene.size(),
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    if let Some(view) = reconstruction.motion() {
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: metadata[0],
+                        g: metadata[1],
+                        b: metadata[2],
+                        a: metadata[3],
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+    }
+    reconstruction.encode(queue, &mut encoder);
+    let output = reconstruction.output_texture();
+    let bytes = readback(device, queue, encoder, output, 8)?;
+    let (pixels, remainder) = bytes.as_chunks::<8>();
+    if !remainder.is_empty() {
+        return Err("incomplete RGBA16Float pixel".into());
+    }
+    Ok(pixels
+        .iter()
+        .map(|pixel| u16::from_le_bytes([pixel[0], pixel[1]]))
+        .collect())
+}
+
+fn readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    output: &wgpu::Texture,
+    bytes_per_pixel: u32,
+) -> TestResult<Vec<u8>> {
+    let stride = (output.width() * bytes_per_pixel).div_ceil(256) * 256;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("reconstruction readback"),
+        size: u64::from(stride) * u64::from(output.height()),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        output.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(output.height()),
+            },
+        },
+        output.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    let (send, receive) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = send.send(result);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    receive.recv()??;
+    let data = slice.get_mapped_range()?;
+    let bytes = data
+        .chunks_exact(stride as usize)
+        .flat_map(|row| {
+            row[..(output.width() * bytes_per_pixel) as usize]
+                .iter()
+                .copied()
+        })
+        .collect();
+    drop(data);
+    buffer.unmap();
+    Ok(bytes)
+}
+
+#[test]
+fn output_bounds_respect_both_texture_extents() {
+    for (mode, scale, viewport, expected) in [
+        (Reconstruction::Supersample, 200, [1920, 1080], [1920, 1080]),
+        (Reconstruction::Supersample, 200, [8192, 4096], [2048, 1024]),
+        (
+            Reconstruction::TemporalUpscale,
+            50,
+            [8192, 4096],
+            [4096, 2048],
+        ),
+        (Reconstruction::Supersample, 125, [4096, 4096], [3276, 3276]),
+        (Reconstruction::Native, 100, [4096, 1], [4096, 1]),
+    ] {
+        let graphics = GraphicsSettings {
+            reconstruction: mode,
+            scale_percent: scale,
+            ..GraphicsSettings::default()
+        };
+        let output = graphics.bounded_output(viewport, 4096).unwrap();
+        assert_eq!(output, expected);
+        assert!(graphics.scene_extent(output, 4096).is_some());
+    }
+    assert!(
+        GraphicsSettings::default()
+            .bounded_output([100, 100], 0)
+            .is_none()
+    );
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn reconstruction_resolves_and_rejects_stale_history() -> TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    let tuning = TemporalTuning {
+        history_weight: 1.0,
+        ..Default::default()
+    };
+    let create = |mode, scale, size| {
+        FrameReconstruction::new(
+            &device,
+            size,
+            GraphicsSettings {
+                reconstruction: mode,
+                scale_percent: scale,
+                ..Default::default()
+            },
+            tuning,
+        )
+    };
+    let red = [0x3c00, 0, 0, 0x3c00];
+    let black = [0, 0, 0, 0x3c00];
+    let mut native = create(Reconstruction::Native, 100, [2, 1])?;
+    assert_eq!(
+        frame(&device, &queue, &mut native, &[red, black], [0.0; 4])?,
+        [0x3c00, 0]
+    );
+    let mut ssaa = create(Reconstruction::Supersample, 150, [2, 1])?;
+    let pixels = frame(
+        &device,
+        &queue,
+        &mut ssaa,
+        &[red, black, black, red, black, black],
+        [0.0; 4],
+    )?;
+    assert!(pixels[0].abs_diff(0x3955) <= 1);
+    assert_eq!(pixels[1], 0);
+    let mut taa = create(Reconstruction::TemporalAa, 100, [3, 3])?;
+    let mut current = [red; 9];
+    assert_eq!(
+        frame(&device, &queue, &mut taa, &current, [0.0, 0.0, 1.0, 1.0])?,
+        [0x3c00; 9]
+    );
+    current[4] = black;
+    assert_eq!(
+        frame(&device, &queue, &mut taa, &current, [0.0, 0.0, 1.0, 1.0])?[4],
+        0x3c00
+    );
+    assert!(frame(&device, &queue, &mut taa, &current, [0.0, 0.0, 9.0, 1.0])?[4] < 0x3c00);
+    taa.invalidate_history();
+    assert!(frame(&device, &queue, &mut taa, &current, [0.0, 0.0, 1.0, 1.0])?[4] < 0x3c00);
+    let mut upscale = create(Reconstruction::TemporalUpscale, 59, [3, 3])?;
+    assert_eq!(upscale.scene_extent(), [2, 2]);
+    assert_eq!(
+        frame(
+            &device,
+            &queue,
+            &mut upscale,
+            &[red; 4],
+            [0.0, 0.0, 1.0, 1.0]
+        )?,
+        [0x3c00; 9]
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn depth_reprojection_excludes_reactive_pixels() -> TestResult {
+    verify_depth_reprojection(
+        wgpu::TextureFormat::Depth24PlusStencil8,
+        wgpu::Features::empty(),
+        1.,
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ],
+        1.,
+    )
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter supporting floating-point depth-stencil"]
+fn reverse_z_reprojection_excludes_reactive_pixels() -> TestResult {
+    // Inverse infinite reverse-Z projection with unit focal length and near=1.
+    // Stored depth 0.5 represents view depth 2, not an affine depth coordinate.
+    verify_depth_reprojection(
+        wgpu::TextureFormat::Depth32FloatStencil8,
+        wgpu::Features::DEPTH32FLOAT_STENCIL8,
+        0.,
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 0., 1.],
+            [0., 0., -1., 0.],
+        ],
+        2.,
+    )
+}
+
+fn verify_depth_reprojection(
+    format: wgpu::TextureFormat,
+    required_features: wgpu::Features,
+    clear_depth: f32,
+    inverse: [[f32; 4]; 4],
+    expected_depth: f32,
+) -> TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features,
+        ..Default::default()
+    }))?;
+    let extent = wgpu::Extent3d {
+        width: 2,
+        height: 1,
+        depth_or_array_layers: 1,
+    };
+    let texture = |format, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let depth = texture(
+        format,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+    );
+    let view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    let aspect = |aspect| {
+        depth.create_view(&wgpu::TextureViewDescriptor {
+            aspect,
+            ..Default::default()
+        })
+    };
+    let motion = DepthMotion::new(
+        &device,
+        &aspect(wgpu::TextureAspect::DepthOnly),
+        &aspect(wgpu::TextureAspect::StencilOnly),
+    );
+    let output = texture(
+        FrameReconstruction::MOTION_FORMAT,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let identity = [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    let mut previous = identity;
+    previous[3][0] = 0.25;
+    for mark in [0, 1, 2] {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.5),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(mark),
+                    store: wgpu::StoreOp::Store,
+                }),
+            }),
+            ..Default::default()
+        }));
+        motion.encode(
+            &queue,
+            &mut encoder,
+            &output.create_view(&wgpu::TextureViewDescriptor::default()),
+            DepthMotionParams {
+                current_inverse: inverse,
+                previous_from_current: previous,
+                jitter_ndc: [0.; 2],
+                clear_depth,
+                history_valid: 1.,
+            },
+        );
+        let bytes = readback(&device, &queue, encoder, &output, 16)?;
+        let (words, remainder) = bytes.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err("incomplete reprojection word".into());
+        }
+        let result: Vec<f32> = words.iter().copied().map(f32::from_le_bytes).collect();
+        // Only bit zero controls reactivity. The other stencil bits remain available to the host.
+        let expected = if mark == 1 {
+            [0.; 4]
+        } else {
+            [0.125, 0., expected_depth, expected_depth]
+        };
+        assert_eq!(
+            &result[..4],
+            &expected,
+            "reprojection for stencil mark {mark}"
+        );
+    }
+    Ok(())
+}

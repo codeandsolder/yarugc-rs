@@ -488,22 +488,13 @@ impl SurfaceBlitter {
     }
 
     pub(crate) fn copy(&self, encoder: &mut wgpu::CommandEncoder, target: &TextureView) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Masonry surface presentation"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.binding, &[]);
-        pass.draw(0..3, 0..1);
+        masonry_imaging::texture_render::fullscreen_pass(
+            encoder,
+            "Masonry surface presentation",
+            target,
+            &self.pipeline,
+            &self.binding,
+        );
     }
 }
 

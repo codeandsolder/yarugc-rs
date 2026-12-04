@@ -112,6 +112,10 @@ struct ViewUniform {
     z: [f32; 4],
     color: [f32; 4],
     pick_window: [f32; 4],
+    previous_x: [f32; 4],
+    previous_y: [f32; 4],
+    previous_z: [f32; 4],
+    jitter: [f32; 4],
 }
 
 impl Camera {
@@ -144,6 +148,10 @@ impl Camera {
             z: [f[0] * 0.25, f[1] * 0.25, f[2] * 0.25, 0.5],
             color: [color[0], color[1], color[2], f32::from(u8::from(wireframe))],
             pick_window: [0., 0., 1., 1.],
+            previous_x: [0.; 4],
+            previous_y: [0.; 4],
+            previous_z: [0.; 4],
+            jitter: [0.; 4],
         })
     }
 
@@ -330,14 +338,36 @@ impl InspectionMesh {
     }
 }
 
+#[derive(Clone, Copy)]
+enum InspectionPass {
+    Color,
+    Temporal,
+    Pick,
+}
+
 fn create_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     config: SceneConfig,
-    vertex_entry: &str,
-    fragment_entry: &str,
+    pass: InspectionPass,
 ) -> wgpu::RenderPipeline {
+    let (vertex_entry, fragment_entry) = match pass {
+        InspectionPass::Color => ("vs", "fs"),
+        InspectionPass::Temporal => ("vs", "fs_temporal"),
+        InspectionPass::Pick => ("vs_pick", "fs_pick"),
+    };
+    let target = |format| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    };
+    let targets = [
+        target(config.color),
+        target(wgpu::TextureFormat::Rgba32Float),
+    ];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("inspection geometry"),
         layout: Some(layout),
@@ -355,11 +385,11 @@ fn create_pipeline(
             module: shader,
             entry_point: Some(fragment_entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: config.color,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &targets[..if matches!(pass, InspectionPass::Temporal) {
+                2
+            } else {
+                1
+            }],
         }),
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -378,10 +408,30 @@ fn create_pipeline(
     })
 }
 
+/// Per-panel current/previous orthographic cameras and scene jitter.
+#[derive(Clone, Copy, Debug)]
+pub struct InspectionFrame {
+    /// Current unjittered camera.
+    pub camera: Camera,
+    /// Last submitted unjittered camera, or none for invalid history.
+    pub previous: Option<Camera>,
+    /// Current panel aspect ratio, before rounding internal resolution.
+    pub aspect: f32,
+    /// Camera projection jitter in NDC.
+    pub jitter_ndc: [f32; 2],
+    /// Panel palette.
+    pub color: [f32; 3],
+    /// Show triangle edges.
+    pub wireframe: bool,
+}
+
 /// Shared solid/wireframe inspection pipeline for native or browser surfaces.
 #[derive(Debug)]
 pub struct InspectionRenderer {
     pipeline: wgpu::RenderPipeline,
+    config: SceneConfig,
+    pipeline_layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
     pick_pipeline: wgpu::RenderPipeline,
     pick_texture: wgpu::Texture,
@@ -394,7 +444,11 @@ impl InspectionRenderer {
     ///
     /// # Errors
     /// Invalid pick attachment configuration.
-    pub fn new(device: &wgpu::Device, config: SceneConfig) -> Result<Self> {
+    pub fn new(device: &wgpu::Device, config: SceneConfig, temporal: bool) -> Result<Self> {
+        ensure!(
+            !temporal || config.samples == 1,
+            "temporal reconstruction requires single sampling"
+        );
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -434,11 +488,22 @@ impl InspectionRenderer {
             label: Some("inspection shading"),
             source: wgpu::ShaderSource::Wgsl(include_str!("inspection.wgsl").into()),
         });
-        let pipeline = create_pipeline(device, &pipeline_layout, &shader, config, "vs", "fs");
+        let pipeline = create_pipeline(
+            device,
+            &pipeline_layout,
+            &shader,
+            config,
+            if temporal {
+                InspectionPass::Temporal
+            } else {
+                InspectionPass::Color
+            },
+        );
         let pick_config = SceneConfig {
             color: wgpu::TextureFormat::R32Uint,
             samples: 1,
             clear_color: wgpu::Color::TRANSPARENT,
+            retain_depth: false,
             ..config
         };
         let pick_pipeline = create_pipeline(
@@ -446,8 +511,7 @@ impl InspectionRenderer {
             &pipeline_layout,
             &shader,
             pick_config,
-            "vs_pick",
-            "fs_pick",
+            InspectionPass::Pick,
         );
         let extent = wgpu::Extent3d {
             width: 1,
@@ -468,12 +532,39 @@ impl InspectionRenderer {
         let pick_attachments = SceneAttachments::new(device, [1, 1], pick_config)?;
         Ok(Self {
             pipeline,
+            config,
+            pipeline_layout,
+            shader,
             layout,
             pick_pipeline,
             pick_texture,
             pick_view,
             pick_attachments,
         })
+    }
+
+    /// Reconfigure color sampling and temporal output without recreating mesh bindings.
+    ///
+    /// # Errors
+    /// Rejects multisampling when temporal metadata is requested.
+    pub fn configure(&mut self, device: &wgpu::Device, samples: u32, temporal: bool) -> Result<()> {
+        ensure!(
+            matches!(samples, 1 | 2 | 4 | 8 | 16) && (!temporal || samples == 1),
+            "invalid inspection sampling"
+        );
+        self.config.samples = samples;
+        self.pipeline = create_pipeline(
+            device,
+            &self.pipeline_layout,
+            &self.shader,
+            self.config,
+            if temporal {
+                InspectionPass::Temporal
+            } else {
+                InspectionPass::Color
+            },
+        );
+        Ok(())
     }
 
     /// Upload positions/normals (six floats per vertex) with one nonzero group per triangle.
@@ -625,21 +716,33 @@ impl InspectionRenderer {
         Ok(PendingPick(PendingMap::begin(&staging, 0..4)?))
     }
 
-    /// Write only view state before recording the draw.
+    /// Write current and previous camera state before recording the draw.
     ///
     /// # Errors
     /// Rejects invalid camera state or aspect ratio.
     pub fn prepare(
         queue: &wgpu::Queue,
         mesh: &InspectionMesh,
-        camera: Camera,
-        aspect: f32,
-        color: [f32; 3],
-        wireframe: bool,
+        frame: InspectionFrame,
     ) -> Result<()> {
-        let uniform = camera
-            .uniform(aspect, color, wireframe)
+        let mut uniform = frame
+            .camera
+            .uniform(frame.aspect, frame.color, frame.wireframe)
             .ok_or_else(|| anyhow::anyhow!("invalid inspection camera"))?;
+        if let Some(previous) = frame.previous {
+            let previous = previous
+                .uniform(frame.aspect, frame.color, frame.wireframe)
+                .ok_or_else(|| anyhow::anyhow!("invalid previous inspection camera"))?;
+            uniform.previous_x = previous.x;
+            uniform.previous_y = previous.y;
+            uniform.previous_z = previous.z;
+            uniform.jitter[2] = 1.;
+        }
+        ensure!(
+            frame.jitter_ndc.iter().all(|v| v.is_finite()),
+            "nonfinite inspection jitter"
+        );
+        uniform.jitter[..2].copy_from_slice(&frame.jitter_ndc);
         queue.write_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&uniform));
         Ok(())
     }

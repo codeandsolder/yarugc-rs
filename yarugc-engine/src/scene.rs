@@ -13,7 +13,7 @@ use anyhow::{Result, ensure};
 pub struct SceneConfig {
     /// Resolved color texture format.
     pub color: wgpu::TextureFormat,
-    /// Depth format, including an optional unused stencil aspect.
+    /// Depth format, including an optional stencil aspect.
     pub depth: wgpu::TextureFormat,
     /// Sample count supported by both formats on the device.
     pub samples: u32,
@@ -21,6 +21,8 @@ pub struct SceneConfig {
     pub clear_color: wgpu::Color,
     /// Depth clear value (one for normal depth, zero for reverse depth).
     pub clear_depth: f32,
+    /// Keep a single-sample depth texture readable for postprocessing.
+    pub retain_depth: bool,
 }
 
 impl SceneConfig {
@@ -32,6 +34,10 @@ impl SceneConfig {
         ensure!(
             matches!(self.samples, 1 | 2 | 4 | 8 | 16),
             "invalid scene sample count"
+        );
+        ensure!(
+            !self.retain_depth || self.samples == 1,
+            "readable depth requires single sampling"
         );
         ensure!(
             !self.color.is_depth_stencil_format() && self.depth.has_depth_aspect(),
@@ -61,6 +67,8 @@ impl SceneConfig {
 pub struct SceneAttachments {
     color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
+    readable_depth: Option<wgpu::TextureView>,
+    readable_stencil: Option<wgpu::TextureView>,
     config: SceneConfig,
 }
 impl SceneAttachments {
@@ -73,30 +81,60 @@ impl SceneAttachments {
     /// Rejects invalid dimensions or structurally invalid configuration.
     pub fn new(device: &wgpu::Device, extent: [u32; 2], config: SceneConfig) -> Result<Self> {
         config.validate(extent, device.limits().max_texture_dimension_2d)?;
-        let attachment = |label, format| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: extent[0],
-                        height: extent[1],
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: config.samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
+        let attachment = |label, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: extent[0],
+                    height: extent[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: config.samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let depth_usage = if config.retain_depth {
+            render | wgpu::TextureUsages::TEXTURE_BINDING
+        } else {
+            render
+        };
+        let depth = attachment("scene depth", config.depth, depth_usage);
+        let aspect_view = |aspect| {
+            depth.create_view(&wgpu::TextureViewDescriptor {
+                aspect,
+                ..Default::default()
+            })
         };
         Ok(Self {
-            color: (config.samples > 1)
-                .then(|| attachment("scene multisample color", config.color)),
-            depth: attachment("scene depth", config.depth),
+            color: (config.samples > 1).then(|| {
+                attachment("scene multisample color", config.color, render)
+                    .create_view(&wgpu::TextureViewDescriptor::default())
+            }),
+            depth: depth.create_view(&wgpu::TextureViewDescriptor::default()),
+            readable_depth: config
+                .retain_depth
+                .then(|| aspect_view(wgpu::TextureAspect::DepthOnly)),
+            readable_stencil: (config.retain_depth && config.depth.has_stencil_aspect())
+                .then(|| aspect_view(wgpu::TextureAspect::StencilOnly)),
             config,
         })
+    }
+
+    /// Sampleable single-sample scene depth, if requested at allocation.
+    #[must_use = "Use the retained depth for postprocessing."]
+    pub const fn readable_depth(&self) -> Option<&wgpu::TextureView> {
+        self.readable_depth.as_ref()
+    }
+
+    /// Sampleable stencil bits alongside depth, if the retained format has them.
+    #[must_use = "Use the retained stencil for reactive masking."]
+    pub const fn readable_stencil(&self) -> Option<&wgpu::TextureView> {
+        self.readable_stencil.as_ref()
     }
 
     /// Begin a clear-and-render pass, resolving multisampled color if enabled.
@@ -109,10 +147,43 @@ impl SceneAttachments {
         target: &wgpu::TextureView,
         timestamps: Option<(&wgpu::QuerySet, u32)>,
     ) -> wgpu::RenderPass<'a> {
+        self.begin_inner(encoder, target, None, timestamps)
+    }
+
+    /// Begin a single-sample scene pass with an extra motion/depth metadata
+    /// target for temporal reconstruction. The metadata is cleared to zero,
+    /// marking pixels without scene output as having invalid history.
+    ///
+    /// The caller must use single-sample scene attachments and pipelines that
+    /// write the supplied metadata format at fragment output location one.
+    ///
+    /// # Errors
+    /// Rejects multisampling; temporal metadata must not be averaged across
+    /// distinct surfaces.
+    pub fn begin_with_motion<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        motion: &wgpu::TextureView,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) -> Result<wgpu::RenderPass<'a>> {
+        ensure!(
+            self.color.is_none(),
+            "temporal reconstruction requires single-sample scene attachments"
+        );
+        Ok(self.begin_inner(encoder, target, Some(motion), timestamps))
+    }
+
+    fn begin_inner<'a>(
+        &self,
+        encoder: &'a mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        motion: Option<&wgpu::TextureView>,
+        timestamps: Option<(&wgpu::QuerySet, u32)>,
+    ) -> wgpu::RenderPass<'a> {
         let multisampled = self.color.is_some();
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene camera pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+        let attachments = [
+            Some(wgpu::RenderPassColorAttachment {
                 view: self.color.as_ref().unwrap_or(target),
                 resolve_target: multisampled.then_some(target),
                 depth_slice: None,
@@ -124,14 +195,42 @@ impl SceneAttachments {
                         wgpu::StoreOp::Store
                     },
                 },
-            })],
+            }),
+            motion.map(|view| wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            }),
+        ];
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene camera pass"),
+            color_attachments: &attachments[..if motion.is_some() { 2 } else { 1 }],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(self.config.clear_depth),
-                    store: wgpu::StoreOp::Discard,
+                    store: if self.config.retain_depth {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
                 }),
-                stencil_ops: None,
+                stencil_ops: self
+                    .config
+                    .depth
+                    .has_stencil_aspect()
+                    .then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: if self.config.retain_depth {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
+                    }),
             }),
             occlusion_query_set: None,
             timestamp_writes: timestamps.map(|(set, start)| wgpu::RenderPassTimestampWrites {
@@ -227,22 +326,49 @@ impl Viewport {
     /// Rejects invalid targets, zero panels, more panels than pixels,
     /// or an index outside the requested partition.
     pub fn horizontal_panel(surface: [u32; 2], count: u32, index: u32) -> Result<Self> {
-        let available = surface_size(surface)?;
+        let (left, extent) = Self::horizontal_partition(surface, count, index)?;
+        let origin = [f64::from(left), 0.0];
+        let size = extent.map(f64::from);
+        Self::bounded(origin, size, [origin[0] + size[0], size[1]])
+    }
+
+    /// Return the exact integer origin and extent of a horizontal panel.
+    ///
+    /// # Errors
+    /// Rejects invalid targets and panel indices.
+    pub fn horizontal_partition(
+        surface: [u32; 2],
+        count: u32,
+        index: u32,
+    ) -> Result<(u32, [u32; 2])> {
+        surface_size(surface)?;
         ensure!(
             count > 0 && count <= surface[0] && index < count,
             "invalid viewport panel"
         );
-        let edge = |i| -> Result<f64> {
-            Ok(f64::from(u32::try_from(
+        let edge = |i| -> Result<u32> {
+            Ok(u32::try_from(
                 u64::from(surface[0]) * u64::from(i) / u64::from(count),
-            )?))
+            )?)
         };
         let left = edge(index)?;
-        let right = edge(index + 1)?;
+        Ok((left, [edge(index + 1)? - left, surface[1]]))
+    }
+
+    /// Center an aspect-fitted source within this viewport.
+    ///
+    /// # Errors
+    /// Rejects empty sources and unrepresentable viewport geometry.
+    pub fn fit(self, source: [u32; 2]) -> Result<Self> {
+        let [x, y, width, height] = self.rect.map(f64::from);
+        let size = fit_size([width, height], source)?;
         Self::bounded(
-            [left, 0.0],
-            [right - left, available[1]],
-            [right, available[1]],
+            [
+                (width - size[0]).mul_add(0.5, x),
+                (height - size[1]).mul_add(0.5, y),
+            ],
+            size,
+            [x + width, y + height],
         )
     }
 
@@ -337,6 +463,7 @@ mod tests {
             samples: 4,
             clear_color: wgpu::Color::BLACK,
             clear_depth: 1.0,
+            retain_depth: false,
         };
         assert!(config.validate([8, 8], 16).is_ok(), "valid scene rejected");
         assert!(
