@@ -502,6 +502,8 @@ impl WidgetState {
         property_stack_id: Option<PropertyStackId>,
         #[cfg(debug_assertions)] action_type_name: &'static str,
     ) -> Self {
+        #[cfg(not(debug_assertions))]
+        let _ = widget_name;
         Self {
             id,
             flags: INITIAL_FLAGS

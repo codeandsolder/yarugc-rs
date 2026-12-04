@@ -28,6 +28,15 @@ pub struct Canvas {
     scene: Scene,
 }
 
+impl std::fmt::Debug for Canvas {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Canvas")
+            .field("size", &self.size)
+            .field("has_alt_text", &self.alt_text.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 // --- MARK: BUILDERS
 impl Canvas {
     /// Sets the text that will describe the canvas to screen readers.
@@ -255,13 +264,15 @@ mod tests {
                     text_layout_builder.push_default(StyleProperty::FontFamily(
                         FontFamily::Single(FontFamilyName::Generic(GenericFamily::Serif)),
                     ));
-                    text_layout_builder.push_default(StyleProperty::FontSize(size.height as f32));
+                    text_layout_builder.push_default(StyleProperty::FontSize(
+                        crate::widgets::text_layout::parley_width(size.height),
+                    ));
                     let mut text_layout = text_layout_builder.build("Canvas");
                     text_layout.set_alignment(Alignment::Start, AlignmentOptions::default());
                     text_layout.break_all_lines(None);
                     let scale = Affine::scale_non_uniform(
-                        size.width / text_layout.width() as f64,
-                        size.height / text_layout.height() as f64,
+                        size.width / f64::from(text_layout.width()),
+                        size.height / f64::from(text_layout.height()),
                     );
                     render_text(
                         &mut painter,

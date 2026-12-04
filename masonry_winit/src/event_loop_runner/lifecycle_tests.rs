@@ -38,7 +38,10 @@ impl AppDriver for Driver {
             self.created.contains(&id),
             "async action arrived before window {id:?} initialization"
         );
-        let value = *action.downcast::<u32>().unwrap();
+        let Ok(value) = action.downcast::<u32>() else {
+            unreachable!("lifecycle test sends only u32 actions");
+        };
+        let value = *value;
         self.actions.push((id, value));
         if value == 99 {
             ctx.exit();
@@ -74,16 +77,19 @@ impl Lifecycle {
     }
 
     fn prepare_surface(&mut self, id: WindowId) -> GpuDeviceId {
-        let handle = self.state.handle_id(id).unwrap();
-        let window = self.state.windows.get(&handle).unwrap();
-        MasonryState::prepare_surface(
+        let Some(handle) = self.state.handle_id(id) else {
+            unreachable!("test window {id:?} must have a native handle");
+        };
+        let window = &self.state.windows[&handle];
+        let Some(surface) = MasonryState::prepare_surface(
             &mut self.state.render_cx,
             &mut self.state.surfaces,
             window,
             &mut self.driver,
-        )
-        .unwrap()
-        .dev_id
+        ) else {
+            unreachable!("test window {id:?} must have a render surface");
+        };
+        surface.dev_id
     }
 
     fn exercise_gpu_recovery(
@@ -255,22 +261,25 @@ impl Lifecycle {
         let _ = properties.insert::<Label, _>(ContentColor::new(Color::WHITE));
         let window = hidden_window().with_default_properties(Arc::new(properties));
         let live = window.id;
-        self.state.create_window(event_loop, window).unwrap();
+        assert!(
+            self.state.create_window(event_loop, window).is_ok(),
+            "live window creation must succeed"
+        );
         self.state.handle_signals(event_loop, &mut self.driver);
         assert_eq!(
             self.driver.created,
             [self.initial, live],
             "new live window must be initialized without restarting app"
         );
-        let window = self.state.window_mut(live).unwrap();
+        let Some(window) = self.state.window_mut(live) else {
+            unreachable!("new live window must be registered");
+        };
         assert_eq!(
             window
                 .render_root()
                 .get_content_root()
-                .unwrap()
-                .get_prop::<ContentColor>()
-                .color,
-            Color::WHITE,
+                .map(|root| root.get_prop::<ContentColor>().color),
+            Some(Color::WHITE),
             "new window must receive its per-window properties"
         );
         window.set_default_properties(None);
@@ -278,10 +287,8 @@ impl Lifecycle {
             window
                 .render_root()
                 .get_content_root()
-                .unwrap()
-                .get_prop::<ContentColor>()
-                .color,
-            Color::BLACK,
+                .map(|root| root.get_prop::<ContentColor>().color),
+            Some(Color::BLACK),
             "removing an override must restore application defaults"
         );
         window.set_base_color(Color::WHITE);
@@ -298,10 +305,16 @@ impl Lifecycle {
         self.state.handle_suspended(event_loop);
         let pending = hidden_window();
         let pending_id = pending.id;
-        self.state.create_window(event_loop, pending).unwrap();
+        assert!(
+            self.state.create_window(event_loop, pending).is_ok(),
+            "suspended window must queue successfully"
+        );
         let cancelled = hidden_window();
         let cancelled_id = cancelled.id;
-        self.state.create_window(event_loop, cancelled).unwrap();
+        assert!(
+            self.state.create_window(event_loop, cancelled).is_ok(),
+            "cancellable window must queue successfully"
+        );
         self.send_action(event_loop, live, 2);
         self.send_action(event_loop, pending_id, 3);
         self.send_action(event_loop, cancelled_id, 4);

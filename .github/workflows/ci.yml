@@ -14,6 +14,7 @@ env:
     --exclude demo_support
     --exclude renderer-comparisons
     --exclude yarugc-engine-tools
+    --exclude yarugc-profiler
   # Only some of our examples support Android (primarily due to extra required boilerplate).
   ANDROID_TARGETS: >-
     -p xilem
@@ -23,6 +24,8 @@ env:
     --example variable_clock_android
     --example http_cats_android
     --example to_do_mvc_android
+    --example emoji_picker_android
+    --example widgets_android
   # Whether the workspace contains Rust code using the debug_assertions configuration option.
   USING_DEBUG_ASSERTIONS: "true"
 
@@ -44,23 +47,23 @@ permissions:
 
 jobs:
   strict-rust:
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@c31effc9a35cd9377357f9888f29ac6bb2a24da5 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@5db567777f5e2bb2685e9b96ae4b95196f9f56b1 # main
     with:
-      cargo-args: --locked --workspace --all-targets --all-features
+      cargo-args: --locked --workspace --all-targets --all-features --keep-going
       allow-test-panics: true
 
   strict-tree-unsafe:
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@c31effc9a35cd9377357f9888f29ac6bb2a24da5 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@5db567777f5e2bb2685e9b96ae4b95196f9f56b1 # main
     with:
       cargo-args: --locked -p tree_arena --all-targets --no-default-features
       allow-test-panics: true
       dependency-quality: false
 
   strict-wasm:
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@c31effc9a35cd9377357f9888f29ac6bb2a24da5 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@5db567777f5e2bb2685e9b96ae4b95196f9f56b1 # main
     with:
       rust-targets: wasm32-unknown-unknown
-      cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude masonry_testing --exclude masonry --exclude masonry_winit --exclude xilem --exclude xilem_masonry --exclude placehero --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools
+      cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude masonry_testing --exclude masonry --exclude masonry_winit --exclude xilem --exclude xilem_masonry --exclude placehero --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools --exclude yarugc-profiler
       allow-test-panics: true
       dependency-quality: false
 
@@ -468,12 +471,46 @@ jobs:
           wasm-bindgen --target web --out-dir "$output" --out-name browser_gpu "$wasm"
           node yarugc/tests/browser/gpu.mjs "$output" "$(command -v google-chrome)"
 
+      - name: Run inspection viewport GPU picking in Chromium
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/yarugc-inspection-browser"
+          mkdir -p "$output"
+          cargo build --locked --profile ci --target wasm32-unknown-unknown -p yarugc-inspection-web --lib --message-format=json > "$output/build.jsonl"
+          wasm=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "yarugc_inspection_web") | .filenames[] | select(endswith(".wasm"))' "$output/build.jsonl")
+          wasm-bindgen --target web --out-dir "$output" --out-name yarugc_inspection_web "$wasm"
+          node yarugc-inspection-web/test-browser.mjs "$output" "$(command -v google-chrome)"
+
       - name: Finalize mandatory sccache
         if: always()
         uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@03ee99290c76d5fab70de1cf1744cfc617932175 # main
 
+  android-scope:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-26.04
+    outputs:
+      check: ${{ steps.scope.outputs.check }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Select Android validation scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_EVENT_NAME" == merge_group ]] ||
+             ! git diff --quiet HEAD^1 HEAD -- xilem masonry masonry_core masonry_winit masonry_testing masonry_imaging masonry_diagnostics xilem_core xilem_masonry tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
+            echo "check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "check=false" >> "$GITHUB_OUTPUT"
+          fi
+
   check-stable-android:
-    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    needs: android-scope
+    if: needs.android-scope.outputs.check == 'true'
     name: cargo check (aarch64-android)
     env:
       RUSTFLAGS: '-D warnings'
@@ -486,8 +523,8 @@ jobs:
         id: compiler
         uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@03ee99290c76d5fab70de1cf1744cfc617932175 # main
         with:
-          validation-tier: release
-          rust-toolchain: ${{ env.RUST_STABLE_VER }}
+          validation-tier: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'routine' }}
+          rust-toolchain: ${{ startsWith(github.ref, 'refs/tags/') && env.RUST_STABLE_VER || '' }}
 
       - name: Install resolved Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -501,7 +538,7 @@ jobs:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
       - name: Install cargo-apk
-        run: cargo install cargo-apk
+        run: cargo install cargo-apk --locked
 
       - name: Run cargo apk check
         run: cargo apk check --features async,svg ${{ env.ANDROID_TARGETS }}

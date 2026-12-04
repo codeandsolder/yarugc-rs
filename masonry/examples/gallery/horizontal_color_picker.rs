@@ -3,7 +3,7 @@
 
 use masonry::core::{
     AccessCtx, ActionCtx, ChildrenIds, ErasedAction, LayoutCtx, MeasureCtx, PaintCtx,
-    PropertiesMut, PropertiesRef, RegisterCtx, Widget, WidgetId, WidgetMut, WidgetPod,
+    PropertiesMut, PropertiesRef, RegisterCtx, Widget, WidgetId, WidgetPod,
 };
 use masonry::imaging::Painter;
 use masonry::kurbo::{Axis, Point, Size};
@@ -96,21 +96,6 @@ impl HorizontalColorPicker {
             sliders,
             preview_id,
         }
-    }
-
-    #[expect(dead_code, reason = "Currently unused, available for future use.")]
-    pub(super) fn set_color(this: &mut WidgetMut<'_, Self>, color: Color) {
-        for (component, wid) in &this.widget.sliders {
-            let value = component.get(&color);
-            this.ctx
-                .mutate_later::<Slider>(*wid, move |mut slider_widget| {
-                    Slider::set_value(&mut slider_widget, f64::from(value));
-                });
-        }
-        this.ctx
-            .mutate_later::<dyn Widget>(this.widget.preview_id, move |mut widget| {
-                widget.insert_prop(Background::Color(color));
-            });
     }
 }
 

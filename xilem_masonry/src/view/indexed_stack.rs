@@ -73,6 +73,11 @@ pub struct IndexedStack<Seq, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(IndexedStack<Seq, State, Action> {
+    types { sequence_type: Seq }
+    fields { active_child }
+});
+
 impl<Seq, State, Action> IndexedStack<Seq, State, Action> {
     /// Set the active item for this stack.
     /// Out-of-range indices select the last child, or zero for an empty stack.
@@ -187,12 +192,14 @@ where
 {
 }
 /// A child widget within a [`IndexedStack`] view.
+#[derive(Debug)]
 pub struct IndexedStackElement {
     /// The child widget.
     child: Pod<dyn Widget>,
 }
 
 /// A mutable reference to a [`IndexedStackElement`], used internally by Xilem traits.
+#[derive(Debug)]
 pub struct IndexedStackElementMut<'w> {
     parent: WidgetMut<'w, widgets::IndexedStack>,
     idx: usize,
@@ -230,24 +237,24 @@ mod tests {
                 .unwrap()
                 .active_child()
         };
-        assert_eq!(current(&root), 3);
+        assert_eq!(current(&root), 3, "initial active index is preserved");
         let smaller = make(2);
         root.edit_base_layer(|element| {
-            smaller.rebuild(&original, &mut state, &mut ctx, element, &mut ())
+            smaller.rebuild(&original, &mut state, &mut ctx, element, &mut ());
         })
         .unwrap();
-        assert_eq!(current(&root), 1);
+        assert_eq!(current(&root), 1, "shrinking clamps the active index to the last child");
         let empty = make(0);
         root.edit_base_layer(|element| {
-            empty.rebuild(&smaller, &mut state, &mut ctx, element, &mut ())
+            empty.rebuild(&smaller, &mut state, &mut ctx, element, &mut ());
         })
         .unwrap();
-        assert_eq!(current(&root), 0);
+        assert_eq!(current(&root), 0, "empty stack resets its active index");
         let grown = make(3);
         root.edit_base_layer(|element| {
-            grown.rebuild(&empty, &mut state, &mut ctx, element, &mut ())
+            grown.rebuild(&empty, &mut state, &mut ctx, element, &mut ());
         })
         .unwrap();
-        assert_eq!(current(&root), 2);
+        assert_eq!(current(&root), 2, "regrowth restores a valid requested active index");
     }
 }

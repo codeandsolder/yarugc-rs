@@ -3,7 +3,10 @@
 
 use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::{future_to_promise, js_sys::Promise};
+use wasm_bindgen_futures::{
+    future_to_promise,
+    js_sys::{Array, Promise},
+};
 use yarugc_engine::{
     inspection::{Camera, InspectionMesh, InspectionRenderer, Orientation, PickQuery},
     scene::{SceneAttachments, SceneConfig, Viewport},
@@ -27,6 +30,21 @@ pub struct InspectionViewport {
     meshes: Vec<Option<InspectionMesh>>,
     orientation: Orientation,
     selection_epoch: Rc<Cell<u64>>,
+    presented: Option<PresentedFrame>,
+}
+
+#[derive(Debug, PartialEq)]
+struct PresentedFrame {
+    camera: Camera,
+    panels: Vec<(usize, Viewport)>,
+}
+
+impl PresentedFrame {
+    fn pick(&self, point: [f64; 2]) -> Option<(usize, PickQuery)> {
+        self.panels.iter().find_map(|&(panel, viewport)| {
+            PickQuery::at_pixel(viewport, point).map(|query| (panel, query))
+        })
+    }
 }
 
 fn camera(state: &[f32], orientation: Orientation) -> Result<Camera, JsValue> {
@@ -71,8 +89,8 @@ pub async fn create_viewport(
         })
         .await
         .map_err(error)?;
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+    let (device, queue) = yarugc_engine::device::DeviceRequest::default()
+        .open(&adapter)
         .await
         .map_err(error)?;
     let config = surface
@@ -107,10 +125,16 @@ pub async fn create_viewport(
         meshes,
         orientation: Orientation::IDENTITY,
         selection_epoch: Rc::new(Cell::new(0)),
+        presented: None,
     })
 }
 
 impl InspectionViewport {
+    fn invalidate_frame(&mut self) {
+        self.presented = None;
+        self.invalidate_pick();
+    }
+
     fn invalidate_pick(&self) {
         self.selection_epoch
             .set(self.selection_epoch.get().wrapping_add(1));
@@ -128,7 +152,7 @@ impl InspectionViewport {
             return Err(error("expected nine orientation values"));
         };
         self.orientation = Orientation::from_rows([*first, *second, *third]).map_err(error)?;
-        self.invalidate_pick();
+        self.invalidate_frame();
         Ok(())
     }
 
@@ -156,14 +180,14 @@ impl InspectionViewport {
                     .map_err(error)?,
             )
         };
-        self.invalidate_pick();
+        self.invalidate_frame();
         Ok(())
     }
 
     /// Release all uploaded geometry.
     pub fn clear(&mut self) {
         self.meshes.iter_mut().for_each(|slot| *slot = None);
-        self.invalidate_pick();
+        self.invalidate_frame();
     }
 
     /// Update the selection flags of a panel.
@@ -174,49 +198,41 @@ impl InspectionViewport {
         }
     }
 
-    /// Resolve the visible group asynchronously. Zero denotes a miss;
-    /// undefined denotes a superseded selection or replaced geometry.
-    /// The promise owns its staging map and never borrows the viewport across
-    /// the await, so subsequent frames and mesh uploads can continue.
+    /// Pick the displayed framebuffer pixel asynchronously.
+    ///
+    /// Resolves to a pair of panel index and group ID (zero for a miss).
+    /// Resolves to undefined when the frame is absent, the pointer is
+    /// outside, or the query is superseded. The promise owns its staging
+    /// map and does not borrow the viewport across the await.
     ///
     /// # Errors
-    /// Rejects invalid camera state, panel or GPU mapping failure.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Framebuffer dimensions fit exactly in f32."
-    )]
-    pub fn pick(
-        &self,
-        panel: usize,
-        aspect: f32,
-        px: f32,
-        py: f32,
-        state: &[f32],
-    ) -> Result<Promise, JsValue> {
-        let camera = camera(state, self.orientation)?;
-        let slot = self
-            .meshes
-            .get(panel)
-            .ok_or_else(|| error("invalid panel"))?;
+    /// Reports GPU query setup or mapping failure.
+    pub fn pick(&self, x: f64, y: f64) -> Result<Promise, JsValue> {
         self.invalidate_pick();
-        let Some(mesh) = slot else {
-            return Ok(Promise::resolve(&JsValue::from(0_u32)));
+        let Some((frame, panel, query)) = self.presented.as_ref().and_then(|frame| {
+            frame
+                .pick([x, y])
+                .map(|(panel, query)| (frame, panel, query))
+        }) else {
+            return Ok(Promise::resolve(&JsValue::UNDEFINED));
         };
-        let height = self.config.height as f32;
-        let query = PickQuery {
-            extent: [(aspect * height).round(), height],
-            ndc: [px, py],
+        let panel_id = u32::try_from(panel).map_err(error)?;
+        let hit = move |group: u32| -> JsValue {
+            Array::of2(&JsValue::from(panel_id), &JsValue::from(group)).into()
+        };
+        let Some(mesh) = self.meshes[panel].as_ref() else {
+            return Ok(Promise::resolve(&hit(0)));
         };
         let pending = self
             .renderer
-            .request_pick(&self.device, &self.queue, mesh, camera, query)
+            .request_pick(&self.device, &self.queue, mesh, frame.camera, query)
             .map_err(error)?;
         let epoch = Rc::clone(&self.selection_epoch);
         let requested = epoch.get();
         Ok(future_to_promise(async move {
             let result = pending.read().await;
             if epoch.get() == requested {
-                result.map(JsValue::from).map_err(error)
+                result.map(hit).map_err(error)
             } else {
                 Ok(JsValue::UNDEFINED)
             }
@@ -227,10 +243,6 @@ impl InspectionViewport {
     ///
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Viewport dimensions and offsets are checked to be exactly representable in f32."
-    )]
     pub fn render(
         &mut self,
         width: u32,
@@ -240,6 +252,7 @@ impl InspectionViewport {
         active: i32,
     ) -> Result<(), JsValue> {
         if width == 0 || height == 0 {
+            self.invalidate_frame();
             return Ok(());
         }
         let limit = self.device.limits().max_texture_dimension_2d.min(1 << 24);
@@ -247,6 +260,7 @@ impl InspectionViewport {
             return Err(error("viewport exceeds device dimensions"));
         }
         if width != self.config.width || height != self.config.height {
+            self.invalidate_frame();
             self.attachments =
                 SceneAttachments::new(&self.device, [width, height], self.scene).map_err(error)?;
             self.config.width = width;
@@ -263,37 +277,32 @@ impl InspectionViewport {
         };
         let count = u32::try_from(indices.len()).map_err(error)?;
         if width < count {
+            self.invalidate_frame();
             return Ok(());
         }
         let camera = camera(state, self.orientation)?;
         let palette = [[0.56, 0.70, 0.89], [0.33, 0.82, 0.72], [0.72, 0.59, 0.92]];
-        let panel_viewport = |i: u32| {
-            let left = width * i / count;
-            let right = width * (i + 1) / count;
-            Viewport {
-                x: left as f32,
-                y: 0.,
-                width: (right - left) as f32,
-                height: height as f32,
-            }
-        };
-        let draw_panels = || {
-            indices.clone().zip(0..count).filter_map(|(index, i)| {
-                self.meshes[index]
-                    .as_ref()
-                    .map(|mesh| (index, mesh, panel_viewport(i)))
+        let panels = indices
+            .zip(0..count)
+            .map(|(index, i)| {
+                Viewport::horizontal_panel([width, height], count, i)
+                    .map(|viewport| (index, viewport))
             })
-        };
-        for (index, mesh, viewport) in draw_panels() {
-            InspectionRenderer::prepare(
-                &self.queue,
-                mesh,
-                camera,
-                viewport.width / viewport.height,
-                palette[index % palette.len()],
-                wireframe,
-            )
+            .collect::<Result<Vec<_>, _>>()
             .map_err(error)?;
+        let presented = PresentedFrame { camera, panels };
+        for &(index, viewport) in &presented.panels {
+            if let Some(mesh) = self.meshes[index].as_ref() {
+                InspectionRenderer::prepare(
+                    &self.queue,
+                    mesh,
+                    camera,
+                    viewport.aspect(),
+                    palette[index % palette.len()],
+                    wireframe,
+                )
+                .map_err(error)?;
+            }
         }
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -308,12 +317,18 @@ impl InspectionViewport {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = self.attachments.begin(&mut encoder, &view, None);
-            for (_, mesh, viewport) in draw_panels() {
-                self.renderer.draw(&mut pass, mesh, viewport);
+            for &(index, viewport) in &presented.panels {
+                if let Some(mesh) = self.meshes[index].as_ref() {
+                    self.renderer.draw(&mut pass, mesh, viewport);
+                }
             }
         }
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+        if self.presented.as_ref() != Some(&presented) {
+            self.invalidate_pick();
+        }
+        self.presented = Some(presented);
         Ok(())
     }
 }

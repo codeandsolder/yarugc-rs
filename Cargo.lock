@@ -1996,7 +1996,7 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=95267eeb936a78d0dca94457a6374709f7dc363e#95267eeb936a78d0dca94457a6374709f7dc363e"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=98a994a73132397a0ead6a3ce7228627ecd7a9be#98a994a73132397a0ead6a3ce7228627ecd7a9be"
 dependencies = [
  "lorax-rs",
 ]
@@ -2722,7 +2722,7 @@ dependencies = [
 [[package]]
 name = "lorax-rs"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/lorax-rs?rev=bc90953a8869c7b7fe8cadfc449e350275f22077#bc90953a8869c7b7fe8cadfc449e350275f22077"
+source = "git+https://github.com/codeandsolder/lorax-rs?rev=15a9484d8ceadad2726ffd66cab2129752b19757#15a9484d8ceadad2726ffd66cab2129752b19757"
 
 [[package]]
 name = "lru"
@@ -2743,7 +2743,6 @@ dependencies = [
  "masonry_core",
  "masonry_testing",
  "masonry_winit",
- "profiling",
  "resvg",
  "smallvec",
  "tracing",
@@ -2808,7 +2807,6 @@ dependencies = [
  "masonry_core",
  "masonry_diagnostics",
  "oxipng",
- "profiling",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -3739,7 +3737,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "planetmap"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/planetmap?rev=233d375f8e00db7316eb8cab557d577f7bc87185#233d375f8e00db7316eb8cab557d577f7bc87185"
+source = "git+https://github.com/codeandsolder/planetmap?rev=e668bb2d8af57ca445725d2daa02f24169d3c2a4#e668bb2d8af57ca445725d2daa02f24169d3c2a4"
 dependencies = [
  "hashbrown 0.17.2",
  "nalgebra",
@@ -3863,20 +3861,6 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
-dependencies = [
- "profiling-procmacros",
- "tracing",
-]
-
-[[package]]
-name = "profiling-procmacros"
-version = "1.0.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb"
-dependencies = [
- "quote",
- "syn 2.0.117",
-]
 
 [[package]]
 name = "pxfm"
@@ -6801,7 +6785,6 @@ dependencies = [
  "demo_support",
  "masonry",
  "masonry_winit",
- "profiling",
  "time",
  "tokio",
  "tracing",
@@ -6905,7 +6888,6 @@ dependencies = [
  "naga",
  "nalgebra",
  "planetmap",
- "profiling",
  "rayon",
  "tokio",
  "web-time",
@@ -6933,6 +6915,20 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "yarugc-engine",
+]
+
+[[package]]
+name = "yarugc-profiler"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "peniko",
+ "pollster",
+ "wgpu",
+ "winit",
+ "yarugc",
  "yarugc-engine",
 ]
 

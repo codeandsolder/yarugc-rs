@@ -1,6 +1,6 @@
 # Android examples
 
-All the examples in this folder are just glue code importing from the respective examples in the parent folder.
+Each Android example selects its application from the shared implementation in `../shared/` and uses the common Android entry point in `entry.rs`. Desktop examples in the parent folder select those same application implementations. Non-Android builds of the Android example libraries contain no platform entry point or unused application code.
 
 ## Running on Android
 
@@ -29,7 +29,7 @@ From the repository root, build any of the examples in this folder with `cargo a
 cargo apk build -p xilem --example calc_android
 ```
 
-The supported examples are `calc_android`, `emoji_picker_android`, `http_cats_android`, `mason_android`, `stopwatch_android`, `to_do_mvc_android`, and `variable_clock_android`.
+The supported examples are `calc_android`, `emoji_picker_android`, `http_cats_android`, `mason_android`, `stopwatch_android`, `to_do_mvc_android`, `variable_clock_android`, and `widgets_android`.
 
 To install and run the example on a connected device or running emulator, use `cargo apk run` instead:
 

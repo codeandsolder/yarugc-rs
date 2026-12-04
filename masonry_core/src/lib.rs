@@ -63,7 +63,6 @@
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // TODO: Remove any items listed as "Deferred"
-#![expect(clippy::cast_possible_truncation, reason = "Deferred: Noisy")]
 
 pub use imaging;
 pub use peniko::color::palette;
@@ -76,25 +75,9 @@ pub mod doc;
 #[macro_use]
 pub mod util;
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Explicit internal visibility is required by the workspace unreachable_pub lint; do not expose implementation details."
-)]
 mod passes;
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Explicit internal visibility is required by the workspace unreachable_pub lint; do not expose implementation details."
-)]
 pub mod app;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Explicit internal visibility is required by the workspace unreachable_pub lint; do not expose implementation details."
-)]
 pub mod core;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Explicit internal visibility is required by the workspace unreachable_pub lint; do not expose implementation details."
-)]
 pub mod layout;
 pub mod properties;

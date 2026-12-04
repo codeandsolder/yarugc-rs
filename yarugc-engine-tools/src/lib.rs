@@ -1,6 +1,9 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+// Native wgpu resource auto-trait resolution traverses the backend hub.
+#![recursion_limit = "256"]
+
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
 use std::{error::Error, io};
@@ -58,32 +61,147 @@ mod tests {
         },
     };
 
+    use yarugc_engine::device::{
+        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+    };
+
     fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        Ok(pollster::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor::default()),
-        )?)
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        Ok(pollster::block_on(DeviceRequest::default().open(&adapter))?)
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn native_adapter_and_device_requirements_are_enforced() -> Result<()> {
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        let info = adapter.get_info();
+        let named = pollster::block_on(instance.select(
+            AdapterSelection::Name(&info.name),
+            None,
+            wgpu::Features::empty(),
+        ))?;
+        assert_eq!(named.get_info().name, info.name);
+        assert!(
+            pollster::block_on(instance.select(
+                AdapterSelection::Name(""),
+                None,
+                wgpu::Features::empty()
+            ))
+            .is_err()
+        );
+        let request = DeviceRequest {
+            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            maximum_buffer_capacity: true,
+            ..Default::default()
+        };
+        let (device, _) = pollster::block_on(request.open(&adapter))?;
+        assert_eq!(
+            device.limits().max_buffer_size,
+            adapter.limits().max_buffer_size
+        );
+        assert_eq!(
+            device.limits().max_storage_buffer_binding_size,
+            adapter.limits().max_storage_buffer_binding_size
+        );
+        assert_eq!(
+            device.features().contains(ENCODER_TIMESTAMPS),
+            adapter.features().contains(ENCODER_TIMESTAMPS)
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn texture_readback_preserves_subregion_layers_and_reuse() -> Result<()> {
+        use yarugc_engine::readback::TextureReadback;
+        let (device, queue) = vulkan_device()?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("readback fixture"),
+            size: wgpu::Extent3d {
+                width: 10,
+                height: 8,
+                depth_or_array_layers: 3,
+            },
+            mip_level_count: 2,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Uint,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let extent = wgpu::Extent3d {
+            width: 3,
+            height: 2,
+            depth_or_array_layers: 2,
+        };
+        let source = wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 1,
+            origin: wgpu::Origin3d { x: 1, y: 1, z: 1 },
+            aspect: wgpu::TextureAspect::All,
+        };
+        let readback = TextureReadback::new(&device, source, extent)?;
+        assert!(
+            TextureReadback::new(&device, source, wgpu::Extent3d { width: 5, ..extent }).is_err()
+        );
+        for seed in [0_u8, 48] {
+            let pixels = (seed..seed + 48).collect::<Vec<_>>();
+            queue.write_texture(
+                source,
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(12),
+                    rows_per_image: Some(2),
+                },
+                extent,
+            );
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            readback.record(&mut encoder);
+            queue.submit([encoder.finish()]);
+            readback.begin()?.wait(&device, |rows| {
+                assert_eq!(rows.rows().len(), 4);
+                let (expected_rows, remainder) = pixels.as_chunks::<12>();
+                assert!(remainder.is_empty(), "texture contains complete rows");
+                for (actual, expected) in rows.rows().zip(expected_rows) {
+                    assert_eq!(actual, expected);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     #[test]
     #[ignore = "requires Vulkan timestamps"]
     fn timestamp_ring_reservations_release_and_preserve_metadata() -> Result<()> {
         use yarugc_engine::timing::{TimestampRing, timestamp_buffers};
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu::Backends::VULKAN;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: wgpu::Features::TIMESTAMP_QUERY
-                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+        let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let adapter = pollster::block_on(instance.select(
+            AdapterSelection::Power(wgpu::PowerPreference::None),
+            None,
+            ENCODER_TIMESTAMPS,
+        ))?;
+        let (device, queue) = pollster::block_on(
+            DeviceRequest {
+                descriptor: wgpu::DeviceDescriptor {
+                    required_features: ENCODER_TIMESTAMPS,
+                    ..Default::default()
+                },
                 ..Default::default()
-            }))?;
+            }
+            .open(&adapter),
+        )?;
         assert!(
             timestamp_buffers(&device, 0, "invalid").is_err(),
             "zero queries rejected"
@@ -459,7 +577,7 @@ mod tests {
     ) -> Result<()> {
         let GpuContext { device, queue } = gpu;
         let layout = arena.layout();
-        relocated.anchor.texture_cells[0] = 1;
+        relocated.anchor.phase.cells[0] = 1;
         let old_final = read_words::<u32>(
             gpu,
             arena.vertices(),
@@ -618,6 +736,231 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn terrain_support_uses_displayed_triangles_and_preserves_physical_origins() -> Result<()> {
+        use wgpu::util::DeviceExt;
+        use yarugc_engine::terrain::support::{
+            PoseQuery, SupportHit, SupportQuery, TerrainSupport, VisualPose,
+        };
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let support = TerrainSupport::new(&device);
+        // Deliberately use strided vertices, a nonzero base and reverse winding.
+        // Lower plane y=-2, upper plane y=3, local query at y=0.
+        let vertices = [
+            [0.0_f32; 4],
+            [-1.0, -2.0, -1.0, 99.0],
+            [1.0, -2.0, -1.0, 99.0],
+            [0.0, -2.0, 1.0, 99.0],
+            [-1.0, 3.0, -1.0, 99.0],
+            [1.0, 3.0, -1.0, 99.0],
+            [0.0, 3.0, 1.0, 99.0],
+        ];
+        let indices = [0_u32, 1, 2, 0, 2, 1, 0, 1, u32::MAX];
+        let buffer = |label, bytes: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let vb = buffer("strided terrain vertices", bytemuck::cast_slice(&vertices));
+        let ib = buffer("relative terrain indices", bytemuck::cast_slice(&indices));
+        let hits = TerrainSupport::allocate_hits(&device, 4)?
+            .ok_or_else(|| io::Error::other("missing hit buffer"))?;
+        let up = [0.0, 1.0, 0.0];
+        let lower = SupportQuery::new([0.0; 3], up, 1, 0..3, 4, 0)?;
+        let upper = SupportQuery::new([0.0; 3], up, 4, 3..6, 4, 1)?;
+        let miss = SupportQuery::new([10.0, 0.0, 0.0], up, 4, 3..6, 4, 2)?;
+        let invalid_index = SupportQuery::new([0.0; 3], up, 4, 6..9, 4, 3)?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        assert!(
+            support
+                .encode(&device, &mut encoder, &vb, &ib, &[lower, lower], &hits)
+                .is_err(),
+            "repeated output destinations must be rejected"
+        );
+        support.encode(
+            &device,
+            &mut encoder,
+            &vb,
+            &ib,
+            &[upper, invalid_index],
+            &hits,
+        )?;
+        support.encode(&device, &mut encoder, &vb, &ib, &[miss, lower], &hits)?;
+        let origin = [6_000_000.012_3, -400_000.045_6, 500_000.078_9];
+        let poses = [
+            PoseQuery::new(origin, up, 0..2)?,
+            PoseQuery::new(origin, up, 0..1)?,
+            PoseQuery::new(origin, up, 2..4)?,
+            PoseQuery::new(origin, up, 4..4)?,
+        ];
+        let result = support
+            .resolve_poses(&device, &mut encoder, Some(&hits), &poses)?
+            .ok_or_else(|| io::Error::other("missing pose output"))?;
+        let empty = support
+            .resolve_poses(
+                &device,
+                &mut encoder,
+                None,
+                &[PoseQuery::new(origin, [-1.0, 0.0, 0.0], 0..0)?],
+            )?
+            .ok_or_else(|| io::Error::other("missing empty pose output"))?;
+        queue.submit([encoder.finish()]);
+        let offsets = read_words::<SupportHit>(gpu, &hits, 0, 4)?
+            .into_iter()
+            .map(SupportHit::offset_m)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            offsets,
+            [Some(-2.0), Some(3.0), None, None],
+            "signed support and out-of-range vertex handling"
+        );
+        verify_resolved_support(gpu, &result, origin)?;
+        let no_hit = read_words::<VisualPose>(gpu, &empty, 0, 1)?;
+        assert_eq!(
+            no_hit[0].correction.map(f32::to_bits),
+            [0; 4],
+            "no geometry has no correction"
+        );
+        Ok(())
+    }
+
+    fn verify_resolved_support(
+        gpu: GpuContext<'_>,
+        result: &wgpu::Buffer,
+        origin: [f64; 3],
+    ) -> Result<()> {
+        use yarugc_engine::terrain::support::VisualPose;
+        let actual = read_words::<VisualPose>(gpu, result, 0, 4)?;
+        for (pose, correction) in actual.iter().zip([
+            [0.0, 3.0, 0.0, 1.0],
+            [0.0, -2.0, 0.0, 1.0],
+            [0.0; 4],
+            [0.0; 4],
+        ]) {
+            assert_eq!(
+                pose.correction, correction,
+                "outermost valid triangle wins, no hit is explicit"
+            );
+            for (i, expected) in origin.into_iter().enumerate() {
+                let reconstructed = pose.origin.reconstruct()[i];
+                assert!(
+                    (reconstructed - expected).abs() < 1e-7,
+                    "canonical origin must retain sub-metre precision"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn surface_morph_preserves_endpoints_and_ordered_shared_draws() -> Result<()> {
+        use std::sync::Arc;
+        use yarugc_engine::{
+            geometry::position::SplitPosition,
+            terrain::morph::{MorphInput, MorphKernel, MorphedSurface},
+        };
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let kernel = MorphKernel::new(&device);
+        let anchor_layout = PatchArena::<u32, PatchAnchor>::anchor_layout(&device);
+        let mut visual = [SurfaceVertex::zeroed(); 6];
+        let mut physical = visual;
+        for (i, (a, b)) in visual.iter_mut().zip(&mut physical).enumerate() {
+            let x = f32::from(u16::try_from(i)?);
+            a.position = [x, 0.0, 1.0];
+            a.normal = [1.0, 0.0, 0.0];
+            a.color = [0.1, 0.2, 0.3];
+            b.position = [x, 4.0, 1.0];
+            b.normal = [0.0, 1.0, 0.0];
+            b.color = [0.5, 0.6, 0.7];
+        }
+        let origin = SplitPosition::new([6_000_000.012_3, -400_000.045_6, 500_000.078_9])?;
+        let anchor = PatchAnchor::xz(origin, 0.003)?;
+        let input = MorphInput {
+            visual: &visual,
+            physical: &physical,
+            indices: &[0, 1, 2],
+            layers: 2,
+            anchor,
+        };
+        let surface = MorphedSurface::new(gpu, &kernel, &anchor_layout, input, 0.0)?;
+        let first = read_words::<SurfaceVertex>(gpu, surface.vertices(), 0, 6)?;
+        assert_eq!(
+            bytemuck::cast_slice::<_, u32>(&first),
+            bytemuck::cast_slice::<_, u32>(&visual),
+            "zero morph is byte-exact"
+        );
+        assert_eq!(surface.draw(0)?.base_vertex, 0, "land range");
+        assert_eq!(
+            surface.draw(1)?.base_vertex,
+            3,
+            "second layer shares relative indices"
+        );
+        assert!(surface.draw(2).is_err(), "no layer outside topology");
+        assert_eq!(
+            surface.anchor().position,
+            origin,
+            "original split position unchanged"
+        );
+        let old = Arc::new(surface);
+        let mut producer = Arc::clone(&old);
+        assert!(
+            Arc::get_mut(&mut producer).is_none(),
+            "retained display snapshot prevents mutable morph ownership"
+        );
+        drop(old);
+        let surface = Arc::get_mut(&mut producer)
+            .ok_or_else(|| io::Error::other("missing unique replacement"))?;
+        assert!(
+            !surface.set_morph(gpu, -0.0)?,
+            "same canonical GPU factor produces no submission"
+        );
+        assert!(surface.set_morph(gpu, 0.25)?, "first queued update");
+        assert!(
+            surface.set_morph(gpu, 0.75)?,
+            "second queued update without waiting"
+        );
+        assert!(
+            surface.set_morph(gpu, f64::NAN).is_err(),
+            "invalid factor changes nothing"
+        );
+        let current = read_words::<SurfaceVertex>(gpu, surface.vertices(), 0, 6)?;
+        for vertex in current {
+            assert_eq!(
+                vertex.position[1].to_bits(),
+                3.0_f32.to_bits(),
+                "last submission determines displayed position"
+            );
+            assert!(
+                (vertex.normal[0] - 0.25_f32 / 0.625_f32.sqrt()).abs() < 1e-6,
+                "intermediate normal is renormalized"
+            );
+            assert!(
+                (vertex.color[0] - 0.4).abs() < 1e-6,
+                "intermediate material channels are blended"
+            );
+        }
+        assert!(surface.set_morph(gpu, 1.0)?, "physical endpoint");
+        let last = read_words::<SurfaceVertex>(gpu, surface.vertices(), 0, 6)?;
+        assert_eq!(
+            bytemuck::cast_slice::<_, u32>(&last),
+            bytemuck::cast_slice::<_, u32>(&physical),
+            "final morph is byte-exact"
+        );
+        Ok(())
+    }
+
     fn read_words<T: bytemuck::Pod>(
         gpu: GpuContext<'_>,
         source: &wgpu::Buffer,
@@ -719,19 +1062,31 @@ mod tests {
             eye: [0.0, 0.0, -1.0],
         };
         let selection = [2, 0, 1];
-        mesh.select(&queue, &selection, view)?;
+        mesh.select(&queue, &selection, Some(view))?;
         let commands = read_commands(&device, &queue, &mesh)?;
         assert_eq!(
             commands,
             [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [0, 1, 3, 0, 0]],
             "wide cone intersects the visible hemisphere; only the narrow back-facing cluster may be rejected"
         );
+        mesh.set_view(&queue, None)?;
+        assert_eq!(
+            read_commands(&device, &queue, &mesh)?,
+            [[3, 1, 6, 0, 0], [3, 1, 0, 0, 0], [3, 1, 3, 0, 0]],
+            "unculled command generation preserves all selected ranges"
+        );
+        mesh.set_view(&queue, Some(view))?;
+        assert_eq!(
+            read_commands(&device, &queue, &mesh)?,
+            commands,
+            "re-enabling culling restores the previous visibility without changing the cut"
+        );
         mesh.set_view(
             &queue,
-            CullView {
+            Some(CullView {
                 eye: [0.0, 0.0, 1.0],
                 ..view
-            },
+            }),
         )?;
         let commands = read_commands(&device, &queue, &mesh)?;
         assert_eq!(
@@ -740,7 +1095,7 @@ mod tests {
             "front-facing view must preserve all selected ranges and their ordering"
         );
         assert!(
-            mesh.select(&queue, &[3], view).is_err(),
+            mesh.select(&queue, &[3], Some(view)).is_err(),
             "invalid cut must not overwrite the current selection"
         );
         assert_eq!(
@@ -748,7 +1103,7 @@ mod tests {
             3,
             "rejected update must retain the previous cut"
         );
-        mesh.select(&queue, &[], view)?;
+        mesh.select(&queue, &[], Some(view))?;
         assert_eq!(
             mesh.selected_count(),
             0,
@@ -770,7 +1125,7 @@ mod tests {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        mesh.encode_cull(&mut encoder);
+        mesh.encode_commands(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
         queue.submit([encoder.finish()]);
         Ok(PendingMap::begin(&staging, 0..size)?.wait(device, |bytes| {

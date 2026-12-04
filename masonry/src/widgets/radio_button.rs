@@ -29,6 +29,7 @@ use crate::widgets::{Label, RadioGroup};
 ///
 /// Emits [`RadioButtonSelected`] when an unchecked button is activated.
 /// A button outside a group behaves as an independent selection control.
+#[derive(Debug)]
 pub struct RadioButton {
     selected: bool,
     activation: super::selection_control::Activation,

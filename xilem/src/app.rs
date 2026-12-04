@@ -73,10 +73,33 @@ pub struct Xilem<State, Logic> {
     on_start: Option<StartCallback>,
 }
 
+impl<State, Logic> std::fmt::Debug for Xilem<State, Logic> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Xilem")
+            .field("state_type", &std::any::type_name::<State>())
+            .field("logic_type", &std::any::type_name::<Logic>())
+            .field("has_default_properties", &self.default_properties.is_some())
+            .field("default_base_color", &self.default_base_color)
+            .field("backend", &self.backend)
+            .field("font_count", &self.fonts.len())
+            .field("has_start_callback", &self.on_start.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// State type used by [`Xilem::new_simple`].
 pub struct ExitOnClose<S> {
     state: S,
     running: bool,
+}
+
+impl<S> std::fmt::Debug for ExitOnClose<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExitOnClose")
+            .field("state_type", &std::any::type_name::<S>())
+            .field("running", &self.running)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<S> AppState for ExitOnClose<S> {

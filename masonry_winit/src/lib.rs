@@ -88,16 +88,8 @@
 
 mod app_driver;
 mod clipboard;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Conversion helpers remain private to the crate under unreachable_pub."
-)]
 mod convert_winit_event;
 mod event_loop_runner;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Surface internals remain private to the crate under unreachable_pub."
-)]
 mod vello_util;
 
 pub use winit;

@@ -17,6 +17,8 @@ mod kernel;
 pub mod buffer;
 
 pub(crate) mod bvh;
+/// Shared adapter selection and device capability negotiation.
+pub mod device;
 /// Resident indexed geometry and indirect cluster visibility.
 pub mod geometry;
 /// Selectable engineering inspection geometry.
@@ -30,6 +32,9 @@ pub mod readback;
 pub mod scene;
 /// Bounded GPU timestamp queries and asynchronous sample collection.
 pub mod timing;
+/// Direct native GPU trace recording.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod trace;
 
 /// Resident regional terrain, mesh contacts and physical simulation.
 pub mod terrain;

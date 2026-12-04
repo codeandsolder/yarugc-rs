@@ -9,7 +9,7 @@ use std::vec::Drain;
 /// Basically an ordered `Map` (similar as `BTreeMap`) with a `Vec` as backend for very few elements
 /// As it uses linear search instead of a tree traversal,
 /// which seems to be faster for small `n` (currently roughly `n < ~20` for the use case of diffing html attributes)
-pub struct VecMap<K, V>(Vec<(K, V)>);
+pub(crate) struct VecMap<K, V>(Vec<(K, V)>);
 
 impl<K, V> Default for VecMap<K, V> {
     fn default() -> Self {
@@ -47,7 +47,7 @@ impl<K, V> VecMap<K, V> {
     /// assert_eq!(map.get(&1), Some(&"a"));
     /// assert_eq!(map.get(&2), None);
     /// ```
-    pub fn get<Q>(&self, key: &Q) -> Option<&V>
+    pub(crate) fn get<Q>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q> + PartialEq,
         Q: PartialEq + ?Sized,
@@ -73,7 +73,7 @@ impl<K, V> VecMap<K, V> {
     /// assert!(map.contains_key(&1));
     /// assert!(!map.contains_key(&2));
     /// ```
-    pub fn contains_key<Q>(&self, key: &Q) -> bool
+    pub(crate) fn contains_key<Q>(&self, key: &Q) -> bool
     where
         K: Borrow<Q> + Ord,
         Q: Ord + ?Sized,
@@ -100,7 +100,7 @@ impl<K, V> VecMap<K, V> {
     /// assert_eq!(map.get(&1).copied().unwrap(), "b");
     /// ```
     // See `get` for implementation notes, this is basically a copy-paste with mut's added
-    pub fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
+    pub(crate) fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q> + Ord,
         Q: Ord + ?Sized,
@@ -122,10 +122,10 @@ impl<K, V> VecMap<K, V> {
     /// a.insert(2, "b");
     /// a.insert(1, "a");
     ///
-    /// let keys: Vec<_> = a.keys().cloned().collect();
+    /// let keys: Vec<_> = a.keys().copied().collect();
     /// assert_eq!(keys, [1, 2]);
     /// ```
-    pub fn keys(&self) -> impl Iterator<Item = &K> {
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
         self.0.iter().map(|(name, _)| name)
     }
 
@@ -149,7 +149,7 @@ impl<K, V> VecMap<K, V> {
     /// let (first_key, first_value) = map.iter().next().unwrap();
     /// assert_eq!((*first_key, *first_value), (1, "a"));
     /// ```
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.0.iter().map(|(k, v)| (k, v))
     }
 
@@ -176,7 +176,7 @@ impl<K, V> VecMap<K, V> {
     ///
     /// assert!(a.is_empty());
     /// ```
-    pub fn drain(&mut self) -> Drain<'_, (K, V)> {
+    pub(crate) fn drain(&mut self) -> Drain<'_, (K, V)> {
         self.0.drain(..)
     }
 
@@ -202,7 +202,7 @@ impl<K, V> VecMap<K, V> {
     /// assert_eq!(map.insert(37, "c"), Some("b"));
     /// assert_eq!(map.get(&37).copied().unwrap(), "c");
     /// ```
-    pub fn insert(&mut self, key: K, value: V) -> Option<V>
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V>
     where
         K: Ord,
     {
@@ -232,7 +232,7 @@ impl<K, V> VecMap<K, V> {
     /// assert_eq!(map.remove(&1), Some("a"));
     /// assert_eq!(map.remove(&1), None);
     /// ```
-    pub fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    pub(crate) fn remove<Q>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q> + Ord,
         Q: Ord + ?Sized,
@@ -244,7 +244,7 @@ impl<K, V> VecMap<K, V> {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
 
@@ -261,7 +261,7 @@ impl<K, V> VecMap<K, V> {
     /// a.insert(1, "a");
     /// assert!(!a.is_empty());
     /// ```
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
@@ -278,7 +278,7 @@ impl<K, V> VecMap<K, V> {
     /// a.insert(1, "a");
     /// assert_eq!(a.len(), 1);
     /// ```
-    pub const fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.0.len()
     }
 
@@ -291,28 +291,8 @@ impl<K, V> VecMap<K, V> {
     /// # Panics
     ///
     /// Panics if the new capacity exceeds `isize::MAX` _bytes_.
-    pub fn reserve(&mut self, additional: usize) {
+    pub(crate) fn reserve(&mut self, additional: usize) {
         self.0.reserve(additional);
-    }
-
-    /// Reserves the minimum capacity for at least `additional` more elements to
-    /// be inserted in the given `VecMap<K, V>`. Unlike [`reserve`], this will not
-    /// deliberately over-allocate to speculatively avoid frequent allocations.
-    /// After calling `reserve_exact`, capacity will be greater than or equal to
-    /// `self.len() + additional`. Does nothing if the capacity is already
-    /// sufficient.
-    ///
-    /// Note that the allocator may give the collection more space than it
-    /// requests. Therefore, capacity can not be relied upon to be precisely
-    /// minimal. Prefer [`reserve`] if future insertions are expected.
-    ///
-    /// [`reserve`]: VecMap::reserve
-    ///
-    /// # Panics
-    ///
-    /// Panics if the new capacity exceeds `isize::MAX` _bytes_.
-    pub fn reserve_exact(&mut self, additional: usize) {
-        self.0.reserve_exact(additional);
     }
 }
 
@@ -327,15 +307,13 @@ impl<'a, K, V> IntoIterator for &'a VecMap<K, V> {
 }
 
 impl<'a, K, V> IntoIterator for &'a mut VecMap<K, V> {
-    type Item = (&'a mut K, &'a mut V);
+    type Item = (&'a K, &'a mut V);
 
-    type IntoIter = std::iter::Map<
-        std::slice::IterMut<'a, (K, V)>,
-        fn(&'a mut (K, V)) -> (&'a mut K, &'a mut V),
-    >;
+    type IntoIter =
+        std::iter::Map<std::slice::IterMut<'a, (K, V)>, fn(&'a mut (K, V)) -> (&'a K, &'a mut V)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut().map(|(k, v)| (k, v))
+        self.0.iter_mut().map(|(k, v)| (&*k, v))
     }
 }
 
@@ -358,16 +336,20 @@ mod tests {
     fn get() {
         let mut map = VecMap::default();
         map.insert(1, "a");
-        assert_eq!(map.get(&1), Some(&"a"));
-        assert_eq!(map.get(&2), None);
+        assert_eq!(
+            map.get(&1),
+            Some(&"a"),
+            "existing key resolves to its value"
+        );
+        assert_eq!(map.get(&2), None, "missing key does not resolve");
     }
 
     #[test]
     fn contains_key() {
         let mut map = VecMap::default();
         map.insert(1, "a");
-        assert!(map.contains_key(&1));
-        assert!(!map.contains_key(&2));
+        assert!(map.contains_key(&1), "inserted key is present");
+        assert!(!map.contains_key(&2), "unknown key is absent");
     }
 
     #[test]
@@ -377,7 +359,11 @@ mod tests {
         if let Some(x) = map.get_mut(&1) {
             *x = "b";
         }
-        assert_eq!(map.get(&1).copied().unwrap(), "b");
+        assert_eq!(
+            map.get(&1).copied(),
+            Some("b"),
+            "mutable lookup updates the value"
+        );
     }
 
     #[test]
@@ -385,8 +371,12 @@ mod tests {
         let mut a = VecMap::default();
         a.insert(2, "b");
         a.insert(1, "a");
-        let keys: Vec<_> = a.keys().cloned().collect();
-        assert_eq!(keys, [1, 2]);
+        let keys: Vec<_> = a.keys().copied().collect();
+        assert_eq!(
+            keys,
+            [1, 2],
+            "keys are sorted regardless of insertion order"
+        );
     }
 
     #[test]
@@ -395,11 +385,38 @@ mod tests {
         map.insert(3, "c");
         map.insert(2, "b");
         map.insert(1, "a");
-        for (key, value) in map.iter() {
-            println!("{key}: {value}");
+        assert_eq!(
+            map.iter()
+                .map(|(&key, &value)| (key, value))
+                .collect::<Vec<_>>(),
+            [(1, "a"), (2, "b"), (3, "c")],
+            "iteration must preserve every sorted key-value pair"
+        );
+    }
+
+    #[test]
+    fn mutable_iteration_preserves_keys_and_order() {
+        let mut map = VecMap::default();
+        map.insert(String::from("b"), 2);
+        map.insert(String::from("a"), 1);
+        for (key, value) in &mut map {
+            *value += key.len();
         }
-        let (first_key, first_value) = map.iter().next().unwrap();
-        assert_eq!((*first_key, *first_value), (1, "a"));
+        assert_eq!(
+            map.get("a"),
+            Some(&2),
+            "borrowed lookup sees the mutated first value"
+        );
+        assert_eq!(
+            map.remove("b"),
+            Some(3),
+            "binary search remains valid after value mutation"
+        );
+        assert_eq!(
+            map.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["a"],
+            "only the requested key was removed"
+        );
     }
 
     #[test]
@@ -408,47 +425,58 @@ mod tests {
         a.insert(1, "a");
         a.insert(2, "b");
 
-        for (k, v) in a.drain().take(1) {
-            assert!(k == 1 || k == 2);
-            assert!(v == "a" || v == "b");
-        }
-
-        assert!(a.is_empty());
+        assert_eq!(
+            a.drain().next(),
+            Some((1, "a")),
+            "drain starts with the smallest key"
+        );
+        assert!(
+            a.is_empty(),
+            "dropping a partial drain removes remaining entries"
+        );
     }
 
     #[test]
     fn insert() {
         let mut map = VecMap::default();
 
-        assert_eq!(map.insert(37, "a"), None);
-        assert!(!map.is_empty());
+        assert_eq!(map.insert(37, "a"), None, "new insertion has no old value");
+        assert!(!map.is_empty(), "insertion makes the map nonempty");
 
         map.insert(37, "b");
-        assert_eq!(map.insert(37, "c"), Some("b"));
-        assert_eq!(map.get(&37).copied().unwrap(), "c");
+        assert_eq!(
+            map.insert(37, "c"),
+            Some("b"),
+            "replacement returns the previous value"
+        );
+        assert_eq!(
+            map.get(&37).copied(),
+            Some("c"),
+            "replacement is visible to lookup"
+        );
     }
 
     #[test]
     fn remove() {
         let mut map = VecMap::default();
         map.insert(1, "a");
-        assert_eq!(map.remove(&1), Some("a"));
-        assert_eq!(map.remove(&1), None);
+        assert_eq!(map.remove(&1), Some("a"), "removal returns the old value");
+        assert_eq!(map.remove(&1), None, "repeated removal is absent");
     }
 
     #[test]
     fn is_empty() {
         let mut a = VecMap::default();
-        assert!(a.is_empty());
+        assert!(a.is_empty(), "new map has no entries");
         a.insert(1, "a");
-        assert!(!a.is_empty());
+        assert!(!a.is_empty(), "insertion makes the map nonempty");
     }
 
     #[test]
     fn len() {
         let mut a = VecMap::default();
-        assert_eq!(a.len(), 0);
+        assert_eq!(a.len(), 0, "new map has zero entries");
         a.insert(1, "a");
-        assert_eq!(a.len(), 1);
+        assert_eq!(a.len(), 1, "one insertion yields one entry");
     }
 }

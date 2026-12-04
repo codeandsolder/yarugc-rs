@@ -50,16 +50,6 @@
 #![cfg_attr(target_pointer_width = "64", deny(clippy::trivially_copy_pass_by_ref))]
 // END LINEBENDER LINT SET
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// TODO: Remove any items listed as "Deferred"
-#![cfg_attr(test, expect(clippy::print_stdout, reason = "Deferred: Noisy"))]
-#![expect(missing_debug_implementations, reason = "Deferred: Noisy")]
-#![expect(clippy::missing_assert_message, reason = "Deferred: Noisy")]
-#![expect(missing_docs, reason = "We have many as-yet undocumented items")]
-#![expect(unreachable_pub, reason = "Potentially controversial code style")]
-#![expect(
-    unnameable_types,
-    reason = "Requires lint_reasons rustc feature for exceptions"
-)]
 
 use std::any::Any;
 use std::ops::Deref as _;
@@ -98,10 +88,6 @@ macro_rules! forward_view_lifecycle {
 }
 
 mod after_update;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Message dispatch is shared only within the backend"
-)]
 mod app;
 mod attribute_value;
 mod context;
@@ -112,10 +98,6 @@ mod pod;
 mod pointer;
 mod templated;
 mod text;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Splice implementation is internal to the web backend"
-)]
 mod vec_splice;
 mod vecmap;
 
@@ -139,9 +121,10 @@ pub use self::dom_helpers::{
     DomError, document, document_body, get_element_by_id, input_event_target_value,
     textarea_event_target_value,
 };
+pub use self::one_of::NeverNode;
 pub use self::optional_action::{Action, OptionalAction};
 pub use self::pod::{AnyPod, Pod, PodFlags, PodMut};
-pub use self::pointer::{Pointer, PointerDetails, PointerMsg};
+pub use self::pointer::{Pointer, PointerDetails, PointerMsg, PointerState};
 
 pub use templated::{Templated, templated};
 
@@ -152,6 +135,7 @@ use core::{AnyView, View, ViewSequence};
 /// A trait used for type erasure of [`DomNode`]s
 /// It is e.g. used in [`AnyPod`]
 pub trait AnyNode: AsRef<web_sys::Node> + 'static {
+    /// Access the erased node for a checked mutable downcast.
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -163,6 +147,7 @@ impl<N: AsRef<web_sys::Node> + 'static> AnyNode for N {
 
 /// A trait to represent DOM nodes, which can optionally have associated `props` that are applied while building/rebuilding the views
 pub trait DomNode: AnyNode {
+    /// Retained properties applied to this concrete DOM node.
     type Props: 'static;
     /// When this is called any accumulated (virtual) `props` changes are applied to the underlying DOM node.
     /// Where `props` stands for all kinds of modifiable properties, like attributes, styles, classes or more specific properties related to an element.
@@ -176,6 +161,7 @@ pub type AnyDomView<State, Action = ()> = dyn AnyView<State, Action, ViewCtx, An
 pub trait DomView<State: 'static, Action = ()>:
     View<State, Action, ViewCtx, Element = Pod<Self::DomNode>>
 {
+    /// The concrete DOM node produced by the view.
     type DomNode: DomNode;
 
     /// Returns a boxed type erased [`AnyDomView`]
@@ -292,7 +278,9 @@ impl DomNode for web_sys::HtmlInputElement {
     }
 }
 
+/// Convert a value using the view context, for example to construct specialized DOM properties.
 pub trait FromWithContext<T>: Sized {
+    /// Construct the target value with access to the current view context.
     fn from_with_ctx(value: T, ctx: &mut ViewCtx) -> Self;
 }
 
@@ -470,3 +458,25 @@ impl_dom_node_for_elements!(
     SvgfeTurbulenceElement,
     SvgmPathElement,
 );
+
+#[cfg(test)]
+mod debug_tests {
+    use crate::{elements::html, interfaces::Element as _};
+
+    #[test]
+    fn diagnostics_do_not_require_debug_or_browser_runtime() {
+        struct State(u32);
+        let element =
+            html::div::<State, (), _>("hello").on_click(|state: &mut State, _| state.0 += 1);
+        let rendered = format!("{element:?}");
+        assert!(rendered.contains("OnClick"), "identify the event view");
+        assert!(
+            rendered.contains("callback_type"),
+            "describe the opaque callback type"
+        );
+        assert!(
+            rendered.contains("passive: true"),
+            "include event registration configuration"
+        );
+    }
+}

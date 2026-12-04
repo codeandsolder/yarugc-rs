@@ -3,30 +3,8 @@
 
 //! A playground used in the development for new Xilem Masonry features.
 
-#[expect(dead_code, reason = "original main is unused")]
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared example entry point is internal in this wrapper."
-)]
-#[path = "../mason.rs"]
-mod mason;
-
 #[cfg(target_os = "android")]
-// Safety: We are following `android_activity`'s docs here
-#[expect(
-    unsafe_code,
-    reason = "We believe that there are no other declarations using this name in the compiled objects here"
-)]
-#[unsafe(no_mangle)]
-fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    use mason::run;
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-    use xilem::EventLoop;
-
-    let mut event_loop = EventLoop::with_user_event();
-    event_loop.with_android_app(app);
-
-    if let Err(error) = run(event_loop) {
-        tracing::error!(%error, "Could not start app");
-    }
-}
+#[path = "../shared/mason.rs"]
+mod app;
+#[cfg(target_os = "android")]
+mod entry;

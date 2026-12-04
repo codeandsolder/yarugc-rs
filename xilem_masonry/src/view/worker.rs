@@ -159,6 +159,20 @@ pub struct Worker<State, Action, F, H, M, S, V> {
     message: PhantomData<fn(M, V, State) -> Action>,
 }
 
+impl<State, Action, F, H, M, S, V> std::fmt::Debug for Worker<State, Action, F, H, M, S, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Worker")
+            .field("capacity", &self.capacity)
+            .field("runtime", &self.runtime)
+            .field("init_future_type", &std::any::type_name::<F>())
+            .field("store_sender_type", &std::any::type_name::<S>())
+            .field("on_response_type", &std::any::type_name::<H>())
+            .field("message_type", &std::any::type_name::<M>())
+            .field("response_type", &std::any::type_name::<V>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<State, Action, F, H, M, S, V> ViewMarker for Worker<State, Action, F, H, M, S, V> {}
 
 impl<State, Action, F, H, M, Fut, S, V> View<State, Action, ViewCtx>
@@ -320,7 +334,7 @@ mod tests {
                 started_rx.recv().await.unwrap(),
             ];
             started.sort_unstable();
-            assert_eq!(started, [0, 1]);
+            assert_eq!(started, [0, 1], "concurrency limit allows exactly the first two requests");
             tokio::task::yield_now().await;
             assert!(
                 started_rx.try_recv().is_err(),
@@ -339,7 +353,7 @@ mod tests {
                     .unwrap(),
             ];
             dropped.sort_unstable();
-            assert_eq!(dropped, [0, 1]);
+            assert_eq!(dropped, [0, 1], "dropping the worker cancels both active requests");
             assert!(
                 started_rx.try_recv().is_err(),
                 "cancellation must not start queued work"

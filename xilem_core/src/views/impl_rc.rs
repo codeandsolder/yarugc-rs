@@ -8,10 +8,7 @@ use core::ops::Deref;
 use crate::message::MessageResult;
 use crate::{MessageCtx, Mut, View, ViewMarker, ViewPathTracker};
 
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
+/// Retained state of a reference-counted view, including its rebuild status.
 #[derive(Debug)]
 pub struct SharedViewState<ViewState> {
     pub(crate) view_state: ViewState,

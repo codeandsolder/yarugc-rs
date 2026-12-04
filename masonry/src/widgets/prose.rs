@@ -37,6 +37,7 @@ use crate::widgets::TextArea;
     include_doc_path!("screenshots/prose_alignment_flex.png"),
     ")",
 )]
+#[derive(Debug)]
 pub struct Prose {
     text: WidgetPod<TextArea<false>>,
 
@@ -134,15 +135,12 @@ impl Widget for Prose {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        match event {
-            TextEvent::WindowFocusChange(focused) => {
-                if *focused {
-                    ctx.remove_class("#unfocused");
-                } else {
-                    ctx.add_class("#unfocused");
-                }
+        if let TextEvent::WindowFocusChange(focused) = event {
+            if *focused {
+                ctx.remove_class("#unfocused");
+            } else {
+                ctx.add_class("#unfocused");
             }
-            _ => {}
         }
     }
 
@@ -181,13 +179,10 @@ impl Widget for Prose {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::WidgetAdded => {
-                self.property_changed(ctx, TypeId::of::<CaretColor>());
-                self.property_changed(ctx, TypeId::of::<ContentColor>());
-                self.property_changed(ctx, TypeId::of::<SelectionColor>());
-            }
-            _ => {}
+        if matches!(event, Update::WidgetAdded) {
+            self.property_changed(ctx, TypeId::of::<CaretColor>());
+            self.property_changed(ctx, TypeId::of::<ContentColor>());
+            self.property_changed(ctx, TypeId::of::<SelectionColor>());
         }
     }
 

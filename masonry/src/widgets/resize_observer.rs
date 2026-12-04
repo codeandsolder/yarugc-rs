@@ -51,6 +51,7 @@ use crate::layout::{LenReq, Length};
 // (This class of problem is the reason that we might wanted signal processing to happen
 // in the mutate pass, so that its handling of infinite loops also applies to loops
 // involving the driver)
+#[derive(Debug)]
 pub struct ResizeObserver {
     child: WidgetPod<dyn Widget>,
     last_size: Option<Size>,

@@ -11,6 +11,8 @@
     {
       "name": "regional surface refinement and seams",
       "sources": [
+        "yarugc-engine/src/geometry/position.wgsl",
+        "yarugc-engine/src/terrain/patch_anchor.wgsl",
         "yarugc-engine/src/terrain/sample.wgsl",
         "yarugc-engine/src/terrain/regional.wgsl"
       ]
@@ -105,6 +107,47 @@
       "sources": [
         "yarugc-engine/src/geometry/cluster.wgsl",
         "yarugc-engine/src/geometry/cull.wgsl"
+      ]
+    },
+    {
+      "name": "rendered terrain support",
+      "sources": [
+        "yarugc-engine/src/geometry/position.wgsl",
+        "yarugc-engine/src/terrain/visual_pose.wgsl",
+        "yarugc-engine/src/terrain/support.wgsl"
+      ]
+    },
+    {
+      "name": "resident trace interval geometry and generated glyphs",
+      "sources": [
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/interval_single.wgsl",
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/prepare.wgsl"
+      ]
+    },
+    {
+      "name": "batched independent resident trace leases",
+      "sources": [
+        "yarugc-engine/src/trace/interval_array.wgsl",
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/prepare.wgsl"
+      ]
+    },
+    {
+      "name": "resident trace screen-space reduction",
+      "sources": [
+        "yarugc-engine/src/trace/pixels.wgsl",
+        "yarugc-engine/src/trace/resolve_pixels.wgsl"
+      ]
+    },
+    {
+      "name": "resident trace interval inspection",
+      "sources": [
+        "yarugc-engine/src/trace/geometry.wgsl",
+        "yarugc-engine/src/trace/interval_single.wgsl",
+        "yarugc-engine/src/trace/pick.wgsl"
       ]
     }
   ],

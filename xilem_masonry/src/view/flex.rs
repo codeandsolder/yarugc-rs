@@ -129,6 +129,11 @@ pub struct Flex<Seq, State, Action = ()> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(Flex<Seq, State, Action> {
+    types { sequence_type: Seq }
+    fields { axis, cross_axis_alignment, main_axis_alignment }
+});
+
 impl<Seq, State, Action> Flex<Seq, State, Action> {
     /// Set the flex direction (see [`Axis`]).
     pub const fn direction(mut self, axis: Axis) -> Self {
@@ -150,35 +155,19 @@ impl<Seq, State, Action> Flex<Seq, State, Action> {
 }
 
 mod hidden {
-    use super::FlexItem;
-    use crate::core::View;
-    use crate::{AnyWidgetView, ViewCtx};
+    use crate::core::state::AnyViewState;
 
-    #[doc(hidden)]
-    #[expect(
-        unnameable_types,
-        reason = "Implementation detail, public because of trait visibility rules"
-    )]
-    pub struct AnyFlexChildState<State: 'static, Action: 'static> {
-        /// Just the optional view state of the flex item view
-        #[expect(
-            clippy::type_complexity,
-            reason = "There's no way to avoid spelling out this type."
-        )]
-        pub(crate) inner: Option<
-            <FlexItem<Box<AnyWidgetView<State, Action>>, State, Action> as View<
-                State,
-                Action,
-                ViewCtx,
-            >>::ViewState,
-        >,
-        /// The generational id handling is essentially very similar to that of the `Option<impl ViewSequence>`,
-        /// where `None` would represent a Spacer, and `Some` a view
+    /// Retained state and routing generation for a type-erased flex child.
+    #[derive(Debug)]
+    pub struct AnyFlexChildState {
+        // FlexItem forwards its child view state unchanged. A type-erased view
+        // always retains AnyViewState, independent of application State/Action.
+        pub(crate) inner: Option<AnyViewState>,
         pub(crate) generation: u64,
     }
 }
 
-use hidden::AnyFlexChildState;
+pub use hidden::AnyFlexChildState;
 
 impl<Seq, State, Action> ViewMarker for Flex<Seq, State, Action> {}
 impl<State, Action, Seq> View<State, Action, ViewCtx> for Flex<Seq, State, Action>
@@ -237,6 +226,7 @@ where
 }
 
 /// A child element of a [`Flex`] view.
+#[derive(Debug)]
 pub enum FlexElement {
     /// Child widget.
     Child(Box<Pod<dyn Widget>>, FlexParams),
@@ -247,6 +237,7 @@ pub enum FlexElement {
 }
 
 /// A mutable reference to a [`FlexElement`], used internally by Xilem traits.
+#[derive(Debug)]
 pub struct FlexElementMut<'w> {
     parent: WidgetMut<'w, widgets::Flex>,
     idx: usize,
@@ -398,6 +389,11 @@ pub struct FlexItem<V, State, Action> {
     phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+crate::core::impl_view_debug!(FlexItem<V, State, Action> {
+    types { view_type: V }
+    fields { params }
+});
+
 /// Applies [`impl Into<FlexParams>`](`FlexParams`) to the [`View`] `V`, can be used as child of a [`Flex`] View.
 ///
 /// # Examples
@@ -468,10 +464,11 @@ where
 }
 
 /// A spacer that can be used within a [`Flex`] [`View`]
-#[derive(Copy, Clone, PartialEq)]
-#[expect(missing_docs, reason = "TODO - Need to document units used.")]
+#[derive(Debug, Copy, Clone, PartialEq)]
 pub enum FlexSpacer {
+    /// Fixed length along the flex container's main axis.
     Fixed(Length),
+    /// Relative weight for distributing remaining main-axis space.
     Flex(f64),
 }
 
@@ -545,6 +542,15 @@ pub enum AnyFlexChild<State, Action = ()> {
     /// A spacer.
     Spacer(FlexSpacer),
 }
+impl<State, Action> std::fmt::Debug for AnyFlexChild<State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Item(item) => f.debug_tuple("Item").field(item).finish(),
+            Self::Spacer(spacer) => f.debug_tuple("Spacer").field(spacer).finish(),
+        }
+    }
+}
+
 
 impl FlexSpacer {
     /// Turns this [`FlexSpacer`] into an [`AnyFlexChild`],
@@ -602,7 +608,7 @@ where
 {
     type Element = FlexElement;
 
-    type ViewState = AnyFlexChildState<State, Action>;
+    type ViewState = AnyFlexChildState;
 
     fn build(&self, ctx: &mut ViewCtx, app_state: &mut State) -> (Self::Element, Self::ViewState) {
         let generation = 0;

@@ -8,15 +8,21 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use masonry::app::RenderRoot;
-use masonry::core::{ErasedAction, NewWidget, PropertySet, Widget, WidgetId, WidgetTag};
+#[cfg(not(test))]
+use masonry::core::WidgetId;
+use masonry::core::{ErasedAction, NewWidget, PropertySet, Widget, WidgetTag};
+#[cfg(not(test))]
 use masonry::dpi::LogicalSize;
 use masonry::layout::Length;
+#[cfg(not(test))]
 use masonry::peniko::color::AlphaColor;
 use masonry::properties::Padding;
 use masonry::properties::types::CrossAxisAlignment;
 use masonry::theme::default_property_set;
 use masonry::widgets::{Button, ButtonPress, Flex, Label, Portal, TextAction, TextArea, TextInput};
+#[cfg(not(test))]
 use masonry_winit::app::{AppDriver, DriverCtx, NewWindow, WindowId};
+#[cfg(not(test))]
 use masonry_winit::winit::window::Window;
 
 const TEXT_INPUT_TAG: WidgetTag<TextInput> = WidgetTag::named("text-input");
@@ -26,6 +32,7 @@ const WIDGET_SPACING: Length = masonry::layout::length!(5.0);
 
 struct Driver {
     next_task: String,
+    #[cfg(not(test))]
     window_id: WindowId,
 }
 
@@ -33,6 +40,7 @@ impl Driver {
     fn new() -> Self {
         Self {
             next_task: String::new(),
+            #[cfg(not(test))]
             window_id: WindowId::next(),
         }
     }
@@ -60,6 +68,7 @@ impl Driver {
     }
 }
 
+#[cfg(not(test))]
 impl AppDriver for Driver {
     fn on_action(
         &mut self,
@@ -102,6 +111,7 @@ pub fn make_widget_tree() -> NewWidget<impl Widget> {
     NewWidget::new(root)
 }
 
+#[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window_size = LogicalSize::new(400.0, 400.0);
     let window_attributes = Window::default_attributes()

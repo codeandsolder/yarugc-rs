@@ -6,6 +6,7 @@
 use xilem::{
     WidgetView,
     core::one_of::Either,
+    masonry::core::ArcStr,
     view::{CrossAxisAlignment, FlexExt, flex_col, label, prose},
 };
 
@@ -14,13 +15,13 @@ use crate::login_flow::login_model::LoginData;
 mod login_model;
 
 pub(crate) struct PlaceheroWithLogin {
-    login: anyhow::Result<LoginData>,
+    login: anyhow::Result<ArcStr>,
 }
 
 impl PlaceheroWithLogin {
     pub(crate) fn new() -> Self {
         Self {
-            login: LoginData::load(),
+            login: LoginData::load_summary(),
         }
     }
 }
@@ -28,8 +29,9 @@ impl PlaceheroWithLogin {
 pub(crate) fn app_logic(
     state: &mut PlaceheroWithLogin,
 ) -> impl WidgetView<PlaceheroWithLogin> + use<> {
-    if let Err(err) = &state.login {
-        return Either::A(flex_col((
+    let login = match &state.login {
+        Ok(login) => login,
+        Err(err) => return Either::A(flex_col((
             prose(format!("Could not load login data: {err}"))
                 .text_size(25.)
                 .text_alignment(xilem::TextAlign::Center)
@@ -42,8 +44,8 @@ pub(crate) fn app_logic(
                         You can find Placehero in the `placehero` folder in https://github.com/linebender/xilem.",
             ).text_alignment(xilem::TextAlign::Left)
                 .flex(CrossAxisAlignment::Start),
-        )));
-    }
+        ))),
+    };
 
     // If auto-login, login to that account
     // If no accounts, go-to "new account" flow
@@ -64,5 +66,11 @@ pub(crate) fn app_logic(
     // Use an input box for the token, saving it with the account.
     // Don't forget e.g. a cancel button here.
 
-    Either::B(label("Todo"))
+    Either::B(flex_col((
+        label("Saved login data").text_size(25.),
+        prose(login.clone()),
+        prose(
+            "Login is still under development. Saved credentials have not been used to authenticate.",
+        ),
+    )))
 }

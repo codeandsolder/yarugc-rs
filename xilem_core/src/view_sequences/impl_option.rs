@@ -7,10 +7,6 @@ use crate::{
 };
 
 /// The state used to implement `ViewSequence` for `Option<impl ViewSequence>`
-#[expect(
-    unnameable_types,
-    reason = "Implementation detail, public because of trait visibility rules"
-)]
 #[derive(Debug)]
 pub struct OptionSeqState<InnerState> {
     /// The current state.

@@ -414,15 +414,22 @@ pub enum Ime {
 ///
 /// Mirrors [`winit::window::ResizeDirection`](https://docs.rs/winit/latest/x86_64-unknown-linux-gnu/winit/window/enum.ResizeDirection.html).
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-#[expect(missing_docs, reason = "Copied from winit")]
 pub enum ResizeDirection {
+    /// Resize from the right edge.
     East,
+    /// Resize from the top edge.
     North,
+    /// Resize from the top-right corner.
     NorthEast,
+    /// Resize from the top-left corner.
     NorthWest,
+    /// Resize from the bottom edge.
     South,
+    /// Resize from the bottom-right corner.
     SouthEast,
+    /// Resize from the bottom-left corner.
     SouthWest,
+    /// Resize from the left edge.
     West,
 }
 

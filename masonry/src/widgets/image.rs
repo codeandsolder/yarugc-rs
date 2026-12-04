@@ -40,6 +40,7 @@ const IMAGE_SCALE: f64 = 1.0;
 /// than the image size).
 ///
 /// You can change the sizing of the image with the [`ObjectFit`] property.
+#[derive(Debug)]
 pub struct Image {
     brush: ImageBrush,
     decorative: bool,
@@ -257,14 +258,14 @@ mod tests {
         assert_eq!(layouts.get(), initial_layouts);
         harness
             .edit_widget(tag, |mut widget| {
-                Image::set_brush(&mut widget, image(1, [0, 0, 255, 255]))
+                Image::set_brush(&mut widget, image(1, [0, 0, 255, 255]));
             })
             .unwrap();
         assert_eq!(layouts.get(), initial_layouts);
         assert!(harness.render().unwrap() != before);
         harness
             .edit_widget(tag, |mut widget| {
-                Image::set_brush(&mut widget, image(2, [0, 0, 255, 255]))
+                Image::set_brush(&mut widget, image(2, [0, 0, 255, 255]));
             })
             .unwrap();
         assert!(layouts.get() > initial_layouts);
@@ -325,7 +326,7 @@ mod tests {
             width: 8,
             height: 8,
         };
-        let image_widget = NewWidget::new(Image::new(brush.clone()));
+        let image_widget = NewWidget::new(Image::new(brush));
         let mut harness =
             TestHarness::create_with_size(test_property_set(), image_widget, (100, 50));
 

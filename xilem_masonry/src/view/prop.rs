@@ -20,6 +20,15 @@ pub struct Prop<P, V, State, Action> {
     pub(crate) phantom: PhantomData<fn() -> (State, Action)>,
 }
 
+impl<P: std::fmt::Debug, V, State, Action> std::fmt::Debug for Prop<P, V, State, Action> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prop")
+            .field("property", &self.property)
+            .field("child_type", &std::any::type_name::<V>())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<P, V, State: 'static, Action> ViewMarker for Prop<P, V, State, Action> {}
 impl<P, Child, State, Action> View<State, Action, ViewCtx> for Prop<P, Child, State, Action>
 where

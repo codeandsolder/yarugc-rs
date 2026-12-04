@@ -25,6 +25,7 @@ const SEPARATOR_PAD: Padding = Padding {
 };
 
 /// A collapsible panel with a header that contains a child widget.
+#[derive(Debug)]
 pub struct CollapsePanel {
     disclosure_button: WidgetPod<DisclosureButton>,
     header_label: WidgetPod<Label>,

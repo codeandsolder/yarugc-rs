@@ -5,6 +5,7 @@
 
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
+use std::future::Future;
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -77,7 +78,7 @@ impl Default for Orientation {
 }
 
 /// Orthographic orbit camera, in a shared normalized geometry frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     /// Azimuth in radians.
     pub yaw: f32,
@@ -148,7 +149,7 @@ impl Camera {
 
     fn pick_uniform(self, query: PickQuery) -> Result<ViewUniform> {
         ensure!(
-            query.extent.iter().all(|v| v.is_finite() && *v >= 1.)
+            query.extent.iter().all(|v| v.is_finite() && *v > 0.)
                 && query.ndc.iter().all(|v| (-1. ..=1.).contains(v)),
             "invalid inspection pick window"
         );
@@ -167,10 +168,40 @@ const FLOATS_PER_TRIANGLE: usize = 3 * FLOATS_PER_VERTEX;
 /// A query at the center of one pixel-sized region of the inspection viewport.
 #[derive(Clone, Copy, Debug)]
 pub struct PickQuery {
-    /// Actual panel framebuffer width and height in pixels.
-    pub extent: [f32; 2],
-    /// Query center in normalized device coordinates (x right, y up).
-    pub ndc: [f32; 2],
+    extent: [f32; 2],
+    ndc: [f32; 2],
+}
+
+impl PickQuery {
+    /// Locate the framebuffer pixel containing a physical pointer position.
+    ///
+    /// The pick uses the actual pixel center, not the fractional pointer
+    /// location, and rejects points or sample centers outside this viewport.
+    #[must_use = "Use the validated pixel query when requesting a pick"]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The final pixel-center NDC coordinates use the shader's f32 ABI."
+    )]
+    pub fn at_pixel(viewport: Viewport, point: [f64; 2]) -> Option<Self> {
+        let [x, y, width, height] = viewport.rect().map(f64::from);
+        let contains =
+            |[px, py]: [f64; 2]| (x..x + width).contains(&px) && (y..y + height).contains(&py);
+        if !contains(point) {
+            return None;
+        }
+        let [px, py] = point.map(|v| v.floor() + 0.5);
+        if !contains([px, py]) {
+            return None;
+        }
+        let [_, _, w, h] = viewport.rect();
+        Some(Self {
+            extent: [w, h],
+            ndc: [
+                (2.0 * (px - x) / width - 1.0) as f32,
+                (1.0 - 2.0 * (py - y) / height) as f32,
+            ],
+        })
+    }
 }
 
 /// A submitted one-pixel integer ID pass. No CPU triangle data is retained.
@@ -196,8 +227,8 @@ impl PendingPick {
     ///
     /// # Errors
     /// Reports failed or disconnected mappings.
-    pub async fn read(self) -> std::io::Result<u32> {
-        self.0.read(decode_group).await?
+    pub fn read(self) -> impl Future<Output = std::io::Result<u32>> {
+        self.0.read(decode_group)
     }
 }
 
@@ -270,9 +301,11 @@ impl SelectionFlags {
 pub struct InspectionMesh {
     buffer: wgpu::Buffer,
     uniform: wgpu::Buffer,
+    pick_uniform: wgpu::Buffer,
     selection: wgpu::Buffer,
     groups: SelectionFlags,
     bind: wgpu::BindGroup,
+    pick_bind: wgpu::BindGroup,
     vertex_count: u32,
 }
 
@@ -424,7 +457,7 @@ impl InspectionRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let pick_view = pick_texture.create_view(&Default::default());
+        let pick_view = pick_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let pick_attachments = SceneAttachments::new(device, [1, 1], pick_config)?;
         Ok(Self {
             pipeline,
@@ -481,42 +514,52 @@ impl InspectionRenderer {
             contents: bytemuck::cast_slice(ids),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("inspection camera"),
-            size: size_of::<ViewUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform_buffer = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size_of::<ViewUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let uniform = uniform_buffer("inspection camera");
+        let pick_uniform = uniform_buffer("inspection pick camera");
         let groups = SelectionFlags::new(group_count);
         let selection = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection group selection"),
             contents: bytemuck::cast_slice(&groups.flags),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("inspection draw bind"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: selection.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: triangle_groups.as_entire_binding(),
-                },
-            ],
-        });
+        let make_bind = |uniform: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("inspection draw bind"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: selection.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: triangle_groups.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bind = make_bind(&uniform);
+        let pick_bind = make_bind(&pick_uniform);
         Ok(InspectionMesh {
             buffer,
             uniform,
+            pick_uniform,
             selection,
             groups,
             bind,
+            pick_bind,
             vertex_count: count,
         })
     }
@@ -536,7 +579,7 @@ impl InspectionRenderer {
         query: PickQuery,
     ) -> Result<PendingPick> {
         let uniform = camera.pick_uniform(query)?;
-        queue.write_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&uniform));
+        queue.write_buffer(&mesh.pick_uniform, 0, bytemuck::bytes_of(&uniform));
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("inspection ID readback"),
             size: 4,
@@ -551,7 +594,7 @@ impl InspectionRenderer {
                 .pick_attachments
                 .begin(&mut encoder, &self.pick_view, None);
             pass.set_pipeline(&self.pick_pipeline);
-            pass.set_bind_group(0, &mesh.bind, &[]);
+            pass.set_bind_group(0, &mesh.pick_bind, &[]);
             pass.set_vertex_buffer(0, mesh.buffer.slice(..));
             pass.draw(0..mesh.vertex_count, 0..1);
         }
@@ -658,6 +701,21 @@ mod tests {
         .validate(&module)
         .unwrap();
     }
+    #[test]
+    fn pixel_pick_uses_actual_panel_and_sample_center() -> Result<()> {
+        let viewport = Viewport::horizontal_panel([11, 5], 3, 1)?;
+        assert_eq!(viewport.rect(), [3.0, 0.0, 4.0, 5.0]);
+        for point in [[3.01, 0.01], [3.99, 0.99]] {
+            let query = PickQuery::at_pixel(viewport, point).context("valid pixel")?;
+            assert_eq!(query.extent, [4.0, 5.0]);
+            assert_eq!(query.ndc, [-0.75, 0.8]);
+        }
+        for point in [[2.99, 0.0], [7.0, 0.0], [3.0, 5.0], [f64::NAN, 1.0]] {
+            assert!(PickQuery::at_pixel(viewport, point).is_none());
+        }
+        Ok(())
+    }
+
     #[test]
     fn pick_window_preserves_camera_projection() -> Result<()> {
         let camera = Camera {

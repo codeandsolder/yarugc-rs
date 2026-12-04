@@ -54,6 +54,11 @@ pub struct RadioGroup<V> {
     child: V,
 }
 
+crate::core::impl_view_debug!(RadioGroup<V> {
+    types { child_type: V }
+    fields {  }
+});
+
 impl<V> ViewMarker for RadioGroup<V> {}
 impl<State, Action, V> View<State, Action, ViewCtx> for RadioGroup<V>
 where

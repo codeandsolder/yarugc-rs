@@ -63,6 +63,19 @@ pub struct Label {
     accessibility: LayoutAccessibility,
 }
 
+impl std::fmt::Debug for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Label")
+            .field("text_bytes", &self.text.len())
+            .field("cached_layouts", &self.layouts.len())
+            .field("active_layout", &self.active_layout)
+            .field("text_alignment", &self.text_alignment)
+            .field("hint", &self.hint)
+            .field("accessibility_hidden", &self.accessibility_hidden)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Text layout computation inputs and output.
 struct TextLayout {
     /// Computed text layout.
@@ -323,6 +336,7 @@ impl Label {
     fn clear_cache(&mut self) {
         self.layouts.clear();
         self.active_layout = usize::MAX;
+        self.cache_time = 0;
     }
 
     /// Total number of text layouts to cache.
@@ -338,10 +352,13 @@ impl Label {
             let n = self.layouts.len();
             let mut idx: SmallVec<[usize; Self::CACHE_CAPACITY]> = (0..n).collect();
             idx.sort_unstable_by_key(|&i| self.layouts[i].last_used);
-            for (rank, &i) in idx.iter().enumerate() {
-                self.layouts[i].last_used = rank as u8;
+            // The cache holds at most CACHE_CAPACITY entries. Reuse the
+            // byte-sized clock to assign ranks without narrowing indices.
+            self.cache_time = 0;
+            for i in idx {
+                self.layouts[i].last_used = self.cache_time;
+                self.cache_time += 1;
             }
-            self.cache_time = Self::CACHE_CAPACITY as u8;
         } else {
             self.cache_time += 1;
         }
@@ -484,7 +501,7 @@ impl Widget for Label {
         let cache = ctx.property_cache();
         let line_break_mode = props.get::<LineBreaking>(cache);
 
-        let inline_space = size.get_coord(inline) as f32;
+        let inline_space = super::text_layout::parley_width(size.get_coord(inline));
 
         let max_advance = match line_break_mode {
             LineBreaking::WordWrap => Some(inline_space),
@@ -601,6 +618,47 @@ mod tests {
     use crate::widgets::{Flex, SizedBox};
 
     #[test]
+    fn cache_clock_renumbering_preserves_recency() {
+        let mut label = Label::new("cached");
+        label.layouts = [250, 12, 190, 80, 254]
+            .into_iter()
+            .map(|timestamp| TextLayout::new(None, timestamp))
+            .collect();
+        label.active_layout = 2;
+        label.cache_time = u8::MAX;
+
+        assert_eq!(
+            label.cache_time(),
+            5,
+            "new timestamp follows every retained entry"
+        );
+        assert_eq!(
+            label
+                .layouts
+                .iter()
+                .map(|layout| layout.last_used)
+                .collect::<Vec<_>>(),
+            [3, 0, 2, 1, 4],
+            "renumbering retains the original least-to-most-recent ordering"
+        );
+        assert_eq!(
+            label.active_layout, 2,
+            "renumbering does not move the active layout"
+        );
+        assert_eq!(
+            label.cache_time(),
+            6,
+            "ordinary timestamps resume after renumbering"
+        );
+        label.clear_cache();
+        assert_eq!(label.cache_time(), 1, "an empty cache starts a fresh clock");
+        assert!(
+            label.layouts.is_empty(),
+            "clearing drops all retained layouts"
+        );
+    }
+
+    #[test]
     fn cache_matches_fresh_layout_across_wrap_boundaries() {
         let mut fonts = FontContext::new();
         fonts.collection.register_fonts(
@@ -674,7 +732,7 @@ mod tests {
         );
         let short_line = entry.layout.get(1).unwrap();
         let short = short_line.metrics();
-        let expected = (narrow - short.advance + short.hanging_advance) * 0.5;
+        let expected = (narrow - short.advance).midpoint(short.hanging_advance);
         assert!(expected > 0.0);
         assert!((short.offset - expected).abs() < 0.001);
         assert_eq!(entry.layout.width(), long_width);

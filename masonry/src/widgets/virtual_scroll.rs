@@ -81,11 +81,14 @@ pub enum VirtualScrollAction {
 
 /// Direction of scrolling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(missing_docs, reason = "self explanatory")]
 pub enum ScrollDirection {
+    /// Lay out children from top to bottom.
     TopToBottom,
+    /// Lay out children from bottom to top.
     BottomToTop,
+    /// Lay out children from left to right.
     LeftToRight,
+    /// Lay out children from right to left.
     RightToLeft,
 }
 
@@ -359,13 +362,15 @@ impl VirtualScroll {
     /// The number of currently active children in this widget.
     ///
     /// This is intended for sanity-checking of higher-level processes (i.e. so that inconsistencies can be caught early).
-    #[expect(
-        clippy::len_without_is_empty,
-        reason = "The only time the VirtualScroll unloads all children is when given an empty valid range."
-    )]
     #[must_use = "Use the returned value."]
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// Whether there are no currently active children, regardless of the total item count.
+    #[must_use = "Use the returned value."]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 
     // Deltas here are in index-order coordinates. Return whether the clamped
@@ -1108,13 +1113,13 @@ mod tests {
     }
 
     fn fixed_size_driver(
-        action: VirtualScrollFetchAction,
+        action: &VirtualScrollFetchAction,
         mut scroll: WidgetMut<'_, VirtualScroll>,
     ) {
         use crate::layout::AsUnit;
         use crate::widgets::SizedBox;
 
-        let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+        let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
         for idx in action.removed() {
             assert!(fetch.remove_child(idx));
         }
@@ -1305,7 +1310,7 @@ mod tests {
             };
             if let VirtualScrollAction::Fetch(fetch) = action {
                 harness
-                    .edit_widget(inner, |scroll| fixed_size_driver(fetch, scroll))
+                    .edit_widget(inner, |scroll| fixed_size_driver(&fetch, scroll))
                     .unwrap();
             }
         }
@@ -1389,9 +1394,9 @@ mod tests {
             (100, 100),
         );
         let id = harness.root_id();
-        let driver = |action: VirtualScrollFetchAction,
+        let driver = |action: &VirtualScrollFetchAction,
                       mut scroll: WidgetMut<'_, VirtualScroll>| {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for idx in action.removed() {
                 assert!(fetch.remove_child(idx));
             }
@@ -1425,7 +1430,7 @@ mod tests {
             "scroll remains inside the first item"
         );
         harness
-            .edit_root_widget(|scroll| driver(request, scroll))
+            .edit_root_widget(|scroll| driver(&request, scroll))
             .unwrap();
         drive_to_fixpoint(&mut harness, id, driver);
         assert!(
@@ -1467,6 +1472,10 @@ mod tests {
             10,
             "last item is visible"
         );
+        assert!(
+            !harness.root_widget().unwrap().is_empty(),
+            "a populated viewport has active children"
+        );
         harness
             .edit_root_widget(|mut scroll| {
                 VirtualScroll::set_len(&mut scroll, 0);
@@ -1487,6 +1496,10 @@ mod tests {
             harness.root_widget().unwrap().range_in_viewport.is_empty(),
             "empty list has no visible items"
         );
+        assert!(
+            harness.root_widget().unwrap().is_empty(),
+            "shrinking to zero must retire all active children"
+        );
     }
 
     #[test]
@@ -1500,9 +1513,9 @@ mod tests {
             (100, 200),
         );
         let id = harness.root_id();
-        let driver = |action: VirtualScrollFetchAction,
+        let driver = |action: &VirtualScrollFetchAction,
                       mut scroll: WidgetMut<'_, VirtualScroll>| {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for index in action.removed() {
                 assert!(fetch.remove_child(index));
             }
@@ -1764,7 +1777,7 @@ mod tests {
         );
         let id = harness.root_id();
         drive_to_fixpoint(&mut harness, id, |action, mut scroll| {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for idx in action.removed() {
                 assert!(fetch.remove_child(idx));
             }
@@ -1807,12 +1820,8 @@ mod tests {
 
     #[test]
     fn sensible_driver() {
-        let widget = VirtualScroll::new(0, usize::MAX).prepare();
-
-        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
-        let virtual_scroll_id = harness.root_id();
-        fn driver(action: VirtualScrollFetchAction, mut scroll: WidgetMut<'_, VirtualScroll>) {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+        fn driver(action: &VirtualScrollFetchAction, mut scroll: WidgetMut<'_, VirtualScroll>) {
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for idx in action.removed() {
                 let _ = fetch.remove_child(idx);
             }
@@ -1828,6 +1837,11 @@ mod tests {
                 );
             }
         }
+
+        let widget = VirtualScroll::new(0, usize::MAX).prepare();
+
+        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
+        let virtual_scroll_id = harness.root_id();
 
         drive_to_fixpoint(&mut harness, virtual_scroll_id, driver);
         assert_render_snapshot!(harness, "virtual_scroll_basic");
@@ -1850,9 +1864,9 @@ mod tests {
         let widget = VirtualScroll::new(0, usize::MAX).prepare();
         let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
         let virtual_scroll_id = harness.root_id();
-        let driver = |action: VirtualScrollFetchAction,
+        let driver = |action: &VirtualScrollFetchAction,
                       mut scroll: WidgetMut<'_, VirtualScroll>| {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for idx in action.removed() {
                 let _ = fetch.remove_child(idx);
             }
@@ -1895,12 +1909,8 @@ mod tests {
     /// We shouldn't panic or loop if the driver is very poorly written (doesn't set `valid_range` correctly)
     /// Note that we don't test rendering in this case, because this is a driver which breaks our contract.
     fn degenerate_driver() {
-        let widget = VirtualScroll::new(0, usize::MAX).prepare();
-
-        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
-        let virtual_scroll_id = harness.root_id();
-        fn driver(action: VirtualScrollFetchAction, mut scroll: WidgetMut<'_, VirtualScroll>) {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+        fn driver(action: &VirtualScrollFetchAction, mut scroll: WidgetMut<'_, VirtualScroll>) {
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for idx in action.removed() {
                 let _ = fetch.remove_child(idx);
             }
@@ -1920,6 +1930,11 @@ mod tests {
             }
         }
 
+        let widget = VirtualScroll::new(0, usize::MAX).prepare();
+
+        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
+        let virtual_scroll_id = harness.root_id();
+
         drive_to_fixpoint(&mut harness, virtual_scroll_id, driver);
         harness
             .edit_root_widget(|mut scroll| {
@@ -1935,13 +1950,8 @@ mod tests {
     #[test]
     /// If there's a maximum to the valid range, we should behave in a sensible way.
     fn limited_down() {
-        const MAX: usize = 10;
-        let widget = VirtualScroll::new(100, MAX).prepare();
-
-        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
-        let virtual_scroll_id = harness.root_id();
-        fn driver(action: VirtualScrollFetchAction, mut scroll: WidgetMut<'_, VirtualScroll>) {
-            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, &action).unwrap();
+        fn driver(action: &VirtualScrollFetchAction, mut scroll: WidgetMut<'_, VirtualScroll>) {
+            let mut fetch = VirtualScroll::begin_fetch(&mut scroll, action).unwrap();
             for idx in action.removed() {
                 let _ = fetch.remove_child(idx);
             }
@@ -1961,6 +1971,12 @@ mod tests {
                 );
             }
         }
+
+        const MAX: usize = 10;
+        let widget = VirtualScroll::new(100, MAX).prepare();
+
+        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 200));
+        let virtual_scroll_id = harness.root_id();
 
         drive_to_fixpoint(&mut harness, virtual_scroll_id, driver);
         // We are scrolled down as far as possible. This is hard to write a convincing code test for,
@@ -2006,15 +2022,13 @@ mod tests {
     fn drive_to_fixpoint(
         harness: &mut TestHarness<VirtualScroll>,
         virtual_scroll_id: WidgetId,
-        mut f: impl FnMut(VirtualScrollFetchAction, WidgetMut<'_, VirtualScroll>),
+        mut f: impl FnMut(&VirtualScrollFetchAction, WidgetMut<'_, VirtualScroll>),
     ) {
         let mut iteration = 0;
         let mut old_active = None;
         loop {
             iteration += 1;
-            if iteration > 1000 {
-                panic!("Took too long to reach fixpoint");
-            }
+            assert!(iteration <= 1000, "Took too long to reach fixpoint");
             let Some((action, id)) = harness.pop_action::<VirtualScrollAction>().unwrap() else {
                 break;
             };
@@ -2037,7 +2051,7 @@ mod tests {
 
             harness
                 .edit_root_widget(|scroll| {
-                    f(action, scroll);
+                    f(&action, scroll);
                 })
                 .unwrap();
         }

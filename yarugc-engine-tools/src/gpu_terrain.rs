@@ -2,10 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #![recursion_limit = "256"]
-#![expect(
-    clippy::redundant_pub_crate,
-    reason = "Root diagnostic modules are crate-visible, not a public binary API; unreachable_pub rejects unrestricted visibility."
-)]
 
 //! Regional terrain and fixed-step contact regression executable.
 
@@ -19,38 +15,35 @@ mod regeneration;
 // collision snapshot ownership, real channel samples, batched timings.
 use i_love_proland::terrain::{Reach, Region, RegionCell, RegionChart, Section};
 use std::{error::Error, io, path::Path, time::Instant};
-use yarugc_engine::terrain::{CollisionGrid, TerrainGpu, TerrainPointRequest, TerrainRequest};
+use yarugc_engine::terrain::{
+    CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn device(name: Option<&str>) -> Result<(wgpu::Device, wgpu::Queue)> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(descriptor);
-    let adapter = if let Some(name) = name {
-        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
-            .into_iter()
-            .find(|adapter| adapter.get_info().name.contains(name))
-            .ok_or_else(|| io::Error::other(format!("no Vulkan adapter matching {name}")))?
-    } else {
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))?
-    };
+    use yarugc_engine::device::{AdapterSelection, DeviceRequest, NativeInstance};
+    let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let selection = name.map_or(
+        AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
+        AdapterSelection::Name,
+    );
+    let adapter = pollster::block_on(instance.select(selection, None, wgpu::Features::empty()))?;
     println!("GPU_TERRAIN adapter={}", adapter.get_info().name);
-    Ok(pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("GPU terrain probe"),
-            required_limits: wgpu::Limits {
-                max_storage_buffers_per_shader_stage: 10,
+    Ok(pollster::block_on(
+        DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                label: Some("GPU terrain probe"),
+                required_limits: wgpu::Limits {
+                    max_storage_buffers_per_shader_stage: 10,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             ..Default::default()
-        },
-    ))?)
+        }
+        .open(&adapter),
+    )?)
 }
 
 fn synthetic() -> io::Result<Region> {
@@ -326,19 +319,13 @@ fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u1
     let mut gpu = TerrainGpu::new(device, region, side, 32)?;
     let extent = region.chart().extent();
     let spacing = 16;
-    let span = f64::from(side - 1);
+    let bounds = TerrainGridBounds::new(region.chart(), side, spacing, 1)?;
     let reach = region
         .reaches()
         .iter()
         .max_by(|a, b| a.a.width.total_cmp(&b.a.width));
     let center = reach.map_or([extent * 0.5; 2], |r| r.a.xy);
-    let center = center.map(|v| span.mul_add(-0.5, v).clamp(0.0, extent - span));
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "validated regional chart extent in integer ticks"
-    )]
-    #[expect(clippy::cast_sign_loss, reason = "clamped nonnegative chart origin")]
-    let base = center.map(|v| (v * 16.0).floor() as u32);
+    let base = bounds.centered_origin(center)?;
     let mut requests = Vec::new();
     for slot in 0..32 {
         requests.push(TerrainRequest {

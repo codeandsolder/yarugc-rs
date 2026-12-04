@@ -38,6 +38,11 @@ pub struct Transformed<V, State, Action> {
     phantom: PhantomData<(State, Action)>,
 }
 
+crate::core::impl_view_debug!(Transformed<V, State, Action> {
+    types { child_type: V }
+    fields { transform }
+});
+
 impl<V, State, Action> Transformed<V, State, Action> {
     #[must_use = "Use the transformed view."]
     /// Rotate the widget by `radians` radians about the origin of its natural location.
@@ -75,17 +80,24 @@ impl<V, State, Action> Transformed<V, State, Action> {
     }
 }
 
+pub use private::TransformedState;
+
 mod private {
     use masonry::kurbo::Affine;
 
     /// The View state for the [Transformed](super::Transformed)
-    #[expect(
-        unnameable_types,
-        reason = "This type has no public API, and is only public due to trait visibility rules"
-    )]
     pub struct TransformedState<ChildState> {
         pub(super) child: ChildState,
         pub(super) previous_transform: Affine,
+    }
+
+    impl<ChildState> std::fmt::Debug for TransformedState<ChildState> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TransformedState")
+                .field("child_type", &std::any::type_name::<ChildState>())
+                .field("previous_transform", &self.previous_transform)
+                .finish_non_exhaustive()
+        }
     }
 }
 
@@ -97,11 +109,11 @@ where
     Action: 'static,
 {
     type Element = Pod<Child::Widget>;
-    type ViewState = private::TransformedState<Child::ViewState>;
+    type ViewState = TransformedState<Child::ViewState>;
 
     fn build(&self, ctx: &mut ViewCtx, app_state: &mut State) -> (Self::Element, Self::ViewState) {
         let (mut child_pod, child_state) = self.child.build(ctx, app_state);
-        let state = private::TransformedState {
+        let state = TransformedState {
             child: child_state,
             previous_transform: child_pod.new_widget.options.transform,
         };

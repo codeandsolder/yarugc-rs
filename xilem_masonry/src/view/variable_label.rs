@@ -22,6 +22,7 @@ pub fn variable_label(text: impl Into<ArcStr>) -> VariableLabel {
 
 /// The [`View`] created by [`variable_label`].
 #[must_use = "View values do nothing unless provided to Xilem."]
+#[derive(Debug)]
 pub struct VariableLabel {
     label: Label,
     target_weight: FontWeight,
@@ -144,19 +145,36 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for VariableLabel {
         mut element: Mut<'_, Self::Element>,
         _app_state: &mut State,
     ) -> MessageResult<Action> {
-        if let Some(first) = message.take_first() {
-            assert_eq!(first.routing_id(), 0);
-
-            let Some(child_element) = widgets::VariableLabel::label_mut(&mut element) else {
-                return MessageResult::Stale;
-            };
-            View::<(), _, _>::message(&self.label, &mut (), message, child_element, &mut ())
-        } else {
-            tracing::error!(
-                ?message,
-                "Message arrived in VariableLabel::message, but VariableLabel doesn't consume any messages, this is a bug"
-            );
-            MessageResult::Stale
+        if message.take_first() != Some(ViewId::new(0)) {
+            return MessageResult::Stale;
         }
+        let Some(child_element) = widgets::VariableLabel::label_mut(&mut element) else {
+            return MessageResult::Stale;
+        };
+        View::<(), _, _>::message(&self.label, &mut (), message, child_element, &mut ())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{DynMessage, Environment};
+    use crate::test_support::{render_root, view_context};
+
+    #[test]
+    fn unknown_label_child_route_is_stale() {
+        let view = variable_label("label");
+        let (pod, ()) = View::<(), (), _>::build(&view, &mut view_context(), &mut ());
+        let (mut root, _receive) = render_root(pod.new_widget, (100, 30));
+        root.edit_base_layer(|element| {
+            let mut message = MessageCtx::new(
+                Environment::default(),
+                vec![ViewId::new(7)],
+                DynMessage::new(()),
+            );
+            let result = View::<(), (), _>::message(&view, &mut (), &mut message, element, &mut ());
+            assert!(matches!(result, MessageResult::Stale), "unknown child ID must not panic or dispatch");
+        }).unwrap();
     }
 }

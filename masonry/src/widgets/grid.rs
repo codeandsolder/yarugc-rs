@@ -26,7 +26,7 @@ use crate::util::debug_panic;
     include_doc_path!("screenshots/grid_with_changed_spacing.png"),
     ")",
 )]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Grid {
     children: Vec<Child>,
     columns: Vec<GridTrackSize>,
@@ -44,7 +44,7 @@ struct Child {
 }
 
 /// Describes how a grid track (row/column) should be sized.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridTrackSize {
     /// At least the minimum intrinsic size of the content and
     /// at most the maximum intrinsic size of the content.
@@ -363,7 +363,7 @@ impl Grid {
                 let span = child.span(axis);
 
                 let start_track = pos;
-                let end_track = start_track + span as usize;
+                let end_track = start_track + usize::from(span);
 
                 // if a child spans multiple tracks and any of those is a fractional track, skip this step.
                 // any computation involving fractional tracks are done in a separate step at the end.
@@ -963,8 +963,8 @@ impl Widget for Grid {
             let Some((col, row)) = child.cell else {
                 continue;
             };
-            let width = child.params.width as usize;
-            let height = child.params.height as usize;
+            let width = usize::from(child.params.width);
+            let height = usize::from(child.params.height);
 
             if col + width > self.columns.len() || row + height > self.rows.len() {
                 continue;

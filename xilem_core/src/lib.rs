@@ -50,6 +50,7 @@ extern crate alloc;
 
 pub use anymore;
 
+mod debug;
 mod element;
 mod element_splice;
 mod environment;
@@ -87,3 +88,14 @@ pub use self::views::{
 pub use self::views::AnyView;
 
 pub mod docs;
+
+/// Concrete retained states used by the built-in views and view sequences.
+///
+/// These names are available to extension authors composing custom lifecycle
+/// implementations. Construct the states through the associated build methods,
+/// not by manually initializing their private routing and lifecycle fields.
+pub mod state {
+    pub use crate::environment::{ProvidesState, WithContextState};
+    pub use crate::view_sequences::{OptionSeqState, ResetOnKeyState, VecViewState};
+    pub use crate::views::{AnyViewState, MemoizeState, SharedViewState, one_of::OneOfState};
+}

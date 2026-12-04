@@ -6,6 +6,9 @@
 //! Mapping does not allocate another CPU copy. Decode directly from the
 //! mapped bytes, then release the buffer even if the decoder fails.
 
+mod texture;
+pub use texture::{PendingTextureReadback, TextureReadback, TextureRows};
+
 use futures_channel::oneshot;
 use std::{io, marker::PhantomData, ops::Range};
 
@@ -120,7 +123,17 @@ impl PendingMap {
     ///
     /// # Errors
     /// Reports mapping failure, disconnection, or repeated consumption.
-    pub async fn read<R>(mut self, decode: impl FnOnce(&[u8]) -> R + Send) -> io::Result<R> {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::future_not_send,
+            reason = "WebGPU mapped buffers are local to the JavaScript thread."
+        )
+    )]
+    pub async fn read<R>(
+        mut self,
+        decode: impl FnOnce(&[u8]) -> io::Result<R> + Send,
+    ) -> io::Result<R> {
         let InFlight { lease, receiver } = self
             .in_flight
             .take()
@@ -129,7 +142,7 @@ impl PendingMap {
             .await
             .map_err(io::Error::other)?
             .map_err(io::Error::other)?;
-        lease.decode(decode)
+        lease.decode(decode)?
     }
 
     /// Wait for a diagnostic map on native targets, then decode its bytes.

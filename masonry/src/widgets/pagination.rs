@@ -17,6 +17,7 @@ use crate::layout::{LayoutSize, LenReq, Length, SizeDef};
 use crate::widgets::{Button, ButtonPress};
 
 /// Pagination for navigating between different page numbers.
+#[derive(Debug)]
 pub struct Pagination {
     /// Total number of pages.
     page_count: usize,
@@ -35,6 +36,7 @@ pub struct Pagination {
 }
 
 /// One button for a specific page.
+#[derive(Debug)]
 struct PageButton {
     widget: WidgetPod<Button>,
     disabled: bool,
@@ -179,7 +181,7 @@ impl Pagination {
 impl Pagination {
     /// Returns the list of page indices that the pagination buttons are associated with.
     fn derive_button_pages(&self) -> Vec<usize> {
-        let button_count = self.page_count.min(self.buttons_total as usize);
+        let button_count = self.page_count.min(usize::from(self.buttons_total));
         let mut button_pages = Vec::with_capacity(button_count);
 
         // There are at least button_count distinct pages within button_count - 1
@@ -326,11 +328,8 @@ impl Widget for Pagination {
     fn property_changed(&mut self, _ctx: &mut UpdateCtx<'_>, _property_type: TypeId) {}
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::WidgetAdded => {
-                self.sync_buttons(ctx);
-            }
-            _ => (),
+        if matches!(event, Update::WidgetAdded) {
+            self.sync_buttons(ctx);
         }
     }
 

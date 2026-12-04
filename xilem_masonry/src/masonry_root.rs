@@ -13,9 +13,18 @@ pub struct MasonryRoot<State: 'static> {
     pub(crate) root_widget_view: Box<AnyWidgetView<State, ()>>,
 }
 
+impl<State: 'static> std::fmt::Debug for MasonryRoot<State> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MasonryRoot")
+            .field("state_type", &std::any::type_name::<State>())
+            .finish_non_exhaustive()
+    }
+}
+
 type MasonryRootState = <Box<AnyWidgetView<(), ()>> as View<(), (), ViewCtx>>::ViewState;
 
 /// A wrapper type around [`Passthrough`] for implementing [`ViewElement`].
+#[derive(Debug)]
 pub struct InitialRootWidget(pub Pod<Passthrough>);
 
 impl ViewElement for InitialRootWidget {
