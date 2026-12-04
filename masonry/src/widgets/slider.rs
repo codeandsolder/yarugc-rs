@@ -22,7 +22,7 @@ use crate::layout::{LenReq, Length};
 use crate::peniko;
 use crate::properties::{ThumbColor, ThumbRadius, TrackColor, TrackThickness};
 use crate::theme;
-use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, step_sum};
+use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, grid_index, grid_phase, step_sum};
 
 /// A widget that allows a user to select a value from a continuous range.
 ///
@@ -172,12 +172,6 @@ impl SliderState {
         }
     }
 
-    // Beyond the exact integer range of f64, using an integer grid index can
-    // lose the residue entirely. Reduce both operands modulo the step instead.
-    fn grid_remainder(self, value: f64, step: f64) -> f64 {
-        (value.rem_euclid(step) - self.min.rem_euclid(step)).rem_euclid(step)
-    }
-
     fn quantize(self, value: f64) -> f64 {
         let value = value.clamp(self.min, self.max);
         let Some(step) = self.step else {
@@ -186,16 +180,11 @@ impl SliderState {
         if value <= self.min || value >= self.max {
             return value;
         }
-        let index = (value - self.min) / step;
+        let index = grid_index(self.min, value, step);
         let grid = if index < EXACT_GRID_LIMIT {
             step_sum(self.min, step, index.round())
         } else {
-            let remainder = self.grid_remainder(value, step);
-            if remainder <= step * 0.5 {
-                value - remainder
-            } else {
-                value + (step - remainder)
-            }
+            value - grid_phase(self.min, value, step)
         }
         .clamp(self.min, self.max);
         if self.max - value <= (grid - value).abs() {
@@ -231,7 +220,7 @@ impl SliderState {
             }
         });
         if self.step.is_some() {
-            let index = (self.value - self.min) / step;
+            let index = grid_index(self.min, self.value, step);
             if index < EXACT_GRID_LIMIT {
                 let index = if count < 0.0 && self.value >= self.max {
                     // The maximum is an extra endpoint if it is off-grid.
@@ -249,10 +238,11 @@ impl SliderState {
                 return step_sum(self.min, step, index + count).clamp(self.min, self.max);
             }
             if count < 0.0 && self.value >= self.max {
-                let remainder = self.grid_remainder(self.value, step);
-                let first = if remainder > 0.0 { remainder } else { step };
+                let phase = grid_phase(self.min, self.value, step);
+                let nearest = self.value - phase;
+                let preceding = if phase > 0.0 { nearest } else { nearest - step };
                 return (count + 1.0)
-                    .mul_add(step, self.value - first)
+                    .mul_add(step, preceding)
                     .clamp(self.min, self.max);
             }
         }
@@ -803,6 +793,38 @@ mod tests {
             1e20_f64.to_bits(),
             "decrement returns to the minimum"
         );
+    }
+
+    #[test]
+    fn large_grid_indices_preserve_small_values_and_midpoint_direction() {
+        let base = -9_007_199_254_740_992.0;
+        let tiny = f64::from_bits(1);
+        for value in [-tiny, tiny] {
+            let state = SliderState::new(base, 2.0, value, Some(1.0));
+            assert_eq!(state.value(), 0.0);
+        }
+        let state = SliderState::new(base, 2.0, 0.5, Some(1.0));
+        assert_eq!(state.value(), 1.0);
+        let state = SliderState::new(base, 2.0, -0.5, Some(1.0));
+        assert_eq!(state.value(), 0.0);
+        for (maximum, expected) in [(-tiny, -1.0), (tiny, 0.0), (0.0, -1.0)] {
+            let mut state = SliderState::new(base, maximum, maximum, Some(1.0));
+            assert!(state.update_value(state.increment(-1.0)));
+            assert_eq!(state.value(), expected);
+        }
+    }
+
+    #[test]
+    fn coarse_grid_crosses_full_width_finite_range() {
+        let mut state = SliderState::new(-f64::MAX, f64::MAX, -f64::MAX, Some(f64::MAX));
+        for expected in [0.0, f64::MAX] {
+            assert!(state.update_value(state.increment(1.0)));
+            assert_eq!(state.value(), expected);
+        }
+        for expected in [0.0, -f64::MAX] {
+            assert!(state.update_value(state.increment(-1.0)));
+            assert_eq!(state.value(), expected);
+        }
     }
 
     #[test]
