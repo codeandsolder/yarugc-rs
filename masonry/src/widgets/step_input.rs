@@ -21,7 +21,9 @@ use crate::peniko::Gradient;
 use crate::properties::{BackwardColor, ContentColor, ForwardColor, HeatColor, StepInputStyle};
 use crate::theme;
 use crate::widgets::Label;
-use crate::widgets::numeric_grid::{EXACT_GRID_LIMIT, grid_index, grid_phase, step_sum};
+use crate::widgets::numeric_grid::{
+    EXACT_GRID_LIMIT, grid_phase, integral_step_count, integral_step_sum, ticks_as_float,
+};
 
 /// How much accidental sliding is allowed to still consider it a simple click.
 ///
@@ -171,30 +173,6 @@ impl<T: Debug> Debug for StepInput<T> {
 struct SlideGearing {
     slower: bool,
     faster: bool,
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Floating-point step and pointer math necessarily rounds large tick counts"
-)]
-const fn ticks_as_float(ticks: i64) -> f64 {
-    ticks as f64
-}
-
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "NaN and nonpositive counts return zero before conversion"
-)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Ceil the positive count and saturate at u64::MAX"
-)]
-fn nonnegative_steps(value: f64) -> u64 {
-    if value.is_nan() || value <= 0. {
-        0
-    } else {
-        value.ceil() as u64
-    }
 }
 
 // Float Display uses the shortest round-tripping decimal representation in
@@ -458,10 +436,6 @@ const fn adjacent_grid_by_remainder(value: f64, interval: f64, forward: bool) ->
     }
 }
 
-fn float_step_count(base: f64, target: f64, step: f64) -> u64 {
-    nonnegative_steps(grid_index(base, target, step))
-}
-
 // Round to the nearest step, ties away from zero, without adding a bias
 // to the original signed tick count (which can overflow at either end).
 const fn round_ticks(ticks: i64, ticks_per_step: i64) -> i64 {
@@ -487,7 +461,7 @@ macro_rules! impl_steppable_float {
                 fn zero() -> Self { 0.0 }
 
                 fn add_steps(&self, step: Self, count: i64, snap: Option<Self>) -> Self {
-                    let value = step_sum($widen(*self), $widen(step), ticks_as_float(count));
+                    let value = integral_step_sum($widen(*self), $widen(step), count);
                     let value = value.clamp($widen(Self::MIN), $widen(Self::MAX));
                     let value = snap.map_or(value, |snap| snap_float(value, $widen(snap)));
                     $narrow(value.clamp($widen(Self::MIN), $widen(Self::MAX)))
@@ -523,7 +497,7 @@ macro_rules! impl_steppable_float {
                 }
 
                 fn steps_to(&self, target: Self, step: Self) -> u64 {
-                    float_step_count($widen(*self), $widen(target), $widen(step))
+                    integral_step_count($widen(*self), $widen(target), $widen(step))
                 }
 
                 fn min_step() -> Self {
@@ -2393,6 +2367,19 @@ mod tests {
         assert!(widget.next_step());
         assert_eq!(widget.value.to_bits(), max.to_bits());
         assert!(!widget.next_step());
+    }
+
+    #[test]
+    fn floating_steppable_retains_large_integer_counts_and_reachable_bounds() {
+        let base = -9_223_372_036_854_775_808.0_f64;
+        assert_eq!(base.add_steps(1.0, i64::MAX, None), -1.0);
+        let base = -9_223_372_036_854_775_808.0_f32;
+        assert_eq!(base.add_steps(1.0, i64::MAX, None), -1.0);
+        let mut widget = StepInput::new(0.0_f64, f64::MAX, 0.0, f64::from_bits(1));
+        assert!(widget.next_step());
+        assert_eq!(widget.value.to_bits(), 1);
+        assert!(widget.prev_step());
+        assert_eq!(widget.value.to_bits(), 0);
     }
 
     #[test]
