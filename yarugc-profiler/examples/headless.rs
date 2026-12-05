@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use std::{
+    io::{Write, stdout},
     num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
@@ -258,7 +259,7 @@ impl Measurements {
         self.peak_chrome = self.peak_chrome.max(cells);
     }
 
-    fn report(mut self, options: &Options, adapter: &str) -> Result<()> {
+    fn report(mut self, options: &Options, adapter: &str, output: &mut impl Write) -> Result<()> {
         self.cpu.sort_unstable();
         self.gpu.sort_unstable();
         self.preparation.sort_unstable();
@@ -268,30 +269,25 @@ impl Measurements {
         anyhow::ensure!(samples > 0, "missing measurement samples");
         let p50 = samples.div_ceil(2) - 1;
         let p95 = samples.saturating_mul(95).div_ceil(100) - 1;
-        #[expect(
-            clippy::print_stdout,
-            reason = "The executable reports actual device measurements."
-        )]
-        {
-            println!(
-                "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} view={} peak_intervals={} peak_instances={} peak_dispatches={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
-                options.warmup,
-                options.scopes,
-                if options.history { "history" } else { "live" },
-                self.peak_intervals,
-                self.peak_instances,
-                self.peak_dispatches,
-                self.peak_chrome,
-                self.cpu[p50],
-                self.cpu[p95],
-                self.gpu[p50],
-                self.gpu[p95],
-                self.preparation[p50],
-                self.render[p50],
-                self.handoff[p50],
-                self.handoff[p95]
-            );
-        }
+        writeln!(
+            output,
+            "OVERLAY_BENCH adapter={adapter} samples={samples} warmup={} scopes={} view={} peak_intervals={} peak_instances={} peak_dispatches={} peak_chrome={} CPU_p50={:?} CPU_p95={:?} GPU_p50={:?} GPU_p95={:?} PREPARE_p50={:?} RENDER_p50={:?} HANDOFF_p50={:?} HANDOFF_p95={:?}",
+            options.warmup,
+            options.scopes,
+            if options.history { "history" } else { "live" },
+            self.peak_intervals,
+            self.peak_instances,
+            self.peak_dispatches,
+            self.peak_chrome,
+            self.cpu[p50],
+            self.cpu[p95],
+            self.gpu[p50],
+            self.gpu[p95],
+            self.preparation[p50],
+            self.render[p50],
+            self.handoff[p50],
+            self.handoff[p95]
+        )?;
         Ok(())
     }
 }
@@ -387,7 +383,7 @@ fn main() -> Result<()> {
             );
         }
     }
-    measurements.report(&options, &adapter_name)?;
+    measurements.report(&options, &adapter_name, &mut stdout().lock())?;
     verify_inspection(gpu, &capture, &mut panel, &target)
 }
 
@@ -420,4 +416,57 @@ fn verify_inspection(
         "inspection must not manufacture a host frame"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn measurement_report_preserves_output_and_propagates_write_error() -> Result<()> {
+        let options = Options {
+            frames: 1,
+            scopes: 1,
+            warmup: 0,
+            adapter: None,
+            history: false,
+        };
+        let measurements = || Measurements {
+            cpu: vec![Duration::from_nanos(10)],
+            gpu: vec![Duration::from_nanos(20)],
+            preparation: vec![Duration::from_nanos(5)],
+            render: vec![Duration::from_nanos(15)],
+            handoff: vec![Duration::from_nanos(2)],
+            ..Measurements::default()
+        };
+        let mut output = Vec::new();
+        measurements().report(&options, "test-adapter", &mut output)?;
+        let report = String::from_utf8(output)?;
+        assert!(report.starts_with("OVERLAY_BENCH adapter=test-adapter samples=1"));
+        assert!(report.contains("CPU_p50=10ns"));
+        assert!(report.contains("GPU_p50=20ns"));
+        let error = measurements()
+            .report(&options, "test-adapter", &mut ClosedPipe)
+            .expect_err("closed output must return an error");
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind),
+            Some(std::io::ErrorKind::BrokenPipe)
+        );
+        Ok(())
+    }
 }

@@ -29,21 +29,6 @@ impl BinaryMagnitude {
         }
     }
 
-    /// Return the saturated integer ceiling.
-    pub(super) fn ceil_to_u64(self) -> u64 {
-        AlignedMagnitude {
-            whole: self.significand,
-            sticky: false,
-        }
-        .ceil_div(
-            self.exponent,
-            Self {
-                significand: 1,
-                exponent: 0,
-            },
-        )
-    }
-
     /// Multiply a binary64 significand by an exact integer magnitude.
     pub(super) fn multiply(self, count: u64) -> Self {
         Self {

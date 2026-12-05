@@ -18,6 +18,8 @@ use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
 #[cfg(not(target_arch = "wasm32"))]
+use std::io::{Write, stderr};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::UNIX_EPOCH;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,12 +83,12 @@ fn default_tracing_subscriber_native(
         };
         match open_log() {
             Ok((path, file)) => {
-                #[expect(
-                    clippy::print_stderr,
-                    reason = "Report the debug log path before the tracing subscriber is installed"
-                )]
+                // The subscriber is not installed yet. A closed stderr must
+                // not prevent the full file log from being installed.
+                if let Err(error) =
+                    writeln!(stderr().lock(), "Writing full logs to {}", path.display())
                 {
-                    eprintln!("Writing full logs to {}", path.display());
+                    errors.push(format!("failed to announce debug log path: {error}").into());
                 }
                 Some(
                     tracing_subscriber::fmt::layer()

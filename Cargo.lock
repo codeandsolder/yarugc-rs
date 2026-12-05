@@ -6789,6 +6789,7 @@ dependencies = [
  "demo_support",
  "masonry",
  "masonry_winit",
+ "num-traits",
  "time",
  "tokio",
  "tracing",
