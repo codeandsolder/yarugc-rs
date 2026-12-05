@@ -5,6 +5,11 @@
 
 use anyhow::{Context, Result, ensure};
 
+const _: () = assert!(
+    wgpu::COPY_BUFFER_ALIGNMENT == 4,
+    "padding assumes a four-byte copy word"
+);
+
 /// Initialize one GPU allocation from discontiguous borrowed byte slices.
 ///
 /// Measure the exact extent, map once at creation, then write each chunk
@@ -68,7 +73,6 @@ pub fn init_from_chunks<'a>(
         cursor == logical,
         "GPU upload changed extent between sizing and initialization"
     );
-    const _: () = assert!(wgpu::COPY_BUFFER_ALIGNMENT == 4);
     if padded != logical {
         view.slice(logical..padded)
             .copy_from_slice(&[0; 3][..padded - logical]);
