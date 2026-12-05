@@ -6,9 +6,9 @@
 use super::{
     TerrainGpu, TerrainPointRequest, TerrainRequest, TerrainSample,
     arena::{PatchAnchor, PatchArena, PatchLayout},
-    cut::{CutCache, DirtyCut, Tile, Topology},
+    cut::{CutCache, DirtyCut, Perimeter, Tile, Topology},
     slots::{SlotPayload, SlotPlan, UploadMode, UploadStats},
-    storage as input,
+    storage_chunks,
 };
 use crate::{geometry::SurfaceVertex, gpu_work::GpuContext, kernel::Kernel};
 use anyhow::{Context, Result, ensure};
@@ -141,6 +141,10 @@ pub struct RegionalUpdate {
     pub stitched_slots: usize,
     /// Slots whose published normals were welded.
     pub welded_slots: usize,
+    /// Bytes of seam and normal records uploaded, excluding slot IDs.
+    pub topology_upload_bytes: u64,
+    /// Number of boundary vertices visited by the weld dispatch.
+    pub welded_vertices: u64,
 }
 
 /// Regional raw geometry, displaced normals, evaluator and published cut cache.
@@ -186,6 +190,11 @@ impl RegionalSurface {
         let limits = device.limits();
         ensure!(
             config.capacity > 0
+                && config
+                    .capacity
+                    .checked_mul(u32::try_from(config.grid.points())?)
+                    .and_then(|count| count.checked_mul(2))
+                    .is_some()
                 && config.scratch_slots > 0
                 && config.capacity.max(config.scratch_slots)
                     <= limits.max_compute_workgroups_per_dimension,
@@ -200,7 +209,8 @@ impl RegionalSurface {
             .checked_add(config.scratch_slots)
             .context("regional sample slot overflow")?;
         let raw_bytes = u64::from(config.capacity) * u64::try_from(layout.slot_bytes())?;
-        let normal_bytes = u64::from(config.capacity) * u64::try_from(config.grid.points())? * 16;
+        let normal_bytes =
+            u64::from(config.capacity) * u64::try_from(Perimeter::new(config.grid).len())? * 16;
         ensure!(
             raw_bytes
                 <= limits
@@ -259,6 +269,12 @@ impl RegionalSurface {
     #[must_use = "Bind the canonical sample field without a host copy"]
     pub const fn terrain(&self) -> &TerrainGpu {
         &self.terrain
+    }
+
+    /// Resident boundary-normal scratch allocation in bytes.
+    #[must_use = "Inspect the compact normal scratch size"]
+    pub fn normal_scratch_bytes(&self) -> u64 {
+        self.normals.size()
     }
 
     fn prepare<'a>(
@@ -408,10 +424,15 @@ impl RegionalSurface {
         )?;
         self.cut.commit(&topology);
         self.revision = Some(Arc::clone(arena.sources().revision()));
+        let boundary = u64::try_from(Perimeter::new(self.config.grid).len())?;
         Ok(RegionalUpdate {
             uploads,
             stitched_slots: dirty.stitch.len(),
             welded_slots: dirty.weld.len(),
+            topology_upload_bytes: boundary
+                * (u64::try_from(dirty.stitch.len())? + u64::try_from(dirty.weld.len())?)
+                * 16,
+            welded_vertices: boundary * u64::try_from(dirty.weld.len())?,
         })
     }
 
@@ -439,23 +460,19 @@ impl RegionalSurface {
                 addresses: tile.source.addresses(),
             })
             .collect::<Vec<_>>();
-        let points = changed
-            .iter()
-            .flat_map(|tile| tile.source.points().iter().copied())
-            .collect::<Vec<_>>();
-        let slots = requests
-            .iter()
-            .map(|request| request.slot)
-            .collect::<Vec<_>>();
-        let slots = input(
+        let slots = storage_chunks(
             device,
             "regional refinement slots",
-            bytemuck::cast_slice(&slots),
+            requests
+                .iter()
+                .map(|request| bytemuck::bytes_of(&request.slot)),
         )?;
-        let points = input(
+        let points = storage_chunks(
             device,
             "regional refinement blend",
-            bytemuck::cast_slice(&points),
+            changed
+                .iter()
+                .map(|tile| bytemuck::cast_slice(tile.source.points())),
         )?;
         self.terrain.encode_points(device, encoder, &requests)?;
         self.refine.encode(
@@ -474,17 +491,21 @@ impl RegionalSurface {
         dirty: &[usize],
         field: impl Fn(&Topology) -> &[T],
     ) -> Result<(wgpu::Buffer, wgpu::Buffer)> {
-        let slots = dirty
-            .iter()
-            .map(|&index| tiles[index].slot)
-            .collect::<Vec<_>>();
-        let data = dirty
-            .iter()
-            .flat_map(|&index| field(tiles[index].topology).iter().copied())
-            .collect::<Vec<_>>();
         Ok((
-            input(device, "regional dirty slots", bytemuck::cast_slice(&slots))?,
-            input(device, "regional cut topology", bytemuck::cast_slice(&data))?,
+            storage_chunks(
+                device,
+                "regional dirty slots",
+                dirty
+                    .iter()
+                    .map(|&index| bytemuck::bytes_of(&tiles[index].slot)),
+            )?,
+            storage_chunks(
+                device,
+                "regional cut topology",
+                dirty
+                    .iter()
+                    .map(|&index| bytemuck::cast_slice(field(tiles[index].topology))),
+            )?,
         ))
     }
 
@@ -498,7 +519,7 @@ impl RegionalSurface {
     ) -> Result<()> {
         if !dirty.stitch.is_empty() {
             let (slots, seams) =
-                Self::topology_inputs(device, tiles, &dirty.stitch, |tile| &tile.stitches)?;
+                Self::topology_inputs(device, tiles, &dirty.stitch, Topology::stitch_records)?;
             let bind = self.stitch.bind_numbered(
                 device,
                 "stitch terrain resources",
@@ -520,7 +541,7 @@ impl RegionalSurface {
         }
         if !dirty.weld.is_empty() {
             let (slots, groups) =
-                Self::topology_inputs(device, tiles, &dirty.weld, |tile| &tile.normals)?;
+                Self::topology_inputs(device, tiles, &dirty.weld, Topology::normal_records)?;
             let bind = self.weld.bind_numbered(
                 device,
                 "weld terrain resources",
@@ -535,7 +556,11 @@ impl RegionalSurface {
                 encoder,
                 "weld terrain normals",
                 &bind,
-                self.groups(dirty.weld.len())?,
+                [
+                    u32::try_from(Perimeter::new(self.config.grid).len())?.div_ceil(64),
+                    u32::try_from(dirty.weld.len())?,
+                    1,
+                ],
             );
         }
         Ok(())

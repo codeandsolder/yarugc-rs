@@ -3,6 +3,7 @@ alias Vertex = array<f32,16>;
 override SIDE:u32=9u;
 override POINTS:u32=SIDE*SIDE;
 override STRIDE:u32=POINTS*2u;
+override BOUNDARY:u32=4u*(SIDE-1u);
 override SEA_LEVEL:f32=0.5;
 override DRY_DEPTH:f32=0.5;
 fn vec3_at(v:Vertex,at:u32)->vec3<f32>{
@@ -74,10 +75,34 @@ fn at_anchor(v:Vertex,source:u32,destination:u32)->Vertex {
     put3(&result,0u,vec3_at(v,0u)+delta);
     return result;
 }
+// Same compact row-major perimeter as cut::Perimeter. Full point
+// addresses remain the canonical cross-slot identity.
+fn boundary_index(index:u32)->u32{
+    let row=index/SIDE;
+    let col=index%SIDE;
+    if row==0u{return col;}
+    if row==SIDE-1u{return 3u*SIDE-4u+col;}
+    if col==0u||col==SIDE-1u{
+        return SIDE+2u*(row-1u)+u32(col!=0u);
+    }
+    return 0xffffffffu;
+}
+fn boundary_vertex(index:u32)->u32{
+    let bottom=3u*SIDE-4u;
+    if index<SIDE{return index;}
+    if index>=bottom{return (SIDE-1u)*SIDE+index-bottom;}
+    let edge=index-SIDE;
+    return (edge/2u+1u)*SIDE+(edge%2u)*(SIDE-1u);
+}
+fn normal_index(point:u32)->u32{
+    return point/POINTS*BOUNDARY+boundary_index(point%POINTS);
+}
 fn stitched(job:u32,index:u32,water:bool)->Vertex{
     let slot=cut_slots[job];
-    let seam=seams[job*POINTS+index];
     let own=raw[slot*STRIDE+index+select(0u,POINTS,water)];
+    let boundary=boundary_index(index);
+    if boundary==0xffffffffu{return own;}
+    let seam=seams[job*BOUNDARY+boundary];
     if seam.a==slot*POINTS+index && seam.b==seam.a {return own;}
     let a=at_anchor(raw[raw_index(seam.a,water)],seam.a/POINTS,slot);
     let b=at_anchor(raw[raw_index(seam.b,water)],seam.b/POINTS,slot);
@@ -106,7 +131,10 @@ fn stitch_vertices(@builtin(global_invocation_id) id:vec3<u32>){
     put3(&land,3u,normal);
     vertices[slot*STRIDE+index]=land;
     vertices[slot*STRIDE+index+POINTS]=water;
-    normals[slot*POINTS+index]=vec4<f32>(normal,0.0);
+    let boundary=boundary_index(index);
+    if boundary!=0xffffffffu{
+        normals[slot*BOUNDARY+boundary]=vec4<f32>(normal,0.0);
+    }
 }
 
 // Third pass: equal-direction shared border normals use a deterministic
@@ -114,15 +142,15 @@ fn stitch_vertices(@builtin(global_invocation_id) id:vec3<u32>){
 @group(0) @binding(9) var<storage,read> groups:array<vec4<u32>>;
 @compute @workgroup_size(64)
 fn weld_normals(@builtin(global_invocation_id) id:vec3<u32>){
-    if id.x>=POINTS {return;}
-    let group=groups[id.y*POINTS+id.x];
+    if id.x>=BOUNDARY {return;}
+    let group=groups[id.y*BOUNDARY+id.x];
     let slot=cut_slots[id.y];
-    let index=slot*STRIDE+id.x;
+    let index=slot*STRIDE+boundary_vertex(id.x);
     var sum=vec3<f32>(0.0);
     for(var i=0u;i<4u;i++){
-        if group[i]!=0xffffffffu {sum+=normals[group[i]].xyz;}
+        if group[i]!=0xffffffffu {sum+=normals[normal_index(group[i])].xyz;}
     }
-    let normal=nonzero_normal(sum,normals[slot*POINTS+id.x].xyz);
+    let normal=nonzero_normal(sum,normals[slot*BOUNDARY+id.x].xyz);
     vertices[index][3u]=normal.x;
     vertices[index][4u]=normal.y;
     vertices[index][5u]=normal.z;

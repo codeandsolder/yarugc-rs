@@ -126,6 +126,16 @@ fn storage(device: &wgpu::Device, label: &str, contents: &[u8]) -> io::Result<wg
     )
 }
 
+// Concatenate existing producer slices directly into one mapped allocation.
+fn storage_chunks<'a>(
+    device: &wgpu::Device,
+    label: &str,
+    chunks: impl Iterator<Item = &'a [u8]> + Clone,
+) -> io::Result<wgpu::Buffer> {
+    crate::buffer::init_from_chunks(device, label, wgpu::BufferUsages::STORAGE, chunks)
+        .map_err(io::Error::other)
+}
+
 fn compact_index(buckets: &[Vec<usize>]) -> io::Result<Vec<u32>> {
     // Absolute offsets into one flat word array: [offsets..., reach IDs...].
     let mut offset = buckets
