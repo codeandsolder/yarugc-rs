@@ -145,7 +145,7 @@ fn main() -> Result<()> {
     )?;
     let mut out = io::stdout().lock();
     writeln!(out, "CAPTURE_GPU_DEVICE {:?}", adapter.get_info())?;
-    for bodies in [1, 64, 1024, 16384, 131072] {
+    for bodies in [1, 64, 1_024, 16_384, 131_072] {
         measure(&device, &queue, bodies, &mut out)?;
     }
     Ok(())
