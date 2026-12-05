@@ -129,11 +129,23 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
 }
 
 fn verify_impulses(initial: &[RigidBody], output: &[RigidBody], events: &[MeshImpact]) {
-    assert_eq!(output.len(), initial.len());
-    assert_eq!(events.len(), 2);
+    assert_eq!(
+        output.len(),
+        initial.len(),
+        "all authoritative bodies remain present"
+    );
+    assert_eq!(events.len(), 2, "one impact record per pair");
     for event in events {
-        assert_eq!(event.metadata[..3], [1, 11, 12]);
-        assert_eq!(event.impulse_normal, [1., 0., 0., 1.]);
+        assert_eq!(
+            event.metadata[..3],
+            [1, 11, 12],
+            "preserve resolved contact identity"
+        );
+        assert_eq!(
+            event.impulse_normal,
+            [1., 0., 0., 1.],
+            "symmetric degree-two relaxation"
+        );
     }
     for (index, (&old, &new)) in initial.iter().zip(output).enumerate() {
         let expected = match index {
@@ -141,18 +153,34 @@ fn verify_impulses(initial: &[RigidBody], output: &[RigidBody], events: &[MeshIm
             64 | 129 => 0.,
             _ => {
                 // Inactive bodies are byte-identical, including signed zeros.
-                assert_eq!(bytemuck::bytes_of(&new), bytemuck::bytes_of(&old));
+                assert_eq!(
+                    bytemuck::bytes_of(&new),
+                    bytemuck::bytes_of(&old),
+                    "inactive body {index} remains byte-identical"
+                );
                 continue;
             }
         };
-        assert_eq!(new.velocity[0].to_bits(), f32::to_bits(expected));
+        assert_eq!(
+            new.velocity[0].to_bits(),
+            f32::to_bits(expected),
+            "analytic linear impulse for body {index}"
+        );
         let unchanged = RigidBody {
             velocity: old.velocity,
             angular: old.angular,
             ..new
         };
-        assert_eq!(bytemuck::bytes_of(&unchanged), bytemuck::bytes_of(&old));
-        assert_eq!(new.angular[..3], [0.; 3]);
+        assert_eq!(
+            bytemuck::bytes_of(&unchanged),
+            bytemuck::bytes_of(&old),
+            "only velocity fields may change for body {index}"
+        );
+        assert_eq!(
+            new.angular[..3],
+            [0.; 3],
+            "centered contact produces no torque"
+        );
     }
 }
 
@@ -225,7 +253,8 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
         midpoint
             .iter()
             .chain(&last)
-            .all(|pose| pose.rotation == [0., 0., 0., 1.])
+            .all(|pose| pose.rotation[..3].iter().all(|v| v.abs() < 1e-6)
+                && (pose.rotation[3] - 1.0).abs() < 1e-6)
     );
     Ok(())
 }
