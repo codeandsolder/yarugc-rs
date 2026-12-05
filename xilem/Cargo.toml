@@ -50,6 +50,7 @@ winit.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+num-traits.workspace = true
 tokio = { version = "1.50.0", features = ["rt-multi-thread", "time", "sync", "net"] }
 # Used for `variable_clock`
 time = { workspace = true, features = ["formatting", "local-offset", "macros"] }
@@ -169,3 +170,7 @@ path = "stress_tests/long_elem_seq.rs"
 [[test]]
 name = "property_stack"
 path = "stress_tests/property_stack.rs"
+
+[[example]]
+name = "slider_demo"
+test = true

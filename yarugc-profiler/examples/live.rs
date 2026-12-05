@@ -4,6 +4,7 @@
 //! Live native profiler using real CPU work and asynchronous GPU timestamps.
 
 use std::{
+    io::{Write, stdout},
     num::{NonZeroU32, NonZeroUsize},
     sync::{
         Arc,
@@ -209,17 +210,12 @@ impl App {
             overlay |= support::named_interval(&intervals, "Profiler overlay").is_some();
         }
         anyhow::ensure!(overlay, "missing native window GPU self-profile");
-        #[expect(
-            clippy::print_stdout,
-            reason = "Report actual native presentation smoke results."
-        )]
-        {
-            println!(
-                "NATIVE_PROFILER_SMOKE frame={} workers={workers} bytes={}",
-                frame.epoch,
-                capture.stats().retained_bytes
-            );
-        }
+        writeln!(
+            stdout().lock(),
+            "NATIVE_PROFILER_SMOKE frame={} workers={workers} bytes={}",
+            frame.epoch,
+            capture.stats().retained_bytes
+        )?;
         Ok(())
     }
 

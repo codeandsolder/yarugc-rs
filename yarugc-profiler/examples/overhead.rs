@@ -9,6 +9,7 @@ mod adapter;
 
 use anyhow::{Context, Result};
 use std::{
+    io::{Write, stdout},
     num::{NonZeroU32, NonZeroUsize},
     sync::Barrier,
     time::{Duration, Instant},
@@ -146,17 +147,12 @@ fn main() -> Result<()> {
         device: &device,
         queue: &queue,
     };
-    #[expect(
-        clippy::print_stdout,
-        reason = "Identify the actual device and memory placement used by the benchmark."
-    )]
-    {
-        println!(
-            "CAPTURE_BENCH adapter={} placement={:?}",
-            adapter.get_info().name,
-            LeasePlacement::for_device(&adapter, &device)
-        );
-    }
+    writeln!(
+        stdout().lock(),
+        "CAPTURE_BENCH adapter={} placement={:?}",
+        adapter.get_info().name,
+        LeasePlacement::for_device(&adapter, &device)
+    )?;
     for threads in [1, 4, 16] {
         for scopes in [64, 512] {
             let disabled = measure(gpu, &adapter, threads, scopes, false)?;
@@ -171,19 +167,14 @@ fn main() -> Result<()> {
                 .saturating_sub(disabled.worker_work)
                 .as_nanos()
                 / (u128::from(FRAMES) * u128::from(scopes_per_frame));
-            #[expect(
-                clippy::print_stdout,
-                reason = "The executable reports measured profiling cost."
-            )]
-            {
-                println!(
-                    "{threads} threads, {scopes_per_frame} scopes/frame: disabled work {:?}, enabled work {:?}, capture work delta {work_delta:?}/frame, handoff delta {handoff_delta:?}/frame, worker delta {active_delta} ns/scope, {} retained bytes, {} omitted",
-                    disabled.work / FRAMES,
-                    enabled.work / FRAMES,
-                    enabled.bytes,
-                    enabled.omitted
-                );
-            }
+            writeln!(
+                stdout().lock(),
+                "{threads} threads, {scopes_per_frame} scopes/frame: disabled work {:?}, enabled work {:?}, capture work delta {work_delta:?}/frame, handoff delta {handoff_delta:?}/frame, worker delta {active_delta} ns/scope, {} retained bytes, {} omitted",
+                disabled.work / FRAMES,
+                enabled.work / FRAMES,
+                enabled.bytes,
+                enabled.omitted
+            )?;
         }
     }
     Ok(())

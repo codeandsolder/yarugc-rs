@@ -13,6 +13,7 @@ use masonry::layout::{AsUnit, Dim};
 use masonry::peniko::Color;
 use masonry::properties::types::CrossAxisAlignment;
 use masonry::properties::{ThumbColor, ThumbRadius, TrackColor};
+use num_traits::ToPrimitive;
 use winit::dpi::LogicalSize;
 use xilem::RunError;
 use xilem::style::Style;
@@ -79,15 +80,10 @@ where
 
 /// Convert 0-100 to 0-255 u8 value.
 fn perc_to_u8(value: f64) -> u8 {
-    #![expect(
-        clippy::cast_possible_truncation,
-        reason = "Rounded and clamped to the u8 range before conversion"
-    )]
-    #![expect(
-        clippy::cast_sign_loss,
-        reason = "Clamped to nonnegative values before conversion"
-    )]
-    (value * 2.55).clamp(0.0, 255.0).round() as u8
+    (value.clamp(0.0, 100.0) * 255.0 / 100.0)
+        .round()
+        .to_u8()
+        .unwrap_or_default()
 }
 
 // --- Main UI Logic ---
@@ -178,4 +174,26 @@ fn main() -> Result<(), RunError> {
         WindowOptions::new("Slider Demo - Color Picker").with_min_inner_size(min_window_size);
     let app = Xilem::new_simple(app_data, app_logic, window_options);
     app.run_in(EventLoop::with_user_event())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::perc_to_u8;
+
+    #[test]
+    fn color_percent_uses_correct_halfway_rounding_and_saturates() {
+        for (value, expected) in [
+            (0.0, 0),
+            (10.0, 26),
+            (50.0, 128),
+            (90.0, 230),
+            (100.0, 255),
+            (-1.0, 0),
+            (101.0, 255),
+            (f64::NAN, 0),
+            (f64::INFINITY, 255),
+        ] {
+            assert_eq!(perc_to_u8(value), expected, "percentage {value}");
+        }
+    }
 }

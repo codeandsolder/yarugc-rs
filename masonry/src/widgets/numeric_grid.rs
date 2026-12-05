@@ -6,6 +6,7 @@
 mod binary;
 
 use binary::BinaryMagnitude;
+use num_traits::ToPrimitive;
 
 /// Above this limit, grid indices cannot reliably retain fractional offsets.
 pub(super) const EXACT_GRID_LIMIT: f64 = 4_503_599_627_370_496.0;
@@ -67,7 +68,7 @@ pub(super) fn integral_step_count(base: f64, target: f64, step: f64) -> u64 {
         return 1;
     }
     if index < EXACT_GRID_LIMIT * 2.0 {
-        return BinaryMagnitude::of(index).ceil_to_u64();
+        return index.ceil().to_u64().unwrap_or(u64::MAX);
     }
     let (difference, exponent, negative) = BinaryMagnitude::of(target).sum(
         BinaryMagnitude::of(base),
