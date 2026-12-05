@@ -19,7 +19,7 @@ wgpu = { workspace = true, features = ["vulkan", "parking_lot"] }
 pollster = "1.0"
 
 [dev-dependencies]
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "e668bb2d8af57ca445725d2daa02f24169d3c2a4" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "e8401ad69981a1bbe2cfc81ed7a1e7a63de7401c" }
 
 [[bin]]
 name = "gpu_terrain"
