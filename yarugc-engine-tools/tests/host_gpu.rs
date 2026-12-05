@@ -166,6 +166,9 @@ fn device_with_trace_arrays(
     Ok((adapter, device, queue))
 }
 
+#[path = "support/resident_physics.rs"]
+mod resident_physics;
+
 #[path = "support/inspection.rs"]
 mod inspection;
 

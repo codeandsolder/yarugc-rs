@@ -109,6 +109,7 @@ fn buffer_count<T>(device: &wgpu::Device, buffer: &wgpu::Buffer) -> io::Result<u
     if count == 0
         || !buffer.size().is_multiple_of(stride)
         || !buffer.usage().contains(wgpu::BufferUsages::STORAGE)
+        || buffer.size() > device.limits().max_storage_buffer_binding_size
         || count.div_ceil(64) > device.limits().max_compute_workgroups_per_dimension
     {
         return Err(invalid("invalid resident mesh physics buffer"));
@@ -117,21 +118,38 @@ fn buffer_count<T>(device: &wgpu::Device, buffer: &wgpu::Buffer) -> io::Result<u
 }
 
 fn adjacency(count: u32, links: &[MeshImpactLink]) -> io::Result<(Vec<u32>, Vec<u32>)> {
-    let mut lists = vec![Vec::new(); count as usize];
-    for (i, link) in links.iter().enumerate() {
-        let [a, b] = link.bodies;
+    let count = usize::try_from(count).map_err(io::Error::other)?;
+    let entries = links
+        .len()
+        .checked_mul(2)
+        .and_then(|len| u32::try_from(len).ok())
+        .ok_or_else(|| invalid("mesh response adjacency exceeds index domain"))?;
+    // Count and prefix-sum once, then fill the contiguous CSR array in
+    // original pair order. No allocation per body or incremental ID growth.
+    let extent = count
+        .checked_add(1)
+        .ok_or_else(|| invalid("mesh adjacency count overflow"))?;
+    let mut offsets = vec![0_u32; extent];
+    for link in links {
+        let [a, b] = link.bodies.map(|id| id as usize);
         if a == b || a >= count || b >= count {
             return Err(invalid("invalid mesh response body mapping"));
         }
-        let index = u32::try_from(i).map_err(io::Error::other)?;
-        lists[a as usize].push(index);
-        lists[b as usize].push(index);
+        offsets[a + 1] += 1;
+        offsets[b + 1] += 1;
     }
-    let mut offsets = vec![0];
-    let mut ids = Vec::new();
-    for list in lists {
-        ids.extend(list);
-        offsets.push(u32::try_from(ids.len()).map_err(io::Error::other)?);
+    for i in 1..offsets.len() {
+        offsets[i] += offsets[i - 1];
+    }
+    let mut cursors = offsets[..count].to_vec();
+    let mut ids = vec![0; entries as usize];
+    for (index, link) in links.iter().enumerate() {
+        let index = u32::try_from(index).map_err(io::Error::other)?;
+        for body in link.bodies {
+            let cursor = &mut cursors[body as usize];
+            ids[*cursor as usize] = index;
+            *cursor += 1;
+        }
     }
     Ok((offsets, ids))
 }
@@ -157,7 +175,6 @@ pub struct MeshImpulses {
     predict_bind: wgpu::BindGroup,
     gather_bind: wgpu::BindGroup,
     states: wgpu::Buffer,
-    scratch: wgpu::Buffer,
     impacts: wgpu::Buffer,
     pair_groups: u32,
     body_groups: u32,
@@ -166,8 +183,8 @@ impl MeshImpulses {
     /// Bind query results in the same order as the two-body link array.
     ///
     /// # Errors
-    /// Rejects invalid mappings and buffer sizes. States require `COPY_DST`
-    /// for the final immutable-snapshot-to-authoritative GPU copy.
+    /// Rejects invalid mappings, aliased resources and buffer sizes. The
+    /// authoritative states require storage usage; no copy destination is needed.
     pub fn new(
         device: &wgpu::Device,
         states: &wgpu::Buffer,
@@ -179,7 +196,8 @@ impl MeshImpulses {
         let pairs = buffer_count::<MeshContact>(device, contacts)?;
         let instance_count = buffer_count::<BodyMeshInstance>(device, instances)?;
         if links.len() != pairs as usize
-            || !states.usage().contains(wgpu::BufferUsages::COPY_DST)
+            || states == contacts
+            || states == instances
             || links
                 .iter()
                 .any(|link| link.instances.iter().any(|&i| i >= instance_count))
@@ -204,7 +222,6 @@ impl MeshImpulses {
         )?;
         let raw = output_buffer::<MeshImpact>(device, pairs, "unrelaxed mesh impulses")?;
         let impacts = output_buffer::<MeshImpact>(device, pairs, "applied mesh impulses")?;
-        let scratch = output_buffer::<RigidBody>(device, bodies, "mesh impulse body snapshot")?;
         let prediction = Kernel::new(device, "predict mesh impulses", SOURCE, "predict_impulses");
         let gather = Kernel::new(device, "gather mesh impulses", SOURCE, "gather_impulses");
         let predict_bind = prediction.bind_numbered(
@@ -222,12 +239,11 @@ impl MeshImpulses {
             device,
             "mesh impulse gather",
             &[
-                (0, states),
                 (2, &links),
                 (3, &raw),
                 (4, &offsets),
                 (5, &ids),
-                (6, &scratch),
+                (6, states),
                 (7, &impacts),
             ],
         );
@@ -237,7 +253,6 @@ impl MeshImpulses {
             predict_bind,
             gather_bind,
             states: states.clone(),
-            scratch,
             impacts,
             pair_groups: pairs.div_ceil(64),
             body_groups: bodies.div_ceil(64),
@@ -257,9 +272,9 @@ impl MeshImpulses {
             &self.gather_bind,
             [self.body_groups, 1, 1],
         );
-        encoder.copy_buffer_to_buffer(&self.scratch, 0, &self.states, 0, self.states.size());
     }
     /// Snapshot authoritative body states for regression validation.
+    /// The caller-provided states must have `COPY_SRC` usage for this diagnostic.
     #[must_use = "Submit and poll the state snapshot"]
     pub fn snapshot_states(
         &self,
@@ -281,5 +296,35 @@ impl MeshImpulses {
         encoder: &mut wgpu::CommandEncoder,
     ) -> RecordedReadback<MeshImpact> {
         RecordedReadback::copy(device, encoder, &self.impacts, 0, self.impacts.size())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contiguous_adjacency_preserves_pair_order_and_empty_body_ranges() -> io::Result<()> {
+        let links = [[3, 0], [1, 3], [3, 4], [0, 4], [3, 0]].map(|pair| MeshImpactLink {
+            bodies: pair,
+            instances: pair,
+        });
+        let (offsets, ids) = adjacency(6, &links)?;
+        assert_eq!(offsets, [0, 3, 4, 4, 8, 10, 10]);
+        assert_eq!(ids, [0, 3, 4, 1, 0, 1, 2, 4, 2, 3]);
+        assert_eq!(adjacency(3, &[])?, (vec![0; 4], vec![]));
+        for pair in [[0, 0], [0, 6], [u32::MAX, 1]] {
+            assert!(
+                adjacency(
+                    6,
+                    &[MeshImpactLink {
+                        bodies: pair,
+                        instances: pair
+                    }]
+                )
+                .is_err()
+            );
+        }
+        Ok(())
     }
 }
