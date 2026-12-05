@@ -31,3 +31,7 @@ path = "src/mesh_contacts.rs"
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "presentation_capture"
+path = "src/presentation_capture.rs"
