@@ -656,6 +656,28 @@ mod tests {
         Ok(Region::new(chart, cells, Vec::new())?)
     }
 
+    fn verify_compact_allocation(
+        surface: &RegionalSurface,
+        stats: yarugc_engine::terrain::regional::RegionalUpdate,
+        cells: u16,
+    ) {
+        let boundary = 4 * u64::from(cells);
+        assert_eq!(
+            surface.normal_scratch_bytes(),
+            2 * boundary * 16,
+            "compact normal allocation"
+        );
+        assert_eq!(
+            stats.topology_upload_bytes,
+            boundary * 32,
+            "only boundary topology uploaded"
+        );
+        assert_eq!(
+            stats.welded_vertices, boundary,
+            "interior normals need no welding"
+        );
+    }
+
     fn verify_regional_grid(gpu: GpuContext<'_>, region: &Region, cells: u16) -> Result<()> {
         let GpuContext { device, queue } = gpu;
         let grid = PatchGrid::new(cells).ok_or_else(|| io::Error::other("fixture grid"))?;
@@ -692,21 +714,7 @@ mod tests {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
-        let boundary = 4 * u64::from(cells);
-        assert_eq!(
-            surface.normal_scratch_bytes(),
-            2 * boundary * 16,
-            "compact normal allocation"
-        );
-        assert_eq!(
-            stats.topology_upload_bytes,
-            boundary * 32,
-            "only boundary topology uploaded"
-        );
-        assert_eq!(
-            stats.welded_vertices, boundary,
-            "interior normals need no welding"
-        );
+        verify_compact_allocation(&surface, stats, cells);
         queue.submit([encoder.finish()]);
         let snapshot = arena.sources().capture([slot])?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
