@@ -39,13 +39,119 @@ pub struct NormalGroup {
     pub sources: [u32; 4],
 }
 
+// The compact perimeter has exactly the order of PatchGrid::boundary:
+// top row, alternating left/right sides, bottom row. Match regional.wgsl.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Perimeter {
+    side: usize,
+}
+
+impl Perimeter {
+    pub(super) const fn new(grid: PatchGrid) -> Self {
+        Self {
+            side: grid.cells() as usize + 1,
+        }
+    }
+
+    pub(super) const fn len(self) -> usize {
+        4 * (self.side - 1)
+    }
+
+    pub(super) const fn index(self, vertex: usize) -> Option<usize> {
+        let row = vertex / self.side;
+        let col = vertex % self.side;
+        if row >= self.side {
+            return None;
+        }
+        if row == 0 {
+            Some(col)
+        } else if row == self.side - 1 {
+            Some(3 * self.side - 4 + col)
+        } else if col == 0 || col == self.side - 1 {
+            Some(self.side + 2 * (row - 1) + col / (self.side - 1))
+        } else {
+            None
+        }
+    }
+
+    // Only called with an index in 0..len().
+    const fn vertex(self, boundary: usize) -> usize {
+        let bottom = 3 * self.side - 4;
+        if boundary < self.side {
+            boundary
+        } else if boundary >= bottom {
+            (self.side - 1) * self.side + boundary - bottom
+        } else {
+            let edge = boundary - self.side;
+            (edge / 2 + 1) * self.side + edge % 2 * (self.side - 1)
+        }
+    }
+}
+
 /// GPU-ready seam and boundary normal topology for one visible slot.
+///
+/// Only perimeter vertices have records. Interior seams are identity
+/// mappings and interior normals need no welding. Iterators expose the
+/// original row-major vertex addresses, not compact storage indices.
 #[derive(Clone, Debug)]
 pub struct Topology {
-    /// One interpolation descriptor per grid vertex.
-    pub stitches: Vec<Stitch>,
-    /// One coincident-sample group per grid vertex.
-    pub normals: Vec<NormalGroup>,
+    grid: PatchGrid,
+    stitches: Vec<Stitch>,
+    normals: Vec<NormalGroup>,
+}
+
+impl Topology {
+    /// Construct authored perimeter topology in row-major boundary order.
+    ///
+    /// # Errors
+    /// Rejects inconsistent perimeter lengths. Cut planning validates all
+    /// addresses, weights and referenced visible slots before GPU use.
+    pub fn new(grid: PatchGrid, stitches: Vec<Stitch>, normals: Vec<NormalGroup>) -> Result<Self> {
+        let count = Perimeter::new(grid).len();
+        ensure!(
+            stitches.len() == count && normals.len() == count,
+            "invalid terrain perimeter topology"
+        );
+        Ok(Self {
+            grid,
+            stitches,
+            normals,
+        })
+    }
+
+    /// The closed patch grid addressed by these boundary records.
+    #[must_use = "Use the same grid when consuming boundary records"]
+    pub const fn grid(&self) -> PatchGrid {
+        self.grid
+    }
+
+    /// Boundary interpolation records with their full local vertex indices.
+    #[must_use = "Iterate the compact seam records with their full vertex indices"]
+    pub fn boundary_stitches(&self) -> impl ExactSizeIterator<Item = (usize, &Stitch)> {
+        let perimeter = Perimeter::new(self.grid);
+        self.stitches
+            .iter()
+            .enumerate()
+            .map(move |(i, seam)| (perimeter.vertex(i), seam))
+    }
+
+    /// Boundary coincident groups with their full local vertex indices.
+    #[must_use = "Iterate the compact normal groups with their full vertex indices"]
+    pub fn boundary_normals(&self) -> impl ExactSizeIterator<Item = (usize, &NormalGroup)> {
+        let perimeter = Perimeter::new(self.grid);
+        self.normals
+            .iter()
+            .enumerate()
+            .map(move |(i, group)| (perimeter.vertex(i), group))
+    }
+
+    pub(super) const fn stitch_records(&self) -> &[Stitch] {
+        self.stitches.as_slice()
+    }
+
+    pub(super) const fn normal_records(&self) -> &[NormalGroup] {
+        self.normals.as_slice()
+    }
 }
 
 fn address(grid: PatchGrid, slot: u32, index: usize) -> Result<u32> {
@@ -89,6 +195,7 @@ fn validate_cut(cut: &[RenderableChunk]) -> Result<HashMap<Chunk, usize>> {
 /// coarse dependencies and more than four coincident boundary samples.
 pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> {
     let visible = validate_cut(cut)?;
+    let perimeter = Perimeter::new(grid);
     let mut incidence = HashMap::<GridKey, NormalGroup>::new();
     for item in cut {
         address(grid, item.slot, grid.points() - 1)?;
@@ -106,9 +213,9 @@ pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> 
     }
     let mut output = Vec::with_capacity(cut.len());
     for item in cut {
-        let mut stitches = (0..grid.points())
-            .map(|index| {
-                let a = address(grid, item.slot, index)?;
+        let mut stitches = (0..perimeter.len())
+            .map(|boundary| {
+                let a = address(grid, item.slot, perimeter.vertex(boundary))?;
                 Ok(Stitch {
                     a,
                     b: a,
@@ -130,7 +237,10 @@ pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> 
                         reason = "GPU interpolation uses rounded f32 of a bounded exact dyadic weight"
                     )]
                     let weight = sample.weight as f32;
-                    stitches[sample.vertex] = Stitch {
+                    let boundary = perimeter
+                        .index(sample.vertex)
+                        .context("seam vertex outside perimeter")?;
+                    stitches[boundary] = Stitch {
                         a: address(grid, slot, sample.first)?,
                         b: address(grid, slot, sample.last)?,
                         weight,
@@ -139,16 +249,11 @@ pub fn build(grid: PatchGrid, cut: &[RenderableChunk]) -> Result<Vec<Topology>> 
                 }
             }
         }
-        let mut normals = vec![
-            NormalGroup {
-                sources: [u32::MAX; 4]
-            };
-            grid.points()
-        ];
-        for (index, key) in grid.boundary(item.chunk) {
-            normals[index] = incidence[&key];
-        }
-        output.push(Topology { stitches, normals });
+        let normals = grid
+            .boundary(item.chunk)
+            .map(|(_, key)| incidence[&key])
+            .collect();
+        output.push(Topology::new(grid, stitches, normals)?);
     }
     Ok(output)
 }
@@ -202,14 +307,16 @@ impl CutCache {
         let slots: HashSet<_> = tiles.iter().map(|tile| tile.slot).collect();
         ensure!(slots.len() == tiles.len(), "duplicate terrain cut slot");
         let points = u32::try_from(self.grid.points())?;
+        let perimeter = Perimeter::new(self.grid);
         let mut dirty = DirtyCut::default();
         let mut changed_normals = HashSet::new();
         for (index, tile) in tiles.iter().enumerate() {
             address(self.grid, tile.slot, self.grid.points() - 1)?;
             let topology = tile.topology;
             ensure!(
-                topology.stitches.len() == self.grid.points()
-                    && topology.normals.len() == self.grid.points(),
+                topology.grid == self.grid
+                    && topology.stitches.len() == perimeter.len()
+                    && topology.normals.len() == perimeter.len(),
                 "invalid terrain topology size"
             );
             let mut source_changed = false;
@@ -247,8 +354,9 @@ impl CutCache {
                 .filter(|&point| point != u32::MAX)
             {
                 ensure!(
-                    slots.contains(&(point / points)),
-                    "normal group references invisible slot"
+                    slots.contains(&(point / points))
+                        && perimeter.index((point % points) as usize).is_some(),
+                    "normal group references invisible slot or interior vertex"
                 );
                 source_changed |= changed_normals.contains(&(point / points));
             }
@@ -327,7 +435,11 @@ mod tests {
         if let Some(normal) = normal {
             normals[0].sources = [start, normal * 4, u32::MAX, u32::MAX];
         }
-        Topology { stitches, normals }
+        Topology {
+            grid,
+            stitches,
+            normals,
+        }
     }
 
     fn refs(topology: &[Topology]) -> Vec<Tile<'_>> {
@@ -447,6 +559,47 @@ mod tests {
     }
 
     #[test]
+    fn compact_perimeter_matches_planetmap_boundary_for_all_supported_grid_sizes() -> Result<()> {
+        let chunk = Chunk::root(Face::Px);
+        for cells in [1, 2, 3, 8, 16, 64, 128, 256, u16::MAX - 1] {
+            let grid = PatchGrid::new(cells).context("grid")?;
+            let perimeter = Perimeter::new(grid);
+            assert_eq!(perimeter.len(), usize::from(cells) * 4);
+            for (boundary, (vertex, _)) in grid.boundary(chunk).enumerate() {
+                assert_eq!(perimeter.index(vertex), Some(boundary));
+                assert_eq!(perimeter.vertex(boundary), vertex);
+            }
+            assert_eq!(perimeter.index(grid.points()), None);
+            if cells > 1 {
+                assert_eq!(perimeter.index(usize::from(cells) + 2), None);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interior_normal_reference_cannot_enter_compact_weld() -> Result<()> {
+        let grid = PatchGrid::new(2).context("grid")?;
+        let chunk = Chunk::root(Face::Px);
+        let cut = [RenderableChunk {
+            chunk,
+            slot: 0,
+            neighborhood: Neighborhood::default(),
+        }];
+        let mut topology = build(grid, &cut)?;
+        let mut cache = CutCache::new(grid);
+        cache.update(&refs(&topology), &HashSet::new())?;
+        topology[0].normals[0].sources[0] = 4;
+        assert!(cache.update(&refs(&topology), &HashSet::new()).is_err());
+        let original = build(grid, &cut)?;
+        assert_eq!(
+            cache.update(&refs(&original), &HashSet::new())?,
+            DirtyCut::default()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn mixed_depth_cross_face_cut_uses_exact_seams_and_incidence() -> Result<()> {
         let grid = PatchGrid::new(8).context("grid")?;
         let mut chunks = Face::iter().map(Chunk::root).collect::<Vec<_>>();
@@ -474,7 +627,10 @@ mod tests {
         let count = u32::try_from(grid.points())?;
         for (item, topology) in cut.iter().zip(&topology) {
             for (index, key) in grid.boundary(item.chunk) {
-                let group = topology.normals[index].sources;
+                let group = topology.normals[Perimeter::new(grid)
+                    .index(index)
+                    .context("boundary index")?]
+                .sources;
                 assert!(
                     group.contains(&address(grid, item.slot, index)?),
                     "boundary includes self"

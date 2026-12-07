@@ -18,6 +18,7 @@ struct Job { origin: vec2<u32>, spacing: u32, slot: u32 }
 @group(0) @binding(4) var<storage,read> jobs: array<Job>;
 @group(0) @binding(5) var<storage,read_write> output: array<TerrainSample>;
 @group(0) @binding(6) var<storage,read> points: array<vec2<u32>>;
+@group(0) @binding(7) var<storage,read> point_slots: array<u32>;
 
 fn smooth_unit(t:f32)->f32 {let q=clamp(t,0.0,1.0);return q*q*(3.0-2.0*q);}
 // Same SplitMix64 finalizer as random::mix64, using two u32 words
@@ -216,5 +217,5 @@ fn generate_points(@builtin(global_invocation_id) id:vec3<u32>){
     let count=config.grid_side*config.grid_side;
     if id.x>=count {return;}
     let address=points[id.y*count+id.x];
-    output[jobs[id.y].slot*count+id.x]=evaluate(vec2<f32>(address)*0.0625);
+    output[point_slots[id.y]*count+id.x]=evaluate(vec2<f32>(address)*0.0625);
 }
