@@ -9,7 +9,7 @@
 use anyhow::Result;
 use std::{
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU8, Ordering},
     },
     time::Duration,
@@ -88,12 +88,16 @@ impl SubmissionStamp {
         self.state() == SubmissionState::Submitted
     }
 
+    fn same_recording(&self, submission: &Submission) -> bool {
+        Arc::ptr_eq(&self.0, &submission.stamp.0)
+    }
+
     /// Whether the resource is available in this particular recording.
     #[must_use = "Reject dependencies on unrelated or abandoned recordings"]
     pub fn available_in(&self, submission: &Submission) -> bool {
         match self.state() {
             SubmissionState::Submitted => true,
-            SubmissionState::Recording => Arc::ptr_eq(&self.0, &submission.stamp.0),
+            SubmissionState::Recording => self.same_recording(submission),
             SubmissionState::Abandoned => false,
         }
     }
@@ -180,13 +184,17 @@ impl<T: Copy> RecordedValue<T> {
             .map_or(self.baseline, |(_, value)| *value)
     }
 
-    pub(crate) fn available(&self, submission: &Submission) -> std::io::Result<T> {
+    pub(crate) fn available(&self, submission: Option<&Submission>) -> std::io::Result<T> {
         let Some((stamp, value)) = &self.pending else {
             return Ok(self.baseline);
         };
         match stamp.state() {
             SubmissionState::Submitted => Ok(*value),
-            SubmissionState::Recording if Arc::ptr_eq(&stamp.0, &submission.stamp.0) => Ok(*value),
+            SubmissionState::Recording
+                if submission.is_some_and(|owner| stamp.same_recording(owner)) =>
+            {
+                Ok(*value)
+            }
             SubmissionState::Recording => Err(std::io::Error::other(
                 "metadata belongs to another recording",
             )),
@@ -198,6 +206,45 @@ impl<T: Copy> RecordedValue<T> {
     pub(crate) fn record(&mut self, submission: &Submission, value: T) {
         self.baseline = self.submitted();
         self.pending = Some((submission.stamp(), value));
+    }
+}
+
+/// Pending readers of a GPU allocation or independently addressable region.
+///
+/// Readers share the resource, but a different recording cannot overwrite it
+/// until every reader has entered the queue or has been discarded. No GPU
+/// completion wait is needed because commands execute in queue order.
+#[derive(Debug, Default)]
+pub(crate) struct ReadReservations(Mutex<Vec<SubmissionStamp>>);
+
+impl ReadReservations {
+    pub(crate) fn reserve(&self, submission: &Submission) -> std::io::Result<()> {
+        let mut readers = self
+            .0
+            .lock()
+            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
+        readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
+        if !readers.iter().any(|stamp| stamp.same_recording(submission)) {
+            readers.push(submission.stamp());
+        }
+        drop(readers);
+        Ok(())
+    }
+
+    pub(crate) fn prepare_write(&mut self, submission: &Submission) -> std::io::Result<()> {
+        let readers = self
+            .0
+            .get_mut()
+            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
+        readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
+        if readers.iter().any(|stamp| {
+            stamp.state() == SubmissionState::Recording && !stamp.same_recording(submission)
+        }) {
+            return Err(std::io::Error::other(
+                "resource has readers in another recording",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -406,20 +453,20 @@ mod tests {
         let mut value = RecordedValue::new(0);
         let first = Submission::default();
         value.record(&first, 1);
-        assert_eq!(value.available(&first)?, 1);
+        assert_eq!(value.available(Some(&first))?, 1);
         assert_eq!(value.submitted(), 0);
         let other = Submission::default();
-        assert!(value.available(&other).is_err());
+        assert!(value.available(Some(&other)).is_err());
         value.record(&first, 2);
         first.submitted();
         assert_eq!(value.submitted(), 2);
-        assert_eq!(value.available(&other)?, 2);
+        assert_eq!(value.available(Some(&other))?, 2);
         value.record(&other, 3);
         value.record(&other, 4);
         drop(other);
         let retry = Submission::default();
         assert_eq!(value.submitted(), 2);
-        assert_eq!(value.available(&retry)?, 2);
+        assert_eq!(value.available(Some(&retry))?, 2);
         value.record(&retry, 5);
         retry.submitted();
         assert_eq!(value.submitted(), 5);

@@ -7,8 +7,8 @@
 //! exact immutable lattice samples without building a second procedural terrain
 //! generator.
 use super::{TerrainRequest, invalid};
-use crate::terrain::TerrainGpu;
 use crate::terrain::{GridProjection, TerrainSample, lattice};
+use crate::{gpu_work::Submission, terrain::TerrainGpu};
 use i_love_proland::terrain::RegionChart;
 use std::io;
 use wgpu::util::DeviceExt;
@@ -20,12 +20,33 @@ pub trait ContactGrid {
     /// Resident terrain sample storage.
     fn samples(&self) -> &wgpu::Buffer;
     /// Chart-space request occupying the specified slot, if present.
-    fn grid_request(&self, slot: u32) -> Option<TerrainRequest>;
+    /// A missing recording selects only submitted contents; a still-recording
+    /// writer must be resolved first. This is a metadata query; consumers
+    /// of sample contents must reserve the grid before encoding reads.
+    ///
+    /// # Errors
+    /// Rejects a slot being written by an unrelated pending recording.
+    fn grid_request(
+        &self,
+        slot: u32,
+        submission: Option<&Submission>,
+    ) -> io::Result<Option<TerrainRequest>>;
+    /// Reserve an exact physical grid for the consuming command recording.
+    ///
+    /// # Errors
+    /// Rejects stale grid addresses and unrelated pending writes.
+    fn reserve_grid(&self, request: TerrainRequest, submission: &Submission) -> io::Result<()>;
+
     /// Projection defining the slot's local spherical geometry.
     ///
     /// # Errors
-    /// Rejects a slot without a valid contact projection.
-    fn grid_projection(&self, slot: u32) -> io::Result<GridProjection>;
+    /// Rejects a slot without a valid contact projection or with unrelated
+    /// pending writes.
+    fn grid_projection(
+        &self,
+        slot: u32,
+        submission: Option<&Submission>,
+    ) -> io::Result<GridProjection>;
     /// Number of samples along one edge of a slot.
     fn side(&self) -> u32;
 }
@@ -34,11 +55,25 @@ impl ContactGrid for TerrainGpu {
     fn samples(&self) -> &wgpu::Buffer {
         self.samples()
     }
-    fn grid_request(&self, slot: u32) -> Option<TerrainRequest> {
-        self.grid_request(slot)
+    fn grid_request(
+        &self,
+        slot: u32,
+        submission: Option<&Submission>,
+    ) -> io::Result<Option<TerrainRequest>> {
+        self.grid_request(slot, submission)
     }
-    fn grid_projection(&self, slot: u32) -> io::Result<GridProjection> {
-        self.grid_projection(slot)
+    fn reserve_grid(&self, request: TerrainRequest, submission: &Submission) -> io::Result<()> {
+        if self.grid_request(request.slot, Some(submission))? != Some(request) {
+            return Err(invalid("stale physical terrain grid"));
+        }
+        self.read_slot(request.slot, submission)
+    }
+    fn grid_projection(
+        &self,
+        slot: u32,
+        submission: Option<&Submission>,
+    ) -> io::Result<GridProjection> {
+        self.grid_projection(slot, submission)
     }
     fn side(&self) -> u32 {
         self.side()
@@ -113,10 +148,25 @@ impl ContactGrid for PinnedGrid {
     fn samples(&self) -> &wgpu::Buffer {
         &self.samples
     }
-    fn grid_request(&self, slot: u32) -> Option<TerrainRequest> {
-        (slot == 0).then_some(self.request)
+    fn grid_request(
+        &self,
+        slot: u32,
+        _submission: Option<&Submission>,
+    ) -> io::Result<Option<TerrainRequest>> {
+        Ok((slot == 0).then_some(self.request))
     }
-    fn grid_projection(&self, slot: u32) -> io::Result<GridProjection> {
+    fn reserve_grid(&self, request: TerrainRequest, _submission: &Submission) -> io::Result<()> {
+        if request == self.request {
+            Ok(())
+        } else {
+            Err(invalid("stale pinned terrain grid"))
+        }
+    }
+    fn grid_projection(
+        &self,
+        slot: u32,
+        _submission: Option<&Submission>,
+    ) -> io::Result<GridProjection> {
         if slot != 0 {
             return Err(invalid("unknown pinned terrain slot"));
         }

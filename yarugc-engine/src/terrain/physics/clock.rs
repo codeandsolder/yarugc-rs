@@ -30,7 +30,6 @@ pub struct SimulationClock {
     hz: u32,
     target_credit: u128,
     target_tick: u64,
-    submitted: u64,
     complete: u64,
 }
 
@@ -56,7 +55,6 @@ impl SimulationClock {
             hz,
             target_credit: u128::from(tick) * SECOND,
             target_tick: tick,
-            submitted: tick,
             complete: tick,
         })
     }
@@ -113,58 +111,50 @@ impl SimulationClock {
         1.0 / f64::from(self.hz)
     }
 
-    #[must_use = "Use the submitted time when scheduling additional work"]
-    /// Latest submitted tick, including work still in flight.
-    pub const fn submitted_tick(&self) -> u64 {
-        self.submitted
-    }
-
     #[must_use = "Use completed physics time for authoritative snapshots"]
     /// Latest confirmed completed tick.
     pub const fn completed_tick(&self) -> u64 {
         self.complete
     }
 
-    /// Bound both per-dispatch work and the entire in-flight backlog.
+    /// Bound per-dispatch work and the entire scheduled backlog.
     ///
+    /// The caller supplies the physics engine's recording tick, not a second
+    /// copy of its submission state. Abandoned work is automatically
+    /// eligible again when the engine restores its prior submitted tick.
     /// No accrued simulation time is discarded when either bound is hit.
-    #[must_use = "Submit or retain the pending batch"]
-    pub fn plan(&self, max_steps: u32, max_in_flight: u32) -> Option<StepBatch> {
-        let available = self.target_tick().saturating_sub(self.submitted);
-        let room = u64::from(max_in_flight).saturating_sub(self.submitted - self.complete);
-        let count = available.min(room).min(u64::from(max_steps));
-        let steps = u32::try_from(count).ok()?;
-        (steps != 0).then_some(StepBatch {
-            start_tick: self.submitted,
+    ///
+    /// # Errors
+    /// Rejects a scheduled tick outside the requested and completed interval.
+    pub fn plan(
+        &self,
+        scheduled_tick: u64,
+        max_steps: u32,
+        max_in_flight: u32,
+    ) -> io::Result<Option<StepBatch>> {
+        if !(self.complete..=self.target_tick()).contains(&scheduled_tick) {
+            return Err(io::Error::other("invalid scheduled physics tick"));
+        }
+        let available = self.target_tick() - scheduled_tick;
+        let room = u64::from(max_in_flight).saturating_sub(scheduled_tick - self.complete);
+        let steps = u32::try_from(available.min(room).min(u64::from(max_steps)))
+            .map_err(io::Error::other)?;
+        Ok((steps != 0).then_some(StepBatch {
+            start_tick: scheduled_tick,
             steps,
             hz: self.hz,
-        })
+        }))
     }
 
-    /// Record a successfully submitted batch, not merely planned work.
+    /// Accept an ordered completion notification against actual submitted time.
     ///
     /// # Errors
-    /// Rejects overlapping, out-of-order or future batches.
-    pub fn submitted(&mut self, batch: StepBatch) -> io::Result<()> {
-        let end = batch
-            .start_tick
-            .checked_add(u64::from(batch.steps))
-            .ok_or_else(|| io::Error::other("batch overflow"))?;
-        let contiguous = batch.start_tick == self.submitted;
-        let compatible = batch.hz == self.hz && batch.steps > 0;
-        if !contiguous || !compatible || end > self.target_tick() {
-            return Err(io::Error::other("invalid simulation submission"));
-        }
-        self.submitted = end;
-        Ok(())
-    }
-
-    /// Accept an ordered completion notification (possibly several batches).
-    ///
-    /// # Errors
-    /// Rejects time regression or completion of unsubmitted work.
-    pub fn completed(&mut self, tick: u64) -> io::Result<()> {
-        if !(self.complete..=self.submitted).contains(&tick) {
+    /// Rejects time regression, completion of unsubmitted work or a
+    /// submitted tick beyond the target clock.
+    pub fn completed(&mut self, tick: u64, submitted_tick: u64) -> io::Result<()> {
+        if !(self.complete..=self.target_tick()).contains(&submitted_tick)
+            || !(self.complete..=submitted_tick).contains(&tick)
+        {
             return Err(io::Error::other("invalid simulation completion"));
         }
         self.complete = tick;
@@ -186,33 +176,46 @@ mod tests {
         let mut single = SimulationClock::new(240)?;
         single.advance(Duration::from_millis(1001), 10_000_000)?;
         assert_eq!(single.target_tick(), clock.target_tick());
-        let batch = clock
-            .plan(64, 128)
-            .ok_or_else(|| io::Error::other("missing batch"))?;
-        clock.submitted(batch)?;
-        assert!(
-            clock.submitted(batch).is_err(),
-            "A batch cannot be submitted twice"
+        assert_eq!(
+            clock.plan(0, 64, 128)?,
+            Some(StepBatch {
+                start_tick: 0,
+                steps: 64,
+                hz: 240
+            }),
+            "Dispatch budget limits the first batch"
         );
-        let next = clock
-            .plan(1000, 128)
-            .ok_or_else(|| io::Error::other("missing second batch"))?;
-        clock.submitted(next)?;
-        assert!(
-            clock.plan(1000, 128).is_none(),
-            "The in-flight limit must prevent further submissions"
+        assert_eq!(
+            clock.plan(64, 1000, 128)?,
+            Some(StepBatch {
+                start_tick: 64,
+                steps: 64,
+                hz: 240
+            }),
+            "Only the remaining in-flight budget may be used"
         );
         assert!(
-            clock.completed(129).is_err(),
-            "Completion cannot exceed the submitted tick"
+            clock.plan(128, 1000, 128)?.is_none(),
+            "Full backlog defers work"
         );
-        clock.completed(128)?;
-        assert_eq!(clock.plan(1000, 128).map(|b| b.start_tick), Some(128));
+        assert!(
+            clock.completed(129, 128).is_err(),
+            "Cannot complete unsubmitted work"
+        );
+        clock.completed(128, 128)?;
+        assert_eq!(clock.plan(128, 1000, 128)?.map(|b| b.start_tick), Some(128));
+        assert!(
+            clock.plan(127, 1000, 128).is_err(),
+            "Cannot schedule behind completion"
+        );
         clock.advance(Duration::from_secs(1), 0)?;
         assert_eq!(clock.target_tick(), 2402);
-        while let Some(batch) = clock.plan(71, 1000) {
-            clock.submitted(batch)?;
-            clock.completed(clock.submitted_tick())?;
+        // A producer can continue scheduling from its actual state even after
+        // a recording is abandoned. The clock retains all requested credit.
+        let mut scheduled = 128;
+        while let Some(batch) = clock.plan(scheduled, 71, 1000)? {
+            scheduled += u64::from(batch.steps);
+            clock.completed(scheduled, scheduled)?;
         }
         assert_eq!(clock.completed_tick(), clock.target_tick());
         Ok(())
@@ -225,11 +228,15 @@ mod tests {
         assert_eq!(clock.target_nanoseconds(), clock.tick_nanoseconds(epoch));
         clock.advance(Duration::from_secs(1), 1_000_000)?;
         assert_eq!(clock.target_tick(), epoch + 240);
-        let batch = clock
-            .plan(300, 300)
-            .ok_or_else(|| io::Error::other("missing epoch batch"))?;
-        clock.submitted(batch)?;
-        clock.completed(epoch + 240)?;
+        assert_eq!(
+            clock.plan(epoch, 300, 300)?,
+            Some(StepBatch {
+                start_tick: epoch,
+                steps: 240,
+                hz: 240
+            })
+        );
+        clock.completed(epoch + 240, epoch + 240)?;
         assert_eq!(clock.completed_tick(), epoch + 240);
         Ok(())
     }
@@ -244,10 +251,10 @@ mod tests {
         clock.advance(Duration::from_millis(1), 10_000_000)?;
         assert_eq!(clock.target_tick(), 4);
         assert!(
-            clock.plan(0, 10).is_none(),
+            clock.plan(0, 0, 10)?.is_none(),
             "A zero-step budget must not create a batch"
         );
-        assert_eq!(clock.submitted_tick(), 0);
+        assert_eq!(clock.plan(0, 10, 10)?.map(|batch| batch.steps), Some(4));
         Ok(())
     }
 }

@@ -14,6 +14,7 @@ mod regeneration;
 // Actual device probe: deterministic overlapping grids, independent
 // collision snapshot ownership, real channel samples, batched timings.
 use std::{error::Error, io, path::Path, time::Instant};
+use yarugc_engine::gpu_work::Submission;
 use yarugc_engine::i_love_proland::terrain::{Reach, Region, RegionCell, RegionChart, Section};
 use yarugc_engine::terrain::{
     CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
@@ -117,27 +118,34 @@ fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         slot: 2,
     };
     let mut commands = encoder(device);
+    let submission = Submission::default();
     assert!(
-        gpu.snapshot(device, &mut commands, 0).is_err(),
+        gpu.snapshot(device, &mut commands, &submission, 0).is_err(),
         "Uninitialized grid cannot be snapshotted"
     );
     assert!(
-        gpu.encode(device, &mut commands, &[fine, coarse]).is_err(),
+        gpu.encode(device, &mut commands, &submission, &[fine, coarse])
+            .is_err(),
         "Conflicting requests must be rejected"
     );
-    gpu.encode(device, &mut commands, &[coarse, fine, adjacent])?;
-    let first = gpu.snapshot(device, &mut commands, 0)?;
-    let second = gpu.snapshot(device, &mut commands, 1)?;
-    let third = gpu.snapshot(device, &mut commands, 2)?;
+    gpu.encode(
+        device,
+        &mut commands,
+        &submission,
+        &[coarse, fine, adjacent],
+    )?;
+    let first = gpu.snapshot(device, &mut commands, &submission, 0)?;
+    let second = gpu.snapshot(device, &mut commands, &submission, 1)?;
+    let third = gpu.snapshot(device, &mut commands, &submission, 2)?;
     // Deliberately replace slot zero after recording its snapshot.
     let reused = TerrainRequest {
         origin_ticks: [0, 0],
         spacing_ticks: 32,
         slot: 0,
     };
-    gpu.encode(device, &mut commands, &[reused])?;
-    let fourth = gpu.snapshot(device, &mut commands, 0)?;
-    queue.submit([commands.finish()]);
+    gpu.encode(device, &mut commands, &submission, &[reused])?;
+    let fourth = gpu.snapshot(device, &mut commands, &submission, 0)?;
+    let _ = submission.submit(queue, commands);
     let pending = [first.begin(), second.begin(), third.begin(), fourth.begin()];
     let [a, b, c, d]: [CollisionGrid; 4] = pending
         .map(|p| wait(device, p))
@@ -210,12 +218,14 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         .collect::<Vec<_>>();
     let reversed = addresses.iter().rev().copied().collect::<Vec<_>>();
     let mut commands = encoder(device);
-    gpu.encode(device, &mut commands, &[grid])?;
-    let expected = gpu.snapshot_samples(device, &mut commands, 0)?;
-    check_invalid_points(device, &mut gpu, &mut commands, &addresses);
+    let submission = Submission::default();
+    gpu.encode(device, &mut commands, &submission, &[grid])?;
+    let expected = gpu.snapshot_samples(device, &mut commands, &submission, 0)?;
+    check_invalid_points(device, &mut gpu, &mut commands, &submission, &addresses);
     gpu.encode_points(
         device,
         &mut commands,
+        &submission,
         &[
             TerrainPointRequest {
                 slot: 0,
@@ -228,22 +238,28 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         ],
     )?;
     assert!(
-        gpu.snapshot(device, &mut commands, 0).is_err(),
+        gpu.snapshot(device, &mut commands, &submission, 0).is_err(),
         "Irregular point slot must reject collision grid snapshots"
     );
     assert!(
-        gpu.snapshot_samples(device, &mut commands, 1).is_err(),
+        gpu.snapshot_samples(device, &mut commands, &submission, 1)
+            .is_err(),
         "Uninitialized sample slot must reject snapshots"
     );
-    let ordered = gpu.snapshot_samples(device, &mut commands, 0)?;
-    let unordered = gpu.snapshot_samples(device, &mut commands, 2)?;
+    let ordered = gpu.snapshot_samples(device, &mut commands, &submission, 0)?;
+    let unordered = gpu.snapshot_samples(device, &mut commands, &submission, 2)?;
     // Reuse an explicit slot again with an aligned grid.
-    gpu.encode(device, &mut commands, &[TerrainRequest { slot: 2, ..grid }])?;
+    gpu.encode(
+        device,
+        &mut commands,
+        &submission,
+        &[TerrainRequest { slot: 2, ..grid }],
+    )?;
     assert!(
-        gpu.snapshot(device, &mut commands, 2).is_ok(),
+        gpu.snapshot(device, &mut commands, &submission, 2).is_ok(),
         "Regular grid remains available after point dispatch"
     );
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let mut pending = [expected.begin(), ordered.begin(), unordered.begin()];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let [expected, ordered, reversed] = pending.each_mut().map(|value| {
@@ -285,6 +301,7 @@ fn check_invalid_points(
     device: &wgpu::Device,
     gpu: &mut TerrainGpu,
     commands: &mut wgpu::CommandEncoder,
+    submission: &Submission,
     addresses: &[[u32; 2]],
 ) {
     let malformed = TerrainPointRequest {
@@ -292,7 +309,8 @@ fn check_invalid_points(
         addresses: &addresses[..1],
     };
     assert!(
-        gpu.encode_points(device, commands, &[malformed]).is_err(),
+        gpu.encode_points(device, commands, submission, &[malformed])
+            .is_err(),
         "Malformed explicit request must be rejected"
     );
     let outside = vec![[u32::MAX, 0]; addresses.len()];
@@ -300,6 +318,7 @@ fn check_invalid_points(
         gpu.encode_points(
             device,
             commands,
+            submission,
             &[TerrainPointRequest {
                 slot: 0,
                 addresses: &outside,
@@ -310,7 +329,7 @@ fn check_invalid_points(
     );
     // Neither rejected batch may mutate an existing grid.
     assert!(
-        gpu.snapshot(device, commands, 0).is_ok(),
+        gpu.snapshot(device, commands, submission, 0).is_ok(),
         "Invalid requests must preserve the previous regular grid"
     );
 }
@@ -335,15 +354,17 @@ fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u1
         });
     }
     let mut warmup = encoder(device);
-    gpu.encode(device, &mut warmup, &requests)?;
-    queue.submit([warmup.finish()]);
+    let submission = Submission::default();
+    gpu.encode(device, &mut warmup, &submission, &requests)?;
+    let _ = submission.submit(queue, warmup);
     device.poll(wgpu::PollType::wait_indefinitely())?;
     for count in [1, 8, 32] {
         let start = Instant::now();
         for _ in 0..5 {
             let mut commands = encoder(device);
-            gpu.encode(device, &mut commands, &requests[..count])?;
-            queue.submit([commands.finish()]);
+            let submission = Submission::default();
+            gpu.encode(device, &mut commands, &submission, &requests[..count])?;
+            let _ = submission.submit(queue, commands);
             device.poll(wgpu::PollType::wait_indefinitely())?;
         }
         println!(
@@ -354,8 +375,9 @@ fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u1
     }
     let start = Instant::now();
     let mut commands = encoder(device);
-    let snapshot = gpu.snapshot(device, &mut commands, 0)?;
-    queue.submit([commands.finish()]);
+    let submission = Submission::default();
+    let snapshot = gpu.snapshot(device, &mut commands, &submission, 0)?;
+    let _ = submission.submit(queue, commands);
     let data = wait(device, snapshot.begin())?;
     reference::compare(region, &data)?;
     let wet = data.samples.iter().filter(|s| s.water_kind == 2).count();

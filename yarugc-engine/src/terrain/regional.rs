@@ -136,6 +136,19 @@ pub struct RegionalConfig {
     pub dry_depth: f32,
 }
 
+/// Canonical lattice pages and their contiguous GPU destination.
+#[derive(Clone, Copy, Debug)]
+pub struct Regeneration<'a> {
+    /// Chart-space page origins in sixteenths of a metre.
+    pub origins: &'a [[u32; 2]],
+    /// Sample spacing in chart ticks.
+    pub spacing_ticks: u32,
+    /// Destination buffer with copy destination usage.
+    pub staging: &'a wgpu::Buffer,
+    /// Destination byte offset.
+    pub offset: u64,
+}
+
 /// Independent source transfer and derived geometry work counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RegionalUpdate {
@@ -438,7 +451,7 @@ impl RegionalSurface {
             })
             .collect::<Vec<_>>();
         changed.sort_unstable_by_key(|tile| tile.slot);
-        self.refine_changed(gpu.device, encoder, &changed)?;
+        self.refine_changed(gpu.device, encoder, submission, &changed)?;
         self.encode_cut(gpu.device, encoder, tiles, &dirty, arena)?;
         let uploads = arena.upload_raw(
             gpu.queue,
@@ -480,6 +493,7 @@ impl RegionalSurface {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         changed: &[&RegionalTile<'_>],
     ) -> Result<()> {
         if changed.is_empty() {
@@ -506,7 +520,8 @@ impl RegionalSurface {
                 .iter()
                 .map(|tile| bytemuck::cast_slice(tile.source.points())),
         )?;
-        self.terrain.encode_points(device, encoder, &requests)?;
+        self.terrain
+            .encode_points(device, encoder, submission, &requests)?;
         self.refine.encode(
             device,
             encoder,
@@ -607,11 +622,15 @@ impl RegionalSurface {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        origins: &[[u32; 2]],
-        spacing_ticks: u32,
-        staging: &wgpu::Buffer,
-        offset: u64,
+        submission: &Submission,
+        request: Regeneration<'_>,
     ) -> Result<()> {
+        let Regeneration {
+            origins,
+            spacing_ticks,
+            staging,
+            offset,
+        } = request;
         let stride = u64::from(self.terrain.samples_per_slot()) * size_of::<TerrainSample>() as u64;
         let size = u64::try_from(origins.len())?
             .checked_mul(stride)
@@ -648,7 +667,8 @@ impl RegionalSurface {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            self.terrain.encode(device, encoder, &requests)?;
+            self.terrain
+                .encode(device, encoder, submission, &requests)?;
             encoder.copy_buffer_to_buffer(
                 self.terrain.samples(),
                 u64::from(base) * stride,

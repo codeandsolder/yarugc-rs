@@ -5,6 +5,7 @@
 //! canonical coordinates, not by a stored height/triangle snapshot.
 use super::{Result, encoder};
 use std::{io, path::Path, time::Instant};
+use yarugc_engine::gpu_work::Submission;
 use yarugc_engine::i_love_proland::terrain::Region;
 use yarugc_engine::terrain::{
     CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
@@ -51,12 +52,13 @@ fn capture(
     requests: &[TerrainRequest],
 ) -> Result<Vec<CollisionGrid>> {
     let mut commands = encoder(device);
-    gpu.encode(device, &mut commands, requests)?;
+    let submission = Submission::default();
+    gpu.encode(device, &mut commands, &submission, requests)?;
     let snapshots = requests
         .iter()
-        .map(|request| gpu.snapshot(device, &mut commands, request.slot))
+        .map(|request| gpu.snapshot(device, &mut commands, &submission, request.slot))
         .collect::<io::Result<Vec<_>>>()?;
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let pending = snapshots
         .into_iter()
         .map(yarugc_engine::terrain::TerrainSnapshot::begin)
@@ -210,16 +212,18 @@ fn explicit(
             })
             .collect::<Vec<_>>();
         let mut commands = encoder(device);
+        let submission = Submission::default();
         gpu.encode_points(
             device,
             &mut commands,
+            &submission,
             &[TerrainPointRequest {
                 slot: 0,
                 addresses: &addresses,
             }],
         )?;
-        let snapshot = gpu.snapshot_samples(device, &mut commands, 0)?;
-        queue.submit([commands.finish()]);
+        let snapshot = gpu.snapshot_samples(device, &mut commands, &submission, 0)?;
+        let _ = submission.submit(queue, commands);
         let mut pending = snapshot.begin();
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let mut samples = pending

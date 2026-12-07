@@ -88,9 +88,8 @@ fn simulate(
     let start = Instant::now();
     let mut commands = encoder(device);
     let submission = Submission::default();
-    while let Some(batch) = clock.plan(batch_size, 1440) {
+    while let Some(batch) = clock.plan(physics.recording_tick(&submission)?, batch_size, 1440)? {
         physics.encode(device, &mut commands, &submission, terrain, batch)?;
-        clock.submitted(batch)?;
     }
     let snapshot = physics.snapshot(device, &mut commands);
     let _ = submission.submit(queue, commands);
@@ -106,7 +105,7 @@ fn simulate(
         .map(RigidBody::completed_tick)
         .min()
         .ok_or_else(|| io::Error::other("no physics state"))?;
-    clock.completed(actual)?;
+    clock.completed(actual, physics.submitted_tick())?;
     println!(
         "GPU_PHYSICS bodies={} batch_steps={batch_size} requested={} actual={} duration_ms={:.3} bytes={}",
         initial.len(),
@@ -472,16 +471,18 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = slope_region(0.0)?;
     let mut terrain = TerrainGpu::new(device, &region, 65, 1)?;
     let mut commands = encoder(device);
+    let submission = Submission::default();
     terrain.encode(
         device,
         &mut commands,
+        &submission,
         &[TerrainRequest {
             origin_ticks: [0, 0],
             spacing_ticks: 16,
             slot: 0,
         }],
     )?;
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     marbles::run(device, queue, &terrain)?;
     check_presentation(device, queue, &terrain)?;
     check_ellipsoid_compliance(device, queue, &terrain)?;
@@ -592,17 +593,19 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
     let region = slope_region(0.1)?;
     let mut sloped = TerrainGpu::new(device, &region, 65, 1)?;
     let mut commands = encoder(device);
+    let submission = Submission::default();
     sloped.encode(
         device,
         &mut commands,
+        &submission,
         &[TerrainRequest {
             origin_ticks: [0, 0],
             spacing_ticks: 16,
             slot: 0,
         }],
     )?;
-    let snapshot = sloped.snapshot(device, &mut commands, 0)?;
-    queue.submit([commands.finish()]);
+    let snapshot = sloped.snapshot(device, &mut commands, &submission, 0)?;
+    let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let grid = pending
