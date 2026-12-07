@@ -691,7 +691,7 @@ fn validate_authored_handoff(
     let (authored_reference, _) = reference(candidates, authored_view, &preferred);
     let mut authored = GpuCompactor::new(pipeline, u32::try_from(candidates.len())?, preferred, 6)?;
     assert!(
-        !authored.set_candidates(queue, &candidates)?,
+        !authored.set_candidates(queue, candidates)?,
         "Authored population must fit its allocated capacity"
     );
     let (authored_draws, _) = gpu_parity(
