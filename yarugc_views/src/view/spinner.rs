@@ -39,7 +39,7 @@ pub const fn spinner() -> Spinner {
 /// The [`View`] created by [`spinner`].
 ///
 /// See `spinner`'s docs for more details.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 #[derive(Debug)]
 pub struct Spinner;
 

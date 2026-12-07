@@ -26,7 +26,7 @@ pub struct SceneConfig {
 }
 
 impl SceneConfig {
-    fn validate(self, extent: [u32; 2], limit: u32) -> Result<()> {
+    pub(crate) fn validate(self, extent: [u32; 2], limit: u32) -> Result<()> {
         ensure!(
             extent.iter().all(|&n| n > 0 && n <= limit),
             "invalid scene extent"

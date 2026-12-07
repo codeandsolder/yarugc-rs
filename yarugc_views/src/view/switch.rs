@@ -42,7 +42,7 @@ where
 /// The [`View`] created by [`switch`] from a bool value and a callback.
 ///
 /// See `switch` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Switch<State, Action, F> {
     on: bool,
     callback: F,

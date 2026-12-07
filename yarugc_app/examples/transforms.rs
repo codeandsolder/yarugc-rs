@@ -13,7 +13,7 @@ use yarugc_app::view::{
     transformed,
 };
 use yarugc_app::yarugc_widgets::kurbo::{Affine, Vec2};
-use yarugc_app::{Color, EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{Color, EventLoop, NativeApp, WidgetView, WindowOptions};
 
 struct TransformsGame {
     rotation: f64,
@@ -108,7 +108,7 @@ impl TransformsGame {
 }
 
 fn main() -> Result<(), RunError> {
-    let app = Xilem::new_simple(
+    let app = NativeApp::new_simple(
         TransformsGame {
             rotation: PI * 0.25,
             translation: Vec2::new(20.0, 30.0),

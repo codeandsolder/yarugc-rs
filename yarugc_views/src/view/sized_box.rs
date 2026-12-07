@@ -48,7 +48,7 @@ where
 /// The [`View`] created by [`sized_box`].
 ///
 /// See `sized_box` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct SizedBox<V, State, Action = ()> {
     inner: V,
     width: Option<Length>,

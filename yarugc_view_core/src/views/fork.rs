@@ -24,7 +24,7 @@ pub fn fork<State, Action, Active, Alongside>(
 
 /// The view for [`fork`].
 #[derive(Debug)]
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Fork<State, Action, Active, Alongside> {
     active_view: Active,
     alongside_view: Alongside,

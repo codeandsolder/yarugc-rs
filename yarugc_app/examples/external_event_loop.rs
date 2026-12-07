@@ -12,7 +12,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use yarugc_app::RunError;
 use yarugc_app::style::Style;
 use yarugc_app::view::{Label, button, flex_row, label, sized_box};
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 use yarugc_widgets::layout::AsUnit;
 use yarugc_widgets::properties::types::{CrossAxisAlignment, MainAxisAlignment};
 use yarugc_widgets::theme::default_property_set;
@@ -40,7 +40,7 @@ fn app_logic(data: &mut i32) -> impl WidgetView<i32> + use<> {
     .main_axis_alignment(MainAxisAlignment::Center)
 }
 
-/// An application not managed by Xilem, but which wishes to embed Xilem.
+/// An application not managed by `NativeApp`, but which wishes to embed the retained UI.
 struct ExternalApp {
     native_app_state: yarugc_winit::app::NativeAppState,
     app_driver: Box<dyn AppDriver>,
@@ -98,7 +98,7 @@ fn main() -> Result<(), RunError> {
     let window_size = winit::dpi::LogicalSize::new(800.0, 800.0);
     let window_options = WindowOptions::new("External event loop").with_min_inner_size(window_size);
 
-    let yarugc_app = Xilem::new_simple(0, app_logic, window_options);
+    let yarugc_app = NativeApp::new_simple(0, app_logic, window_options);
 
     let event_loop = EventLoop::with_user_event().build()?;
     let proxy = event_loop.create_proxy();

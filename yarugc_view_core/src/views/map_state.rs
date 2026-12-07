@@ -12,7 +12,7 @@ type ViewSignature<ParentState, ChildState, Action, Context> =
 /// The View for [`map_state`].
 ///
 /// See its documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct MapState<V, F, ParentState, ChildState, Action, Context> {
     access_state: F,
     child: V,

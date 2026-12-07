@@ -6,10 +6,8 @@
 
 use std::sync::Arc;
 
-use yarugc::settings::{
-    Binding, GraphicsCapabilities, Reconstruction, Settings, SettingsEditor, SettingsTheme,
-    SettingsWindow,
-};
+use yarugc::settings::{Binding, Settings, SettingsEditor, SettingsTheme, SettingsWindow};
+use yarugc_engine::graphics::{GraphicsCapabilities, Reconstruction};
 use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use yarugc_ui_core::core::{Widget, WidgetId, WidgetRef};
 use yarugc_ui_core::dpi::PhysicalSize;

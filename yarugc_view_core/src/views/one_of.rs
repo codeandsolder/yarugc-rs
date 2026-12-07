@@ -141,7 +141,7 @@ pub trait PhantomElementCtx: ViewPathTracker {
 
 /// A [`View`] which can be one of nine inner view types.
 #[derive(Debug)]
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub enum OneOf<A = (), B = (), C = (), D = (), E = (), F = (), G = (), H = (), I = ()> {
     /// The view in type position 1.
     A(A),

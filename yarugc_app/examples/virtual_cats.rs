@@ -17,7 +17,7 @@ use yarugc_app::view::{
     ObjectFit, ZStackExt, flex_col, image, label, prose, spinner, virtual_scroll, zstack,
 };
 use yarugc_app::{
-    Color, EventLoop, EventLoopBuilder, FontWeight, TextAlign, WidgetView, WindowOptions, Xilem,
+    Color, EventLoop, EventLoopBuilder, FontWeight, NativeApp, TextAlign, WidgetView, WindowOptions,
 };
 use yarugc_widgets::core::ArcStr;
 use yarugc_widgets::layout::{AsUnit, Dim, UnitPoint};
@@ -145,10 +145,10 @@ fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
     let data = VirtualCats {
         runtime: runtime.handle().clone(),
         statuses: Status::parse_file(),
-        client: demo_support::client("Xilem HTTP cats")?,
+        client: demo_support::client("YARUGC HTTP cats")?,
     };
 
-    let app = Xilem::new_simple(
+    let app = NativeApp::new_simple(
         data,
         VirtualCats::view,
         WindowOptions::new("Virtualised HTTP cats")

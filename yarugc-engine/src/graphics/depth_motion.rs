@@ -115,12 +115,21 @@ impl DepthMotion {
         params: DepthMotionParams,
     ) {
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        yarugc_imaging::texture_render::fullscreen_pass(
-            encoder,
-            "reconstruct camera motion",
-            target,
-            &self.pipeline,
-            &self.bind,
-        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("reconstruct camera motion"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind, &[]);
+        pass.draw(0..3, 0..1);
     }
 }

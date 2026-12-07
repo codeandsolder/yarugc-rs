@@ -56,7 +56,7 @@ where
 /// View type for [`map_message_result`] and [`map_action`]. Most users will want to use `map_action` (the latter).
 ///
 /// This view maps a child [`View<State,ChildAction,_>`] to [`View<State,ParentAction,_>`], whilst allowing the kind of [`MessageResult`] to be changed.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct MapMessage<V, State, ParentAction, ChildAction, Context, F> {
     pub(crate) map_fn: F,
     pub(crate) child: V,

@@ -34,7 +34,7 @@ pub fn image(image: impl Into<ImageBrush>) -> Image {
 /// The [`View`] created by [`image`].
 ///
 /// See `image`'s docs for more details.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 #[derive(Debug)]
 pub struct Image {
     brush: ImageBrush,

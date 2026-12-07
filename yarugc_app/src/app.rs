@@ -60,8 +60,8 @@ pub(crate) type StartCallback = Box<dyn FnOnce(&mut NativeAppState)>;
 // TODO - Rename to `AppLauncher` or something.
 
 /// Runtime builder.
-#[must_use = "A Xilem app does nothing unless ran."]
-pub struct Xilem<State, Logic> {
+#[must_use = "A native app does nothing unless run."]
+pub struct NativeApp<State, Logic> {
     state: State,
     logic: Logic,
     default_properties: Option<DefaultProperties>,
@@ -73,9 +73,9 @@ pub struct Xilem<State, Logic> {
     on_start: Option<StartCallback>,
 }
 
-impl<State, Logic> std::fmt::Debug for Xilem<State, Logic> {
+impl<State, Logic> std::fmt::Debug for NativeApp<State, Logic> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Xilem")
+        f.debug_struct("NativeApp")
             .field("state_type", &std::any::type_name::<State>())
             .field("logic_type", &std::any::type_name::<Logic>())
             .field("has_default_properties", &self.default_properties.is_some())
@@ -87,7 +87,7 @@ impl<State, Logic> std::fmt::Debug for Xilem<State, Logic> {
     }
 }
 
-/// State type used by [`Xilem::new_simple`].
+/// State type used by [`NativeApp::new_simple`].
 pub struct ExitOnClose<S> {
     state: S,
     running: bool,
@@ -109,7 +109,7 @@ impl<S> AppState for ExitOnClose<S> {
 }
 
 impl<State>
-    Xilem<
+    NativeApp<
         ExitOnClose<State>,
         Box<dyn FnMut(&mut ExitOnClose<State>) -> Once<WindowView<ExitOnClose<State>>>>,
     >
@@ -118,7 +118,7 @@ impl<State>
     /// that exits once the window is closed.
     ///
     /// If you want to have multiple windows or change e.g. the window title depending
-    /// on the state you should instead use [`Xilem::new`] (which this function wraps).
+    /// on the state you should instead use [`NativeApp::new`] (which this function wraps).
     pub fn new_simple<View>(
         state: State,
         mut logic: impl FnMut(&mut State) -> View + 'static,
@@ -129,7 +129,7 @@ impl<State>
     {
         let window_id = WindowId::next();
         let callbacks = Arc::new(window_options.callbacks);
-        Xilem::new_inner(
+        NativeApp::new_inner(
             ExitOnClose {
                 state,
                 running: true,
@@ -164,9 +164,9 @@ impl<State>
     }
 }
 
-/// The trait [`Xilem::new`] expects to be implemented for the state.
+/// The trait [`NativeApp::new`] expects to be implemented for the state.
 ///
-/// [`Xilem::new_simple`] does not use this trait implementation.
+/// [`NativeApp::new_simple`] does not use this trait implementation.
 pub trait AppState {
     /// Returns whether the application should keep running or exit.
     ///
@@ -174,7 +174,7 @@ pub trait AppState {
     fn keep_running(&self) -> bool;
 }
 
-impl<State, Logic, WindowIter> Xilem<State, Logic>
+impl<State, Logic, WindowIter> NativeApp<State, Logic>
 where
     State: AppState + 'static,
     Logic: FnMut(&mut State) -> WindowIter + 'static,
@@ -200,7 +200,7 @@ where
         }
     }
 
-    /// Load a font when this `Xilem` is run.
+    /// Load a font when this `NativeApp` is run.
     ///
     /// This is an interim API whilst font lifecycles are determined.
     pub fn with_font(mut self, data: impl Into<Blob<u8>>) -> Self {

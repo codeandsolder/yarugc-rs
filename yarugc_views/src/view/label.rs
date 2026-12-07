@@ -49,7 +49,7 @@ pub fn label(label: impl Into<ArcStr>) -> Label {
 /// The [`View`] created by [`label`] from text convertible to [`ArcStr`].
 ///
 /// See `label` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Label {
     text: ArcStr,
     text_alignment: TextAlign,

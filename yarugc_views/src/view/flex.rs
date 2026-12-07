@@ -120,7 +120,7 @@ pub fn flex_col<State: 'static, Action, Seq: FlexSequence<State, Action>>(
 /// The [`View`] created by [`flex`] from a sequence.
 ///
 /// See `flex` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Flex<Seq, State, Action = ()> {
     sequence: Seq,
     axis: Axis,

@@ -67,7 +67,7 @@ pub fn repeat_tracks(n: usize, size: GridTrackSize) -> impl GridTracks {
 /// The [`View`] created by [`grid`] from a sequence.
 ///
 /// See `grid` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Grid<Seq, Col, Row, State, Action = ()> {
     sequence: Seq,
     columns: Col,

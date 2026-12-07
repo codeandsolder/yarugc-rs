@@ -13,7 +13,7 @@ type ViewSignature<ParentState, ChildState, Action, Context, V> =
 /// The View for [`lens`].
 ///
 /// See its documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Lens<CF, V, F, ParentState, ChildState, Action, Context> {
     access_state: F,
     child_component: CF,
