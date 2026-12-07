@@ -54,12 +54,12 @@ mod tests {
         geometry::SurfaceVertex,
         gpu_work::GpuContext,
         terrain::{
-            TerrainSample,
+            PageOutput, TerrainSample,
             arena::{PatchAnchor, PatchArena, PatchLayout},
             cut,
             regional::{
-                Regeneration, RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface,
-                RegionalTile, RegionalUpdate,
+                RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile,
+                RegionalUpdate,
             },
         },
     };
@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
-    fn regional_surface_specializes_grid_and_preserves_scratch_independence() -> Result<()> {
+    fn regional_surface_specializes_grid_and_preserves_page_independence() -> Result<()> {
         let (device, queue) = vulkan_device()?;
         let gpu = GpuContext {
             device: &device,
@@ -486,7 +486,7 @@ mod tests {
         let config = RegionalConfig {
             grid,
             capacity,
-            scratch_slots: 1,
+
             sea_level: 7.,
             dry_depth: 1.25,
         };
@@ -975,7 +975,7 @@ mod tests {
         let config = RegionalConfig {
             grid,
             capacity: 2,
-            scratch_slots: 2,
+
             sea_level: 7.,
             dry_depth: 1.25,
         };
@@ -1097,7 +1097,7 @@ mod tests {
         let config = RegionalConfig {
             grid,
             capacity: 2,
-            scratch_slots: 2,
+
             sea_level: 7.,
             dry_depth: 1.25,
         };
@@ -1373,7 +1373,6 @@ mod tests {
         arena: &PatchArena<Chunk, PatchAnchor>,
         config: RegionalConfig,
     ) -> Result<()> {
-        let GpuContext { device, queue } = gpu;
         let point_count = config.grid.points();
         let samples = read_words::<TerrainSample>(
             gpu,
@@ -1409,53 +1408,88 @@ mod tests {
             );
         }
         let bytes = u64::try_from(point_count * size_of::<TerrainSample>())?;
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scratch page result"),
-            size: bytes * 3,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let mut recording = Recording::new(
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
-        );
-        let encoder = &mut recording;
-        assert!(
-            surface
-                .regenerate(
-                    device,
-                    encoder,
-                    Regeneration {
-                        origins: &[[160, 160], [u32::MAX, 0]],
-                        spacing_ticks: 16,
-                        staging: &staging,
-                        offset: 0
-                    }
-                )
-                .is_err(),
-            "invalid second page rejected before any batch"
-        );
-        surface.regenerate(
-            device,
-            encoder,
-            Regeneration {
-                origins: &[[160, 160], [320, 160], [1600, 160]],
-                spacing_ticks: 16,
-                staging: &staging,
-                offset: 0,
-            },
-        )?;
-        let _ = recording.submit(queue);
-        let after =
-            read_words::<TerrainSample>(gpu, surface.terrain().samples(), bytes, point_count)?;
-        assert_eq!(
-            after, samples,
-            "scratch generation cannot overwrite visual sample slots"
-        );
-        let generated = read_words::<TerrainSample>(gpu, &staging, bytes * 2, point_count)?;
-        assert_eq!(
-            generated, samples,
-            "canonical final scratch page equals visible samples"
-        );
+        verify_page_outputs(gpu, surface.terrain(), &samples, bytes, point_count)?;
+        Ok(())
+    }
+
+    fn verify_page_outputs(
+        gpu: GpuContext<'_>,
+        terrain: &yarugc_engine::terrain::TerrainGpu,
+        samples: &[TerrainSample],
+        bytes: u64,
+        point_count: usize,
+    ) -> Result<()> {
+        use yarugc_engine::gpu_work::TrackedStorage;
+        let GpuContext { device, queue } = gpu;
+        let mut direct = None;
+        for usage in [wgpu::BufferUsages::STORAGE, wgpu::BufferUsages::COPY_DST] {
+            let offset = 16;
+            let staging = TrackedStorage::zeroed(
+                device,
+                &wgpu::BufferDescriptor {
+                    label: Some("canonical page result"),
+                    size: offset + bytes * 3 + 16,
+                    usage: usage | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            );
+            let mut recording = Recording::new(
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+            );
+            assert!(
+                terrain
+                    .encode_pages(
+                        device,
+                        &mut recording,
+                        PageOutput {
+                            origins: &[[160, 160], [u32::MAX, 0]],
+                            spacing_ticks: 16,
+                            destination: &staging,
+                            offset,
+                        }
+                    )
+                    .is_err(),
+                "invalid second page rejected before any batch"
+            );
+            terrain.encode_pages(
+                device,
+                &mut recording,
+                PageOutput {
+                    origins: &[[160, 160], [320, 160], [1600, 160]],
+                    spacing_ticks: 16,
+                    destination: &staging,
+                    offset,
+                },
+            )?;
+            let _ = recording.submit(queue);
+            let after = read_words::<TerrainSample>(gpu, terrain.samples(), bytes, point_count)?;
+            assert_eq!(
+                after, samples,
+                "page generation cannot overwrite visible sample slots"
+            );
+            let generated =
+                read_words::<TerrainSample>(gpu, staging.buffer(), offset, point_count * 3)?;
+            assert_eq!(
+                &generated[point_count * 2..],
+                samples,
+                "direct and portable output match visible samples"
+            );
+            if let Some(expected) = &direct {
+                assert_eq!(
+                    &generated, expected,
+                    "all portable pages match direct output"
+                );
+            } else {
+                direct = Some(generated);
+            }
+            for guard in [0, offset + bytes * 3] {
+                assert_eq!(
+                    read_words::<u32>(gpu, staging.buffer(), guard, 4)?,
+                    vec![0; 4],
+                    "page output preserves neighboring bytes"
+                );
+            }
+        }
         Ok(())
     }
 

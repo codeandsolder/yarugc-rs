@@ -4,7 +4,7 @@
 //! GPU-authoritative regional surface and its incremental seam dependencies.
 
 use super::{
-    TerrainGpu, TerrainPointRequest, TerrainRequest, TerrainSample,
+    TerrainGpu, TerrainPointRequest,
     arena::{PatchAnchor, PatchArena, PatchLayout},
     cut::{CutCache, DirtyCut, Perimeter, Tile, Topology},
     slots::{SlotPayload, SlotPlan, UploadMode, UploadStats},
@@ -128,25 +128,10 @@ pub struct RegionalConfig {
     pub grid: PatchGrid,
     /// Number of visual slots.
     pub capacity: u32,
-    /// Disjoint canonical recipe scratch slots.
-    pub scratch_slots: u32,
     /// Coarse sea level in metres.
     pub sea_level: f32,
     /// Positive dry-sample offset below the bed.
     pub dry_depth: f32,
-}
-
-/// Canonical lattice pages and their contiguous GPU destination.
-#[derive(Clone, Copy, Debug)]
-pub struct Regeneration<'a> {
-    /// Chart-space page origins in sixteenths of a metre.
-    pub origins: &'a [[u32; 2]],
-    /// Sample spacing in chart ticks.
-    pub spacing_ticks: u32,
-    /// Destination buffer with copy destination usage.
-    pub staging: &'a wgpu::Buffer,
-    /// Destination byte offset.
-    pub offset: u64,
 }
 
 /// Independent source transfer and derived geometry work counters.
@@ -213,19 +198,13 @@ impl RegionalSurface {
                     .checked_mul(u32::try_from(config.grid.points())?)
                     .and_then(|count| count.checked_mul(2))
                     .is_some()
-                && config.scratch_slots > 0
-                && config.capacity.max(config.scratch_slots)
-                    <= limits.max_compute_workgroups_per_dimension,
+                && config.capacity <= limits.max_compute_workgroups_per_dimension,
             "invalid regional dispatch capacity"
         );
         ensure!(
             config.sea_level.is_finite() && config.dry_depth.is_finite() && config.dry_depth > 0.0,
             "invalid regional water parameters"
         );
-        let slots = config
-            .capacity
-            .checked_add(config.scratch_slots)
-            .context("regional sample slot overflow")?;
         let raw_bytes = u64::from(config.capacity) * u64::try_from(layout.slot_bytes())?;
         let normal_bytes =
             u64::from(config.capacity) * u64::try_from(Perimeter::new(config.grid).len())? * 16;
@@ -244,7 +223,7 @@ impl RegionalSurface {
                 mapped_at_creation: false,
             })
         };
-        let terrain = TerrainGpu::new(device, region, side, slots)?;
+        let terrain = TerrainGpu::new(device, region, side, config.capacity)?;
         let grid = [("SIDE", f64::from(side))];
         let refinement = [
             grid[0],
@@ -602,71 +581,6 @@ impl RegionalSurface {
                     u32::try_from(dirty.weld.len())?,
                     1,
                 ],
-            );
-        }
-        Ok(())
-    }
-
-    /// Regenerate canonical grid pages in disjoint scratch slots, copying
-    /// each batch to the requested output before scratch reuse.
-    ///
-    /// # Errors
-    /// Rejects invalid lattice coordinates, output range or buffer usage.
-    pub fn regenerate(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut Recording,
-        request: Regeneration<'_>,
-    ) -> Result<()> {
-        let Regeneration {
-            origins,
-            spacing_ticks,
-            staging,
-            offset,
-        } = request;
-        let stride = u64::from(self.terrain.samples_per_slot()) * size_of::<TerrainSample>() as u64;
-        let size = u64::try_from(origins.len())?
-            .checked_mul(stride)
-            .context("regional recipe output overflow")?;
-        ensure!(
-            offset.is_multiple_of(4)
-                && offset
-                    .checked_add(size)
-                    .is_some_and(|end| end <= staging.size())
-                && staging.usage().contains(wgpu::BufferUsages::COPY_DST),
-            "invalid regional recipe destination"
-        );
-        let base = self.config.capacity;
-        ensure!(
-            origins
-                .iter()
-                .all(|&origin_ticks| self.terrain.valid_request(TerrainRequest {
-                    origin_ticks,
-                    spacing_ticks,
-                    slot: base
-                })),
-            "invalid regional recipe lattice"
-        );
-        let batch_size = usize::try_from(self.config.scratch_slots)?;
-        for (batch, origins) in origins.chunks(batch_size).enumerate() {
-            let requests = origins
-                .iter()
-                .enumerate()
-                .map(|(i, &origin_ticks)| {
-                    Ok(TerrainRequest {
-                        origin_ticks,
-                        spacing_ticks,
-                        slot: base + u32::try_from(i)?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            self.terrain.encode(device, encoder, &requests)?;
-            encoder.encoder().copy_buffer_to_buffer(
-                self.terrain.samples(),
-                u64::from(base) * stride,
-                staging,
-                offset + u64::try_from(batch * batch_size)? * stride,
-                u64::try_from(requests.len())? * stride,
             );
         }
         Ok(())

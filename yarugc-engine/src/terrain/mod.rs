@@ -11,6 +11,8 @@ use i_love_proland::terrain::{REFINEMENT_AMPLITUDES, Region, RegionChart};
 use std::io;
 use yarugc_upload::DeviceUploadExt;
 mod lattice;
+mod pages;
+pub use pages::PageOutput;
 mod points;
 mod projection;
 use crate::readback::{PendingReadback, RecordedReadback};
@@ -294,10 +296,11 @@ impl TerrainGpu {
         let stride = u64::from(side).pow(2) * 16;
         let bytes = stride * u64::from(slots);
         let limits = device.limits();
-        if bytes
-            > limits
-                .max_buffer_size
-                .min(limits.max_storage_buffer_binding_size)
+        if u64::from(side).pow(2) * u64::from(slots) > u64::from(u32::MAX)
+            || bytes
+                > limits
+                    .max_buffer_size
+                    .min(limits.max_storage_buffer_binding_size)
             || u32::from(side).pow(2).div_ceil(64) > limits.max_compute_workgroups_per_dimension
         {
             return Err(invalid("GPU terrain pool exceeds device limits"));
@@ -377,26 +380,21 @@ impl TerrainGpu {
         for request in requests {
             self.resident[request.slot as usize].prepare_write(encoder.submission())?;
         }
-        let jobs = storage(
-            device,
-            "terrain generation requests",
-            bytemuck::cast_slice(requests),
-        )?;
-        let buffers = [
-            &self.source.config,
-            &self.source.controls,
-            &self.source.reaches,
-            &self.source.bins,
-            &jobs,
-            &self.samples,
-        ];
-        self.pipeline.encode(
-            device,
+        let jobs = requests
+            .iter()
+            .map(|request| pages::GridJob {
+                origin: request.origin_ticks,
+                spacing: request.spacing_ticks,
+                first_sample: request.slot * self.samples_per_slot(),
+            })
+            .collect::<Vec<_>>();
+        let bind = self.bind_grid_jobs(device, &jobs, self.samples.as_entire_binding())?;
+        self.pipeline.dispatch(
             encoder.encoder(),
             "generate terrain slots",
-            &buffers,
+            &bind,
             [self.samples_per_slot().div_ceil(64), count, 1],
-        )?;
+        );
         for request in requests {
             self.resident[request.slot as usize]
                 .contents
