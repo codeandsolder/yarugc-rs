@@ -385,8 +385,11 @@ impl ResidentClusters {
         sequence: &mut crate::primitive::PrimitiveSequence,
         category: u32,
     ) -> io::Result<()> {
-        if range.is_empty() || range.end > self.selected_count {
+        if range.start > range.end || range.end > self.selected_count {
             return Err(io::Error::other("invalid primitive cluster range"));
+        }
+        if range.is_empty() {
+            return Ok(());
         }
         pass.set_vertex_buffer(0, self.vertex.slice(..));
         pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint32);

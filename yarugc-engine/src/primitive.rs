@@ -65,7 +65,10 @@ impl PrimitiveSequence {
         let end = offset
             .checked_add(u64::from(count) * stride)
             .ok_or_else(|| io::Error::other("indirect range overflow"))?;
-        if end > buffer.size() || !offset.is_multiple_of(4) {
+        if end > buffer.size()
+            || !offset.is_multiple_of(4)
+            || !buffer.usage().contains(wgpu::BufferUsages::INDIRECT)
+        {
             return Err(io::Error::other("invalid indirect primitive range"));
         }
         for i in 0..count {
