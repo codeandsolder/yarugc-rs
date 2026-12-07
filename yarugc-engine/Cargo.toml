@@ -14,7 +14,7 @@ readme = "README.md"
 [dependencies]
 num-traits.workspace = true
 bytemuck = { version = "1.23", features = ["derive"] }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "bc06d5c78a12a97ccef36a339779cdf675d3d9b9", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "d7d57a5b2d8aaeb654cce02d9e370acdae5c55f7", default-features = false }
 anyhow = "1"
 futures-channel = "0.3"
 wgpu.workspace = true
