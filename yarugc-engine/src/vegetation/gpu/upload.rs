@@ -35,10 +35,10 @@ impl GpuCompactor {
     }
 
     pub(super) fn ensure_not_recording(&self) -> Result<()> {
-        if self
-            .pending_sparse
-            .as_ref()
-            .is_some_and(|stamp| stamp.state() == SubmissionState::Recording)
+        if [self.pending_sparse.as_ref(), self.classification.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|stamp| stamp.state() == SubmissionState::Recording)
         {
             return Err(Error::InvalidConfiguration(
                 "previous candidate update is still recording",
@@ -121,6 +121,9 @@ impl GpuCompactor {
                 buffer.uploaded_bytes = size_of_val(patches) + size_of::<u32>();
             }
             DenseTransfer::CountOnly => {}
+        }
+        if transfer != DenseTransfer::CountOnly || self.count != count {
+            self.classification = None;
         }
         self.count = count;
         self.pending_sparse = (transfer == DenseTransfer::Sparse).then(|| submission.stamp());

@@ -8,6 +8,7 @@
 use std::error::Error;
 use std::fs;
 use std::time::Instant;
+use yarugc_engine::gpu_work::Submission;
 use yarugc_engine::i_love_proland::foliage::{Plant, ScreenLod, SourceFrame, Species};
 use yarugc_engine::i_love_proland::{
     Distribution, Domain, Generator, GeneratorConfig, Layer, TileKey, Variant,
@@ -371,17 +372,21 @@ struct ForestQueries<'a> {
 
 fn render_frame(
     encoder: &mut wgpu::CommandEncoder,
-    scene: &ForestPass<'_>,
+    scene: &mut ForestPass<'_>,
+    submission: &Submission,
 ) -> Result<(), Box<dyn Error>> {
-    render_frame_with_queries(encoder, scene, ForestQueries::default())
+    render_frame_with_queries(encoder, scene, submission, ForestQueries::default())
 }
 
 fn render_frame_with_queries(
     encoder: &mut wgpu::CommandEncoder,
-    scene: &ForestPass<'_>,
+    scene: &mut ForestPass<'_>,
+    submission: &Submission,
     queries: ForestQueries<'_>,
 ) -> Result<(), Box<dyn Error>> {
-    scene.renderer.encode(scene.queue, encoder, scene.view)?;
+    scene
+        .renderer
+        .encode(scene.queue, encoder, submission, scene.view)?;
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("i-love-proland real forest GPU draw"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -427,6 +432,7 @@ fn capture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     mut encoder: wgpu::CommandEncoder,
+    submission: Submission,
     color: &wgpu::Texture,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     let bytes_per_row = WIDTH * 4;
@@ -458,7 +464,7 @@ fn capture(
             depth_or_array_layers: 1,
         },
     );
-    queue.submit(Some(encoder.finish()));
+    let _ = submission.submit(queue, encoder);
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     buffer
@@ -573,9 +579,10 @@ fn render_overhead(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("fully overhead forest atlas test"),
     });
+    let submission = Submission::default();
     render_frame(
         &mut encoder,
-        &ForestPass {
+        &mut ForestPass {
             candidates: scene.candidates,
             view: overhead_view,
             background,
@@ -584,8 +591,9 @@ fn render_overhead(
             color: scene.color,
             depth: scene.depth,
         },
+        &submission,
     )?;
-    let pixels = capture(device, scene.queue, encoder, color)?;
+    let pixels = capture(device, scene.queue, encoder, submission, color)?;
     write_ppm(&format!("{prefix}-overhead.ppm"), WIDTH, HEIGHT, &pixels)?;
     scene.renderer.set_camera(scene.queue, low_camera);
     Ok(())
@@ -595,7 +603,7 @@ fn render_overhead(
 // the wind time. Then restore the exact original unanimated camera.
 fn validate_wind_animation(
     device: &wgpu::Device,
-    scene: &ForestPass<'_>,
+    scene: &mut ForestPass<'_>,
     camera: TreeCamera,
     color: &wgpu::Texture,
 ) -> Result<(), Box<dyn Error>> {
@@ -603,12 +611,13 @@ fn validate_wind_animation(
     if std::env::var_os("PROLAND_TEST_WIND").is_none() {
         return Ok(());
     }
-    let render = |camera, label| -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut render = |camera, label| -> Result<Vec<u8>, Box<dyn Error>> {
         scene.renderer.set_camera(scene.queue, camera);
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
-        render_frame(&mut encoder, scene)?;
-        capture(device, scene.queue, encoder, color)
+        let submission = Submission::default();
+        render_frame(&mut encoder, scene, &submission)?;
+        capture(device, scene.queue, encoder, submission, color)
     };
     let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
     let start = camera.with_wind(WindFrame::new([0., 600_000., 0.], axes, 0.0)?);
@@ -699,9 +708,10 @@ fn validate_source_billboards(
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("authored source card regression"),
         });
+        let submission = Submission::default();
         render_frame(
             &mut encoder,
-            &ForestPass {
+            &mut ForestPass {
                 candidates: &candidates,
                 renderer: &mut renderer,
                 view,
@@ -710,8 +720,9 @@ fn validate_source_billboards(
                 depth: scene.depth,
                 background: scene.background,
             },
+            &submission,
         )?;
-        let pixels = capture(device, scene.queue, encoder, &targets.color)?;
+        let pixels = capture(device, scene.queue, encoder, submission, &targets.color)?;
         Ok(pixels
             .as_chunks::<4>()
             .0
@@ -741,15 +752,19 @@ fn validate_source_billboards(
     Ok(())
 }
 
-fn benchmark_forest(device: &wgpu::Device, scene: &ForestPass<'_>) -> Result<f64, Box<dyn Error>> {
+fn benchmark_forest(
+    device: &wgpu::Device,
+    scene: &mut ForestPass<'_>,
+) -> Result<f64, Box<dyn Error>> {
     const FRAMES: u32 = 20;
     let start = Instant::now();
     for _ in 0..FRAMES {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("forest throughput probe"),
         });
-        render_frame(&mut encoder, scene)?;
-        scene.queue.submit(Some(encoder.finish()));
+        let submission = Submission::default();
+        render_frame(&mut encoder, scene, &submission)?;
+        let _ = submission.submit(scene.queue, encoder);
     }
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES))
@@ -872,7 +887,7 @@ fn example_lods(index_count: u32) -> Result<MeshLods, Box<dyn Error>> {
 
 fn validate_and_benchmark(
     device: &wgpu::Device,
-    scene: &ForestPass<'_>,
+    scene: &mut ForestPass<'_>,
     camera: TreeCamera,
     targets: &FrameTargets,
     atlas: &AtlasTexture,
@@ -885,15 +900,16 @@ fn validate_and_benchmark(
 
 fn capture_initial_forest(
     device: &wgpu::Device,
-    scene: &ForestPass<'_>,
+    scene: &mut ForestPass<'_>,
     color: &wgpu::Texture,
     prefix: &str,
 ) -> Result<usize, Box<dyn Error>> {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("low-altitude forest test scene"),
     });
-    render_frame(&mut encoder, scene)?;
-    let image = capture(device, scene.queue, encoder, color)?;
+    let submission = Submission::default();
+    render_frame(&mut encoder, scene, &submission)?;
+    let image = capture(device, scene.queue, encoder, submission, color)?;
     let greens = validate_green_forest(&image)?;
     write_ppm(&format!("{prefix}-scene.ppm"), WIDTH, HEIGHT, &image)?;
     Ok(greens)
@@ -941,7 +957,7 @@ fn validate_capacity_growth(
     );
     let subset_capture = |renderer: &mut TreeRenderer, candidates: &[PackedInstance]| {
         renderer.set_candidates(queue, candidates)?;
-        let scene = ForestPass {
+        let mut scene = ForestPass {
             queue,
             renderer,
             candidates,
@@ -951,8 +967,9 @@ fn validate_capacity_growth(
             background,
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        render_frame(&mut encoder, &scene)?;
-        capture(device, queue, encoder, &targets.color)
+        let submission = Submission::default();
+        render_frame(&mut encoder, &mut scene, &submission)?;
+        capture(device, queue, encoder, submission, &targets.color)
     };
     let initial_count = renderer.compactor().capacity();
     let empty = subset_capture(renderer, &[])?;
@@ -1337,7 +1354,7 @@ fn capture_module_forest(
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Lorax real module render/compaction test"),
         });
-        let scene = ForestPass {
+        let mut scene = ForestPass {
             queue,
             renderer,
             candidates: visuals,
@@ -1346,8 +1363,9 @@ fn capture_module_forest(
             depth: &targets.depth_view,
             background: &background,
         };
-        render_frame(&mut encoder, &scene)?;
-        capture(device, queue, encoder, &targets.color)
+        let submission = Submission::default();
+        render_frame(&mut encoder, &mut scene, &submission)?;
+        capture(device, queue, encoder, submission, &targets.color)
     };
     renderer.set_candidates(queue, &[])?;
     let empty = render(renderer)?;
@@ -1509,7 +1527,7 @@ fn run_forest_capture(
         depth: &targets.depth_view,
         background: &background,
     };
-    let greens = capture_initial_forest(&device, &scene, color, prefix)?;
+    let greens = capture_initial_forest(&device, &mut scene, color, prefix)?;
 
     render_overhead(
         &device,
@@ -1522,7 +1540,7 @@ fn run_forest_capture(
 
     let frame_ms = validate_and_benchmark(
         &device,
-        &scene,
+        &mut scene,
         low_camera,
         &targets,
         &atlas_texture,

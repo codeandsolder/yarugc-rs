@@ -1839,12 +1839,13 @@ impl TreeRenderer {
     /// # Errors
     /// Rejects a GPU LOD layout that cannot fit the shader uniform ABI.
     pub fn encode(
-        &self,
+        &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         view: GpuView,
     ) -> Result<()> {
-        self.compactor.encode(queue, encoder, view)?;
+        self.compactor.encode(queue, encoder, submission, view)?;
         for material in &self.mesh_draws {
             encoder.copy_buffer_to_buffer(
                 self.compactor.indirect(),
