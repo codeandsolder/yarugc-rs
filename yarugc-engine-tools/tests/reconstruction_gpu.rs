@@ -5,8 +5,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use yarugc_engine::graphics::{
-    DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, Reconstruction,
-    SceneTarget, TemporalTuning,
+    DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, MOTION_FORMAT,
+    Reconstruction, SceneTarget, TemporalTuning,
 };
 
 use yarugc_engine::{gpu_work::Recording, scene::SceneConfig};
@@ -16,7 +16,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 fn frame(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    reconstruction: &mut FrameReconstruction,
+    reconstruction: &mut FrameReconstruction<u32>,
     pixels: &[[u16; 4]],
     metadata: [f64; 4],
 ) -> TestResult<Vec<u16>> {
@@ -53,8 +53,9 @@ fn frame(
     }
     let mut recording = Recording::new(encoder);
     let encoder = &mut recording;
-    reconstruction.encode(queue, encoder)?;
-    let output = reconstruction.output_texture();
+    let serial = reconstruction.history().map_or(1, |serial| serial + 1);
+    reconstruction.encode(device, encoder, serial)?;
+    let output = reconstruction.output_texture(Some(encoder))?;
     let bytes = readback(device, queue, recording, output, 8)?;
     let (pixels, remainder) = bytes.as_chunks::<8>();
     if !remainder.is_empty() {
@@ -216,7 +217,7 @@ fn reconstruction_resolves_and_rejects_stale_history() -> TestResult {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
-fn discarded_temporal_recording_resets_history_and_jitter() -> TestResult {
+fn discarded_temporal_recording_preserves_submitted_frame() -> TestResult {
     let instance = wgpu::Instance::default();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
@@ -237,49 +238,56 @@ fn discarded_temporal_recording_resets_history_and_jitter() -> TestResult {
         )
     };
     let mut temporal = create()?;
-    let mut fresh = create()?;
+    let mut control = create()?;
     let first_jitter = temporal.jitter_pixels();
     let red = [0x3c00, 0, 0, 0x3c00];
     let mut current = [red; 9];
     frame(&device, &queue, &mut temporal, &current, [0., 0., 1., 1.])?;
-    assert!(
-        temporal.history_available(),
-        "Submitted output may seed temporal history"
-    );
-    assert_ne!(
-        temporal.jitter_pixels(),
-        first_jitter,
-        "Submitted frame advances the jitter sequence"
-    );
-    let mut publication_recording =
+    frame(&device, &queue, &mut control, &current, [0., 0., 1., 1.])?;
+    assert_eq!(temporal.history(), Some(1));
+    let submitted_jitter = temporal.jitter_pixels();
+    assert_ne!(submitted_jitter, first_jitter);
+    let submitted_index = temporal.output_index(None)?;
+    let mut abandoned =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
-    let encoder = &mut publication_recording;
-    temporal.encode(&queue, encoder)?;
-    assert!(
-        !temporal.history_available(),
+    temporal.encode(&device, &mut abandoned, 99)?;
+    assert_eq!(
+        temporal.history(),
+        None,
         "Pending output cannot seed another recording"
     );
-    assert!(
-        temporal.encode(&queue, encoder).is_err(),
-        "Reject overlapping resolves"
-    );
-    drop(publication_recording);
-    assert!(
-        !temporal.history_available(),
-        "Abandoned output cannot seed history"
-    );
+    assert!(temporal.output_index(None).is_err());
+    assert_ne!(temporal.output_index(Some(&abandoned))?, submitted_index);
+    assert!(temporal.encode(&device, &mut abandoned, 100).is_err());
+    drop(abandoned);
     assert_eq!(
-        temporal.jitter_pixels(),
-        first_jitter,
-        "Discard resets raster jitter before next draw"
+        temporal.history(),
+        Some(1),
+        "Abandoned metadata cannot replace the submitted camera"
     );
+    assert_eq!(temporal.output_index(None)?, submitted_index);
+    assert_eq!(temporal.jitter_pixels(), submitted_jitter);
     current[4] = [0, 0, 0, 0x3c00];
     let recovered = frame(&device, &queue, &mut temporal, &current, [0., 0., 1., 1.])?;
-    let baseline = frame(&device, &queue, &mut fresh, &current, [0., 0., 1., 1.])?;
+    let baseline = frame(&device, &queue, &mut control, &current, [0., 0., 1., 1.])?;
     assert_eq!(
         recovered, baseline,
-        "Recovery equals a fresh reconstruction, including spatial jitter"
+        "Discard is indistinguishable from not recording the frame"
     );
+    assert_eq!(temporal.history(), Some(2));
+    assert_eq!(temporal.jitter_pixels(), control.jitter_pixels());
+    let mut invalidated =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    temporal.encode(&device, &mut invalidated, 3)?;
+    temporal.invalidate_history();
+    let _ = invalidated.submit(&queue);
+    assert_eq!(
+        temporal.history(),
+        None,
+        "Explicit invalidation must survive pending submission"
+    );
+    assert_eq!(temporal.jitter_pixels(), first_jitter);
+
     Ok(())
 }
 
@@ -366,37 +374,45 @@ fn verify_depth_reprojection(
         &aspect(wgpu::TextureAspect::DepthOnly),
         &aspect(wgpu::TextureAspect::StencilOnly),
     );
-    let output = texture(
-        FrameReconstruction::MOTION_FORMAT,
-        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-    );
+    let outputs = [0, 1, 2].map(|_| {
+        texture(
+            MOTION_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        )
+    });
     let identity = [
         [1., 0., 0., 0.],
         [0., 1., 0., 0.],
         [0., 0., 1., 0.],
         [0., 0., 0., 1.],
     ];
-    let mut previous = identity;
-    previous[3][0] = 0.25;
-    for mark in [0, 1, 2] {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.5),
-                    store: wgpu::StoreOp::Store,
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    for ((mark, translation), output) in [(0, 0.25), (1, 0.5), (2, 0.75)].into_iter().zip(&outputs)
+    {
+        let mut previous = identity;
+        previous[3][0] = translation;
+        drop(
+            recording
+                .encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.5),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(mark),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                    }),
+                    ..Default::default()
                 }),
-                stencil_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(mark),
-                    store: wgpu::StoreOp::Store,
-                }),
-            }),
-            ..Default::default()
-        }));
+        );
         motion.encode(
-            &queue,
-            &mut encoder,
+            &device,
+            &mut recording,
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
             DepthMotionParams {
                 current_inverse: inverse,
@@ -405,8 +421,15 @@ fn verify_depth_reprojection(
                 clear_depth,
                 history_valid: 1.,
             },
+        )?;
+    }
+    let _ = recording.submit(&queue);
+    for ((mark, translation), output) in [(0, 0.25), (1, 0.5), (2, 0.75)].into_iter().zip(&outputs)
+    {
+        let recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let bytes = readback(&device, &queue, Recording::new(encoder), &output, 16)?;
+        let bytes = readback(&device, &queue, recording, output, 16)?;
         let (words, remainder) = bytes.as_chunks::<4>();
         if !remainder.is_empty() {
             return Err("incomplete reprojection word".into());
@@ -416,7 +439,7 @@ fn verify_depth_reprojection(
         let expected = if mark == 1 {
             [0.; 4]
         } else {
-            [0.125, 0., expected_depth, expected_depth]
+            [translation * 0.5, 0., expected_depth, expected_depth]
         };
         assert_eq!(
             &result[..4],
@@ -450,7 +473,7 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
         ..Default::default()
     };
     assert!(
-        SceneTarget::new(
+        SceneTarget::<()>::new(
             &device,
             output,
             graphics,
@@ -463,7 +486,7 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
         .is_err()
     );
     assert!(
-        SceneTarget::new(
+        SceneTarget::<()>::new(
             &device,
             output,
             graphics,
@@ -475,7 +498,8 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
         )
         .is_err()
     );
-    let mut scene = SceneTarget::new(&device, output, graphics, config, TemporalTuning::default())?;
+    let mut scene =
+        SceneTarget::<()>::new(&device, output, graphics, config, TemporalTuning::default())?;
     assert_eq!(scene.reconstruction().scene_extent(), [6, 3]);
     assert_eq!(scene.reconstruction().output_extent(), output);
     assert_eq!(
@@ -488,17 +512,12 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     drop(scene.begin_with_motion(&mut encoder, None)?);
     let mut recording = Recording::new(encoder);
     let encoder = &mut recording;
-    scene.encode(&queue, encoder)?;
-    let bytes = readback(
-        &device,
-        &queue,
-        recording,
-        scene.reconstruction().output_texture(),
-        4,
-    )?;
+    scene.encode(&device, encoder, ())?;
+    let resolved = scene.reconstruction().output_texture(Some(encoder))?;
+    let bytes = readback(&device, &queue, recording, resolved, 4)?;
     assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
 
-    let mut temporal = SceneTarget::new(
+    let mut temporal = SceneTarget::<()>::new(
         &device,
         output,
         GraphicsSettings {
@@ -517,14 +536,9 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     drop(temporal.begin_with_motion(&mut encoder, None)?);
     let mut recording = Recording::new(encoder);
     let encoder = &mut recording;
-    temporal.encode(&queue, encoder)?;
-    let bytes = readback(
-        &device,
-        &queue,
-        recording,
-        temporal.reconstruction().output_texture(),
-        4,
-    )?;
+    temporal.encode(&device, encoder, ())?;
+    let resolved = temporal.reconstruction().output_texture(Some(encoder))?;
+    let bytes = readback(&device, &queue, recording, resolved, 4)?;
     assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
     temporal.invalidate_history();
     Ok(())

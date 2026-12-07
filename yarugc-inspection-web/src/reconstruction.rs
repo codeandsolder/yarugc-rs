@@ -13,8 +13,7 @@ use crate::browser::error;
 /// Each panel owns independent temporal history and exact output dimensions.
 #[derive(Debug)]
 pub(crate) struct Panel {
-    pub(crate) scene: SceneTarget,
-    pub(crate) previous: Option<Camera>,
+    pub(crate) scene: SceneTarget<Camera>,
     pub(crate) bindings: Vec<wgpu::BindGroup>,
     pub(crate) viewport: Viewport,
 }
@@ -50,7 +49,6 @@ impl Panel {
         let viewport = placement.fit(output).map_err(error)?;
         Ok(Self {
             scene: target,
-            previous: None,
             bindings,
             viewport,
         })
@@ -58,7 +56,6 @@ impl Panel {
 
     pub(crate) const fn invalidate(&mut self) {
         self.scene.invalidate_history();
-        self.previous = None;
     }
 
     pub(crate) fn render_viewport(&self) -> Result<Viewport, JsValue> {

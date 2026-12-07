@@ -11,7 +11,10 @@ pub use depth_motion::{DepthMotion, DepthMotionParams};
 mod present;
 pub use present::ScenePresenter;
 mod resolve;
-pub use resolve::{FrameReconstruction, ReconstructionError, TemporalTuning};
+pub use resolve::{
+    COLOR_FORMAT, FrameReconstruction, HISTORY_DEPTH_FORMAT, MOTION_FORMAT, ReconstructionError,
+    TemporalTuning,
+};
 
 /// Scene reconstruction, independent of the UI render extent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,12 +200,7 @@ impl GraphicsCapabilities {
         let temporal = motion_vectors
             && limits.max_color_attachments >= 2
             && limits.max_color_attachment_bytes_per_sample >= 24
-            && [
-                FrameReconstruction::MOTION_FORMAT,
-                FrameReconstruction::HISTORY_DEPTH_FORMAT,
-            ]
-            .iter()
-            .all(|format| {
+            && [MOTION_FORMAT, HISTORY_DEPTH_FORMAT].iter().all(|format| {
                 format_features(*format).allowed_usages.contains(
                     wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING
