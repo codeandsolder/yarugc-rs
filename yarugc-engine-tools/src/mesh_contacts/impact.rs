@@ -3,6 +3,7 @@
 
 use super::{Geometry, IDENTITY, Result};
 use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::terrain::{
     mesh_contacts::{
         BodyMeshInstance, BodyMeshPoses, CandidateDispatch, Domain, MeshCatalog, MeshImpact,
