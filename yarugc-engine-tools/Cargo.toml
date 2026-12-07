@@ -13,13 +13,13 @@ publish = false
 
 [dependencies]
 yarugc-engine = { path = "../yarugc-engine" }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "98a994a73132397a0ead6a3ce7228627ecd7a9be", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "bc06d5c78a12a97ccef36a339779cdf675d3d9b9", default-features = false }
 bytemuck = "1.23"
 wgpu = { workspace = true, features = ["vulkan", "parking_lot"] }
 pollster = "1.0"
 
 [dev-dependencies]
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "e668bb2d8af57ca445725d2daa02f24169d3c2a4" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "326dd6c609655a4348fad16337dad30923aa0482" }
 
 [[bin]]
 name = "gpu_terrain"
@@ -31,3 +31,7 @@ path = "src/mesh_contacts.rs"
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "presentation_capture"
+path = "src/presentation_capture.rs"

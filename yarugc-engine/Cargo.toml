@@ -14,12 +14,12 @@ readme = "README.md"
 [dependencies]
 num-traits.workspace = true
 bytemuck = { version = "1.23", features = ["derive"] }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "98a994a73132397a0ead6a3ce7228627ecd7a9be", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "bc06d5c78a12a97ccef36a339779cdf675d3d9b9", default-features = false }
 anyhow = "1"
 futures-channel = "0.3"
 wgpu.workspace = true
 web-time.workspace = true
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "e668bb2d8af57ca445725d2daa02f24169d3c2a4" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "326dd6c609655a4348fad16337dad30923aa0482" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nalgebra = "0.35.0"
