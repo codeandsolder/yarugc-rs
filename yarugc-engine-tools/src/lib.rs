@@ -57,8 +57,8 @@ mod tests {
             arena::{PatchAnchor, PatchArena, PatchLayout},
             cut,
             regional::{
-                RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile,
-                RegionalUpdate,
+                Regeneration, RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface,
+                RegionalTile, RegionalUpdate,
             },
         },
     };
@@ -1437,10 +1437,12 @@ mod tests {
                     device,
                     &mut encoder,
                     &submission,
-                    &[[160, 160], [u32::MAX, 0]],
-                    16,
-                    &staging,
-                    0
+                    Regeneration {
+                        origins: &[[160, 160], [u32::MAX, 0]],
+                        spacing_ticks: 16,
+                        staging: &staging,
+                        offset: 0
+                    }
                 )
                 .is_err(),
             "invalid second page rejected before any batch"
@@ -1449,10 +1451,12 @@ mod tests {
             device,
             &mut encoder,
             &submission,
-            &[[160, 160], [320, 160], [1600, 160]],
-            16,
-            &staging,
-            0,
+            Regeneration {
+                origins: &[[160, 160], [320, 160], [1600, 160]],
+                spacing_ticks: 16,
+                staging: &staging,
+                offset: 0,
+            },
         )?;
         let _ = submission.submit(queue, encoder);
         let after =

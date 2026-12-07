@@ -136,6 +136,19 @@ pub struct RegionalConfig {
     pub dry_depth: f32,
 }
 
+/// Canonical lattice pages and their contiguous GPU destination.
+#[derive(Clone, Copy, Debug)]
+pub struct Regeneration<'a> {
+    /// Chart-space page origins in sixteenths of a metre.
+    pub origins: &'a [[u32; 2]],
+    /// Sample spacing in chart ticks.
+    pub spacing_ticks: u32,
+    /// Destination buffer with copy destination usage.
+    pub staging: &'a wgpu::Buffer,
+    /// Destination byte offset.
+    pub offset: u64,
+}
+
 /// Independent source transfer and derived geometry work counters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RegionalUpdate {
@@ -610,11 +623,14 @@ impl RegionalSurface {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         submission: &Submission,
-        origins: &[[u32; 2]],
-        spacing_ticks: u32,
-        staging: &wgpu::Buffer,
-        offset: u64,
+        request: Regeneration<'_>,
     ) -> Result<()> {
+        let Regeneration {
+            origins,
+            spacing_ticks,
+            staging,
+            offset,
+        } = request;
         let stride = u64::from(self.terrain.samples_per_slot()) * size_of::<TerrainSample>() as u64;
         let size = u64::try_from(origins.len())?
             .checked_mul(stride)

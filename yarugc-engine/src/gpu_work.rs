@@ -227,6 +227,7 @@ impl ReadReservations {
         if !readers.iter().any(|stamp| stamp.same_recording(submission)) {
             readers.push(submission.stamp());
         }
+        drop(readers);
         Ok(())
     }
 
