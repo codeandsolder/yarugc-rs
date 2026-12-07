@@ -24,7 +24,7 @@ pub(super) struct PixelRect {
 }
 
 impl PixelRect {
-    fn tile_ranges(self) -> (Range<u32>, Range<u32>) {
+    const fn tile_ranges(self) -> (Range<u32>, Range<u32>) {
         (
             (self.x / TILE_SIZE)..(self.x + self.width).div_ceil(TILE_SIZE),
             (self.y / TILE_SIZE)..(self.y + self.height).div_ceil(TILE_SIZE),
@@ -153,7 +153,7 @@ impl DamageGrid {
             return Ok(());
         };
         let (columns, rows) = rect.tile_ranges();
-        for row in rows.clone() {
+        for row in rows {
             for column in columns.clone() {
                 self.tiles[row as usize * self.columns + column as usize].append(&vertices)?;
             }

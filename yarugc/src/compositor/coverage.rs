@@ -98,87 +98,98 @@ impl Coverage {
             return Self::Rects(Vec::new());
         }
 
-        let mut regions = Vec::<Region>::new();
-        let mut previous = Vec::<usize>::new();
-        let mut current = Vec::<usize>::new();
-        let pixel_x = |x: u32| x.saturating_mul(step).min(width);
-        let pixel_y = |y: u32| y.saturating_mul(step).min(height);
-        let area = u64::from(width) * u64::from(height);
-        let mut covered = 0_u64;
-
-        for y in 0..rows {
-            let mut row_sum = 0_i32;
-            for x in 0..cols {
-                let i = index(x, y);
-                row_sum += grid[i];
-                grid[i] = row_sum + if y == 0 { 0 } else { grid[i - stride] };
-            }
-            current.clear();
-            let mut prior = 0;
-            let mut x = 0;
-            while x < cols {
-                if grid[index(x, y)] == 0 {
-                    x += 1;
-                    continue;
-                }
-                let x0 = x;
-                while x < cols && grid[index(x, y)] != 0 {
-                    x += 1;
-                }
-                let x1 = x;
-                covered +=
-                    u64::from(pixel_x(x1) - pixel_x(x0)) * u64::from(pixel_y(y + 1) - pixel_y(y));
-                while prior < previous.len() && regions[previous[prior]].x0 < x0 {
-                    prior += 1;
-                }
-                let region = if let Some(&i) = previous.get(prior)
-                    && regions[i].x0 == x0
-                    && regions[i].x1 == x1
-                {
-                    regions[i].y1 = y + 1;
-                    i
-                } else {
-                    if regions.try_reserve(1).is_err() {
-                        return Self::Full;
-                    }
-                    regions.push(Region {
-                        x0,
-                        x1,
-                        y0: y,
-                        y1: y + 1,
-                    });
-                    regions.len() - 1
-                };
-                if current.try_reserve(1).is_err() {
-                    return Self::Full;
-                }
-                current.push(region);
-                // No advantage if the saved source pixels cannot even pay for
-                // the six vertices per region. Full coverage is always correct.
-                if covered.saturating_add(regions.len() as u64 * 6) >= area {
-                    return Self::Full;
-                }
-            }
-            std::mem::swap(&mut previous, &mut current);
-        }
-
-        // Coordinates are at most the u32 texture extent; conversion is exact.
-        let normalized_x = |x| f64::from(pixel_x(x)) / f64::from(width);
-        let normalized_y = |y| f64::from(pixel_y(y)) / f64::from(height);
-        let mut rects = Vec::new();
-        if rects.try_reserve_exact(regions.len()).is_err() {
-            return Self::Full;
-        }
-        rects.extend(regions.into_iter().map(|r| {
-            Rect::new(
-                normalized_x(r.x0),
-                normalized_y(r.y0),
-                normalized_x(r.x1),
-                normalized_y(r.y1),
-            )
-        }));
-        Self::Rects(rects)
+        scan_grid([width, height], step, [cols, rows], grid)
     }
+}
+
+fn scan_grid(
+    [width, height]: [u32; 2],
+    step: u32,
+    [cols, rows]: [u32; 2],
+    mut grid: Vec<i32>,
+) -> Coverage {
+    let stride = cols as usize + 1;
+    let index = |x: u32, y: u32| y as usize * stride + x as usize;
+    let mut regions = Vec::<Region>::new();
+    let mut previous = Vec::<usize>::new();
+    let mut current = Vec::<usize>::new();
+    let pixel_x = |x: u32| x.saturating_mul(step).min(width);
+    let pixel_y = |y: u32| y.saturating_mul(step).min(height);
+    let area = u64::from(width) * u64::from(height);
+    let mut covered = 0_u64;
+
+    for y in 0..rows {
+        let mut row_sum = 0_i32;
+        for x in 0..cols {
+            let i = index(x, y);
+            row_sum += grid[i];
+            grid[i] = row_sum + if y == 0 { 0 } else { grid[i - stride] };
+        }
+        current.clear();
+        let mut prior = 0;
+        let mut x = 0;
+        while x < cols {
+            if grid[index(x, y)] == 0 {
+                x += 1;
+                continue;
+            }
+            let x0 = x;
+            while x < cols && grid[index(x, y)] != 0 {
+                x += 1;
+            }
+            let x1 = x;
+            covered +=
+                u64::from(pixel_x(x1) - pixel_x(x0)) * u64::from(pixel_y(y + 1) - pixel_y(y));
+            while prior < previous.len() && regions[previous[prior]].x0 < x0 {
+                prior += 1;
+            }
+            let region = if let Some(&i) = previous.get(prior)
+                && regions[i].x0 == x0
+                && regions[i].x1 == x1
+            {
+                regions[i].y1 = y + 1;
+                i
+            } else {
+                if regions.try_reserve(1).is_err() {
+                    return Coverage::Full;
+                }
+                regions.push(Region {
+                    x0,
+                    x1,
+                    y0: y,
+                    y1: y + 1,
+                });
+                regions.len() - 1
+            };
+            if current.try_reserve(1).is_err() {
+                return Coverage::Full;
+            }
+            current.push(region);
+            // No advantage if the saved source pixels cannot even pay for
+            // the six vertices per region. Full coverage is always correct.
+            if covered.saturating_add(regions.len() as u64 * 6) >= area {
+                return Coverage::Full;
+            }
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+
+    // Coordinates are at most the u32 texture extent; conversion is exact.
+    let normalized_x = |x| f64::from(pixel_x(x)) / f64::from(width);
+    let normalized_y = |y| f64::from(pixel_y(y)) / f64::from(height);
+    let mut rects = Vec::new();
+    if rects.try_reserve_exact(regions.len()).is_err() {
+        return Coverage::Full;
+    }
+    rects.extend(regions.into_iter().map(|r| {
+        Rect::new(
+            normalized_x(r.x0),
+            normalized_y(r.y0),
+            normalized_x(r.x1),
+            normalized_y(r.y1),
+        )
+    }));
+    Coverage::Rects(rects)
 }
 
 #[cfg(test)]
@@ -203,7 +214,7 @@ mod tests {
         }
         let area = rects.iter().map(Rect::area).sum::<f64>();
         assert!(
-            (area * 10_000.0 - (12.0 * 12.0 * 2.0 - 7.0 * 7.0)).abs() < 1e-8,
+            area.mul_add(10_000.0, -239.0).abs() < 1e-8,
             "overlap union includes exactly the filter guard"
         );
         for p in [(0.091, 0.091), (0.259, 0.259), (0.151, 0.151)] {
