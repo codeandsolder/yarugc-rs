@@ -3,7 +3,7 @@
 
 //! Root voxel envelope: reject holes without visiting original triangles.
 use super::{Geometry, Matrix, Result, benchmark, cases, direct_settings, pose, sample};
-use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, QuerySettings,
 };
@@ -69,11 +69,14 @@ fn clusters(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             transforms: [0, i],
         })
         .collect::<Vec<_>>();
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("cluster-local partial mesh overlap"),
-        contents: bytemuck::cast_slice(&poses),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("cluster-local partial mesh overlap"),
+            contents: bytemuck::cast_slice(&poses),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let settings = direct_settings(Midphase::VoxelBvh);
     let plain = catalog.queries(device, &matrices, &pairs, settings)?;
     let clustered = catalog.queries(
@@ -121,11 +124,14 @@ pub(super) fn check(
         &geometry.iter().map(Geometry::source).collect::<Vec<_>>(),
     )?;
     let (poses, pairs) = hole_cases()?;
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("sparse root envelope poses"),
-        contents: bytemuck::cast_slice(&poses),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("sparse root envelope poses"),
+            contents: bytemuck::cast_slice(&poses),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let settings = QuerySettings {
         domain: Domain::Surface,
         dispatch: CandidateDispatch::Compact,

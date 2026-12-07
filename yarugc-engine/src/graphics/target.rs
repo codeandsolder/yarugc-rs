@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::{FrameReconstruction, GraphicsSettings, TemporalTuning};
 use crate::{
-    gpu_work::Submission,
+    gpu_work::Recording,
     scene::{SceneAttachments, SceneConfig},
 };
 
@@ -17,12 +17,12 @@ use crate::{
 /// chooses whether to retain depth for a separate motion pass or write motion
 /// metadata in the scene pass itself.
 #[derive(Debug)]
-pub struct SceneTarget {
+pub struct SceneTarget<M: Copy = ()> {
     attachments: SceneAttachments,
-    reconstruction: FrameReconstruction,
+    reconstruction: FrameReconstruction<M>,
 }
 
-impl SceneTarget {
+impl<M: Copy> SceneTarget<M> {
     /// Allocate the paired resources, using the scene color format and extent.
     ///
     /// The caller still selects a configuration supported by the device.
@@ -62,7 +62,7 @@ impl SceneTarget {
 
     /// Current scene/output views, metadata and jitter.
     #[must_use = "Use reconstruction metadata corresponding to this scene."]
-    pub const fn reconstruction(&self) -> &FrameReconstruction {
+    pub const fn reconstruction(&self) -> &FrameReconstruction<M> {
         &self.reconstruction
     }
 
@@ -104,11 +104,11 @@ impl SceneTarget {
     /// Rejects overlapping reconstruction recordings.
     pub fn encode<'a>(
         &'a mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        device: &wgpu::Device,
+        encoder: &mut Recording,
+        metadata: M,
     ) -> Result<&'a wgpu::TextureView> {
-        Ok(self.reconstruction.encode(queue, encoder, submission)?)
+        Ok(self.reconstruction.encode(device, encoder, metadata)?)
     }
 
     /// Discard temporal history and reset the jitter sequence.

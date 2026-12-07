@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     geometry::SurfaceVertex,
-    gpu_work::{GpuContext, Submission, SubmissionStamp, SubmissionState},
+    gpu_work::{GpuContext, Recording, SubmissionStamp, SubmissionState},
     kernel::Kernel,
 };
 use anyhow::{Context, Result, ensure};
@@ -384,13 +384,12 @@ impl RegionalSurface {
     pub fn encode(
         &mut self,
         gpu: GpuContext<'_>,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         arena: &mut PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
     ) -> Result<RegionalUpdate> {
         let prepared = self.prepare(arena, tiles)?;
-        self.encode_prepared(gpu, encoder, submission, arena, tiles, prepared)
+        self.encode_prepared(gpu, encoder, arena, tiles, prepared)
     }
 
     /// Fork a published regional cut with the same plan used for all
@@ -401,8 +400,7 @@ impl RegionalSurface {
     pub fn fork(
         &mut self,
         gpu: GpuContext<'_>,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         anchor_layout: &wgpu::BindGroupLayout,
         arena: &PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
@@ -416,24 +414,22 @@ impl RegionalSurface {
             .collect::<HashSet<_>>();
         let (mut next, copies) = arena.fork_plan(
             gpu.device,
-            encoder,
+            encoder.encoder(),
             anchor_layout,
             &prepared.sources,
             &rewritten,
         )?;
-        let mut stats =
-            self.encode_prepared(gpu, encoder, submission, &mut next, tiles, prepared)?;
+        let mut stats = self.encode_prepared(gpu, encoder, &mut next, tiles, prepared)?;
         stats.uploads.copies = copies;
-        next.record_sources(submission);
-        self.recording = Some(submission.stamp());
+        next.record_sources(encoder.submission());
+        self.recording = Some(encoder.submission().stamp());
         Ok((next, stats))
     }
 
     fn encode_prepared(
         &mut self,
         gpu: GpuContext<'_>,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         arena: &mut PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
         prepared: PreparedCut<'_>,
@@ -451,8 +447,8 @@ impl RegionalSurface {
             })
             .collect::<Vec<_>>();
         changed.sort_unstable_by_key(|tile| tile.slot);
-        self.refine_changed(gpu.device, encoder, submission, &changed)?;
-        self.encode_cut(gpu.device, encoder, tiles, &dirty, arena)?;
+        self.refine_changed(gpu.device, encoder, &changed)?;
+        self.encode_cut(gpu.device, encoder.encoder(), tiles, &dirty, arena)?;
         let uploads = arena.upload_raw(
             gpu.queue,
             plan,
@@ -466,8 +462,8 @@ impl RegionalSurface {
         if dirty.stitch.is_empty() && dirty.weld.is_empty() {
             self.recording = None;
         } else {
-            arena.record_sources(submission);
-            self.recording = Some(submission.stamp());
+            arena.record_sources(encoder.submission());
+            self.recording = Some(encoder.submission().stamp());
         }
         let boundary = u64::try_from(Perimeter::new(self.config.grid).len())?;
         Ok(RegionalUpdate {
@@ -492,8 +488,7 @@ impl RegionalSurface {
     fn refine_changed(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         changed: &[&RegionalTile<'_>],
     ) -> Result<()> {
         if changed.is_empty() {
@@ -520,11 +515,10 @@ impl RegionalSurface {
                 .iter()
                 .map(|tile| bytemuck::cast_slice(tile.source.points())),
         )?;
-        self.terrain
-            .encode_points(device, encoder, submission, &requests)?;
+        self.terrain.encode_points(device, encoder, &requests)?;
         self.refine.encode(
             device,
-            encoder,
+            encoder.encoder(),
             "refine paired surface",
             &[&self.raw, self.terrain.samples(), &points, &slots],
             self.groups(requests.len())?,
@@ -621,8 +615,7 @@ impl RegionalSurface {
     pub fn regenerate(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         request: Regeneration<'_>,
     ) -> Result<()> {
         let Regeneration {
@@ -667,9 +660,8 @@ impl RegionalSurface {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            self.terrain
-                .encode(device, encoder, submission, &requests)?;
-            encoder.copy_buffer_to_buffer(
+            self.terrain.encode(device, encoder, &requests)?;
+            encoder.encoder().copy_buffer_to_buffer(
                 self.terrain.samples(),
                 u64::from(base) * stride,
                 staging,

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! GPU-only, independently timestamped presentation poses.
-use super::{PhysicsGpu, RigidBody};
+use super::RigidBody;
 use crate::terrain::{Kernel, invalid};
 use crate::{
-    gpu_work::{ReadReservations, RecordedValue, Submission},
+    gpu_work::{RecordedValue, Recording, StorageAccess, TrackedStorage},
     readback::RecordedReadback,
 };
 use std::io;
@@ -55,66 +55,36 @@ struct Sample {
 
 const _: () = assert!(size_of::<Sample>() == 48, "presentation history ABI");
 
-/// Authoritative body storage consumed by a presentation capture.
-#[derive(Clone, Copy, Debug)]
-pub enum PresentationSource<'a> {
-    /// Engine-owned body storage with explicit read reservations.
-    Physics(&'a PhysicsGpu),
-    /// External body storage whose owner guarantees command ordering.
-    External(&'a wgpu::Buffer),
-}
-
-impl PresentationSource<'_> {
-    const fn buffer(&self) -> &wgpu::Buffer {
-        match self {
-            Self::Physics(physics) => physics.states(),
-            Self::External(buffer) => buffer,
-        }
-    }
-
-    fn reserve(&self, submission: &Submission) -> io::Result<()> {
-        match self {
-            Self::Physics(physics) => physics.reserve_states(submission),
-            Self::External(_) => Ok(()),
-        }
-    }
-}
-
 /// Two compact resident pose snapshots and a GPU-interpolated render pose buffer.
 #[derive(Debug)]
 pub struct PresentationHistory {
     pipeline: Kernel,
     capture_pipeline: Kernel,
     capture_bindings: [wgpu::BindGroup; 2],
-    source: wgpu::Buffer,
-    source_is_physics: bool,
-    states: [wgpu::Buffer; 2],
-    state_readers: [ReadReservations; 2],
-    poses: wgpu::Buffer,
+    source: TrackedStorage,
+    states: [TrackedStorage; 2],
+    poses: TrackedStorage,
     count: u32,
     history: RecordedValue<Option<[usize; 2]>>,
-    pose_ready: RecordedValue<bool>,
-    pose_readers: ReadReservations,
 }
 
 impl PresentationHistory {
     /// Allocate two compact snapshots and a separate render pose buffer.
-    /// The source identity must be supplied again at capture time.
+    /// Retains the shared source allocation and its access state.
     /// # Errors
     /// Rejects invalid storage buffers or unsupported sizes.
-    pub fn new(device: &wgpu::Device, source: PresentationSource<'_>) -> io::Result<Self> {
-        let source_is_physics = matches!(source, PresentationSource::Physics(_));
-        let source = source.buffer();
+    pub fn new(device: &wgpu::Device, source: &TrackedStorage) -> io::Result<Self> {
+        let buffer = source.buffer();
         let limits = device.limits();
         let stride = size_of::<RigidBody>() as u64;
-        let count = u32::try_from(source.size() / stride).map_err(io::Error::other)?;
+        let count = u32::try_from(buffer.size() / stride).map_err(io::Error::other)?;
         let limit = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
         if count == 0
-            || !source.usage().contains(wgpu::BufferUsages::STORAGE)
-            || !source.size().is_multiple_of(stride)
-            || source.size() > limit
+            || !buffer.usage().contains(wgpu::BufferUsages::STORAGE)
+            || !buffer.size().is_multiple_of(stride)
+            || buffer.size() > limit
             || count.div_ceil(64) > limits.max_compute_workgroups_per_dimension
         {
             return Err(invalid("invalid presentation body storage"));
@@ -122,21 +92,27 @@ impl PresentationHistory {
         let bytes = u64::from(count) * size_of::<RenderPose>() as u64;
         let sample_bytes = u64::from(count) * size_of::<Sample>() as u64;
         let states = std::array::from_fn(|_| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("timestamped physics state on GPU"),
-                size: sample_bytes,
-                usage: wgpu::BufferUsages::STORAGE,
+            TrackedStorage::allocate(
+                device,
+                &wgpu::BufferDescriptor {
+                    label: Some("timestamped physics state on GPU"),
+                    size: sample_bytes,
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                },
+            )
+        });
+        let poses = TrackedStorage::allocate(
+            device,
+            &wgpu::BufferDescriptor {
+                label: Some("interpolated vessel render poses"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
-            })
-        });
-        let poses = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("interpolated vessel render poses"),
-            size: bytes,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::VERTEX
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+            },
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("compact presentation history"),
             source: wgpu::ShaderSource::Wgsl(
@@ -159,12 +135,12 @@ impl PresentationHistory {
             capture_pipeline.bind_numbered(
                 device,
                 "presentation snapshot A",
-                &[(4, source), (5, &states[0])],
+                &[(4, buffer), (5, states[0].buffer())],
             ),
             capture_pipeline.bind_numbered(
                 device,
                 "presentation snapshot B",
-                &[(4, source), (5, &states[1])],
+                &[(4, buffer), (5, states[1].buffer())],
             ),
         ];
         let pipeline = Kernel::from_module(
@@ -179,14 +155,10 @@ impl PresentationHistory {
             capture_pipeline,
             capture_bindings,
             source: source.clone(),
-            source_is_physics,
             states,
-            state_readers: std::array::from_fn(|_| ReadReservations::default()),
             poses,
             count,
             history: RecordedValue::new(None),
-            pose_ready: RecordedValue::new(false),
-            pose_readers: ReadReservations::default(),
         })
     }
 
@@ -196,33 +168,31 @@ impl PresentationHistory {
     /// The actual per-body completed time is retained, including stopped bodies.
     ///
     /// # Errors
-    /// Rejects a different source, pending body writes or overlapping history access.
-    pub fn capture(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
-        source: PresentationSource<'_>,
-    ) -> io::Result<()> {
-        if source.buffer() != &self.source
-            || matches!(source, PresentationSource::Physics(_)) != self.source_is_physics
-        {
-            return Err(invalid("presentation source changed"));
-        }
+    /// Rejects pending body writes or overlapping history access.
+    pub fn capture(&mut self, encoder: &mut Recording) -> io::Result<()> {
         let current = self
             .history
-            .available(Some(submission))?
+            .available(Some(encoder.submission()))?
             .map(|pair| pair[1]);
         let index = current.map_or(0, |current| 1 - current);
-        self.state_readers[index].prepare_write(submission)?;
-        source.reserve(submission)?;
-        self.capture_pipeline.dispatch(
-            encoder,
-            "capture compact presentation state",
-            &self.capture_bindings[index],
-            [self.count.div_ceil(64), 1, 1],
+        encoder.encode_storage(
+            &[
+                StorageAccess::Read(&self.source),
+                StorageAccess::Write(&self.states[index]),
+            ],
+            |raw| {
+                self.capture_pipeline.dispatch(
+                    raw,
+                    "capture compact presentation state",
+                    &self.capture_bindings[index],
+                    [self.count.div_ceil(64), 1, 1],
+                );
+            },
+        )?;
+        self.history.record(
+            encoder.submission(),
+            Some([current.unwrap_or(index), index]),
         );
-        self.history
-            .record(submission, Some([current.unwrap_or(index), index]));
         Ok(())
     }
 
@@ -235,10 +205,9 @@ impl PresentationHistory {
     /// Rejects requests before the first capture, invalid fractions or
     /// conflicting pending reads and writes.
     pub fn interpolate(
-        &mut self,
+        &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         time: PresentationTime,
     ) -> io::Result<()> {
         if !(0.0..1.0).contains(&time.fraction) {
@@ -246,12 +215,8 @@ impl PresentationHistory {
         }
         let [previous, current] = self
             .history
-            .available(Some(submission))?
+            .available(Some(encoder.submission()))?
             .ok_or_else(|| invalid("no presentation history"))?;
-        self.pose_ready.available(Some(submission))?;
-        self.pose_readers.prepare_write(submission)?;
-        self.state_readers[previous].reserve(submission)?;
-        self.state_readers[current].reserve(submission)?;
         let [lo0, lo1, lo2, lo3, hi0, hi1, hi2, hi3] = time.tick.to_le_bytes();
         let query = Query {
             time: [
@@ -266,19 +231,31 @@ impl PresentationHistory {
             contents: bytemuck::bytes_of(&query),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        self.pipeline.encode(
+        let bind = self.pipeline.bind(
             device,
-            encoder,
             "sample presentation time",
             &[
-                &self.states[previous],
-                &self.states[current],
-                &self.poses,
+                self.states[previous].buffer(),
+                self.states[current].buffer(),
+                self.poses.buffer(),
                 &uniform,
             ],
-            [self.count.div_ceil(64), 1, 1],
         )?;
-        self.pose_ready.record(submission, true);
+        encoder.encode_storage(
+            &[
+                StorageAccess::Read(&self.states[previous]),
+                StorageAccess::Read(&self.states[current]),
+                StorageAccess::Write(&self.poses),
+            ],
+            |raw| {
+                self.pipeline.dispatch(
+                    raw,
+                    "sample presentation time",
+                    &bind,
+                    [self.count.div_ceil(64), 1, 1],
+                );
+            },
+        )?;
         Ok(())
     }
 
@@ -286,23 +263,13 @@ impl PresentationHistory {
     /// the interpolated output and driver allocation overhead.
     #[must_use = "Account for presentation history storage"]
     pub fn history_bytes(&self) -> u64 {
-        self.states[0].size() + self.states[1].size()
+        self.states[0].buffer().size() + self.states[1].buffer().size()
     }
 
     #[must_use = "Bind the interpolated GPU poses in the renderer"]
     /// Resident interpolated poses for rendering. Reserve before actual reads.
-    pub const fn poses(&self) -> &wgpu::Buffer {
+    pub const fn poses(&self) -> &TrackedStorage {
         &self.poses
-    }
-
-    /// Reserve the interpolated pose for a rendering or readback recording.
-    /// # Errors
-    /// Rejects uninitialized poses and unrelated pending interpolation.
-    pub fn reserve_poses(&self, submission: &Submission) -> io::Result<()> {
-        if !self.pose_ready.available(Some(submission))? {
-            return Err(invalid("no interpolated poses"));
-        }
-        self.pose_readers.reserve(submission)
     }
 
     /// Optional diagnostic readback; rendering binds poses directly.
@@ -311,16 +278,15 @@ impl PresentationHistory {
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> io::Result<RecordedReadback<RenderPose>> {
-        self.reserve_poses(submission)?;
+        self.poses.reserve_read(encoder)?;
         Ok(RecordedReadback::copy(
             device,
             encoder,
-            &self.poses,
+            self.poses.buffer(),
             0,
-            self.poses.size(),
+            self.poses.buffer().size(),
         ))
     }
 }

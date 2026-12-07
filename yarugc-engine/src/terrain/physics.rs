@@ -13,7 +13,7 @@ mod body_pairs;
 mod static_scene;
 use super::{GridProjection, Kernel, TerrainRequest, invalid, storage};
 use crate::{
-    gpu_work::{ReadReservations, RecordedValue, Submission},
+    gpu_work::{RecordedValue, Recording, StorageAccess, Submission, TrackedStorage},
     readback::RecordedReadback,
 };
 pub use articulation::{
@@ -315,7 +315,7 @@ pub struct PhysicsGpu {
     static_scene: StaticScene,
     sphere_eligible: bool,
     body_pairs: Option<body_pairs::BodyPairs>,
-    bodies: wgpu::Buffer,
+    bodies: TrackedStorage,
     shapes: wgpu::Buffer,
     empty_contacts: wgpu::Buffer,
     materials: wgpu::Buffer,
@@ -324,7 +324,6 @@ pub struct PhysicsGpu {
     request: TerrainRequest,
     params: StepConfig,
     clock: RecordedValue<u64>,
-    readers: ReadReservations,
     hz: u32,
 }
 
@@ -410,7 +409,7 @@ impl PhysicsGpu {
             static_scene: StaticScene::new(device, &[])?,
             sphere_eligible: body_pairs::eligible(bodies, shapes),
             body_pairs: None,
-            bodies: states,
+            bodies: TrackedStorage::from_initialized(states),
             shapes: storage(
                 device,
                 "compound ellipsoid shapes",
@@ -428,7 +427,6 @@ impl PhysicsGpu {
             request,
             params,
             clock: RecordedValue::new(config.initial_tick),
-            readers: ReadReservations::default(),
             hz: config.hz,
         })
     }
@@ -465,17 +463,16 @@ impl PhysicsGpu {
     pub fn encode_joint_drive(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         index: usize,
         drive: JointDrive,
     ) -> io::Result<()> {
-        let tick = self.clock.available(Some(submission))?;
+        let tick = self.clock.available(Some(encoder.submission()))?;
         self.articulation
             .as_ref()
             .ok_or_else(|| invalid("independent physics has no joints"))?
-            .drive(device, encoder, index, drive)?;
-        self.clock.record(submission, tick);
+            .drive(device, encoder.encoder(), index, drive)?;
+        self.clock.record(encoder.submission(), tick);
         Ok(())
     }
 
@@ -492,20 +489,12 @@ impl PhysicsGpu {
     }
 
     /// Bind state directly to a GPU rendering or telemetry kernel.
-    /// Call `reserve_states` before encoding actual reads.
+    /// Reserve accesses before encoding the actual render or compute pass.
+    /// External writers must preserve the body ABI and completed tick; only
+    /// integration advances the physics clock.
     #[must_use = "Use the authoritative GPU body state buffer"]
-    pub const fn states(&self) -> &wgpu::Buffer {
+    pub const fn states(&self) -> &TrackedStorage {
         &self.bodies
-    }
-
-    /// Reserve authoritative body storage for an actual GPU read.
-    ///
-    /// Call before encoding a consumer of a previously cached bind group.
-    /// # Errors
-    /// Rejects unrelated pending physics writes.
-    pub fn reserve_states(&self, submission: &Submission) -> io::Result<()> {
-        self.clock.available(Some(submission))?;
-        self.readers.reserve(submission)
     }
 
     /// Share immutable compound ellipsoid data with diagnostics and rendering.
@@ -528,7 +517,7 @@ impl PhysicsGpu {
         }
         self.body_pairs = Some(body_pairs::BodyPairs::new(
             device,
-            &self.bodies,
+            self.bodies.buffer(),
             &self.shapes,
             self.params.count,
             self.sphere_eligible && self.articulation.is_none(),
@@ -581,12 +570,11 @@ impl PhysicsGpu {
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
     ) -> io::Result<()> {
-        self.encode_batch(device, encoder, submission, terrain, batch, None)
+        self.encode_batch(device, encoder, terrain, batch, None)
     }
 
     /// Number of collider entries per body per integrated tick in the
@@ -607,8 +595,7 @@ impl PhysicsGpu {
     pub fn encode_contacts(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
     ) -> io::Result<RecordedReadback<ContactEvent>> {
@@ -634,22 +621,21 @@ impl PhysicsGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        self.encode_batch(device, encoder, submission, terrain, batch, Some(&contacts))?;
+        self.encode_batch(device, encoder, terrain, batch, Some(&contacts))?;
         Ok(RecordedReadback::copy(device, encoder, &contacts, 0, size))
     }
 
     fn encode_batch(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
         contacts: Option<&wgpu::Buffer>,
     ) -> io::Result<()> {
         if terrain.samples() != &self.terrain
             || batch.hz != self.hz
-            || batch.start_tick != self.clock.available(Some(submission))?
+            || batch.start_tick != self.clock.available(Some(encoder.submission()))?
             || !(1..=1024).contains(&batch.steps)
         {
             return Err(invalid("invalid physics batch or stale terrain slot"));
@@ -658,8 +644,7 @@ impl PhysicsGpu {
             .start_tick
             .checked_add(u64::from(batch.steps))
             .ok_or_else(|| invalid("physics tick overflow"))?;
-        self.readers.prepare_write(submission)?;
-        terrain.reserve_grid(self.request, submission)?;
+        terrain.reserve_grid(self.request, encoder.submission())?;
         let params = StepConfig {
             steps: if self.body_pairs.is_some() {
                 1
@@ -678,7 +663,7 @@ impl PhysicsGpu {
         });
         let buffers = [
             &self.terrain,
-            &self.bodies,
+            self.bodies.buffer(),
             &self.shapes,
             &uniform,
             contacts.unwrap_or(&self.empty_contacts),
@@ -706,15 +691,17 @@ impl PhysicsGpu {
                 [self.params.count.div_ceil(64), 1, 1],
             )
         };
-        if let Some(pairs) = &self.body_pairs {
-            for _ in 0..batch.steps {
-                kernel.dispatch(encoder, "advance one coupled physics tick", &bind, groups);
-                pairs.encode(encoder);
+        encoder.encode_storage(&[StorageAccess::ReadWrite(&self.bodies)], |raw| {
+            if let Some(pairs) = &self.body_pairs {
+                for _ in 0..batch.steps {
+                    kernel.dispatch(raw, "advance one coupled physics tick", &bind, groups);
+                    pairs.encode(raw);
+                }
+            } else {
+                kernel.dispatch(raw, "advance fixed physics ticks", &bind, groups);
             }
-        } else {
-            kernel.dispatch(encoder, "advance fixed physics ticks", &bind, groups);
-        }
-        self.clock.record(submission, end);
+        })?;
+        self.clock.record(encoder.submission(), end);
         Ok(())
     }
 
@@ -725,24 +712,21 @@ impl PhysicsGpu {
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> io::Result<RecordedReadback<RigidBody>> {
-        self.reserve_states(submission)?;
+        self.bodies.reserve_read(encoder)?;
         Ok(RecordedReadback::copy(
             device,
             encoder,
-            &self.bodies,
+            self.bodies.buffer(),
             0,
-            self.bodies.size(),
+            self.bodies.buffer().size(),
         ))
     }
 }
 
 mod presentation;
-pub use presentation::{
-    POSE_WGSL, PresentationHistory, PresentationSource, PresentationTime, RenderPose,
-};
+pub use presentation::{POSE_WGSL, PresentationHistory, PresentationTime, RenderPose};
 
 #[cfg(test)]
 mod uniform_tests {

@@ -19,8 +19,8 @@ use yarugc::ui::dpi::PhysicalPosition;
 use yarugc::ui::parley::fontique::{FallbackKey, Script};
 use yarugc::ui::peniko::Blob;
 use yarugc_engine::{
-    gpu_work::Submission,
-    graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
+    gpu_work::{GpuContext, Recording},
+    graphics::{COLOR_FORMAT, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
     inspection::{
         Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation, PickQuery,
     },
@@ -127,12 +127,11 @@ struct PanelFrame {
 impl Scene {
     fn encode_panels(
         &mut self,
-        queue: &wgpu::Queue,
+        gpu: GpuContext<'_>,
         meshes: &[Option<InspectionMesh>],
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut Recording,
         view: &wgpu::TextureView,
         frame: PanelFrame,
-        submission: &Submission,
     ) -> Result<(), JsValue> {
         for (i, panel) in self.panels.iter_mut().enumerate() {
             let index = frame.start + i;
@@ -140,13 +139,11 @@ impl Scene {
             let viewport = panel.render_viewport()?;
             if let Some(mesh) = mesh {
                 InspectionRenderer::prepare(
-                    queue,
+                    gpu.queue,
                     mesh,
                     InspectionFrame {
                         camera: frame.camera,
-                        previous: panel
-                            .previous
-                            .filter(|_| panel.scene.reconstruction().history_available()),
+                        previous: panel.scene.reconstruction().history(),
                         aspect: panel.viewport.aspect(),
                         jitter_ndc: panel.jitter(viewport),
                         color: PALETTE[index % PALETTE.len()],
@@ -158,7 +155,7 @@ impl Scene {
             {
                 let mut pass = panel
                     .scene
-                    .begin_with_motion(encoder, None)
+                    .begin_with_motion(encoder.encoder(), None)
                     .map_err(error)?;
                 if let Some(mesh) = mesh {
                     self.renderer.draw(&mut pass, mesh, viewport);
@@ -166,30 +163,39 @@ impl Scene {
             }
             panel
                 .scene
-                .encode(queue, encoder, submission)
+                .encode(gpu.device, encoder, frame.camera)
                 .map_err(error)?;
-            panel.previous = Some(frame.camera);
         }
+        let outputs = self
+            .panels
+            .iter()
+            .map(|panel| {
+                panel
+                    .scene
+                    .reconstruction()
+                    .output_index(Some(encoder))
+                    .map_err(error)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("inspection comparison presentation"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            for panel in &self.panels {
+            let mut pass = encoder
+                .encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("inspection comparison presentation"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(BACKGROUND),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            for (panel, index) in self.panels.iter().zip(outputs) {
                 panel.viewport.apply(&mut pass);
-                if let Some(binding) = panel
-                    .bindings
-                    .get(panel.scene.reconstruction().output_index())
-                {
+                if let Some(binding) = panel.bindings.get(index) {
                     self.presenter.draw(&mut pass, binding);
                 }
             }
@@ -276,7 +282,7 @@ fn create_scene(
     panels: u32,
 ) -> Result<Scene, JsValue> {
     let scene_config = SceneConfig {
-        color: FrameReconstruction::COLOR_FORMAT,
+        color: COLOR_FORMAT,
         depth: wgpu::TextureFormat::Depth24Plus,
         samples: graphics.samples,
         clear_color: BACKGROUND,
@@ -345,7 +351,7 @@ pub async fn create_viewport(
     let mut capabilities = GraphicsCapabilities::from_adapter(
         &adapter,
         &device,
-        FrameReconstruction::COLOR_FORMAT,
+        COLOR_FORMAT,
         wgpu::TextureFormat::Depth24Plus,
         &surface.get_capabilities(&adapter),
         true,
@@ -775,21 +781,24 @@ impl InspectionViewport {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let submission = Submission::default();
+        let mut recording = Recording::new(
+            self.device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let encoder = &mut recording;
         self.scene.encode_panels(
-            &self.queue,
+            GpuContext {
+                device: &self.device,
+                queue: &self.queue,
+            },
             &self.meshes,
-            &mut encoder,
+            encoder,
             &view,
             PanelFrame {
                 camera,
                 wireframe,
                 start,
             },
-            &submission,
         )?;
         if self.settings_open {
             self.settings.resize(output, scale);
@@ -798,12 +807,12 @@ impl InspectionViewport {
                     &self.adapter,
                     &self.device,
                     &self.queue,
-                    &mut encoder,
+                    encoder.encoder(),
                     &view,
                 )
                 .map_err(error)?;
         }
-        let _ = submission.submit(&self.queue, encoder);
+        let _ = recording.submit(&self.queue);
         self.queue.present(frame);
         self.record_presented(camera, start, state_bits, wireframe);
         Ok(self.scene.graphics.reconstruction.is_temporal() && self.scene.settle > 0)

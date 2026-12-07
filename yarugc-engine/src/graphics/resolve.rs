@@ -1,10 +1,8 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use wgpu::util::DeviceExt;
-
 use super::{GraphicsSettings, Reconstruction};
-use crate::gpu_work::{Submission, SubmissionStamp, SubmissionState};
+use crate::gpu_work::{RecordedValue, Recording, TrackedStorage};
 
 /// Configurable temporal history rejection and accumulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +26,7 @@ impl Default for TemporalTuning {
 }
 
 /// Invalid reconstruction configuration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ReconstructionError {
     /// Scene or output extent is empty, unsupported, or inconsistent with the mode.
     #[error("invalid reconstruction extent or scale")]
@@ -39,6 +37,12 @@ pub enum ReconstructionError {
     /// A previous resolve has not been submitted or discarded.
     #[error("previous reconstruction is still recording")]
     RecordingInProgress,
+    /// No resolved image is available in this recording or on the queue.
+    #[error("no resolved output available")]
+    NoOutput,
+    /// A frame parameter upload could not be recorded.
+    #[error(transparent)]
+    Upload(#[from] std::io::Error),
 }
 
 #[derive(Debug)]
@@ -86,19 +90,43 @@ struct ResolveParams {
     temporal: [f32; 4],
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ResolvedFrame<M> {
+    index: usize,
+    next_jitter: u32,
+    epoch: u64,
+    metadata: M,
+}
+
 #[derive(Debug)]
-struct Resolve {
+struct Resolve<M> {
     pipeline: wgpu::RenderPipeline,
-    params: wgpu::Buffer,
+    params: TrackedStorage,
     bindings: Vec<wgpu::BindGroup>,
     color: Vec<Target>,
     depth: Vec<Target>,
     motion: Option<Target>,
-    next: usize,
-    valid: bool,
-    frame: u32,
-    pending: Option<SubmissionStamp>,
+    frame: RecordedValue<Option<ResolvedFrame<M>>>,
+    epoch: u64,
 }
+
+impl<M: Copy> Resolve<M> {
+    fn history(&self) -> Option<ResolvedFrame<M>> {
+        self.motion.as_ref()?;
+        self.frame
+            .available(None)
+            .ok()
+            .flatten()
+            .filter(|frame| frame.epoch == self.epoch)
+    }
+}
+
+/// Linear HDR color format of the scene and resolved output.
+pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Unfilterable full-precision reprojection metadata.
+pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// Positive linear depth in output-resolution temporal history.
+pub const HISTORY_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 /// Persistent, host-device scene reconstruction prior to UI composition.
 ///
@@ -120,25 +148,20 @@ struct Resolve {
 /// jitter the UI, motion coordinates, or projection used for input picking.
 ///
 /// Encode once per rendered frame, then submit before calling encode again.
+/// The host metadata, history image index and jitter advance together only
+/// on submission. Abandoned recordings retain the prior submitted history.
 /// Reallocate on extent/format/mode changes; invalidate history on camera cuts,
 /// origin discontinuities or other events that invalidate reprojection.
 #[derive(Debug)]
-pub struct FrameReconstruction {
+pub struct FrameReconstruction<M: Copy = ()> {
     scene: Target,
-    resolve: Option<Resolve>,
+    resolve: Option<Resolve<M>>,
     source: [u32; 2],
     output: [u32; 2],
     tuning: TemporalTuning,
 }
 
-impl FrameReconstruction {
-    /// Linear HDR color format of the scene and resolved output.
-    pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-    /// Unfilterable full-precision reprojection metadata.
-    pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
-    /// Positive linear depth in output-resolution temporal history.
-    pub const HISTORY_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-
+impl<M: Copy> FrameReconstruction<M> {
     /// Allocate persistent reconstruction resources on the host's device.
     ///
     /// The caller must select supported format capabilities and scene sample
@@ -152,7 +175,7 @@ impl FrameReconstruction {
         settings: GraphicsSettings,
         tuning: TemporalTuning,
     ) -> Result<Self, ReconstructionError> {
-        Self::with_format(device, output, settings, tuning, Self::COLOR_FORMAT)
+        Self::with_format(device, output, settings, tuning, COLOR_FORMAT)
     }
 
     /// Reconstruct an existing host scene color format. Sampling and render
@@ -226,26 +249,23 @@ impl FrameReconstruction {
             .as_ref()
             .filter(|r| r.motion.is_some())
             .map_or([0.0; 2], |r| {
-                jitter(if self.history_available() { r.frame } else { 0 })
+                jitter(r.history().map_or(0, |frame| frame.next_jitter))
             })
     }
 
-    /// Whether the previous temporal output is available to this frame.
-    #[must_use = "Use matching submitted camera metadata for history reprojection"]
-    pub fn history_available(&self) -> bool {
-        self.resolve.as_ref().is_some_and(|r| {
-            r.valid
-                && r.pending
-                    .as_ref()
-                    .is_some_and(SubmissionStamp::is_submitted)
-        })
+    /// Host metadata belonging to the usable submitted temporal image.
+    /// No other frame may use a still-recording resolve as history.
+    #[must_use = "Use the metadata from the actual submitted temporal image"]
+    pub fn history(&self) -> Option<M> {
+        self.resolve.as_ref()?.history().map(|frame| frame.metadata)
     }
 
-    /// Invalidate all temporal accumulation, including the jitter sequence.
+    /// Invalidate temporal accumulation and restart the jitter sequence.
+    /// A pending image can still be presented by its owner, but cannot seed
+    /// history after this invalidation.
     pub const fn invalidate_history(&mut self) {
         if let Some(resolve) = &mut self.resolve {
-            resolve.valid = false;
-            resolve.frame = 0;
+            resolve.epoch = resolve.epoch.wrapping_add(1);
         }
     }
 
@@ -257,24 +277,26 @@ impl FrameReconstruction {
     /// Rejects overlapping reconstruction recordings.
     pub fn encode<'a>(
         &'a mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        device: &wgpu::Device,
+        encoder: &mut Recording,
+        metadata: M,
     ) -> Result<&'a wgpu::TextureView, ReconstructionError> {
         let jitter = self.jitter_pixels();
-        let history_available = self.history_available();
         let Some(resolve) = &mut self.resolve else {
             return Ok(&self.scene.view);
         };
-        if resolve
-            .pending
-            .as_ref()
-            .is_some_and(|s| s.state() == SubmissionState::Recording)
-        {
-            return Err(ReconstructionError::RecordingInProgress);
-        }
-        let index = resolve.next;
+        let prior = resolve
+            .frame
+            .available(None)
+            .map_err(|_| ReconstructionError::RecordingInProgress)?;
         let temporal = resolve.motion.is_some();
+        let index = if temporal {
+            prior.map_or(0, |frame| frame.index ^ 1)
+        } else {
+            0
+        };
+        let history = prior.filter(|frame| temporal && frame.epoch == resolve.epoch);
+        let history_available = history.is_some();
         let params = ResolveParams {
             output: self.output,
             jitter,
@@ -285,7 +307,7 @@ impl FrameReconstruction {
                 f32::from(u8::from(history_available)),
             ],
         };
-        queue.write_buffer(&resolve.params, 0, bytemuck::bytes_of(&params));
+        encoder.upload_storage(device, &resolve.params, 0, bytemuck::bytes_of(&params))?;
         let attachment = |view| wgpu::RenderPassColorAttachment {
             view,
             resolve_target: None,
@@ -301,21 +323,26 @@ impl FrameReconstruction {
             temporal.then(|| attachment(&resolve.depth[index].view)),
         ];
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene reconstruction"),
-                color_attachments: &attachments[..if temporal { 2 } else { 1 }],
-                ..Default::default()
-            });
+            let mut pass = encoder
+                .encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("scene reconstruction"),
+                    color_attachments: &attachments[..if temporal { 2 } else { 1 }],
+                    ..Default::default()
+                });
             pass.set_pipeline(&resolve.pipeline);
             pass.set_bind_group(0, &resolve.bindings[index], &[]);
             pass.draw(0..3, 0..1);
         }
-        if temporal {
-            resolve.valid = true;
-            resolve.frame = (if history_available { resolve.frame } else { 0 } + 1) % JITTER_PERIOD;
-            resolve.next ^= 1;
-        }
-        resolve.pending = Some(submission.stamp());
+        resolve.frame.record(
+            encoder.submission(),
+            Some(ResolvedFrame {
+                index,
+                next_jitter: (history.map_or(0, |frame| frame.next_jitter) + 1) % JITTER_PERIOD,
+                epoch: resolve.epoch,
+                metadata,
+            }),
+        );
         Ok(color)
     }
 
@@ -330,12 +357,23 @@ impl FrameReconstruction {
             .chain(colors.iter().map(|target| &target.view))
     }
 
-    /// Index of the most recently resolved image.
-    #[must_use = "Select the completed output binding."]
-    pub fn output_index(&self) -> usize {
-        self.resolve
-            .as_ref()
-            .map_or(0, |r| if r.motion.is_some() { r.next ^ 1 } else { 0 })
+    /// Index of the output available to this recording, or the submitted
+    /// output when no recording is supplied.
+    /// # Errors
+    /// Rejects missing output and unrelated pending resolves.
+    pub fn output_index(
+        &self,
+        recording: Option<&Recording>,
+    ) -> Result<usize, ReconstructionError> {
+        let Some(resolve) = &self.resolve else {
+            return Ok(0);
+        };
+        resolve
+            .frame
+            .available(recording.map(Recording::submission))
+            .map_err(|_| ReconstructionError::RecordingInProgress)?
+            .map(|frame| frame.index)
+            .ok_or(ReconstructionError::NoOutput)
     }
 
     /// Scene texture, for external producers and GPU transfers.
@@ -344,13 +382,19 @@ impl FrameReconstruction {
         &self.scene.texture
     }
 
-    /// Most recently resolved output texture (native mode aliases scene color).
-    /// Call only after a frame has been encoded.
-    #[must_use = "Present or read back the completed output."]
-    pub fn output_texture(&self) -> &wgpu::Texture {
-        self.resolve.as_ref().map_or(&self.scene.texture, |r| {
-            &r.color[if r.motion.is_some() { r.next ^ 1 } else { 0 }].texture
-        })
+    /// Output texture available to this recording, or the submitted output
+    /// when no recording is supplied. Native mode aliases scene color.
+    /// # Errors
+    /// Rejects missing output and unrelated pending resolves.
+    pub fn output_texture(
+        &self,
+        recording: Option<&Recording>,
+    ) -> Result<&wgpu::Texture, ReconstructionError> {
+        let index = self.output_index(recording)?;
+        Ok(self
+            .resolve
+            .as_ref()
+            .map_or(&self.scene.texture, |r| &r.color[index].texture))
     }
 }
 
@@ -426,10 +470,7 @@ fn resolve_pipeline(
             write_mask: wgpu::ColorWrites::ALL,
         })
     };
-    let targets = [
-        target(format),
-        target(FrameReconstruction::HISTORY_DEPTH_FORMAT),
-    ];
+    let targets = [target(format), target(HISTORY_DEPTH_FORMAT)];
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("scene reconstruction pipeline"),
         layout: Some(&pipeline_layout),
@@ -454,7 +495,7 @@ fn resolve_pipeline(
     (layout, pipeline)
 }
 
-impl Resolve {
+impl<M: Copy> Resolve<M> {
     fn new(
         device: &wgpu::Device,
         scene: &Target,
@@ -473,23 +514,20 @@ impl Resolve {
                     device,
                     "temporal history depth",
                     output,
-                    FrameReconstruction::HISTORY_DEPTH_FORMAT,
+                    HISTORY_DEPTH_FORMAT,
                 )
             })
             .collect::<Vec<_>>();
-        let motion = temporal.then(|| {
-            Target::new(
-                device,
-                "scene reprojection metadata",
-                source,
-                FrameReconstruction::MOTION_FORMAT,
-            )
-        });
-        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("scene reconstruction parameters"),
-            contents: bytemuck::bytes_of(&<ResolveParams as bytemuck::Zeroable>::zeroed()),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
+        let motion = temporal
+            .then(|| Target::new(device, "scene reprojection metadata", source, MOTION_FORMAT));
+        let params = TrackedStorage::from_data(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("scene reconstruction parameters"),
+                contents: bytemuck::bytes_of(&<ResolveParams as bytemuck::Zeroable>::zeroed()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            },
+        );
         let (layout, pipeline) = resolve_pipeline(device, format, temporal);
         let texture_binding = |binding, view| wgpu::BindGroupEntry {
             binding,
@@ -501,7 +539,7 @@ impl Resolve {
                     texture_binding(0, &scene.view),
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: params.as_entire_binding(),
+                        resource: params.buffer().as_entire_binding(),
                     },
                 ];
                 if let Some(motion) = &motion {
@@ -526,10 +564,8 @@ impl Resolve {
             color,
             depth,
             motion,
-            next: 0,
-            valid: false,
-            frame: 0,
-            pending: None,
+            frame: RecordedValue::new(None),
+            epoch: 0,
         }
     }
 }

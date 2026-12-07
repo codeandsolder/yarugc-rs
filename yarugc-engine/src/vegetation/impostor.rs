@@ -16,7 +16,7 @@ use crate::vegetation::{
     material::{linear_to_srgb, srgb_to_linear},
     wind::{WindFrame, WindParameters},
 };
-use crate::{buffer::DenseTransfer, gpu_work::Submission};
+use crate::{buffer::DenseTransfer, gpu_work::Recording};
 use wgpu::util::DeviceExt;
 
 /// Number of evenly spaced azimuth views.
@@ -1744,8 +1744,7 @@ impl TreeRenderer {
     pub fn update_candidates(
         &mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         candidates: &[PackedInstance],
         patches: Option<&[CandidatePatch]>,
     ) -> Result<CandidateUpdate> {
@@ -1765,7 +1764,7 @@ impl TreeRenderer {
         }
         let update = self
             .compactor
-            .apply_upload(queue, encoder, submission, candidates, patches, transfer)?;
+            .apply_upload(queue, encoder, candidates, patches, transfer)?;
         if update.buffer.reallocated {
             self.instance_bindings = instance_bindings(
                 self.pipelines.device(),
@@ -1841,13 +1840,12 @@ impl TreeRenderer {
     pub fn encode(
         &mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         view: GpuView,
     ) -> Result<()> {
-        self.compactor.encode(queue, encoder, submission, view)?;
+        self.compactor.encode(queue, encoder, view)?;
         for material in &self.mesh_draws {
-            encoder.copy_buffer_to_buffer(
+            encoder.encoder().copy_buffer_to_buffer(
                 self.compactor.indirect(),
                 material.source_indirect_offset + 4,
                 &material.indirect,

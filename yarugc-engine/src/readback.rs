@@ -9,6 +9,7 @@
 mod texture;
 pub use texture::{PendingTextureReadback, TextureReadback, TextureRows};
 
+use crate::gpu_work::{Recording, SubmissionStamp, SubmissionState};
 use futures_channel::oneshot;
 use std::{io, marker::PhantomData, ops::Range};
 
@@ -168,6 +169,7 @@ impl PendingMap {
 /// An encoded copy awaiting submission and asynchronous mapping.
 #[derive(Debug)]
 pub struct RecordedReadback<T> {
+    submission: SubmissionStamp,
     staging: wgpu::Buffer,
     marker: PhantomData<T>,
 }
@@ -175,7 +177,7 @@ pub struct RecordedReadback<T> {
 impl<T: bytemuck::Pod> RecordedReadback<T> {
     pub(crate) fn copy(
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut Recording,
         source: &wgpu::Buffer,
         offset: u64,
         size: u64,
@@ -186,21 +188,35 @@ impl<T: bytemuck::Pod> RecordedReadback<T> {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
+        encoder
+            .encoder()
+            .copy_buffer_to_buffer(source, offset, &staging, 0, size);
         Self {
+            submission: encoder.submission().stamp(),
             staging,
             marker: PhantomData,
         }
     }
 
-    /// Submit the recorded encoder before beginning the asynchronous map.
-    #[must_use = "Poll this snapshot when its data is needed"]
-    pub fn begin(self) -> PendingReadback<T> {
+    /// Begin asynchronous mapping after the producing recording has been submitted.
+    ///
+    /// # Errors
+    /// Rejects snapshots whose producing recording is pending or abandoned.
+    pub fn begin(self) -> io::Result<PendingReadback<T>> {
+        match self.submission.state() {
+            SubmissionState::Recording => {
+                return Err(invalid("GPU snapshot has not been submitted"));
+            }
+            SubmissionState::Abandoned => {
+                return Err(invalid("GPU snapshot recording was abandoned"));
+            }
+            SubmissionState::Submitted => {}
+        }
         let size = self.staging.size();
-        PendingReadback {
+        Ok(PendingReadback {
             map: PendingMap::start(self.staging, 0..size),
             marker: PhantomData,
-        }
+        })
     }
 }
 

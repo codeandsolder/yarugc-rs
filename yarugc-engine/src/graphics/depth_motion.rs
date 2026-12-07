@@ -1,8 +1,8 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::gpu_work::{Recording, TrackedStorage};
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 /// Perspective-camera reprojection parameters.
 ///
@@ -32,7 +32,7 @@ pub struct DepthMotionParams {
 #[derive(Debug)]
 pub struct DepthMotion {
     pipeline: wgpu::RenderPipeline,
-    params: wgpu::Buffer,
+    params: TrackedStorage,
     bind: wgpu::BindGroup,
 }
 
@@ -63,7 +63,7 @@ impl DepthMotion {
                 entry_point: Some("fs"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: super::FrameReconstruction::MOTION_FORMAT,
+                    format: super::MOTION_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -74,11 +74,14 @@ impl DepthMotion {
             multiview_mask: None,
             cache: None,
         });
-        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("depth motion parameters"),
-            contents: bytemuck::bytes_of(&DepthMotionParams::zeroed()),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
+        let params = TrackedStorage::from_data(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("depth motion parameters"),
+                contents: bytemuck::bytes_of(&DepthMotionParams::zeroed()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            },
+        );
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("depth motion input"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -89,7 +92,7 @@ impl DepthMotion {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: params.as_entire_binding(),
+                    resource: params.buffer().as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -106,30 +109,36 @@ impl DepthMotion {
 
     /// Write every motion/depth metadata pixel from the current depth image.
     /// The destination must be the same extent as the bound depth attachment.
-    /// Submit the recorded commands before writing another frame's parameters.
+    /// Parameters are uploaded inside the recording, so successive passes
+    /// observe their own values even before submission.
+    /// # Errors
+    /// Rejects a conflicting pending recording.
     pub fn encode(
         &self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
+        device: &wgpu::Device,
+        encoder: &mut Recording,
         target: &wgpu::TextureView,
         params: DepthMotionParams,
-    ) {
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("reconstruct camera motion"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+    ) -> std::io::Result<()> {
+        encoder.upload_storage(device, &self.params, 0, bytemuck::bytes_of(&params))?;
+        let mut pass = encoder
+            .encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("reconstruct camera motion"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind, &[]);
         pass.draw(0..3, 0..1);
+        Ok(())
     }
 }

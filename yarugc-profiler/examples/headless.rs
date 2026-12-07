@@ -365,7 +365,7 @@ fn main() -> Result<()> {
         }
         let boundary_started = Instant::now();
         let (submission, boundary) =
-            capture.submit_frame(encoder, yarugc_engine::gpu_work::Submission::default())?;
+            capture.submit_frame(yarugc_engine::gpu_work::Recording::new(encoder))?;
         let handoff_time = boundary_started.elapsed();
         anyhow::ensure!(
             boundary.is_some_and(|frame| frame.epoch == frame_id),

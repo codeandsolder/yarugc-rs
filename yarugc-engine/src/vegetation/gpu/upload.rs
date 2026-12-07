@@ -6,7 +6,7 @@
 use super::{CandidatePatch, GpuCompactor, INSTANCE_BYTES, PackedInstance, patch};
 use crate::{
     buffer::{BufferUpdate, DenseTransfer, DenseUploadLayout, dense_transfer},
-    gpu_work::{Submission, SubmissionState},
+    gpu_work::{Recording, SubmissionState},
     vegetation::{Error, Result},
 };
 
@@ -87,8 +87,7 @@ impl GpuCompactor {
     pub(in crate::vegetation) fn apply_upload(
         &mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         candidates: &[PackedInstance],
         patches: Option<&[CandidatePatch]>,
         transfer: DenseTransfer,
@@ -117,7 +116,7 @@ impl GpuCompactor {
                 let patches = patches.ok_or(Error::InvalidConfiguration(
                     "missing sparse candidate payload",
                 ))?;
-                self.dispatch_patches(queue, encoder, patches)?;
+                self.dispatch_patches(queue, encoder.encoder(), patches)?;
                 buffer.uploaded_bytes = size_of_val(patches) + size_of::<u32>();
             }
             DenseTransfer::CountOnly => {}
@@ -126,7 +125,8 @@ impl GpuCompactor {
             self.classification = None;
         }
         self.count = count;
-        self.pending_sparse = (transfer == DenseTransfer::Sparse).then(|| submission.stamp());
+        self.pending_sparse =
+            (transfer == DenseTransfer::Sparse).then(|| encoder.submission().stamp());
         Ok(CandidateUpdate {
             transfer,
             buffer,
@@ -149,12 +149,11 @@ impl GpuCompactor {
     pub fn update_candidates(
         &mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         candidates: &[PackedInstance],
         patches: Option<&[CandidatePatch]>,
     ) -> Result<CandidateUpdate> {
         let transfer = self.plan_upload(candidates, patches)?;
-        self.apply_upload(queue, encoder, submission, candidates, patches, transfer)
+        self.apply_upload(queue, encoder, candidates, patches, transfer)
     }
 }

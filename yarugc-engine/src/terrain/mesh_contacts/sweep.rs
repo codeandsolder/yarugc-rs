@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! GPU continuous candidate search over known rigid pose intervals.
-use super::{MeshBatch, MeshCatalog, MeshContact, invalid, output_buffer};
+use super::{MeshBatch, MeshCatalog, MeshContact, TrackedStorage, invalid, output_buffer};
 use std::{io, marker::PhantomData, sync::Arc};
 use wgpu::util::DeviceExt;
 
@@ -72,7 +72,7 @@ impl MeshCatalog {
     pub fn sweeps(
         &self,
         device: &wgpu::Device,
-        pairs: &wgpu::Buffer,
+        pairs: &TrackedStorage,
         settings: SweepSettings,
     ) -> io::Result<MeshSweeps> {
         self.sweeps_impl(device, pairs, settings, false)
@@ -88,7 +88,7 @@ impl MeshCatalog {
     pub fn envelope_sweeps(
         &self,
         device: &wgpu::Device,
-        pairs: &wgpu::Buffer,
+        pairs: &TrackedStorage,
         settings: SweepSettings,
     ) -> io::Result<MeshSweeps> {
         self.sweeps_impl(device, pairs, settings, true)
@@ -97,16 +97,17 @@ impl MeshCatalog {
     fn sweeps_impl(
         &self,
         device: &wgpu::Device,
-        pairs: &wgpu::Buffer,
+        pairs: &TrackedStorage,
         settings: SweepSettings,
         envelope: bool,
     ) -> io::Result<MeshSweeps> {
+        let pair_buffer = pairs.buffer();
         let stride = size_of::<SweepPair>() as u64;
-        let count = u32::try_from(pairs.size() / stride).map_err(io::Error::other)?;
+        let count = u32::try_from(pair_buffer.size() / stride).map_err(io::Error::other)?;
         if count == 0
             || count > device.limits().max_compute_workgroups_per_dimension
-            || !pairs.size().is_multiple_of(stride)
-            || !pairs.usage().contains(wgpu::BufferUsages::STORAGE)
+            || !pair_buffer.size().is_multiple_of(stride)
+            || !pair_buffer.usage().contains(wgpu::BufferUsages::STORAGE)
             || !settings.margin.is_finite()
             || settings.margin < 0.0
             || !settings.trajectory_deviation_m.is_finite()
@@ -142,14 +143,15 @@ impl MeshCatalog {
                 &self.nodes,
                 &self.triangles,
                 &self.meshes,
-                pairs,
+                pair_buffer,
                 &output,
                 &config,
             ],
         )?;
         Ok(MeshSweeps {
             bind,
-            output,
+            input: pairs.clone(),
+            output: TrackedStorage::from_uninitialized(output),
             count,
             groups: count,
             kernel: Arc::clone(kernel),
