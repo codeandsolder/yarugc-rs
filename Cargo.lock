@@ -2001,7 +2001,9 @@ name = "i-love-proland"
 version = "0.1.0"
 source = "git+https://github.com/codeandsolder/i-love-proland?rev=bc06d5c78a12a97ccef36a339779cdf675d3d9b9#bc06d5c78a12a97ccef36a339779cdf675d3d9b9"
 dependencies = [
+ "bytemuck",
  "lorax-rs",
+ "wgpu",
 ]
 
 [[package]]
@@ -6910,8 +6912,6 @@ name = "yarugc-engine-tools"
 version = "0.4.0"
 dependencies = [
  "bytemuck",
- "i-love-proland",
- "planetmap",
  "pollster",
  "wgpu",
  "yarugc-engine",

@@ -7,11 +7,11 @@ mod articulation;
 #[path = "marbles.rs"]
 mod marbles;
 use super::{Result, encoder};
-use i_love_proland::terrain::{Region, RegionCell, RegionChart};
 use std::{
     io,
     time::{Duration, Instant},
 };
+use yarugc_engine::i_love_proland::terrain::{Region, RegionCell, RegionChart};
 use yarugc_engine::terrain::{
     TerrainGpu, TerrainRequest,
     physics::{

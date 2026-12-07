@@ -12,6 +12,7 @@ readme = "README.md"
 
 [features]
 default = []
+imaging_vello = ["masonry_imaging/imaging_vello"]
 readouts = ["dep:num-traits", "dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
 settings = ["dep:num-traits", "dep:xilem_masonry", "dep:serde", "dep:keyboard-types", "dep:masonry"]
 

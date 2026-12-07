@@ -40,8 +40,8 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
 mod tests {
     use super::*;
     use bytemuck::Zeroable;
-    use i_love_proland::terrain::{Region, RegionCell, RegionChart};
-    use planetmap::{
+    use yarugc_engine::i_love_proland::terrain::{Region, RegionCell, RegionChart};
+    use yarugc_engine::planetmap::{
         Chunk,
         cache::{Neighborhood, RenderableChunk},
         cubemap::Face,

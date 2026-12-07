@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Independent f64 closest-distance check against the actual generated mesh.
-use i_love_proland::terrain::RegionChart;
 use std::io;
+use yarugc_engine::i_love_proland::terrain::RegionChart;
 use yarugc_engine::terrain::CollisionGrid;
 
 type V = [f64; 3];

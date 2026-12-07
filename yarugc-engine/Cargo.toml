@@ -11,6 +11,10 @@ keywords = ["game", "simulation", "gpu"]
 categories = ["game-development", "simulation"]
 readme = "README.md"
 
+[features]
+default = []
+vegetation-gpu = ["i-love-proland/gpu"]
+
 [dependencies]
 num-traits.workspace = true
 bytemuck = { version = "1.23", features = ["derive"] }

@@ -4,8 +4,8 @@
 //! Verify that a sleeping contact patch can be represented by its
 //! canonical coordinates, not by a stored height/triangle snapshot.
 use super::{Result, encoder};
-use i_love_proland::terrain::Region;
 use std::{io, path::Path, time::Instant};
+use yarugc_engine::i_love_proland::terrain::Region;
 use yarugc_engine::terrain::{
     CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
     TerrainSample,
