@@ -209,6 +209,15 @@ fn create_device(
         &wgpu::DeviceDescriptor {
             label: Some("i-love-proland reference forest image capture"),
             required_features,
+            required_limits: wgpu::Limits {
+                max_immediate_size:
+                    if required_features.contains(yarugc_engine::primitive::FEATURES) {
+                        yarugc_engine::primitive::IMMEDIATE_SIZE
+                    } else {
+                        0
+                    },
+                ..Default::default()
+            },
             ..Default::default()
         },
     ))?)
@@ -918,16 +927,8 @@ fn capture_initial_forest(
 
 /// Exercise every ordinary mesh tier and the impostor bin before/after
 /// capacity growth. Nonoverlapping screen positions avoid depth-tie noise.
-fn validate_capacity_growth(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    renderer: &mut TreeRenderer,
-    targets: &FrameTargets,
-    background: &wgpu::RenderPipeline,
-    view: GpuView,
-    full_candidates: &[PackedInstance],
-) -> Result<(), Box<dyn Error>> {
-    let fixture = [
+fn capacity_fixture() -> [PackedInstance; 4] {
+    [
         [-15.0, -3.0, 30.0, 8.0],
         [0.0, -3.0, 65.0, 8.0],
         [65.0, -3.0, 130.0, 8.0],
@@ -942,7 +943,19 @@ fn validate_capacity_growth(
         render_model: [0; 4],
         handoff_anchor_rank: [0.0; 4],
         tint: [1.0; 4],
-    });
+    })
+}
+
+fn validate_capacity_growth(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut TreeRenderer,
+    targets: &FrameTargets,
+    background: &wgpu::RenderPipeline,
+    view: GpuView,
+    full_candidates: &[PackedInstance],
+) -> Result<(), Box<dyn Error>> {
+    let fixture = capacity_fixture();
     let lods = renderer.compactor().mesh_lods();
     for (tier, object) in fixture[..3].iter().enumerate() {
         assert_eq!(
@@ -1567,4 +1580,103 @@ fn run_forest_capture(
         trunk_indices.len() + leaf_indices.len(),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod primitive_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use yarugc_engine::primitive::{self, PrimitiveCapture, PrimitiveSequence};
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter with primitive indices and immediates"]
+    fn vegetation_mesh_and_impostor_ids_are_visible() -> Result<(), Box<dyn Error>> {
+        let (device, queue) = create_device(primitive::FEATURES)?;
+        let (vertices, indices) = sample_tree()?;
+        let source = SourceImage::white();
+        let leaf_indices = indices[60..]
+            .iter()
+            .map(|index| index - 20)
+            .collect::<Vec<_>>();
+        let (atlas, _) = bake_reference_atlas(
+            &vertices[..20],
+            &indices[..60],
+            &vertices[20..],
+            &leaf_indices,
+            &source,
+            &source,
+        )?;
+        let atlas = atlas.upload(&device, &queue)?;
+        let source = source.upload(&device, &queue)?;
+        let wind = wind_fixture()?.upload(&device, &queue)?;
+        let trunk = TreeMesh::new(&device, &vertices[..20], &indices[..60])?;
+        let leaves = TreeMesh::new(&device, &vertices[20..], &leaf_indices)?;
+        let pipelines = TreePipelines::new(
+            &CompactionPipeline::new(&device),
+            TreeRenderConfig {
+                primitive_ids: true,
+                triangle_coverage: false,
+                color_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                depth_format: wgpu::TextureFormat::Depth24Plus,
+                depth_compare: wgpu::CompareFunction::Less,
+                sample_count: 1,
+                reactive_stencil: false,
+            },
+        )?;
+        let lods = MeshLods::new(vec![MeshLod {
+            start_m: 0.0,
+            index_count: trunk.index_count(),
+            prefer_mesh: false,
+        }])?;
+        let mut renderer = make_source_renderer(
+            &pipelines,
+            4,
+            lods,
+            &trunk,
+            &leaves,
+            &atlas,
+            &SourceViews {
+                bark: source.view(),
+                foliage: source.view(),
+                wind: wind.view(),
+            },
+        )?;
+        let (camera, view) = pitched_view(0.0, 30.0)?;
+        renderer.set_camera(&queue, camera);
+        renderer.set_candidates(&queue, &capacity_fixture())?;
+        let target = PrimitiveCapture::new(
+            &device,
+            [WIDTH, HEIGHT],
+            wgpu::TextureFormat::Depth24Plus,
+            1.0,
+        )?;
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        renderer.encode(&mut recording, view)?;
+        {
+            let mut pass = target.begin(recording.encoder());
+            renderer.draw_primitives(&mut pass, &mut PrimitiveSequence::default(), 5, 6)?;
+        }
+        target.record(recording.encoder());
+        let _ = recording.submit(&queue);
+        let ids = target.read()?.wait(&device, |rows| {
+            rows.rows()
+                .flat_map(|row| row.as_chunks::<16>().0.iter().map(primitive::decode))
+                .collect::<BTreeSet<_>>()
+        })?;
+        assert!(
+            ids.iter().any(|id| id[0] == 5),
+            "actual compacted source mesh must cover visible pixels"
+        );
+        assert!(
+            ids.iter().any(|id| id[0] == 6),
+            "actual compacted impostor must cover visible pixels"
+        );
+        assert!(
+            ids.iter().all(|id| matches!(id[0], 0 | 5 | 6)),
+            "unrecognized primitive category"
+        );
+        Ok(())
+    }
 }
