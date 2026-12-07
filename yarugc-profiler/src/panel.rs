@@ -27,6 +27,7 @@ use yarugc_engine::{
 
 use crate::{
     chrome::Chrome,
+    uploads::UploadView,
     view::{LaneKey, LaneLayout, ScreenRect, TraceView, duration},
 };
 
@@ -117,6 +118,8 @@ pub struct ProfilerPanel {
     editing_filter: bool,
     budget_input: Option<String>,
     budget_error: Option<String>,
+    uploads: UploadView,
+    uploads_open: bool,
 }
 
 impl ProfilerPanel {
@@ -195,6 +198,8 @@ impl ProfilerPanel {
             editing_filter: false,
             budget_input: None,
             budget_error: None,
+            uploads: UploadView::default(),
+            uploads_open: false,
         };
         panel.resize(options.extent);
         Ok(panel)
@@ -444,6 +449,10 @@ impl ProfilerPanel {
     /// Zoom by one step, preserving the timestamp under the pointer for
     /// every clock domain. Zooming disengages automatic following.
     pub fn zoom(&mut self, x: u32, closer: bool) {
+        if self.uploads_open {
+            self.uploads.scroll(if closer { -3 } else { 3 });
+            return;
+        }
         self.freeze_view();
         self.invalidate_inspection();
         self.view.frame = None;
@@ -468,6 +477,9 @@ impl ProfilerPanel {
 
     /// Pan the timeline by a signed physical-pixel drag.
     pub fn pan(&mut self, pixels: i64) {
+        if self.uploads_open {
+            return;
+        }
         self.freeze_view();
         self.invalidate_inspection();
         self.view.frame = None;
@@ -483,6 +495,10 @@ impl ProfilerPanel {
 
     /// Scroll the flattened nesting rows.
     pub fn scroll_rows(&mut self, rows: i32) {
+        if self.uploads_open {
+            self.uploads.scroll(rows);
+            return;
+        }
         let previous = self.view.first_row;
         if rows >= 0 {
             self.view.first_row = self
@@ -527,6 +543,13 @@ impl ProfilerPanel {
             return;
         }
         let [x, y] = point;
+        if y < self.view.row_height && x >= self.view.extent[0].saturating_sub(150) {
+            self.toggle_uploads();
+            return;
+        }
+        if self.uploads_open {
+            return;
+        }
         let [top, bottom] = self.view.history_band();
         if (top..bottom).contains(&y) {
             let frame = self.view.overview_hit(&self.capture.history(), x);
@@ -788,6 +811,25 @@ impl ProfilerPanel {
         Ok(())
     }
 
+    /// Switch between timing history and upload traffic in the same viewport.
+    pub fn toggle_uploads(&mut self) {
+        self.uploads_open = !self.uploads_open;
+        self.invalidate_inspection();
+        self.text_key = TextKey::default();
+    }
+
+    /// Whether the upload report is selected.
+    #[must_use = "Use the active profiler view"]
+    pub const fn uploads_open(&self) -> bool {
+        self.uploads_open
+    }
+
+    /// Next upload sample when its report is visible.
+    #[must_use = "Schedule the next upload sample"]
+    pub fn upload_deadline(&self) -> Option<std::time::Instant> {
+        self.uploads_open.then(|| self.uploads.deadline())
+    }
+
     /// Whether a targeted inspection needs nonblocking device progress.
     #[must_use = "Schedule another redraw while inspection is pending"]
     pub const fn inspection_pending(&self) -> bool {
@@ -841,6 +883,11 @@ impl ProfilerPanel {
             self.follow = self.capture.recording();
         }
         self.collect_inspection(gpu.device)?;
+        if self.uploads_open {
+            return self
+                .uploads
+                .prepare(&mut self.text, self.view.extent, self.view.row_height);
+        }
         self.prepare_geometry(gpu)?;
         let mut key = std::mem::take(&mut self.text_scratch);
         self.fill_text_key(&mut key)?;
@@ -955,8 +1002,13 @@ impl ProfilerPanel {
         let bounds = |pixels| ScreenRect::pixels(pixels).shader_bounds();
         self.text.begin(self.view.extent);
         self.text.text(
-            bounds([8, 0, w.saturating_sub(8), row_height]),
+            bounds([8, 0, w.saturating_sub(150), row_height]),
             &key.status,
+            ACCENT,
+        )?;
+        self.text.cached_text(
+            bounds([w.saturating_sub(150), 0, w, row_height]),
+            "[ GPU uploads ]",
             ACCENT,
         )?;
         let detail_bounds = bounds([
@@ -1120,6 +1172,9 @@ impl ProfilerPanel {
         let capture = self.capture.clone();
         let traced = (mode == OverlayMode::Frame).then_some(&capture);
         TraceCapture::encode_gpu(traced, "Profiler GPU preparation", encoder, |encoder| {
+            if self.uploads_open {
+                return Ok(());
+            }
             self.encode_trace_geometry(gpu, encoder)?;
             self.encode_inspection(gpu, encoder)
         })?;
@@ -1174,9 +1229,11 @@ impl ProfilerPanel {
 
     /// Draw chrome, resident bars, generated labels and native control text.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.chrome.draw(pass);
-        self.timeline.draw(pass);
-        self.glyphs.draw(pass);
+        if !self.uploads_open {
+            self.chrome.draw(pass);
+            self.timeline.draw(pass);
+            self.glyphs.draw(pass);
+        }
         self.text.draw(pass);
     }
 

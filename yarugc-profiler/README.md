@@ -16,6 +16,8 @@ Embedded native secondary window and reusable GPU-rendered timeline panel on the
 - Click frame strip or Page Up/Down: inspect retained frame; click event: select; hover: inspect. F: live; H: fit retained history; Home: reset; Space: pause/resume; /: name filter.
 - B: exact MiB, seconds, optional frame slots. Brackets change memory, comma/period change duration. Physical ring resizing clears history; duration-only changes preserve retained intervals within the new limit.
 
+- Click GPU uploads (or U) to switch the same viewport to per-source host payload counters; wheel scrolls, Timeline or U returns to history. Capture continues independently.
+
 ## Storage and rendering
 
 Default physical trace buffer ceiling: 64 MiB, 10 seconds, 600 frame slots, up to 16 CPU lanes, 128 GPU scope pairs/frame. Equal lane capacities are derived from the ceiling; excessive events are counted as omitted. Duration and frame count bound retention separately. The ceiling excludes driver overhead, callsite metadata and rendering resources. GPU timestamps use their independent clock and native period; no assumed CPU/GPU clock calibration.

@@ -198,13 +198,16 @@ impl ProfilerWindow {
     /// If rate-limited, returns the next deadline for the host's event loop.
     #[must_use = "Wake the host at the returned inspection deadline."]
     pub fn request_refresh(&self, now: Instant) -> Option<Instant> {
-        if self.occluded
-            || self.panel.view().extent.contains(&0)
-            || (!self.configure
-                && self.displayed == Some(self.snapshot())
-                && !self.panel.inspection_pending())
-        {
+        if self.occluded || self.panel.view().extent.contains(&0) {
             return None;
+        }
+        let upload = self.panel.upload_deadline();
+        if !self.configure
+            && self.displayed == Some(self.snapshot())
+            && !self.panel.inspection_pending()
+            && upload.is_none_or(|deadline| deadline > now)
+        {
+            return upload;
         }
         if let Some(deadline) = self.cadence.next.filter(|&deadline| deadline > now) {
             return Some(deadline);
@@ -289,7 +292,10 @@ impl ProfilerWindow {
                     let x = self
                         .cursor
                         .map_or_else(|| self.panel.view().extent[0] / 2, |p| p[0]);
-                    if self.modifiers.shift_key() || x < self.panel.view().label_width {
+                    if self.panel.uploads_open()
+                        || self.modifiers.shift_key()
+                        || x < self.panel.view().label_width
+                    {
                         self.panel.scroll_rows(if dy > 0.0 { -3 } else { 3 });
                     } else {
                         self.panel.zoom(x, dy > 0.0);
@@ -368,6 +374,9 @@ impl ProfilerWindow {
                 Key::Named(NamedKey::ArrowDown) => self.panel.scroll_rows(1),
                 Key::Named(NamedKey::ArrowLeft) => self.panel.pan(80),
                 Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
+                Key::Character(c) if c.eq_ignore_ascii_case("u") && !event.repeat => {
+                    self.panel.toggle_uploads()
+                }
                 Key::Character(c) if c.eq_ignore_ascii_case("f") => {
                     self.panel.follow_live();
                 }
@@ -423,7 +432,11 @@ impl ProfilerWindow {
             && (!self.cadence.due(now)
                 || (!self.configure
                     && self.displayed == Some(snapshot)
-                    && !self.panel.inspection_pending()))
+                    && !self.panel.inspection_pending()
+                    && self
+                        .panel
+                        .upload_deadline()
+                        .is_none_or(|deadline| deadline > now)))
         {
             return Ok(false);
         }
