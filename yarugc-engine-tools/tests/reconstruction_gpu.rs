@@ -591,45 +591,7 @@ fn host_postprocess_reads_original_color_and_depth_samples() -> TestResult {
             .attachments()
             .readable_depth()
             .ok_or("missing retained depth")?;
-        let declarations = if samples == 1 {
-            "@group(0) @binding(0) var color: texture_2d<f32>; @group(0) @binding(1) var depth: texture_depth_2d;"
-        } else {
-            "@group(0) @binding(0) var color: texture_multisampled_2d<f32>; @group(0) @binding(1) var depth: texture_depth_multisampled_2d;"
-        };
-        let fragment = if samples == 1 {
-            "return vec4f(textureLoad(color, p, 0).r, textureLoad(depth, p, 0) * 2.0, 0.0, 1.0);"
-        } else {
-            "var sum = vec2f(0.0); for (var i = 0u; i < textureNumSamples(color); i++) { sum += vec2f(textureLoad(color, p, i).r, textureLoad(depth, p, i)); } return vec4f(sum / f32(textureNumSamples(color)) * vec2f(1.0, 2.0), 0.0, 1.0);"
-        };
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("retained samples fixture"),
-            source: wgpu::ShaderSource::Wgsl(format!("{declarations} @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0); }} @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {{ let p = vec2i(pos.xy); {fragment} }}").into()),
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("read retained scene samples"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.color,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = retained_samples_pipeline(&device, samples, config.color);
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("original samples"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -680,4 +642,50 @@ fn host_postprocess_reads_original_color_and_depth_samples() -> TestResult {
         );
     }
     Ok(())
+}
+
+fn retained_samples_pipeline(
+    device: &wgpu::Device,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let declarations = if samples == 1 {
+        "@group(0) @binding(0) var color: texture_2d<f32>; @group(0) @binding(1) var depth: texture_depth_2d;"
+    } else {
+        "@group(0) @binding(0) var color: texture_multisampled_2d<f32>; @group(0) @binding(1) var depth: texture_depth_multisampled_2d;"
+    };
+    let fragment = if samples == 1 {
+        "return vec4f(textureLoad(color, p, 0).r, textureLoad(depth, p, 0) * 2.0, 0.0, 1.0);"
+    } else {
+        "var sum = vec2f(0.0); for (var i = 0u; i < textureNumSamples(color); i++) { sum += vec2f(textureLoad(color, p, i).r, textureLoad(depth, p, i)); } return vec4f(sum / f32(textureNumSamples(color)) * vec2f(1.0, 2.0), 0.0, 1.0);"
+    };
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("retained samples fixture"),
+            source: wgpu::ShaderSource::Wgsl(format!("{declarations} @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0); }} @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {{ let p = vec2i(pos.xy); {fragment} }}").into()),
+        });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("read retained scene samples"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }
