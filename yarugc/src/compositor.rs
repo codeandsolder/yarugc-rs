@@ -1,7 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::Placement;
+mod coverage;
+
+use crate::{Placement, geometry::SubrectMesh};
+use coverage::Coverage;
 use yarugc_upload::DeviceUploadExt;
 
 use yarugc_ui_core::kurbo::Rect;
@@ -16,6 +19,7 @@ pub struct Surface {
     view: wgpu::TextureView,
     binding: wgpu::BindGroup,
     alpha_mode: AlphaMode,
+    coverage: Coverage,
 }
 
 impl Surface {
@@ -240,7 +244,27 @@ impl Compositor {
             view,
             binding,
             alpha_mode,
+            coverage: Coverage::Full,
         })
+    }
+
+    /// Allocate a surface with conservative immutable nontransparent bounds.
+    ///
+    /// Bounds use physical texture pixels. The producer must keep texels
+    /// outside them transparent (zero RGBA for premultiplied content).
+    /// The compositor includes the bilinear filter guard and unions overlap.
+    /// Dense or complex bounds can use the full-surface fallback.
+    /// Returns `None` for unsupported extents.
+    #[must_use = "Use the allocated surface or handle an unsupported extent."]
+    pub fn create_surface_with_content_bounds(
+        &self,
+        extent: [u32; 2],
+        alpha_mode: AlphaMode,
+        bounds: impl IntoIterator<Item = Rect>,
+    ) -> Option<Surface> {
+        let mut surface = self.create_surface(extent, alpha_mode)?;
+        surface.coverage = Coverage::from_bounds(extent, bounds);
+        Some(surface)
     }
 
     /// Prepare visible quads in painter order. Offscreen layers are omitted.
@@ -264,27 +288,41 @@ impl Compositor {
             if !layer.surface.belongs_to(&self.device) {
                 return Err(CompositionError::DifferentDevice);
             }
-            let quad = layer.placement.vertices(extent);
-            if quad.is_empty() {
-                continue;
-            }
-            let count = u32::try_from(quad.len()).map_err(|_| CompositionError::InvalidExtent)?;
-            let end = first
-                .checked_add(count)
-                .ok_or(CompositionError::InvalidExtent)?;
-            if u64::from(end) * 20 > max_buffer_size {
-                return Err(CompositionError::InvalidExtent);
-            }
-            vertices
-                .try_reserve(quad.len())
-                .map_err(|_| CompositionError::InvalidExtent)?;
-            bindings
-                .try_reserve(1)
-                .map_err(|_| CompositionError::InvalidExtent)?;
             let straight = f32::from(u8::from(layer.surface.alpha_mode == AlphaMode::Straight));
-            vertices.extend(quad.into_iter().map(|[x, y, u, v]| [x, y, u, v, straight]));
-            bindings.push((first..end, layer.surface.binding.clone()));
-            first = end;
+            let mut append = |quad: &[[f32; 4]]| {
+                let end = vertices
+                    .len()
+                    .checked_add(quad.len())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or(CompositionError::InvalidExtent)?;
+                if u64::from(end) * 20 > max_buffer_size {
+                    return Err(CompositionError::InvalidExtent);
+                }
+                vertices
+                    .try_reserve(quad.len())
+                    .map_err(|_| CompositionError::InvalidExtent)?;
+                vertices.extend(quad.iter().map(|&[x, y, u, v]| [x, y, u, v, straight]));
+                Ok(())
+            };
+            match &layer.surface.coverage {
+                Coverage::Full => append(&layer.placement.vertices(extent))?,
+                Coverage::Rects(rects) => {
+                    if let Some(mut mesh) = SubrectMesh::new(&layer.placement, extent) {
+                        let unit = Rect::new(0.0, 0.0, 1.0, 1.0);
+                        for &rect in rects {
+                            append(mesh.vertices(rect, unit))?;
+                        }
+                    }
+                }
+            }
+            let end = u32::try_from(vertices.len()).map_err(|_| CompositionError::InvalidExtent)?;
+            if first != end {
+                bindings
+                    .try_reserve(1)
+                    .map_err(|_| CompositionError::InvalidExtent)?;
+                bindings.push((first..end, layer.surface.binding.clone()));
+                first = end;
+            }
         }
         let vertices = (!vertices.is_empty()).then(|| {
             self.device.init_buffer(&wgpu::util::BufferInitDescriptor {

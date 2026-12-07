@@ -7,6 +7,7 @@
 
 use num_traits::ToPrimitive;
 use std::ops::Range;
+use yarugc_ui_core::kurbo::Rect;
 
 use super::ReadoutError;
 
@@ -23,6 +24,13 @@ pub(super) struct PixelRect {
 }
 
 impl PixelRect {
+    fn tile_ranges(self) -> (Range<u32>, Range<u32>) {
+        (
+            (self.x / TILE_SIZE)..(self.x + self.width).div_ceil(TILE_SIZE),
+            (self.y / TILE_SIZE)..(self.y + self.height).div_ceil(TILE_SIZE),
+        )
+    }
+
     fn area(self) -> u64 {
         u64::from(self.width) * u64::from(self.height)
     }
@@ -35,8 +43,7 @@ impl PixelRect {
 #[derive(Clone, Debug)]
 struct Cell {
     id: u32,
-    columns: Range<u32>,
-    rows: Range<u32>,
+    rect: PixelRect,
 }
 
 #[derive(Debug, Default)]
@@ -145,8 +152,7 @@ impl DamageGrid {
         let Some(rect) = vertex_bounds(self.extent, group)? else {
             return Ok(());
         };
-        let columns = (rect.x / TILE_SIZE)..(rect.x + rect.width).div_ceil(TILE_SIZE);
-        let rows = (rect.y / TILE_SIZE)..(rect.y + rect.height).div_ceil(TILE_SIZE);
+        let (columns, rows) = rect.tile_ranges();
         for row in rows.clone() {
             for column in columns.clone() {
                 self.tiles[row as usize * self.columns + column as usize].append(&vertices)?;
@@ -155,11 +161,7 @@ impl DamageGrid {
         self.cells
             .try_reserve(1)
             .map_err(|_| ReadoutError::InvalidExtent)?;
-        self.cells.push(Cell {
-            id: first[4],
-            columns,
-            rows,
-        });
+        self.cells.push(Cell { id: first[4], rect });
         Ok(())
     }
 
@@ -176,8 +178,9 @@ impl DamageGrid {
             return;
         };
         let cell = &self.cells[index];
-        for row in cell.rows.clone() {
-            for column in cell.columns.clone() {
+        let (columns, rows) = cell.rect.tile_ranges();
+        for row in rows {
+            for column in columns.clone() {
                 let index = row as usize * self.columns + column as usize;
                 let tile = &mut self.tiles[index];
                 if !tile.dirty {
@@ -201,6 +204,19 @@ impl DamageGrid {
                 }
             }
         }
+    }
+
+    // Already clipped and conservatively rounded raster bounds.
+    pub(super) fn content_bounds(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.cells.iter().map(|cell| {
+            let r = cell.rect;
+            Rect::new(
+                f64::from(r.x),
+                f64::from(r.y),
+                f64::from(r.x + r.width),
+                f64::from(r.y + r.height),
+            )
+        })
     }
 
     pub(super) const fn invalidate(&mut self) {
