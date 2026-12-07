@@ -97,7 +97,7 @@ pub const PRIMARY_MOUSE: PointerInfo = PointerInfo {
 ///
 /// # Fidelity
 ///
-/// `TestHarness` tries to act like the normal yarugc_widgets environment. It will run the same passes as the normal app after every user event and animation.
+/// `TestHarness` tries to act like the normal `yarugc_widgets` environment. It will run the same passes as the normal app after every user event and animation.
 ///
 /// Animations can be simulated with the [`animate_ms`](Self::animate_ms) method.
 ///

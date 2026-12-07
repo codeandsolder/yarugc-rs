@@ -43,7 +43,6 @@ yarugc_ui_testing = { version = "0.4.0", path = "yarugc_ui_testing", default-fea
 yarugc_winit = { version = "0.4.0", path = "yarugc_winit", default-features = false }
 yarugc_view_core = { version = "0.4.0", path = "yarugc_view_core" }
 yarugc_views = { version = "0.4.0", path = "yarugc_views" }
-yarugc_app = { version = "0.4.0", path = "yarugc_app", default-features = false }
 tree_arena = { version = "0.2.0", path = "tree_arena" }
 include_doc_path = { version = "0.1.0", path = "include_doc_path", package = "linebender_include_doc_path" }
 

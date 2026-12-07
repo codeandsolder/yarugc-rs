@@ -14,7 +14,13 @@ readme = "README.md"
 default = []
 imaging_vello = ["yarugc_imaging/imaging_vello"]
 readouts = ["dep:num-traits", "dep:skrifa", "yarugc_imaging/imaging_vello_hybrid"]
-settings = ["dep:num-traits", "dep:yarugc_views", "dep:serde", "dep:keyboard-types", "dep:yarugc_widgets"]
+settings = [
+    "dep:num-traits",
+    "dep:yarugc_views",
+    "dep:serde",
+    "dep:keyboard-types",
+    "dep:yarugc_widgets",
+]
 
 [dependencies]
 num-traits = { workspace = true, optional = true }

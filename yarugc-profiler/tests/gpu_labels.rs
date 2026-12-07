@@ -13,7 +13,7 @@ use std::{
 };
 use yarugc::{
     GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch,
-    yarugc_imaging::texture_render::{Backend, Renderer},
+    imaging::texture_render::{Backend, Renderer},
 };
 use yarugc_engine::{
     buffer::{LeasePlacement, WriteRing},
