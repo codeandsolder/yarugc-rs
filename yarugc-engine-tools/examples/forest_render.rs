@@ -1614,12 +1614,12 @@ mod primitive_tests {
         let pipelines = TreePipelines::new(
             &CompactionPipeline::new(&device),
             TreeRenderConfig {
-                primitive_ids: true,
+                primitive_ids: false,
                 triangle_coverage: false,
                 color_format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 depth_format: wgpu::TextureFormat::Depth24Plus,
                 depth_compare: wgpu::CompareFunction::Less,
-                sample_count: 1,
+                sample_count: 4,
                 reactive_stencil: false,
             },
         )?;
@@ -1641,6 +1641,8 @@ mod primitive_tests {
                 wind: wind.view(),
             },
         )?;
+        let diagnostic = pipelines.with_diagnostics(false, true)?;
+        renderer.set_pipelines(&diagnostic)?;
         let (camera, view) = pitched_view(0.0, 30.0)?;
         renderer.set_camera(&queue, camera);
         renderer.set_candidates(&queue, &capacity_fixture())?;

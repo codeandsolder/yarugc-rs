@@ -1410,16 +1410,15 @@ impl TreePipelines {
     /// Rejects an invalid multisample count.
     pub fn new(compaction: &CompactionPipeline, config: TreeRenderConfig) -> Result<Self> {
         if config.primitive_ids
-            && (config.sample_count != 1
-                || !compaction
-                    .device()
-                    .features()
-                    .contains(crate::primitive::FEATURES)
+            && (!compaction
+                .device()
+                .features()
+                .contains(crate::primitive::FEATURES)
                 || compaction.device().limits().max_immediate_size
                     < crate::primitive::IMMEDIATE_SIZE)
         {
             return Err(Error::InvalidConfiguration(
-                "primitive capture requires single-sample rendering and diagnostic features",
+                "primitive capture requires diagnostic features",
             ));
         }
         if config.sample_count == 0 || !config.sample_count.is_power_of_two() {
@@ -1483,11 +1482,9 @@ impl TreePipelines {
     /// existing bind layout, sampler, compaction pipeline and coverage pass.
     ///
     /// # Errors
-    /// Rejects invalid sample counts and multisampled primitive-ID capture.
+    /// Rejects invalid sample counts.
     pub fn with_sample_count(&self, sample_count: u32) -> Result<Self> {
-        if !matches!(sample_count, 1 | 2 | 4 | 8 | 16)
-            || (self.config.primitive_ids && sample_count != 1)
-        {
+        if !matches!(sample_count, 1 | 2 | 4 | 8 | 16) {
             return Err(Error::InvalidConfiguration("invalid tree sample count"));
         }
         let mut next = self.clone();
@@ -1504,6 +1501,47 @@ impl TreePipelines {
                 ],
             );
             next.normal = normal;
+        }
+        Ok(next)
+    }
+
+    /// Compile requested single-sample diagnostic passes independently of
+    /// production sample count, preserving all retained material bindings.
+    ///
+    /// # Errors
+    /// Rejects primitive identities on a device without the necessary features.
+    pub fn with_diagnostics(&self, coverage: bool, primitive_ids: bool) -> Result<Self> {
+        if primitive_ids
+            && (!self
+                .device()
+                .features()
+                .contains(crate::primitive::FEATURES)
+                || self.device().limits().max_immediate_size < crate::primitive::IMMEDIATE_SIZE)
+        {
+            return Err(Error::InvalidConfiguration(
+                "primitive capture requires diagnostic features",
+            ));
+        }
+        let mut next = self.clone();
+        let compile = |output| {
+            compile_draw_pipelines(
+                self.device(),
+                self.config,
+                output,
+                [
+                    &self.material_layout,
+                    &self.instance_layout,
+                    &self.module_layout,
+                ],
+            )
+        };
+        if coverage && next.coverage.is_none() {
+            next.coverage = Some(compile(PassOutput::Coverage));
+            next.config.triangle_coverage = true;
+        }
+        if primitive_ids && next.primitive_ids.is_none() {
+            next.primitive_ids = Some(compile(PassOutput::PrimitiveIds));
+            next.config.primitive_ids = true;
         }
         Ok(next)
     }
