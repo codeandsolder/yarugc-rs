@@ -20,7 +20,8 @@ pub trait ContactGrid {
     /// Resident terrain sample storage.
     fn samples(&self) -> &wgpu::Buffer;
     /// Chart-space request occupying the specified slot, if present.
-    /// None for submission selects only settled contents.
+    /// A missing recording selects only submitted contents; a still-recording
+    /// writer must be resolved first.
     ///
     /// # Errors
     /// Rejects a slot being written by an unrelated pending recording.
@@ -32,7 +33,8 @@ pub trait ContactGrid {
     /// Projection defining the slot's local spherical geometry.
     ///
     /// # Errors
-    /// Rejects a slot without a valid contact projection.
+    /// Rejects a slot without a valid contact projection or with unrelated
+    /// pending writes.
     fn grid_projection(
         &self,
         slot: u32,

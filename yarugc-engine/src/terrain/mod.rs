@@ -212,7 +212,10 @@ enum Resident {
 /// Fixed-size resident sample pool; both draw and scatter may consume it
 /// without any copy to the CPU.
 ///
-/// The caller owns slot lifetime and scheduling.
+/// The caller owns slot lifetime and scheduling. Pending writes are visible
+/// only in their producing recording. Discarding an encoder restores the
+/// previous submitted slot metadata because generation writes are GPU-only.
+/// Submit consumers before replacing their slots in unrelated recordings.
 #[derive(Debug)]
 pub struct TerrainGpu {
     source: Source,
@@ -229,7 +232,8 @@ impl TerrainGpu {
     /// Exact local spherical mesh projection for a resident lattice.
     ///
     /// # Errors
-    /// Rejects missing grids and patches too large for bounded local contacts.
+    /// Rejects missing grids, unrelated pending writes and patches too large
+    /// for bounded local contacts.
     pub fn grid_projection(
         &self,
         slot: u32,
@@ -332,7 +336,8 @@ impl TerrainGpu {
     /// encoders in order.
     ///
     /// # Errors
-    /// Rejects invalid coordinates, duplicate/unsorted slots, and device limits.
+    /// Rejects invalid coordinates, duplicate/unsorted slots, unrelated pending
+    /// slot writes and device limits.
     pub fn encode(
         &mut self,
         device: &wgpu::Device,

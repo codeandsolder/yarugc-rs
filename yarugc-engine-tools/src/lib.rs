@@ -685,65 +685,16 @@ mod tests {
         let before = terrain.snapshot(&device, &mut commands, &initial, 0)?;
         let _ = initial.submit(&queue, commands);
 
-        let mut abandoned =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let pending = Submission::default();
         let addresses = [[3200, 3200]; 81];
-        terrain.encode_points(
-            &device,
-            &mut abandoned,
-            &pending,
-            &[TerrainPointRequest {
-                slot: 0,
-                addresses: &addresses,
-            }],
+        let independent_snapshot = discard_raw_terrain_writes(
+            GpuContext {
+                device: &device,
+                queue: &queue,
+            },
+            &mut terrain,
+            grid,
+            &addresses,
         )?;
-        terrain.encode(
-            &device,
-            &mut abandoned,
-            &pending,
-            &[TerrainRequest { slot: 1, ..grid }],
-        )?;
-        assert_eq!(
-            terrain.grid_request(0, Some(&pending))?,
-            None,
-            "Current recording sees its point replacement"
-        );
-        assert!(
-            terrain.grid_request(0, None).is_err(),
-            "Cannot expose obsolete physical grid"
-        );
-        let mut commands =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let independent = Submission::default();
-        assert!(
-            terrain
-                .snapshot_samples(&device, &mut commands, &independent, 0)
-                .is_err(),
-            "Pending slot is not readable from another encoder"
-        );
-        assert!(
-            terrain
-                .encode(
-                    &device,
-                    &mut commands,
-                    &independent,
-                    &[TerrainRequest { slot: 1, ..grid }]
-                )
-                .is_err(),
-            "Pending slot cannot be overwritten by another encoder"
-        );
-        terrain.encode(
-            &device,
-            &mut commands,
-            &independent,
-            &[TerrainRequest { slot: 2, ..grid }],
-        )?;
-        let independent_snapshot = terrain.snapshot(&device, &mut commands, &independent, 2)?;
-        let _ = independent.submit(&queue, commands);
-        drop(abandoned);
-        drop(pending);
-
         assert_eq!(
             terrain.grid_request(0, None)?,
             Some(grid),
@@ -823,6 +774,72 @@ mod tests {
             "Submitted replacement really changes GPU contents"
         );
         Ok(())
+    }
+
+    fn discard_raw_terrain_writes(
+        gpu: GpuContext<'_>,
+        terrain: &mut yarugc_engine::terrain::TerrainGpu,
+        grid: yarugc_engine::terrain::TerrainRequest,
+        addresses: &[[u32; 2]],
+    ) -> Result<yarugc_engine::terrain::TerrainSnapshot> {
+        use yarugc_engine::terrain::{TerrainPointRequest, TerrainRequest, physics::ContactGrid};
+        let GpuContext { device, queue } = gpu;
+        let mut abandoned =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let pending = Submission::default();
+        terrain.encode_points(
+            device,
+            &mut abandoned,
+            &pending,
+            &[TerrainPointRequest { slot: 0, addresses }],
+        )?;
+        terrain.encode(
+            device,
+            &mut abandoned,
+            &pending,
+            &[TerrainRequest { slot: 1, ..grid }],
+        )?;
+        assert_eq!(
+            terrain.grid_request(0, Some(&pending))?,
+            None,
+            "Current recording sees its point replacement"
+        );
+        assert!(
+            terrain.grid_request(0, None).is_err(),
+            "Cannot expose obsolete physical grid"
+        );
+        let mut commands =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let independent = Submission::default();
+        assert!(
+            terrain
+                .snapshot_samples(device, &mut commands, &independent, 0)
+                .is_err(),
+            "Pending slot is not readable from another encoder"
+        );
+        assert!(
+            terrain
+                .encode(
+                    device,
+                    &mut commands,
+                    &independent,
+                    &[TerrainRequest { slot: 1, ..grid }]
+                )
+                .is_err(),
+            "Pending slot cannot be overwritten by another encoder"
+        );
+        terrain.encode(
+            device,
+            &mut commands,
+            &independent,
+            &[TerrainRequest { slot: 2, ..grid }],
+        )?;
+        let independent_snapshot = terrain.snapshot(device, &mut commands, &independent, 2)?;
+        let _ = independent.submit(queue, commands);
+        drop(abandoned);
+        drop(pending);
+
+        Ok(independent_snapshot)
     }
 
     fn verify_compact_allocation(surface: &RegionalSurface, stats: RegionalUpdate, cells: u16) {
