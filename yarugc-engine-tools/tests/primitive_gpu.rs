@@ -53,12 +53,12 @@ struct Out {
             module: &shader,
             entry_point: Some("vs"),
             buffers: &[],
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fs"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: primitive::FORMAT,
                 blend: None,
@@ -106,12 +106,12 @@ fn exact_visible_ids_for_reused_indirect_geometry() -> TestResult {
     let pipeline = pipeline(&device);
     let indices = device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some("shared triangle"),
-        contents: bytemuck::cast_slice(&[0u32, 1, 2]),
+        contents: bytemuck::cast_slice(&[0_u32, 1, 2]),
         usage: wgpu::BufferUsages::INDEX,
     });
     let commands = device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some("identical indirect commands"),
-        contents: bytemuck::cast_slice(&[3u32, 2, 0, 0, 0, 3, 2, 0, 0, 0]),
+        contents: bytemuck::cast_slice(&[3_u32, 2, 0, 0, 0, 3, 2, 0, 0, 0]),
         usage: wgpu::BufferUsages::INDIRECT,
     });
     let mut recording =
