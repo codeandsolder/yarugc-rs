@@ -424,12 +424,20 @@ fn verify_depth_reprojection(
         )?;
     }
     let _ = recording.submit(&queue);
-    for ((mark, translation), output) in [(0, 0.25), (1, 0.5), (2, 0.75)].into_iter().zip(&outputs)
-    {
+    verify_motion_outputs(&device, &queue, &outputs, expected_depth)
+}
+
+fn verify_motion_outputs(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    outputs: &[wgpu::Texture; 3],
+    expected_depth: f32,
+) -> TestResult {
+    for ((mark, translation), output) in [(0, 0.25), (1, 0.5), (2, 0.75)].into_iter().zip(outputs) {
         let recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let bytes = readback(&device, &queue, recording, output, 16)?;
+        let bytes = readback(device, queue, recording, output, 16)?;
         let (words, remainder) = bytes.as_chunks::<4>();
         if !remainder.is_empty() {
             return Err("incomplete reprojection word".into());
