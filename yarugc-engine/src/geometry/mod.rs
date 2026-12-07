@@ -385,10 +385,14 @@ impl ResidentClusters {
         sequence: &mut crate::primitive::PrimitiveSequence,
         category: u32,
     ) -> io::Result<()> {
-        if range.end > self.selected_count || range.start > range.end {
+        let count = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| io::Error::other("invalid primitive cluster range"))?;
+        if range.end > self.selected_count {
             return Err(io::Error::other("invalid primitive cluster range"));
         }
-        if range.is_empty() {
+        if count == 0 {
             return Ok(());
         }
         pass.set_vertex_buffer(0, self.vertex.slice(..));
@@ -398,7 +402,7 @@ impl ResidentClusters {
             category,
             &self.commands,
             u64::from(range.start) * INDIRECT_STRIDE,
-            range.end - range.start,
+            count,
         )
     }
 }
