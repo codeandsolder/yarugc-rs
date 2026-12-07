@@ -31,7 +31,7 @@ fn frame(
             rows_per_image: Some(scene.height()),
         },
         scene.size(),
-    );
+    )?;
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     if let Some(view) = reconstruction.motion() {
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
