@@ -492,7 +492,7 @@ impl PhysicsGpu {
     }
 
     /// Bind state directly to a GPU rendering or telemetry kernel.
-    /// Call reserve_states before encoding actual reads.
+    /// Call `reserve_states` before encoding actual reads.
     #[must_use = "Use the authoritative GPU body state buffer"]
     pub const fn states(&self) -> &wgpu::Buffer {
         &self.bodies

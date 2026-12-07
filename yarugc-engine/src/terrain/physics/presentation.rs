@@ -65,7 +65,7 @@ pub enum PresentationSource<'a> {
 }
 
 impl PresentationSource<'_> {
-    fn buffer(&self) -> &wgpu::Buffer {
+    const fn buffer(&self) -> &wgpu::Buffer {
         match self {
             Self::Physics(physics) => physics.states(),
             Self::External(buffer) => buffer,
