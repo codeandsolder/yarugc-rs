@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use yarugc_app::core::{frozen, memoize};
 use yarugc_app::view::{flex_col, text_button};
-use yarugc_app::{AnyWidgetView, EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{AnyWidgetView, EventLoop, NativeApp, WidgetView, WindowOptions};
 
 // There are currently two ways to do memoization
 
@@ -78,6 +78,6 @@ fn main() -> Result<(), yarugc_app::RunError> {
         increase_button: MemoizedArcView::default(),
     };
 
-    let app = Xilem::new_simple(data, app_logic, WindowOptions::new("Memoization"));
+    let app = NativeApp::new_simple(data, app_logic, WindowOptions::new("Memoization"));
     app.run_in(EventLoop::with_user_event())
 }

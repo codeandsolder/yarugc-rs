@@ -17,7 +17,7 @@ pub use yarugc_ui_core::core::keyboard::{Code, Modifiers};
 use yarugc_ui_core::core::keyboard::{KeyState, KeyboardEvent};
 use yarugc_ui_core::core::{Handled, TextEvent};
 
-pub use crate::graphics::{GraphicsCapabilities, GraphicsSettings, Reconstruction};
+use yarugc_engine::graphics::{GraphicsCapabilities, GraphicsSettings, Reconstruction};
 
 /// Physical keyboard shortcut, independent of keyboard layout and lock state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -407,10 +407,7 @@ impl SettingsEditor {
             Reconstruction::Supersample => 150,
             Reconstruction::Native | Reconstruction::TemporalAa => 100,
         };
-        if matches!(
-            mode,
-            Reconstruction::TemporalAa | Reconstruction::TemporalUpscale
-        ) {
+        if mode.is_temporal() {
             graphics.samples = 1;
         }
         if self.capabilities.supports(graphics) {

@@ -13,7 +13,7 @@ use yarugc_app::view::{
 use yarugc_app::yarugc_widgets::layout::{AsUnit, Length};
 use yarugc_app::yarugc_widgets::theme::{DEFAULT_GAP, ZYNC_800};
 use yarugc_app::yarugc_widgets::widgets::DashFit;
-use yarugc_app::{EventLoopBuilder, InsertNewline, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoopBuilder, InsertNewline, NativeApp, WidgetView, WindowOptions};
 
 struct Task {
     description: String,
@@ -158,6 +158,6 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> Result<(), RunError> {
         ],
     };
 
-    let app = Xilem::new_simple(data, app_logic, WindowOptions::new("To Do MVC"));
+    let app = NativeApp::new_simple(data, app_logic, WindowOptions::new("To Do MVC"));
     app.run_in(event_loop)
 }

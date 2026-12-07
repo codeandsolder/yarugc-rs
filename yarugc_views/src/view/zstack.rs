@@ -44,7 +44,7 @@ pub const fn zstack<State: 'static, Action, Seq: ZStackSequence<State, Action>>(
 /// A view container that lays the child widgets on top of each other.
 ///
 /// See [`zstack`] for more details.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct ZStack<Seq> {
     sequence: Seq,
     alignment: UnitPoint,

@@ -57,7 +57,7 @@ where
 /// The [`View`] created by [`radio_button`] from a `label`, a bool value and a callback.
 ///
 /// See `radio_button` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct RadioButton<F> {
     label: ArcStr,
     checked: bool,

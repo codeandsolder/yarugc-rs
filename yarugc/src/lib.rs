@@ -9,8 +9,6 @@
 
 mod compositor;
 mod geometry;
-/// Scene resolution and GPU reconstruction, independent of UI extent.
-pub mod graphics;
 mod input;
 #[cfg(feature = "readouts")]
 mod readout;

@@ -14,8 +14,8 @@ use yarugc_app::view::{
     flex_col, flex_row, label, prose, resize_observer, task, text_button, text_input,
 };
 use yarugc_app::{
-    AnyWidgetView, EventLoopBuilder, FontWeight, InsertNewline, TextAlign, WidgetView,
-    WindowOptions, Xilem, palette,
+    AnyWidgetView, EventLoopBuilder, FontWeight, InsertNewline, NativeApp, TextAlign, WidgetView,
+    WindowOptions, palette,
 };
 use yarugc_widgets::layout::{AsUnit, Dim, Length};
 
@@ -221,7 +221,7 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
         },
     };
 
-    Xilem::new_simple(
+    NativeApp::new_simple(
         data,
         move |data| app_logic(data, &handle),
         WindowOptions::new("mason"),

@@ -16,7 +16,7 @@ use yarugc_app::view::{
     FlexExt, FlexSpacer, MainAxisAlignment, canvas, checkbox, flex, flex_col, flex_row, label,
     slider, text_button,
 };
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 use yarugc_widgets::kurbo::Axis;
 use yarugc_widgets::layout::{AsUnit, Dim};
 use yarugc_widgets::peniko::Color;
@@ -172,7 +172,7 @@ fn main() -> Result<(), RunError> {
     let min_window_size = LogicalSize::new(440., 300.);
     let window_options =
         WindowOptions::new("Slider Demo - Color Picker").with_min_inner_size(min_window_size);
-    let app = Xilem::new_simple(app_data, app_logic, window_options);
+    let app = NativeApp::new_simple(app_data, app_logic, window_options);
     app.run_in(EventLoop::with_user_event())
 }
 

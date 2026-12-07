@@ -10,7 +10,7 @@ use yarugc_app::view::{
     CrossAxisAlignment, GridExt, GridParams, GridTrackSize, MainAxisAlignment, flex_col, flex_row,
     grid, label, portal, repeat_tracks, sized_box, text_button,
 };
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 use yarugc_view_core::one_of::Either;
 use yarugc_widgets::layout::AsUnit;
 
@@ -158,7 +158,7 @@ fn app_logic(state: &mut AppState) -> impl WidgetView<AppState> + use<> {
 }
 
 fn main() -> Result<(), RunError> {
-    let app = Xilem::new_simple(AppState::default(), app_logic, WindowOptions::new("Scroll"));
+    let app = NativeApp::new_simple(AppState::default(), app_logic, WindowOptions::new("Scroll"));
     app.run_in(EventLoop::with_user_event())?;
     Ok(())
 }

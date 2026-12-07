@@ -6,7 +6,7 @@
 use yarugc_app::RunError;
 use yarugc_app::style::Style;
 use yarugc_app::view::{FlexExt as _, FlexSpacer, Label, button, flex_row, label, sized_box};
-use yarugc_app::{EventLoop, TextAlign, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, TextAlign, WidgetView, WindowOptions};
 use yarugc_widgets::layout::AsUnit;
 use yarugc_widgets::properties::types::{CrossAxisAlignment, MainAxisAlignment};
 
@@ -41,7 +41,7 @@ fn app_logic(data: &mut i32) -> impl WidgetView<i32> + use<> {
 }
 
 fn main() -> Result<(), RunError> {
-    let app = Xilem::new_simple(0, app_logic, WindowOptions::new("Centered Flex"));
+    let app = NativeApp::new_simple(0, app_logic, WindowOptions::new("Centered Flex"));
     app.run_in(EventLoop::with_user_event())?;
     Ok(())
 }

@@ -72,7 +72,7 @@ where
 /// The [`View`] created by [`resize_observer`].
 ///
 /// See `resize_observer` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct ResizeObserver<V, F, State, Action = ()> {
     inner: V,
     on_resize: F,

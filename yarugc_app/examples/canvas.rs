@@ -10,7 +10,7 @@ use yarugc_app::kurbo::{Circle, Size};
 use yarugc_app::peniko::Color;
 use yarugc_app::view::{canvas, text_button, zstack};
 use yarugc_app::yarugc_widgets::imaging::{Painter, record::Scene};
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 
 /// Simple but suboptimal pseudo-random function, you shouldn't use this in production
 fn rand_f32() -> f32 {
@@ -55,7 +55,7 @@ impl Circles {
 }
 
 fn main() -> Result<(), RunError> {
-    Xilem::new_simple(
+    NativeApp::new_simple(
         Circles::default(),
         Circles::view,
         WindowOptions::new("Canvas - Circles"),

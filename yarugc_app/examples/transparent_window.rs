@@ -6,7 +6,7 @@
 use yarugc_app::RunError;
 use yarugc_app::style::Style;
 use yarugc_app::view::{FlexSpacer, MainAxisAlignment, flex_col, flex_row, text_button};
-use yarugc_app::{Color, EventLoop, WindowId, WindowView, Xilem};
+use yarugc_app::{Color, EventLoop, NativeApp, WindowId, WindowView};
 use yarugc_widgets::layout::AsUnit;
 
 #[derive(Debug, Clone)]
@@ -53,7 +53,7 @@ fn app_logic(state: &mut AppState) -> impl Iterator<Item = WindowView<AppState>>
 }
 
 fn main() -> Result<(), RunError> {
-    Xilem::new(
+    NativeApp::new(
         AppState {
             window_id: WindowId::next(),
             is_running: true,

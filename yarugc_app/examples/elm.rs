@@ -9,7 +9,7 @@ use yarugc_app::RunError;
 use yarugc_app::core::{MessageResult, map_action};
 use yarugc_app::view::{flex_col, flex_row, label, text_button};
 use yarugc_app::winit::dpi::LogicalSize;
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 use yarugc_view_core::{lens, map_message_result};
 use yarugc_widgets::properties::types::{CrossAxisAlignment, MainAxisAlignment};
 
@@ -100,7 +100,7 @@ fn app_logic(state: &mut AppState) -> impl WidgetView<AppState> + use<> {
 }
 
 fn main() -> Result<(), RunError> {
-    let app = Xilem::new_simple(
+    let app = NativeApp::new_simple(
         AppState::default(),
         app_logic,
         WindowOptions::new("Elm").with_min_inner_size(LogicalSize::new(600., 800.)),

@@ -48,7 +48,7 @@ pub fn badge_count_nonzero(count: u32) -> Option<BadgeCount> {
 }
 
 /// The [`View`] created by [`badge`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Badge<V, State, Action = ()> {
     child: V,
     phantom: PhantomData<fn() -> (State, Action)>,
@@ -78,7 +78,7 @@ where
 }
 
 /// The [`View`] created by [`badge_text`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct BadgeText {
     text: ArcStr,
 }
@@ -140,7 +140,7 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for BadgeText {
 }
 
 /// The [`View`] created by [`badge_count`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 #[derive(Debug)]
 pub struct BadgeCount {
     count: u32,

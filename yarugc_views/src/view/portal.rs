@@ -26,7 +26,7 @@ where
 }
 
 /// The [`View`] created by [`portal`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Portal<V, State, Action> {
     child: V,
     constrain_horizontal: bool,

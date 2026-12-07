@@ -7,26 +7,26 @@ use wasm_bindgen_futures::{
     future_to_promise,
     js_sys::{Array, Promise},
 };
-use yarugc::{
-    graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
-    settings::{Binding, Settings, SettingsEditor, SettingsOverlay, SettingsTheme, Shortcut},
+use yarugc::imaging::texture_render::Backend;
+use yarugc::settings::{
+    Binding, Settings, SettingsEditor, SettingsOverlay, SettingsTheme, Shortcut,
 };
+use yarugc::ui::core::{
+    ScrollDelta, TextEvent,
+    keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers},
+};
+use yarugc::ui::dpi::PhysicalPosition;
+use yarugc::ui::parley::fontique::{FallbackKey, Script};
+use yarugc::ui::peniko::Blob;
 use yarugc_engine::{
+    graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
     inspection::{
         Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation, PickQuery,
     },
     scene::{SceneConfig, Viewport},
 };
-use yarugc_imaging::texture_render::Backend;
-use yarugc_ui_core::core::{
-    ScrollDelta, TextEvent,
-    keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers},
-};
-use yarugc_ui_core::dpi::PhysicalPosition;
-use yarugc_ui_core::parley::fontique::{FallbackKey, Script};
-use yarugc_ui_core::peniko::Blob;
 
-use crate::reconstruction::{Panel, temporal};
+use crate::reconstruction::Panel;
 
 pub(crate) fn error(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
@@ -88,11 +88,15 @@ impl Scene {
     ) -> Result<(), JsValue> {
         let panels = self.build_panels(device, graphics, output, active, count)?;
         if graphics.samples != self.graphics.samples
-            || temporal(graphics) != temporal(self.graphics)
+            || graphics.reconstruction.is_temporal() != self.graphics.reconstruction.is_temporal()
         {
             self.config.samples = graphics.samples;
             self.renderer
-                .configure(device, graphics.samples, temporal(graphics))
+                .configure(
+                    device,
+                    graphics.samples,
+                    graphics.reconstruction.is_temporal(),
+                )
                 .map_err(error)?;
         }
         self.panels = panels;
@@ -148,26 +152,15 @@ impl Scene {
                 .map_err(error)?;
             }
             {
-                let mut pass = if let Some(motion) = panel.reconstruction.motion() {
-                    panel
-                        .attachments
-                        .begin_with_motion(
-                            encoder,
-                            panel.reconstruction.scene_color(),
-                            motion,
-                            None,
-                        )
-                        .map_err(error)?
-                } else {
-                    panel
-                        .attachments
-                        .begin(encoder, panel.reconstruction.scene_color(), None)
-                };
+                let mut pass = panel
+                    .scene
+                    .begin_with_motion(encoder, None)
+                    .map_err(error)?;
                 if let Some(mesh) = mesh {
                     self.renderer.draw(&mut pass, mesh, viewport);
                 }
             }
-            panel.reconstruction.encode(queue, encoder);
+            panel.scene.encode(queue, encoder);
             panel.previous = Some(frame.camera);
         }
         {
@@ -186,7 +179,10 @@ impl Scene {
             });
             for panel in &self.panels {
                 panel.viewport.apply(&mut pass);
-                if let Some(binding) = panel.bindings.get(panel.reconstruction.output_index()) {
+                if let Some(binding) = panel
+                    .bindings
+                    .get(panel.scene.reconstruction().output_index())
+                {
                     self.presenter.draw(&mut pass, binding);
                 }
             }
@@ -281,8 +277,12 @@ fn create_scene(
         retain_depth: false,
     };
     let mut scene = Scene {
-        renderer: InspectionRenderer::new(device, scene_config, temporal(graphics))
-            .map_err(error)?,
+        renderer: InspectionRenderer::new(
+            device,
+            scene_config,
+            graphics.reconstruction.is_temporal(),
+        )
+        .map_err(error)?,
         presenter: ScenePresenter::new(device, format),
         config: scene_config,
         graphics,
@@ -355,7 +355,7 @@ pub async fn create_viewport(
     let updated_settings = Some(serde_json::to_string(&applied).map_err(error)?);
     let graphics = applied.graphics;
     let scene = create_scene(&device, config.format, graphics, extent, panels)?;
-    let mut fonts = yarugc_ui_core::app::empty_font_context();
+    let mut fonts = yarugc::ui::app::empty_font_context();
     let font: &[u8] =
         include_bytes!("../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
     let families = fonts
@@ -664,7 +664,7 @@ impl InspectionViewport {
         let event = KeyboardEvent {
             code,
             key: key.parse::<Key>().unwrap_or(Key::Named(
-                yarugc_ui_core::core::keyboard::NamedKey::Unidentified,
+                yarugc::ui::core::keyboard::NamedKey::Unidentified,
             )),
             state: if pressed {
                 KeyState::Down
@@ -797,6 +797,6 @@ impl InspectionViewport {
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
         self.record_presented(camera, start, state_bits, wireframe);
-        Ok(temporal(self.scene.graphics) && self.scene.settle > 0)
+        Ok(self.scene.graphics.reconstruction.is_temporal() && self.scene.settle > 0)
     }
 }

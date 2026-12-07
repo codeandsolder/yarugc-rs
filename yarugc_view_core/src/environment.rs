@@ -122,7 +122,7 @@ where
 
 /// The view type for [`provides`].
 #[derive(Debug)]
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Provides<State, Action, Res: Resource, InitialContext, ChildView> {
     initial_context: InitialContext,
     child: ChildView,
@@ -245,7 +245,7 @@ where
 
 /// The view type for [`with_context`].
 #[derive(Debug)]
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct WithContext<State, Action, Res: Resource, Child, ChildView> {
     child: Child,
     phantom: PhantomData<ConsumerSignature<State, Res, Action, ChildView>>,

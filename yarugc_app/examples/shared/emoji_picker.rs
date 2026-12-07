@@ -10,7 +10,9 @@ use yarugc_app::view::{
     FlexExt, FlexSpacer, GridTrackSize, MainAxisAlignment, button, flex_col, flex_row, grid, label,
     prose, repeat_tracks, text_button,
 };
-use yarugc_app::{Color, EventLoopBuilder, TextAlign, WidgetView, WindowOptions, Xilem, palette};
+use yarugc_app::{
+    Color, EventLoopBuilder, NativeApp, TextAlign, WidgetView, WindowOptions, palette,
+};
 use yarugc_widgets::layout::{AsUnit, Dim};
 
 fn app_logic(data: &mut EmojiPagination) -> impl WidgetView<EmojiPagination> + use<> {
@@ -143,7 +145,7 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> Result<(), RunError> {
         emoji,
     };
 
-    let app = Xilem::new_simple(data, app_logic, WindowOptions::new("Emoji picker"));
+    let app = NativeApp::new_simple(data, app_logic, WindowOptions::new("Emoji picker"));
     app.run_in(event_loop)
 }
 

@@ -62,7 +62,7 @@ pub fn indexed_stack<State: 'static, Action, Seq: IndexedStackSequence<State, Ac
 /// The [`View`] created by [`indexed_stack`] from a sequence.
 ///
 /// See `indexed_stack` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct IndexedStack<Seq, State, Action = ()> {
     sequence: Seq,
     active_child: usize,

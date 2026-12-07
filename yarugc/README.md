@@ -1,6 +1,6 @@
 # YARUGC — Yet Another Rust GUI Crate
 
-Engine-owned retained UI. Masonry handles widget state, layout and events. A cached
+Engine-owned retained UI. The retained UI core handles widget state, layout and events. A cached
 window renders to a persistent transparent texture only when its root requests a
 redraw. Native GPU producers can update other surfaces independently. A prepared
 composition returned by the fallible `Compositor::prepare` reuses GPU placement buffers and texture bindings until geometry or
@@ -114,12 +114,13 @@ Masonry default properties style the interactive widgets.
   Persist the accepted settings in the host's configuration, keyed by stable
   action ID (physical key code and modifiers). A failed callback keeps the
   previous applied settings and retains the user's draft.
-- The standalone `graphics` module provides `FrameReconstruction` with
+- The engine's `yarugc_engine::graphics` module provides `FrameReconstruction` with
   native, area-weighted SSAA, TAA and temporal upscaling. Render at
   `scene_extent()` into linear RGBA16F color, resolving multisampling first.
   Resolve to output resolution, tone map, then composite the native UI at
   output resolution. Recreate reconstruction and matching scene attachments
-  on extent or graphics-mode changes.
+  on extent or graphics-mode changes. `SceneTarget` owns the matching attachments
+  and reconstruction resources together.
 - Temporal paths require the scene's motion/depth metadata attachment.
   See the `FrameReconstruction` API contract for its coordinate convention,
   jitter, history rejection and camera-cut invalidation. Do not advertise
@@ -133,5 +134,5 @@ Masonry default properties style the interactive widgets.
 
 Regression tests: `cargo test -p yarugc --locked --features settings --lib`,
 `cargo test -p yarugc --locked --features settings --test settings`, and
-`cargo test -p yarugc --locked --test reconstruction_gpu -- --ignored`
+`cargo test -p yarugc-engine-tools --locked --test reconstruction_gpu -- --ignored`
 (the last requires a working GPU adapter).

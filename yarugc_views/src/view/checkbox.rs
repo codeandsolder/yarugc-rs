@@ -53,7 +53,7 @@ where
 /// The [`View`] created by [`checkbox`] from a `label`, a bool value and a callback.
 ///
 /// See `checkbox` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Checkbox<State, Action, F> {
     label: ArcStr,
     checked: bool,

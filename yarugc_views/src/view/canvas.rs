@@ -44,7 +44,7 @@ where
 }
 
 /// The [`View`] created by [`canvas`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Canvas<State, F> {
     draw: F,
     alt_text: Option<ArcStr>,
