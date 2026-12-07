@@ -8,6 +8,7 @@
 
 pub(crate) mod chrome;
 mod panel;
+mod uploads;
 pub(crate) mod view;
 mod window;
 
