@@ -711,26 +711,8 @@ mod tests {
             source,
             topology: &topology[0],
         };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let submission = Submission::default();
-        let stats = surface.encode(gpu, &mut encoder, &submission, &mut arena, &[tile(&a)])?;
-        assert_eq!(stats.stitched_slots, 1, "initial full surface");
-        verify_compact_allocation(&surface, stats, cells);
-        let _ = submission.submit(queue, encoder);
+        verify_regional_residency(gpu, &mut surface, &mut arena, tile(&a), cells)?;
         let snapshot = arena.sources().capture([slot])?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let submission = Submission::default();
-        let stats = surface.encode(gpu, &mut encoder, &submission, &mut arena, &[tile(&a)])?;
-        assert_eq!(
-            stats.uploads.vertex_bytes, 0,
-            "same source is already resident"
-        );
-        assert_eq!(stats.welded_slots, 0, "unchanged cut has no derived work");
-        assert_eq!(
-            stats.topology_upload_bytes, 0,
-            "unchanged cut uploads no topology"
-        );
-        let _ = submission.submit(queue, encoder);
         let old_bytes = read_words::<u32>(
             gpu,
             arena.vertices(),
@@ -782,6 +764,36 @@ mod tests {
         );
         verify_regional_samples(gpu, &mut surface, &next, config)?;
         verify_regional_restitch(gpu, &mut surface, &anchor_layout, &next, tile(&b))
+    }
+
+    fn verify_regional_residency(
+        gpu: GpuContext<'_>,
+        surface: &mut RegionalSurface,
+        arena: &mut PatchArena<Chunk, PatchAnchor>,
+        tile: RegionalTile<'_>,
+        cells: u16,
+    ) -> Result<()> {
+        let GpuContext { device, queue } = gpu;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let submission = Submission::default();
+        let stats = surface.encode(gpu, &mut encoder, &submission, arena, &[tile])?;
+        assert_eq!(stats.stitched_slots, 1, "initial full surface");
+        verify_compact_allocation(surface, stats, cells);
+        let _ = submission.submit(queue, encoder);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let submission = Submission::default();
+        let stats = surface.encode(gpu, &mut encoder, &submission, arena, &[tile])?;
+        assert_eq!(
+            stats.uploads.vertex_bytes, 0,
+            "same source is already resident"
+        );
+        assert_eq!(stats.welded_slots, 0, "unchanged cut has no derived work");
+        assert_eq!(
+            stats.topology_upload_bytes, 0,
+            "unchanged cut uploads no topology"
+        );
+        let _ = submission.submit(queue, encoder);
+        Ok(())
     }
 
     #[test]
