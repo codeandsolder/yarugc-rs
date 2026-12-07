@@ -140,14 +140,7 @@ where
         }
         match message.take_message::<CanvasAction>().map(|action| *action) {
             Some(CanvasAction::Resized(_)) => MessageResult::RequestRebuild,
-            Some(CanvasAction::Input(input)) => {
-                if let Some(handler) = &self.on_input {
-                    handler(app_state, input);
-                    MessageResult::RequestRebuild
-                } else {
-                    MessageResult::Stale
-                }
-            }
+            Some(CanvasAction::Input(input)) => self.on_input.as_ref().map_or_else(|| MessageResult::Stale, |handler| { handler(app_state,input); MessageResult::RequestRebuild }),
             None => {
                 tracing::error!("Wrong message type in Canvas::message, got {message:?}.");
                 MessageResult::Stale
