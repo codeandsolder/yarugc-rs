@@ -3,7 +3,7 @@
 
 //! Exact comparisons of independent pair widths, including tail lanes.
 use super::{Geometry, Result, benchmark, cases, direct_settings, pose, sample};
-use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, PairWidth, QuerySettings,
 };
@@ -50,11 +50,14 @@ pub(super) fn check(
             transforms: [0, id],
         });
     }
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("packed query fixtures"),
-        contents: bytemuck::cast_slice(&fixture.poses),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("packed query fixtures"),
+            contents: bytemuck::cast_slice(&fixture.poses),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     for (name, pairs) in [
         ("mixed", &fixture.pairs[..mixed_count]),
         ("small", &fixture.pairs[mixed_count..triangle_end]),
@@ -76,7 +79,7 @@ fn compare_dual(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     catalog: &MeshCatalog,
-    matrices: &wgpu::Buffer,
+    matrices: &TrackedStorage,
     pairs: &[MeshPair],
 ) -> Result<()> {
     let settings = QuerySettings {
@@ -133,7 +136,7 @@ fn compare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     catalog: &MeshCatalog,
-    matrices: &wgpu::Buffer,
+    matrices: &TrackedStorage,
     pairs: &[MeshPair],
     name: &str,
 ) -> Result<()> {

@@ -234,34 +234,22 @@ impl<T: Copy> RecordedValue<T> {
 }
 
 /// Pending readers of a GPU allocation or independently addressable region.
-///
-/// Readers share the resource, but a different recording cannot overwrite it
-/// until every reader has entered the queue or has been discarded. No GPU
-/// completion wait is needed because commands execute in queue order.
 #[derive(Debug, Default)]
-pub(crate) struct ReadReservations(Mutex<Vec<SubmissionStamp>>);
+struct ReaderSet(Vec<SubmissionStamp>);
 
-impl ReadReservations {
-    pub(crate) fn reserve(&self, submission: &Submission) -> std::io::Result<()> {
-        let mut readers = self
-            .0
-            .lock()
-            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
-        readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
-        if !readers.iter().any(|stamp| stamp.same_recording(submission)) {
-            readers.push(submission.stamp());
+impl ReaderSet {
+    fn reserve(&mut self, submission: &Submission) {
+        self.0
+            .retain(|stamp| stamp.state() == SubmissionState::Recording);
+        if !self.0.iter().any(|stamp| stamp.same_recording(submission)) {
+            self.0.push(submission.stamp());
         }
-        drop(readers);
-        Ok(())
     }
 
-    pub(crate) fn prepare_write(&mut self, submission: &Submission) -> std::io::Result<()> {
-        let readers = self
-            .0
-            .get_mut()
-            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
-        readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
-        if readers.iter().any(|stamp| {
+    fn prepare_write(&mut self, submission: &Submission) -> std::io::Result<()> {
+        self.0
+            .retain(|stamp| stamp.state() == SubmissionState::Recording);
+        if self.0.iter().any(|stamp| {
             stamp.state() == SubmissionState::Recording && !stamp.same_recording(submission)
         }) {
             return Err(std::io::Error::other(
@@ -271,6 +259,32 @@ impl ReadReservations {
         Ok(())
     }
 }
+
+/// Read reservations for a resource with a unique, mutable producer.
+#[derive(Debug, Default)]
+pub(crate) struct ReadReservations(Mutex<ReaderSet>);
+
+impl ReadReservations {
+    pub(crate) fn reserve(&self, submission: &Submission) -> std::io::Result<()> {
+        let mut readers = self
+            .0
+            .lock()
+            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
+        readers.reserve(submission);
+        drop(readers);
+        Ok(())
+    }
+
+    pub(crate) fn prepare_write(&mut self, submission: &Submission) -> std::io::Result<()> {
+        self.0
+            .get_mut()
+            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?
+            .prepare_write(submission)
+    }
+}
+
+mod storage;
+pub use storage::{StorageAccess, TrackedStorage};
 
 /// Completion of an ordered GPU submission, without a host-side wait.
 #[derive(Clone, Debug)]

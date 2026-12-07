@@ -8,7 +8,10 @@
 //! resident affine transforms allow animated and articulated parts to move
 //! without rebuilding their collision acceleration.
 use super::{Kernel, invalid, storage};
-use crate::{gpu_work::Recording, readback::RecordedReadback};
+use crate::{
+    gpu_work::{Recording, StorageAccess, TrackedStorage},
+    readback::RecordedReadback,
+};
 use std::{
     io,
     marker::PhantomData,
@@ -333,7 +336,7 @@ impl MeshCatalog {
     pub fn queries(
         &self,
         device: &wgpu::Device,
-        transforms: &wgpu::Buffer,
+        transforms: &TrackedStorage,
         pairs: &[MeshPair],
         settings: QuerySettings,
     ) -> io::Result<MeshQueries> {
@@ -347,7 +350,7 @@ impl MeshCatalog {
     pub fn reference_queries(
         &self,
         device: &wgpu::Device,
-        transforms: &wgpu::Buffer,
+        transforms: &TrackedStorage,
         pairs: &[MeshPair],
         settings: QuerySettings,
     ) -> io::Result<MeshQueries> {
@@ -357,11 +360,12 @@ impl MeshCatalog {
     fn queries_impl(
         &self,
         device: &wgpu::Device,
-        transforms: &wgpu::Buffer,
+        transforms: &TrackedStorage,
         pairs: &[MeshPair],
         settings: QuerySettings,
         planes: bool,
     ) -> io::Result<MeshQueries> {
+        let transform_buffer = transforms.buffer();
         let QuerySettings {
             margin,
             mode,
@@ -370,12 +374,15 @@ impl MeshCatalog {
         } = settings;
         let count = u32::try_from(pairs.len()).map_err(io::Error::other)?;
         let groups = count.div_ceil(64 / dispatch.lanes());
-        let transform_count = u32::try_from(transforms.size() / 64).map_err(io::Error::other)?;
+        let transform_count =
+            u32::try_from(transform_buffer.size() / 64).map_err(io::Error::other)?;
         if count == 0
             || groups > device.limits().max_compute_workgroups_per_dimension
-            || !transforms.size().is_multiple_of(64)
-            || transforms.size() > device.limits().max_storage_buffer_binding_size
-            || !transforms.usage().contains(wgpu::BufferUsages::STORAGE)
+            || !transform_buffer.size().is_multiple_of(64)
+            || transform_buffer.size() > device.limits().max_storage_buffer_binding_size
+            || !transform_buffer
+                .usage()
+                .contains(wgpu::BufferUsages::STORAGE)
             || !margin.is_finite()
             || margin < 0.0
             || pairs.iter().any(|p| {
@@ -410,7 +417,7 @@ impl MeshCatalog {
             &self.nodes,
             &self.triangles,
             &self.meshes,
-            transforms,
+            transform_buffer,
             &pairs,
             &output,
             &config,
@@ -429,7 +436,8 @@ impl MeshCatalog {
         let bind = kernel.bind(device, "resident mesh contact queries", &buffers)?;
         Ok(MeshQueries {
             bind,
-            output,
+            input: transforms.clone(),
+            output: TrackedStorage::from_uninitialized(output),
             count,
             groups,
             kernel: Arc::clone(kernel),
@@ -469,7 +477,8 @@ struct Prefilter {
 #[derive(Debug)]
 pub struct MeshBatch<T> {
     bind: wgpu::BindGroup,
-    output: wgpu::Buffer,
+    input: TrackedStorage,
+    output: TrackedStorage,
     count: u32,
     groups: u32,
     kernel: Arc<Kernel>,
@@ -480,31 +489,54 @@ pub struct MeshBatch<T> {
 impl<T: bytemuck::Pod> MeshBatch<T> {
     #[must_use = "Bind the authoritative results to the next GPU stage"]
     /// Resident output for subsequent compute passes.
-    pub const fn results(&self) -> &wgpu::Buffer {
+    pub const fn results(&self) -> &TrackedStorage {
         &self.output
     }
     /// Record this batch after its GPU input updates.
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
-        if let Some(prefilter) = &self.prefilter {
-            encoder.clear_buffer(&prefilter.args, 0, Some(4));
-            prefilter.kernel.dispatch(
-                encoder,
-                "mesh root prequalification",
-                &prefilter.bind,
-                [self.count.div_ceil(64), 1, 1],
-            );
-            self.kernel
-                .dispatch_indirect(encoder, self.label, &self.bind, &prefilter.args);
-        } else {
-            self.kernel
-                .dispatch(encoder, self.label, &self.bind, [self.groups, 1, 1]);
-        }
+    /// # Errors
+    /// Rejects uninitialized input or unrelated pending readers/writers.
+    pub fn encode(&self, recording: &mut Recording) -> io::Result<()> {
+        recording.encode_storage(
+            &[
+                StorageAccess::Read(&self.input),
+                StorageAccess::Write(&self.output),
+            ],
+            |encoder| {
+                if let Some(prefilter) = &self.prefilter {
+                    encoder.clear_buffer(&prefilter.args, 0, Some(4));
+                    prefilter.kernel.dispatch(
+                        encoder,
+                        "mesh root prequalification",
+                        &prefilter.bind,
+                        [self.count.div_ceil(64), 1, 1],
+                    );
+                    self.kernel
+                        .dispatch_indirect(encoder, self.label, &self.bind, &prefilter.args);
+                } else {
+                    self.kernel
+                        .dispatch(encoder, self.label, &self.bind, [self.groups, 1, 1]);
+                }
+            },
+        )
     }
 
     /// Record a diagnostic readback without changing resident results.
-    #[must_use = "Submit and poll the recorded snapshot"]
-    pub fn snapshot(&self, device: &wgpu::Device, encoder: &mut Recording) -> RecordedReadback<T> {
-        RecordedReadback::copy(device, encoder, &self.output, 0, self.output.size())
+    /// # Errors
+    /// Rejects an uninitialized result or an unrelated pending write.
+    pub fn snapshot(
+        &self,
+        device: &wgpu::Device,
+        recording: &mut Recording,
+    ) -> io::Result<RecordedReadback<T>> {
+        self.output.reserve_read(recording)?;
+        let buffer = self.output.buffer();
+        Ok(RecordedReadback::copy(
+            device,
+            recording,
+            buffer,
+            0,
+            buffer.size(),
+        ))
     }
 }
 /// A resident batch of static mesh contact queries.

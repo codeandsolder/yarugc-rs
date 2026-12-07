@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Geometry, Result, sample};
-use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
     MeshCatalog, RigidPose, SweepPair, SweepResult, SweepSettings,
 };
@@ -17,7 +17,7 @@ fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     catalog: &MeshCatalog,
-    pairs: &wgpu::Buffer,
+    pairs: &TrackedStorage,
     settings: SweepSettings,
 ) -> Result<Vec<SweepResult>> {
     let sweeps = catalog.sweeps(device, pairs, settings)?;
@@ -80,11 +80,14 @@ fn check_comoving(
         ),
         translate(clear, [0.0; 3], [1000.0, 2000.0, 3000.0]),
     ];
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("fast common translation sweep"),
-        contents: bytemuck::cast_slice(&translated),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let buffer = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("fast common translation sweep"),
+            contents: bytemuck::cast_slice(&translated),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let actual = run(device, queue, catalog, &buffer, settings)?;
     for (a, b) in actual.iter().zip(reference) {
         assert_eq!(a.status, b.status, "common motion changed status");
@@ -129,11 +132,14 @@ fn check_linear_crossing(
     };
     let shift = [1000.0, 2000.0, 3000.0];
     let pairs = [pair, translate(pair, [0.0; 3], shift)];
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("relative linear crossing"),
-        contents: bytemuck::cast_slice(&pairs),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let buffer = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("relative linear crossing"),
+            contents: bytemuck::cast_slice(&pairs),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let result = run(device, queue, catalog, &buffer, settings)?;
     let expected = (1.0 - f64::from(settings.margin)) * 0.5;
     let a = &result[0];
@@ -201,11 +207,14 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry
         poses: [start, end, obstacle(y), obstacle(y)],
     };
     let pairs = [pair(3.0), pair(5.0)];
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("rotating panel sweep"),
-        contents: bytemuck::cast_slice(&pairs),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let buffer = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("rotating panel sweep"),
+            contents: bytemuck::cast_slice(&pairs),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let settings = SweepSettings {
         margin: 0.001,
         time_tolerance: 1.0 / 4096.0,

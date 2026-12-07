@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Geometry, IDENTITY, Result};
-use wgpu::util::DeviceExt;
 use yarugc_engine::gpu_work::Recording;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::{
     mesh_contacts::{
         BodyMeshInstance, BodyMeshPoses, CandidateDispatch, Domain, MeshCatalog, MeshImpact,
@@ -59,11 +59,14 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         body([0., 30., 0.], [0.; 3], [0.; 3]),
         body([2., 30.005, 0.], [0.; 3], [0.; 3]),
     ];
-    let bodies = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("authoritative test rigid bodies"),
-        contents: bytemuck::cast_slice(&states),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-    });
+    let bodies = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("authoritative test rigid bodies"),
+            contents: bytemuck::cast_slice(&states),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        },
+    );
     let instances = (0..8_u32)
         .map(|i| BodyMeshInstance {
             metadata: [i, 0, 0, 0],
@@ -76,11 +79,14 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             },
         })
         .collect::<Vec<_>>();
-    let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("mesh body instance mappings"),
-        contents: bytemuck::cast_slice(&instances),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let instances = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("mesh body instance mappings"),
+            contents: bytemuck::cast_slice(&instances),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let poses = BodyMeshPoses::new(device, &bodies, &instances)?;
     let links = [[0, 1], [2, 3], [4, 5], [6, 7]].map(|pair| MeshImpactLink {
         bodies: pair,
@@ -120,11 +126,11 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let encoder = &mut recording;
     // Three GPU stages in queue order, no CPU transform or witness readback.
-    poses.encode(encoder.encoder());
-    queries.encode(encoder.encoder());
-    solver.encode(encoder.encoder());
-    let output = solver.snapshot_states(device, encoder);
-    let impacts = solver.snapshot(device, encoder);
+    poses.encode(encoder)?;
+    queries.encode(encoder)?;
+    solver.encode(encoder)?;
+    let output = solver.snapshot_states(device, encoder)?;
+    let impacts = solver.snapshot(device, encoder)?;
     let (output, impacts) =
         yarugc_engine_tools::read_pair(device, queue, recording, output, impacts)?;
     validate(&states, &output, &impacts);

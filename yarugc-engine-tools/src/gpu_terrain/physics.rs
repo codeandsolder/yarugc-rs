@@ -125,9 +125,7 @@ fn check_presentation(
     queue: &wgpu::Queue,
     terrain: &TerrainGpu,
 ) -> Result<()> {
-    use yarugc_engine::terrain::physics::{
-        PresentationHistory, PresentationSource, PresentationTime, StepBatch,
-    };
+    use yarugc_engine::terrain::physics::{PresentationHistory, PresentationTime, StepBatch};
     let sphere = [Collider::sphere([0.0; 3], 0.5)];
     let mut initial = body([32.0, 32.0, 110.0], [1.0, 0.0, 0.0], 1);
     initial.clock = [u32::MAX - 100, 15, 0, 0];
@@ -144,7 +142,7 @@ fn check_presentation(
         &[initial],
         &sphere,
     )?;
-    let mut history = PresentationHistory::new(device, PresentationSource::Physics(&physics))?;
+    let mut history = PresentationHistory::new(device, physics.states())?;
     let mut recording = Recording::new(encoder(device));
     let commands = &mut recording;
     let midpoint = PresentationTime {
@@ -155,7 +153,7 @@ fn check_presentation(
         history.interpolate(device, commands, midpoint).is_err(),
         "Interpolation outside the available history must be rejected"
     );
-    history.capture(commands, PresentationSource::Physics(&physics))?;
+    history.capture(commands)?;
     physics.encode(
         device,
         commands,
@@ -166,7 +164,7 @@ fn check_presentation(
             hz: CONFIG.hz,
         },
     )?;
-    history.capture(commands, PresentationSource::Physics(&physics))?;
+    history.capture(commands)?;
     let mut snapshots = Vec::new();
     for time in [
         PresentationTime {

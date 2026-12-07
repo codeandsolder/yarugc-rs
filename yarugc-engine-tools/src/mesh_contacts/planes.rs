@@ -3,7 +3,7 @@
 
 //! Differential broad and narrow phase test with the same feature solver.
 use super::{Geometry, IDENTITY, Matrix, Result, benchmark, cases, direct_settings, sample};
-use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{MeshCatalog, MeshPair, Midphase};
 
 fn tilted(angle: f32, offset: f32) -> Matrix {
@@ -110,11 +110,14 @@ pub(super) fn check(
     let (mut poses, mut pairs) = oblique_cases()?;
     let original_count = pairs.len();
     baked_cases(&mut poses, &mut pairs)?;
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("oblique and near threshold triangles"),
-        contents: bytemuck::cast_slice(&poses),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("oblique and near threshold triangles"),
+            contents: bytemuck::cast_slice(&poses),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     compare(
         device,
         queue,
@@ -138,7 +141,7 @@ fn compare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     catalog: &MeshCatalog,
-    matrices: &wgpu::Buffer,
+    matrices: &TrackedStorage,
     pairs: &[MeshPair],
     label: &str,
 ) -> Result<()> {

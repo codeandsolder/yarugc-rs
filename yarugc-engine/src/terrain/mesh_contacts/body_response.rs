@@ -8,7 +8,10 @@
 //! penetration axes. The existing articulated state buffer is authoritative.
 use super::{Kernel, MeshContact, invalid, output_buffer, storage};
 use crate::terrain::physics::RigidBody;
-use crate::{gpu_work::Recording, readback::RecordedReadback};
+use crate::{
+    gpu_work::{Recording, StorageAccess, TrackedStorage},
+    readback::RecordedReadback,
+};
 use std::io;
 
 #[repr(C)]
@@ -33,7 +36,9 @@ pub struct BodyMeshInstance {
 pub struct BodyMeshPoses {
     kernel: Kernel,
     bind: wgpu::BindGroup,
-    matrices: wgpu::Buffer,
+    bodies: TrackedStorage,
+    instances: TrackedStorage,
+    matrices: TrackedStorage,
     groups: u32,
 }
 impl BodyMeshPoses {
@@ -41,11 +46,11 @@ impl BodyMeshPoses {
     /// Rejects invalid buffer dimensions, usage or dispatch size.
     pub fn new(
         device: &wgpu::Device,
-        bodies: &wgpu::Buffer,
-        instances: &wgpu::Buffer,
+        bodies: &TrackedStorage,
+        instances: &TrackedStorage,
     ) -> io::Result<Self> {
-        let count = buffer_count::<BodyMeshInstance>(device, instances)?;
-        buffer_count::<RigidBody>(device, bodies)?;
+        let count = buffer_count::<BodyMeshInstance>(device, instances.buffer())?;
+        buffer_count::<RigidBody>(device, bodies.buffer())?;
         let matrices =
             output_buffer::<[[f32; 4]; 4]>(device, count, "resident physical mesh transforms")?;
         let kernel = Kernel::new(
@@ -58,27 +63,44 @@ impl BodyMeshPoses {
             ),
             "compose",
         );
-        let bind = kernel.bind(device, "body mesh poses", &[bodies, instances, &matrices])?;
+        let bind = kernel.bind(
+            device,
+            "body mesh poses",
+            &[bodies.buffer(), instances.buffer(), &matrices],
+        )?;
         Ok(Self {
             kernel,
             bind,
-            matrices,
+            bodies: bodies.clone(),
+            instances: instances.clone(),
+            matrices: TrackedStorage::from_uninitialized(matrices),
             groups: count.div_ceil(64),
         })
     }
     #[must_use = "Bind the authoritative mesh matrices"]
     /// Resident composed instance matrices.
-    pub const fn matrices(&self) -> &wgpu::Buffer {
+    pub const fn matrices(&self) -> &TrackedStorage {
         &self.matrices
     }
     /// Record the body-to-mesh transform composition.
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
-        self.kernel.dispatch(
-            encoder,
-            "compose physical mesh poses",
-            &self.bind,
-            [self.groups, 1, 1],
-        );
+    /// # Errors
+    /// Rejects unavailable input storage or conflicting pending accesses.
+    pub fn encode(&self, recording: &mut Recording) -> io::Result<()> {
+        recording.encode_storage(
+            &[
+                StorageAccess::Read(&self.bodies),
+                StorageAccess::Read(&self.instances),
+                StorageAccess::Write(&self.matrices),
+            ],
+            |encoder| {
+                self.kernel.dispatch(
+                    encoder,
+                    "compose physical mesh poses",
+                    &self.bind,
+                    [self.groups, 1, 1],
+                );
+            },
+        )
     }
 }
 
@@ -174,8 +196,10 @@ pub struct MeshImpulses {
     gather: Kernel,
     predict_bind: wgpu::BindGroup,
     gather_bind: wgpu::BindGroup,
-    states: wgpu::Buffer,
-    impacts: wgpu::Buffer,
+    states: TrackedStorage,
+    instances: TrackedStorage,
+    contacts: TrackedStorage,
+    impacts: TrackedStorage,
     pair_groups: u32,
     body_groups: u32,
 }
@@ -187,17 +211,17 @@ impl MeshImpulses {
     /// authoritative states require storage usage; no copy destination is needed.
     pub fn new(
         device: &wgpu::Device,
-        states: &wgpu::Buffer,
-        instances: &wgpu::Buffer,
-        contacts: &wgpu::Buffer,
+        states: &TrackedStorage,
+        instances: &TrackedStorage,
+        contacts: &TrackedStorage,
         links: &[MeshImpactLink],
     ) -> io::Result<Self> {
-        let bodies = buffer_count::<RigidBody>(device, states)?;
-        let pairs = buffer_count::<MeshContact>(device, contacts)?;
-        let instance_count = buffer_count::<BodyMeshInstance>(device, instances)?;
+        let bodies = buffer_count::<RigidBody>(device, states.buffer())?;
+        let pairs = buffer_count::<MeshContact>(device, contacts.buffer())?;
+        let instance_count = buffer_count::<BodyMeshInstance>(device, instances.buffer())?;
         if links.len() != pairs as usize
-            || states == contacts
-            || states == instances
+            || states.buffer() == contacts.buffer()
+            || states.buffer() == instances.buffer()
             || links
                 .iter()
                 .any(|link| link.instances.iter().any(|&i| i >= instance_count))
@@ -228,11 +252,11 @@ impl MeshImpulses {
             device,
             "mesh impulse inputs",
             &[
-                (0, states),
-                (1, contacts),
+                (0, states.buffer()),
+                (1, contacts.buffer()),
                 (2, &links),
                 (3, &raw),
-                (8, instances),
+                (8, instances.buffer()),
             ],
         );
         let gather_bind = gather.bind_numbered(
@@ -243,7 +267,7 @@ impl MeshImpulses {
                 (3, &raw),
                 (4, &offsets),
                 (5, &ids),
-                (6, states),
+                (6, states.buffer()),
                 (7, &impacts),
             ],
         );
@@ -253,49 +277,83 @@ impl MeshImpulses {
             predict_bind,
             gather_bind,
             states: states.clone(),
-            impacts,
+            instances: instances.clone(),
+            contacts: contacts.clone(),
+            impacts: TrackedStorage::from_uninitialized(impacts),
             pair_groups: pairs.div_ceil(64),
             body_groups: bodies.div_ceil(64),
         })
     }
     /// Record the symmetric impulse prediction and gather passes.
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
-        self.prediction.dispatch(
-            encoder,
-            "predict mesh impulses",
-            &self.predict_bind,
-            [self.pair_groups, 1, 1],
-        );
-        self.gather.dispatch(
-            encoder,
-            "gather reciprocal mesh impulses",
-            &self.gather_bind,
-            [self.body_groups, 1, 1],
-        );
+    /// # Errors
+    /// Rejects missing or conflicting input/output storage accesses.
+    pub fn encode(&self, recording: &mut Recording) -> io::Result<()> {
+        recording.encode_storage(
+            &[
+                StorageAccess::ReadWrite(&self.states),
+                StorageAccess::Read(&self.instances),
+                StorageAccess::Read(&self.contacts),
+                StorageAccess::Write(&self.impacts),
+            ],
+            |encoder| {
+                self.prediction.dispatch(
+                    encoder,
+                    "predict mesh impulses",
+                    &self.predict_bind,
+                    [self.pair_groups, 1, 1],
+                );
+                self.gather.dispatch(
+                    encoder,
+                    "gather reciprocal mesh impulses",
+                    &self.gather_bind,
+                    [self.body_groups, 1, 1],
+                );
+            },
+        )
     }
+
     /// Snapshot authoritative body states for regression validation.
-    /// The caller-provided states must have `COPY_SRC` usage for this diagnostic.
-    #[must_use = "Submit and poll the state snapshot"]
+    /// # Errors
+    /// Rejects an unrelated pending write. The source must have COPY_SRC usage.
     pub fn snapshot_states(
         &self,
         device: &wgpu::Device,
-        encoder: &mut Recording,
-    ) -> RecordedReadback<RigidBody> {
-        RecordedReadback::copy(device, encoder, &self.states, 0, self.states.size())
+        recording: &mut Recording,
+    ) -> io::Result<RecordedReadback<RigidBody>> {
+        self.states.reserve_read(recording)?;
+        let buffer = self.states.buffer();
+        Ok(RecordedReadback::copy(
+            device,
+            recording,
+            buffer,
+            0,
+            buffer.size(),
+        ))
     }
-    #[must_use = "Consume actual impulses and unresolved contacts"]
+
     /// Resident impact telemetry for downstream GPU consumers.
-    pub const fn impacts(&self) -> &wgpu::Buffer {
+    #[must_use = "Consume actual impulses and unresolved contacts"]
+    pub const fn impacts(&self) -> &TrackedStorage {
         &self.impacts
     }
-    #[must_use = "Submit and poll the impact snapshot"]
+
     /// Record impact telemetry for asynchronous readback.
+    /// # Errors
+    /// Rejects uninitialized impacts or an unrelated pending write.
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut Recording,
-    ) -> RecordedReadback<MeshImpact> {
-        RecordedReadback::copy(device, encoder, &self.impacts, 0, self.impacts.size())
+        recording: &mut Recording,
+    ) -> io::Result<RecordedReadback<MeshImpact>> {
+        self.impacts.reserve_read(recording)?;
+        let buffer = self.impacts.buffer();
+        Ok(RecordedReadback::copy(
+            device,
+            recording,
+            buffer,
+            0,
+            buffer.size(),
+        ))
     }
 }
 

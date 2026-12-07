@@ -9,8 +9,8 @@ use std::{
 };
 use yarugc_engine::{
     device::{AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance},
-    gpu_work::Recording,
-    terrain::physics::{PresentationHistory, PresentationSource, RigidBody},
+    gpu_work::{Recording, TrackedStorage},
+    terrain::physics::{PresentationHistory, RigidBody},
     timing::TimestampRing,
 };
 
@@ -19,7 +19,7 @@ const ROUNDS: usize = 15;
 const REPEATS: u32 = 32;
 
 struct Workload {
-    source: wgpu::Buffer,
+    source: TrackedStorage,
     dense: [wgpu::Buffer; 2],
     history: PresentationHistory,
     next: usize,
@@ -28,12 +28,15 @@ struct Workload {
 impl Workload {
     fn new(device: &wgpu::Device, bodies: u32) -> Result<Self> {
         let size = u64::from(bodies) * u64::try_from(size_of::<RigidBody>())?;
-        let source = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("authoritative capture benchmark bodies"),
-            size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let source = TrackedStorage::zeroed(
+            device,
+            &wgpu::BufferDescriptor {
+                label: Some("authoritative capture benchmark bodies"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            },
+        );
         let dense = std::array::from_fn(|_| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("legacy dense history snapshot"),
@@ -42,7 +45,7 @@ impl Workload {
                 mapped_at_creation: false,
             })
         });
-        let history = PresentationHistory::new(device, PresentationSource::External(&source))?;
+        let history = PresentationHistory::new(device, &source)?;
         Ok(Self {
             source,
             dense,
@@ -54,15 +57,15 @@ impl Workload {
     fn encode(&mut self, encoder: &mut Recording, compact: bool) -> Result<()> {
         for _ in 0..REPEATS {
             if compact {
-                self.history
-                    .capture(encoder, PresentationSource::External(&self.source))?;
+                self.history.capture(encoder)?;
             } else {
+                self.source.reserve_read(encoder)?;
                 encoder.encoder().copy_buffer_to_buffer(
-                    &self.source,
+                    self.source.buffer(),
                     0,
                     &self.dense[self.next],
                     0,
-                    self.source.size(),
+                    self.source.buffer().size(),
                 );
                 self.next ^= 1;
             }

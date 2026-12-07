@@ -1,8 +1,8 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Geometry, IDENTITY, Result, benchmark, cases, pose, sample};
-use wgpu::util::DeviceExt;
+use super::{Geometry, IDENTITY, Result, benchmark, cases, pose, sample, write_matrix};
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, QuerySettings,
 };
@@ -29,11 +29,14 @@ pub(super) fn check(
         meshes: [1, 1],
         transforms: [0, singular],
     });
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("broadphase fixture poses"),
-        contents: bytemuck::cast_slice(&cases.poses),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("broadphase fixture poses"),
+            contents: bytemuck::cast_slice(&cases.poses),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        },
+    );
     let settings = QuerySettings {
         margin: 0.1,
         mode: Midphase::VoxelBvh,
@@ -73,11 +76,13 @@ pub(super) fn check(
     benchmark(device, queue, "compact_sparse", &compact, &actual)?;
     // The same batch must reset its atomic counter on every dispatch and
     // clear old results when the resident poses move away.
-    queue.write_buffer(
+    write_matrix(
+        device,
+        queue,
         &matrices,
         0,
         bytemuck::bytes_of(&pose(0.0, 900.0, 900.0, 900.0)),
-    );
+    )?;
     let expected = sample(device, queue, &direct)?;
     let actual = sample(device, queue, &compact)?;
     for (a, b) in expected.iter().zip(&actual) {
@@ -90,7 +95,7 @@ pub(super) fn check(
             "Dual traversal must preserve witness A"
         );
     }
-    queue.write_buffer(&matrices, 0, bytemuck::bytes_of(&IDENTITY));
+    write_matrix(device, queue, &matrices, 0, bytemuck::bytes_of(&IDENTITY))?;
     println!(
         "MESH_COMPACT pairs={} exact=true invalid_pose_preserved=true repeated_pose_updates=true",
         actual.len()

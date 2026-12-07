@@ -4,17 +4,15 @@
 //! Queue-ordered physics updates without full-body scratch copies.
 
 use super::{Result, device};
-use wgpu::util::DeviceExt;
 use yarugc_engine::{
-    gpu_work::Recording,
+    gpu_work::{Recording, StorageAccess, TrackedStorage},
     readback::PendingReadback,
     terrain::{
         TerrainRequest, TerrainSample,
         mesh_contacts::{BodyMeshInstance, MeshContact, MeshImpact, MeshImpactLink, MeshImpulses},
         physics::{
             Collider, ContactMaterial, ContactMaterialField, PhysicsConfig, PhysicsGpu, PinnedGrid,
-            PresentationHistory, PresentationSource, PresentationTime, RenderPose, RigidBody,
-            StepBatch,
+            PresentationHistory, PresentationTime, RenderPose, RigidBody, StepBatch,
         },
     },
 };
@@ -43,12 +41,15 @@ fn storage<T: bytemuck::Pod>(
     label: &str,
     values: &[T],
     additional_usage: wgpu::BufferUsages,
-) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(label),
-        contents: bytemuck::cast_slice(values),
-        usage: wgpu::BufferUsages::STORAGE | additional_usage,
-    })
+) -> TrackedStorage {
+    TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(values),
+            usage: wgpu::BufferUsages::STORAGE | additional_usage,
+        },
+    )
 }
 
 fn take<T: bytemuck::Pod>(mut pending: PendingReadback<T>) -> Result<Vec<T>> {
@@ -107,12 +108,12 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let commands = &mut recording;
-    solver.encode(commands.encoder());
-    let output = solver.snapshot_states(&device, commands);
-    let events = solver.snapshot(&device, commands);
-    solver.encode(commands.encoder());
-    let repeated = solver.snapshot_states(&device, commands);
-    let repeated_events = solver.snapshot(&device, commands);
+    solver.encode(commands)?;
+    let output = solver.snapshot_states(&device, commands)?;
+    let events = solver.snapshot(&device, commands)?;
+    solver.encode(commands)?;
+    let repeated = solver.snapshot_states(&device, commands)?;
+    let repeated_events = solver.snapshot(&device, commands)?;
     let _ = recording.submit(&queue);
     let pending = (
         output.begin()?,
@@ -133,6 +134,98 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
         bytemuck::cast_slice::<_, u8>(&output)
     );
     assert!(repeated_events.iter().all(|event| event.metadata[0] == 2));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn mesh_results_survive_discard_and_exclude_cross_recording_writes() -> Result<()> {
+    use yarugc_engine::terrain::mesh_contacts::{
+        CandidateDispatch, Domain, MeshCatalog, MeshPair, MeshSource, Midphase, QuerySettings,
+    };
+    let (_, device, queue) = device()?;
+    let make = || Recording::new(device.create_command_encoder(&Default::default()));
+    let catalog = MeshCatalog::new(
+        &device,
+        &[MeshSource {
+            positions: &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            indices: &[0, 1, 2],
+        }],
+    )?;
+    let mut near = IDENTITY;
+    near[3][2] = 0.05;
+    let input = TrackedStorage::allocate(
+        &device,
+        &wgpu::BufferDescriptor {
+            label: Some("query transforms"),
+            size: 128,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    let query = catalog.queries(
+        &device,
+        &input,
+        &[MeshPair {
+            meshes: [0, 0],
+            transforms: [0, 1],
+        }],
+        QuerySettings {
+            margin: 0.1,
+            mode: Midphase::VoxelBvh,
+            domain: Domain::Surface,
+            dispatch: CandidateDispatch::Compact,
+        },
+    )?;
+    let mut rejected = make();
+    assert!(
+        rejected
+            .upload_storage(&device, &input, 0, bytemuck::bytes_of(&IDENTITY))
+            .is_err()
+    );
+    assert!(query.encode(&mut rejected).is_err());
+    let mut initialize = make();
+    initialize.upload_storage(&device, &input, 0, bytemuck::cast_slice(&[IDENTITY, near]))?;
+    let _ = initialize.submit(&queue);
+    let mut abandoned = make();
+    let mut reader = make();
+    assert!(query.snapshot(&device, &mut reader).is_err());
+    query.encode(&mut abandoned)?;
+    assert!(query.snapshot(&device, &mut reader).is_err());
+    assert!(
+        reader
+            .upload_storage(&device, &input, 0, bytemuck::bytes_of(&IDENTITY))
+            .is_err()
+    );
+    drop(abandoned);
+    assert!(query.snapshot(&device, &mut reader).is_err());
+    query.encode(&mut reader)?;
+    let first = query.snapshot(&device, &mut reader)?;
+    let mut writer = make();
+    assert!(query.encode(&mut writer).is_err());
+    let _ = reader.submit(&queue);
+    let mut far = near;
+    far[3][2] = 5.;
+    let far = [IDENTITY, far];
+    writer.upload_storage(&device, &input, 0, bytemuck::cast_slice(&far))?;
+    query.encode(&mut writer)?;
+    // Discard both the transform replacement and the query over it.
+    drop(writer);
+    let mut retry = make();
+    let retained = query.snapshot(&device, &mut retry)?;
+    retry.upload_storage(&device, &input, 0, bytemuck::cast_slice(&far))?;
+    query.encode(&mut retry)?;
+    let distant = query.snapshot(&device, &mut retry)?;
+    let _ = retry.submit(&queue);
+    let [first, retained, distant] = [first.begin()?, retained.begin()?, distant.begin()?];
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let (first, retained, distant) = (take(first)?, take(retained)?, take(distant)?);
+    assert!(first[0].features[2] > 0);
+    assert_eq!(
+        bytemuck::bytes_of(&first[0]),
+        bytemuck::bytes_of(&retained[0])
+    );
+    assert_eq!(distant[0].features[2], 0);
     Ok(())
 }
 
@@ -222,20 +315,34 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
         wgpu::BufferUsages::COPY_DST,
     );
     let replacement = storage(&device, "later bodies", &next, wgpu::BufferUsages::COPY_SRC);
-    let mut history = PresentationHistory::new(&device, PresentationSource::External(&bodies))?;
+    let mut history = PresentationHistory::new(&device, &bodies)?;
     assert_eq!(history.history_bytes(), 2 * 2 * 48);
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let commands = &mut recording;
     assert!(sample(&mut history, &device, commands, epoch, 0.).is_err());
-    history.capture(commands, PresentationSource::External(&bodies))?;
+    history.capture(commands)?;
     let first = sample(&mut history, &device, commands, epoch, 0.)?;
-    commands
-        .encoder()
-        .copy_buffer_to_buffer(&replacement, 0, &bodies, 0, bodies.size());
-    history.capture(commands, PresentationSource::External(&bodies))?;
+    commands.encode_storage(
+        &[
+            StorageAccess::Read(&replacement),
+            StorageAccess::Write(&bodies),
+        ],
+        |encoder| {
+            encoder.copy_buffer_to_buffer(
+                replacement.buffer(),
+                0,
+                bodies.buffer(),
+                0,
+                bodies.buffer().size(),
+            );
+        },
+    )?;
+    history.capture(commands)?;
     // Mutate the live storage again; captured states must remain independent.
-    commands.encoder().clear_buffer(&bodies, 0, None);
+    commands.encode_storage(&[StorageAccess::Write(&bodies)], |encoder| {
+        encoder.clear_buffer(bodies.buffer(), 0, None)
+    })?;
     let midpoint = sample(&mut history, &device, commands, epoch + 1, 0.5)?;
     let last = sample(&mut history, &device, commands, epoch + 10, 0.)?;
     let _ = recording.submit(&queue);
@@ -318,7 +425,7 @@ fn advance_and_capture(
             hz: 4,
         },
     )?;
-    history.capture(commands, PresentationSource::Physics(physics))?;
+    history.capture(commands)?;
     Ok(())
 }
 
@@ -384,7 +491,7 @@ fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
     let (_, device, queue) = device()?;
     let terrain = flat_grid(&device)?;
     let mut physics = moving_body(&device, &terrain)?;
-    let mut history = PresentationHistory::new(&device, PresentationSource::Physics(&physics))?;
+    let mut history = PresentationHistory::new(&device, physics.states())?;
     let mut read_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let reader = &mut read_recording;
@@ -404,7 +511,7 @@ fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
     let mut capture_stamp_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let capture = &mut capture_stamp_recording;
-    history.capture(capture, PresentationSource::Physics(&physics))?;
+    history.capture(capture)?;
     let _ = read_recording.submit(&queue);
     assert!(
         physics.encode(&device, writer, &terrain, batch).is_err(),
@@ -420,9 +527,7 @@ fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
         "Cannot read an unrelated pending physics write"
     );
     assert!(
-        history
-            .capture(reader, PresentationSource::Physics(&physics))
-            .is_err(),
+        history.capture(reader).is_err(),
         "Capture cannot bypass the pending body write"
     );
     let after = physics.snapshot(&device, writer)?;
@@ -443,7 +548,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
     let (_, device, queue) = device()?;
     let terrain = flat_grid(&device)?;
     let mut physics = moving_body(&device, &terrain)?;
-    let mut history = PresentationHistory::new(&device, PresentationSource::Physics(&physics))?;
+    let mut history = PresentationHistory::new(&device, physics.states())?;
     let mut initial_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let commands = &mut initial_recording;
@@ -451,7 +556,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
         history.snapshot(&device, commands).is_err(),
         "No initialized pose"
     );
-    history.capture(commands, PresentationSource::Physics(&physics))?;
+    history.capture(commands)?;
     advance_and_capture(&device, commands, &terrain, &mut physics, &mut history, 0)?;
     let before = sample(&mut history, &device, commands, 2, 0.)?;
     let _ = initial_recording.submit(&queue);
@@ -481,14 +586,12 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
         "Cannot read poses pending unrelated interpolation"
     );
     assert!(
-        history
-            .capture(unrelated, PresentationSource::Physics(&physics))
-            .is_err(),
+        history.capture(unrelated).is_err(),
         "Cannot overwrite history used by pending interpolation"
     );
     drop(write_recording);
     let recovered = history.snapshot(&device, unrelated)?;
-    history.capture(unrelated, PresentationSource::Physics(&physics))?;
+    history.capture(unrelated)?;
     let updated = sample(&mut history, &device, unrelated, 4, 0.)?;
     let _ = other_recording.submit(&queue);
     let pending = [
@@ -519,11 +622,11 @@ fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> R
     let (_, device, queue) = device()?;
     let terrain = flat_grid(&device)?;
     let mut physics = moving_body(&device, &terrain)?;
-    let mut history = PresentationHistory::new(&device, PresentationSource::Physics(&physics))?;
+    let mut history = PresentationHistory::new(&device, physics.states())?;
     let mut first_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let commands = &mut first_recording;
-    history.capture(commands, PresentationSource::Physics(&physics))?;
+    history.capture(commands)?;
     advance_and_capture(&device, commands, &terrain, &mut physics, &mut history, 0)?;
     assert_eq!(
         physics.submitted_tick(),

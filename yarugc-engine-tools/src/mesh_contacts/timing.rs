@@ -4,6 +4,7 @@
 //! GPU timestamps with balanced rotating execution order.
 use super::{MeshContact, MeshQueries, Result};
 use std::sync::mpsc;
+use yarugc_engine::gpu_work::Recording;
 
 const ROUNDS: usize = 8;
 const REPEATS: u32 = 1;
@@ -40,14 +41,15 @@ pub(super) fn compare(
         for offset in 0..entries.len() {
             let index = (round + offset) % entries.len();
             let query = u32::try_from((round * entries.len() + index) * 2)?;
-            let mut encoder =
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            encoder.write_timestamp(&set, query);
+            let mut encoder = Recording::new(
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+            );
+            encoder.encoder().write_timestamp(&set, query);
             for _ in 0..REPEATS {
-                entries[index].1.encode(&mut encoder);
+                entries[index].1.encode(&mut encoder)?;
             }
-            encoder.write_timestamp(&set, query + 1);
-            queue.submit([encoder.finish()]);
+            encoder.encoder().write_timestamp(&set, query + 1);
+            let _ = encoder.submit(queue);
             device.poll(wgpu::PollType::wait_indefinitely())?;
         }
     }
@@ -79,11 +81,12 @@ pub(super) fn compare(
         for (label, queries, results) in entries {
             let mut times = Vec::with_capacity(ROUNDS);
             for _ in 0..ROUNDS {
-                let mut encoder =
-                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                queries.encode(&mut encoder);
+                let mut encoder = Recording::new(
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+                );
+                queries.encode(&mut encoder)?;
                 let start = std::time::Instant::now();
-                queue.submit([encoder.finish()]);
+                let _ = encoder.submit(queue);
                 device.poll(wgpu::PollType::wait_indefinitely())?;
                 times.push(start.elapsed().as_secs_f64() * 1000.0);
             }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Geometry, Result, benchmark, cases, direct_settings, sample};
-use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{MeshCatalog, MeshPair, Midphase};
 
 pub(super) fn check(
@@ -23,11 +23,14 @@ pub(super) fn check(
             transforms: [p.transforms[1], p.transforms[0]],
         })
         .collect::<Vec<_>>();
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("asymmetric query order fixture"),
-        contents: bytemuck::cast_slice(&fixture.poses),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("asymmetric query order fixture"),
+            contents: bytemuck::cast_slice(&fixture.poses),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let settings = direct_settings(Midphase::VoxelBvh);
     let forward = catalog.queries(device, &matrices, original, settings)?;
     let reverse = catalog.queries(device, &matrices, &reversed, settings)?;

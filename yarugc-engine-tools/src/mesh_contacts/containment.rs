@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Geometry, IDENTITY, Result, pose, sample};
-use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshCatalog, MeshPair, Midphase, QuerySettings,
 };
@@ -85,11 +85,14 @@ fn sparse_closed(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         pose(0.0, 4.0, 0.0, 0.0),
         pose(0.0, 2.95, 0.0, 0.0),
     ];
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("closed sparse hull poses"),
-        contents: bytemuck::cast_slice(&poses),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let buffer = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("closed sparse hull poses"),
+            contents: bytemuck::cast_slice(&poses),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let pairs = (1..5)
         .flat_map(|i| {
             [
@@ -162,11 +165,14 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         pose(0.37, 0.2, -0.3, 0.15),
         pose(0.6, 5.0, 0.0, 0.0),
     ];
-    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("closed shell poses"),
-        contents: bytemuck::cast_slice(&matrices),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let buffer = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("closed shell poses"),
+            contents: bytemuck::cast_slice(&matrices),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let pairs = [
         MeshPair {
             meshes: [0, 1],

@@ -26,6 +26,20 @@ Terrain topology belongs to Planetmap; deterministic placement and procedural
 foliage geometry belong to Proland. They are shared through the engine API
 rather than independently pinned by applications.
 
+## GPU resource ownership
+
+Tracked GPU stages take a single mutable Recording, which owns both the
+encoder and publication identity. Dropping an unsubmitted recording abandons
+its updates; submitting publishes them in queue order, independently of
+completion. Readbacks require the producing submission. Shared storage
+allocations retain a common access state across cached bindings: an entire
+stage reserves all inputs and outputs before encoding, and unrelated pending
+readers or writers cannot be overwritten. Body integration, presentation
+history, mesh pose composition, contact queries and impulse application use
+the same storage ownership. CPU updates of tracked storage are encoded copies,
+not immediate queue writes. Raw bindings are available for custom kernels;
+their accesses must participate in the recording contract.
+
 ## Inherited implementation
 
 The UI core and declarative view system originated in Linebender's

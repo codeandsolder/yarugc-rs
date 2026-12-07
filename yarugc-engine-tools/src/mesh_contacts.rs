@@ -23,8 +23,8 @@ mod sweep;
 #[path = "mesh_contacts/timing.rs"]
 mod timing;
 use std::{error::Error, io, time::Instant};
-use wgpu::util::DeviceExt;
 use yarugc_engine::gpu_work::Recording;
+use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshBatch, MeshCatalog, MeshContact, MeshPair, MeshQueries,
     MeshSource, Midphase, QuerySettings,
@@ -56,8 +56,8 @@ fn sample<T: bytemuck::Pod>(
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let encoder = &mut recording;
-    queries.encode(encoder.encoder());
-    let snapshot = queries.snapshot(device, encoder);
+    queries.encode(encoder)?;
+    let snapshot = queries.snapshot(device, encoder)?;
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -221,11 +221,14 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         pairs,
         rotations,
     } = cases()?;
-    let matrices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("test resident animated matrices"),
-        contents: bytemuck::cast_slice(&poses),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    });
+    let matrices = TrackedStorage::from_data(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("test resident animated matrices"),
+            contents: bytemuck::cast_slice(&poses),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        },
+    );
     let plain = catalog.queries(device, &matrices, &pairs, direct_settings(Midphase::Bvh))?;
     let voxels = catalog.queries(
         device,
@@ -253,13 +256,25 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         "Rotating fixture must include both hit and miss cases"
     );
     // Modify only the resident pose, not the mesh or bind group.
-    queue.write_buffer(&matrices, 5 * 64, bytemuck::bytes_of(&pose(0., 3., 0., 0.)));
+    write_matrix(
+        device,
+        queue,
+        &matrices,
+        5 * 64,
+        bytemuck::bytes_of(&pose(0., 3., 0., 0.)),
+    )?;
     let updated = sample(device, queue, &voxels)?;
     assert!(
         updated[7].features[2] > 0,
         "Updated transform must produce a contact"
     );
-    queue.write_buffer(&matrices, 5 * 64, bytemuck::bytes_of(&IDENTITY));
+    write_matrix(
+        device,
+        queue,
+        &matrices,
+        5 * 64,
+        bytemuck::bytes_of(&IDENTITY),
+    )?;
     println!(
         "MESH_ROTATION cases={} hits={hits} resident_bytes={} exact_mode_agreement=true",
         rotating.len(),
@@ -348,6 +363,19 @@ fn check_rotations(rotating: &[MeshContact]) -> Result<()> {
     }
     Ok(())
 }
+fn write_matrix(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    matrices: &TrackedStorage,
+    offset: u64,
+    bytes: &[u8],
+) -> Result<()> {
+    let mut recording = Recording::new(device.create_command_encoder(&Default::default()));
+    recording.upload_storage(device, matrices, offset, bytes)?;
+    let _ = recording.submit(queue);
+    Ok(())
+}
+
 fn benchmark(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -358,11 +386,13 @@ fn benchmark(
     let mut times = Vec::new();
     for _ in 0..12 {
         let start = Instant::now();
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
         for _ in 0..16 {
-            queries.encode(&mut encoder);
+            queries.encode(&mut encoder)?;
         }
-        queue.submit([encoder.finish()]);
+        let _ = encoder.submit(queue);
         device.poll(wgpu::PollType::wait_indefinitely())?;
         times.push(start.elapsed().as_secs_f64() * 1000. / 16.);
     }
