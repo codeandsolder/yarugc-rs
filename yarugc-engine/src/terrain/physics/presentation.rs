@@ -186,7 +186,7 @@ impl PresentationHistory {
                     "capture compact presentation state",
                     &self.capture_bindings[index],
                     [self.count.div_ceil(64), 1, 1],
-                )
+                );
             },
         )?;
         self.history.record(
@@ -205,7 +205,7 @@ impl PresentationHistory {
     /// Rejects requests before the first capture, invalid fractions or
     /// conflicting pending reads and writes.
     pub fn interpolate(
-        &mut self,
+        &self,
         device: &wgpu::Device,
         encoder: &mut Recording,
         time: PresentationTime,
@@ -253,7 +253,7 @@ impl PresentationHistory {
                     "sample presentation time",
                     &bind,
                     [self.count.div_ceil(64), 1, 1],
-                )
+                );
             },
         )?;
         Ok(())

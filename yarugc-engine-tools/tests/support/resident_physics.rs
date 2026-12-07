@@ -286,7 +286,7 @@ fn verify_impulses(initial: &[RigidBody], output: &[RigidBody], events: &[MeshIm
 }
 
 fn sample(
-    history: &mut PresentationHistory,
+    history: &PresentationHistory,
     device: &wgpu::Device,
     encoder: &mut Recording,
     tick: u64,
@@ -320,9 +320,9 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let commands = &mut recording;
-    assert!(sample(&mut history, &device, commands, epoch, 0.).is_err());
+    assert!(sample(&history, &device, commands, epoch, 0.).is_err());
     history.capture(commands)?;
-    let first = sample(&mut history, &device, commands, epoch, 0.)?;
+    let first = sample(&history, &device, commands, epoch, 0.)?;
     commands.encode_storage(
         &[
             StorageAccess::Read(&replacement),
@@ -341,10 +341,10 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
     history.capture(commands)?;
     // Mutate the live storage again; captured states must remain independent.
     commands.encode_storage(&[StorageAccess::Write(&bodies)], |encoder| {
-        encoder.clear_buffer(bodies.buffer(), 0, None)
+        encoder.clear_buffer(bodies.buffer(), 0, None);
     })?;
-    let midpoint = sample(&mut history, &device, commands, epoch + 1, 0.5)?;
-    let last = sample(&mut history, &device, commands, epoch + 10, 0.)?;
+    let midpoint = sample(&history, &device, commands, epoch + 1, 0.5)?;
+    let last = sample(&history, &device, commands, epoch + 10, 0.)?;
     let _ = recording.submit(&queue);
     let pending = [first.begin()?, midpoint.begin()?, last.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -558,7 +558,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
     );
     history.capture(commands)?;
     advance_and_capture(&device, commands, &terrain, &mut physics, &mut history, 0)?;
-    let before = sample(&mut history, &device, commands, 2, 0.)?;
+    let before = sample(&history, &device, commands, 2, 0.)?;
     let _ = initial_recording.submit(&queue);
 
     let mut read_recording =
@@ -592,7 +592,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
     drop(write_recording);
     let recovered = history.snapshot(&device, unrelated)?;
     history.capture(unrelated)?;
-    let updated = sample(&mut history, &device, unrelated, 4, 0.)?;
+    let updated = sample(&history, &device, unrelated, 4, 0.)?;
     let _ = other_recording.submit(&queue);
     let pending = [
         before.begin()?,

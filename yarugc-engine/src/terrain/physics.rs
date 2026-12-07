@@ -489,7 +489,9 @@ impl PhysicsGpu {
     }
 
     /// Bind state directly to a GPU rendering or telemetry kernel.
-    /// Reserve reads before binding the actual render or compute pass.
+    /// Reserve accesses before encoding the actual render or compute pass.
+    /// External writers must preserve the body ABI and completed tick; only
+    /// integration advances the physics clock.
     #[must_use = "Use the authoritative GPU body state buffer"]
     pub const fn states(&self) -> &TrackedStorage {
         &self.bodies

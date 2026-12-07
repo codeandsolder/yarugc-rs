@@ -314,7 +314,7 @@ impl MeshImpulses {
 
     /// Snapshot authoritative body states for regression validation.
     /// # Errors
-    /// Rejects an unrelated pending write. The source must have COPY_SRC usage.
+    /// Rejects an unrelated pending write. The source must have `COPY_SRC` usage.
     pub fn snapshot_states(
         &self,
         device: &wgpu::Device,

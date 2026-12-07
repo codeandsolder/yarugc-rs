@@ -83,7 +83,7 @@ impl TrackedStorage {
 }
 
 /// Access to a complete allocation in one GPU stage. A write-only stage
-/// initializes the entire logical allocation; partial writes require ReadWrite.
+/// initializes the entire logical allocation; partial writes require `ReadWrite`.
 #[derive(Clone, Copy, Debug)]
 pub enum StorageAccess<'a> {
     /// Read already initialized contents.
@@ -101,7 +101,7 @@ struct Mode {
 }
 
 impl StorageAccess<'_> {
-    fn entry(&self) -> (&TrackedStorage, Mode) {
+    const fn entry(&self) -> (&TrackedStorage, Mode) {
         match self {
             Self::Read(storage) => (
                 storage,
@@ -212,7 +212,7 @@ impl Recording {
     /// existing contents. The copy must satisfy WebGPU alignment.
     ///
     /// # Errors
-    /// Rejects invalid ranges, missing COPY_DST usage and conflicting accesses.
+    /// Rejects invalid ranges, missing `COPY_DST` usage and conflicting accesses.
     pub fn upload_storage(
         &mut self,
         device: &wgpu::Device,
