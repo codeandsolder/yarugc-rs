@@ -62,7 +62,7 @@ fn capture(
     let pending = snapshots
         .into_iter()
         .map(yarugc_engine::terrain::TerrainSnapshot::begin)
-        .collect::<Vec<_>>();
+        .collect::<io::Result<Vec<_>>>()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     pending
         .into_iter()
@@ -224,7 +224,7 @@ fn explicit(
         )?;
         let snapshot = gpu.snapshot_samples(device, commands, submission, 0)?;
         let _ = recording.submit(queue);
-        let mut pending = snapshot.begin();
+        let mut pending = snapshot.begin()?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let mut samples = pending
             .try_take()?

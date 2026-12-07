@@ -23,8 +23,8 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
     second: RecordedReadback<B>,
 ) -> Result<(Vec<A>, Vec<B>)> {
     let _ = recording.submit(queue);
-    let mut first = first.begin();
-    let mut second = second.begin();
+    let mut first = first.begin()?;
+    let mut second = second.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok((
         first
@@ -751,10 +751,10 @@ mod tests {
         independent_snapshot: yarugc_engine::terrain::TerrainSnapshot,
         explicit: RecordedReadback<TerrainSample>,
     ) -> Result<()> {
-        let mut before = before.begin();
-        let mut recovered = recovered.begin();
-        let mut independent = independent_snapshot.begin();
-        let mut explicit = explicit.begin();
+        let mut before = before.begin()?;
+        let mut recovered = recovered.begin()?;
+        let mut independent = independent_snapshot.begin()?;
+        let mut explicit = explicit.begin()?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let before = before
             .try_take()?
@@ -856,8 +856,8 @@ mod tests {
         );
         let updated = terrain.snapshot(&device, writer, write, 0)?;
         let _ = write_recording.submit(&queue);
-        let mut old = snapshot.begin();
-        let mut new = updated.begin();
+        let mut old = snapshot.begin()?;
+        let mut new = updated.begin()?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let old = old
             .try_take()?

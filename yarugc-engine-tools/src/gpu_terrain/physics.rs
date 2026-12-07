@@ -93,7 +93,7 @@ fn simulate(
     }
     let snapshot = physics.snapshot(device, commands, submission)?;
     let _ = recording.submit(queue);
-    let mut pending = snapshot.begin();
+    let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let output = pending
         .try_take()?
@@ -186,8 +186,8 @@ fn check_presentation(
     let mut pending: Vec<_> = snapshots
         .into_iter()
         .map(yarugc_engine::readback::RecordedReadback::begin)
-        .collect();
-    let mut final_state = final_state.begin();
+        .collect::<io::Result<_>>()?;
+    let mut final_state = final_state.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let poses = pending
         .iter_mut()
@@ -265,7 +265,7 @@ fn check_prediction(
     )?;
     let predicted = predictor.snapshot(device, prediction_commands, submission)?;
     let _ = recording.submit(queue);
-    let mut pending = predicted.begin();
+    let mut pending = predicted.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let predicted = pending
         .try_take()?
@@ -615,7 +615,7 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
     )?;
     let snapshot = sloped.snapshot(device, commands, submission, 0)?;
     let _ = recording.submit(queue);
-    let mut pending = snapshot.begin();
+    let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let grid = pending
         .try_take()?

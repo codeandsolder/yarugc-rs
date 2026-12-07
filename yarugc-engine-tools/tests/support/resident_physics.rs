@@ -104,19 +104,21 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
     // In particular, bodies has no COPY_DST usage. The old copy-back path
     // could not even construct a solver with this valid storage resource.
     let solver = MeshImpulses::new(&device, &bodies, &instances, &contacts, &links)?;
-    let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    solver.encode(&mut commands);
-    let output = solver.snapshot_states(&device, &mut commands);
-    let events = solver.snapshot(&device, &mut commands);
-    solver.encode(&mut commands);
-    let repeated = solver.snapshot_states(&device, &mut commands);
-    let repeated_events = solver.snapshot(&device, &mut commands);
-    queue.submit([commands.finish()]);
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (commands, submission) = recording.parts();
+    solver.encode(commands);
+    let output = solver.snapshot_states(&device, commands, submission);
+    let events = solver.snapshot(&device, commands, submission);
+    solver.encode(commands);
+    let repeated = solver.snapshot_states(&device, commands, submission);
+    let repeated_events = solver.snapshot(&device, commands, submission);
+    let _ = recording.submit(&queue);
     let pending = (
-        output.begin(),
-        events.begin(),
-        repeated.begin(),
-        repeated_events.begin(),
+        output.begin()?,
+        events.begin()?,
+        repeated.begin()?,
+        repeated_events.begin()?,
     );
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let (output, events, repeated, repeated_events) = (
@@ -241,7 +243,7 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
     let midpoint = sample(&mut history, &device, commands, submission, epoch + 1, 0.5)?;
     let last = sample(&mut history, &device, commands, submission, epoch + 10, 0.)?;
     let _ = recording.submit(&queue);
-    let pending = [first.begin(), midpoint.begin(), last.begin()];
+    let pending = [first.begin()?, midpoint.begin()?, last.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let [first, midpoint, last] = pending.map(take);
     let (first, midpoint, last) = (first?, midpoint?, last?);
@@ -351,6 +353,39 @@ fn moving_body(device: &wgpu::Device, terrain: &PinnedGrid) -> Result<PhysicsGpu
 
 #[test]
 #[ignore = "requires a working wgpu adapter"]
+fn readback_requires_its_producing_submission() -> Result<()> {
+    let (_, device, queue) = device()?;
+    let terrain = flat_grid(&device)?;
+    let physics = moving_body(&device, &terrain)?;
+    let recording = || {
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()))
+    };
+    let mut producer = recording();
+    let (encoder, submission) = producer.parts();
+    let premature = physics.snapshot(&device, encoder, submission)?;
+    let unrelated = physics.snapshot(&device, encoder, submission)?;
+    let abandoned = physics.snapshot(&device, encoder, submission)?;
+    assert!(premature.begin().is_err());
+    let _ = recording().submit(&queue);
+    assert!(unrelated.begin().is_err());
+    drop(producer);
+    assert!(abandoned.begin().is_err());
+
+    let mut producer = recording();
+    let (encoder, submission) = producer.parts();
+    let submitted = physics.snapshot(&device, encoder, submission)?;
+    let _ = producer.submit(&queue);
+    let pending = submitted.begin()?;
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let bodies = take(pending)?;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].completed_tick(), 0);
+    assert_eq!(bodies[0].position[0].to_bits(), 32.0_f32.to_bits());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
 fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
     let (_, device, queue) = device()?;
     let terrain = flat_grid(&device)?;
@@ -406,7 +441,7 @@ fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
     );
     let after = physics.snapshot(&device, writer, write)?;
     let _ = write_recording.submit(&queue);
-    let [before, after] = [before.begin(), after.begin()];
+    let [before, after] = [before.begin()?, after.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let (before, after) = (take(before)?, take(after)?);
     assert_eq!(before[0].completed_tick(), 0);
@@ -479,10 +514,10 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
     let updated = sample(&mut history, &device, unrelated, other, 4, 0.)?;
     let _ = other_recording.submit(&queue);
     let pending = [
-        before.begin(),
-        retained.begin(),
-        recovered.begin(),
-        updated.begin(),
+        before.begin()?,
+        retained.begin()?,
+        recovered.begin()?,
+        updated.begin()?,
     ];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let [before, retained, recovered, updated] = pending.map(take);
@@ -574,9 +609,9 @@ fn verify_discarded_physics(
     let body = physics.snapshot(device, commands, retry)?;
     let _ = retry_recording.submit(queue);
     assert_eq!(physics.submitted_tick(), 8, "retry advances exactly once");
-    let mut prior = prior.begin();
-    let mut pose = pose.begin();
-    let mut body = body.begin();
+    let mut prior = prior.begin()?;
+    let mut pose = pose.begin()?;
+    let mut body = body.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let before = prior.try_take()?.ok_or("missing prior pose")?;
     let after = pose.try_take()?.ok_or("missing retry pose")?;

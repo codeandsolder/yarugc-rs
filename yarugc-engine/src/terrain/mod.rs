@@ -465,6 +465,7 @@ impl TerrainGpu {
         Ok(RecordedReadback::copy(
             device,
             encoder,
+            submission,
             &self.samples,
             offset,
             16,
@@ -487,6 +488,7 @@ impl TerrainGpu {
         Ok(RecordedReadback::copy(
             device,
             encoder,
+            submission,
             &self.samples,
             u64::from(slot) * bytes,
             bytes,
@@ -528,14 +530,16 @@ pub struct TerrainSnapshot {
 }
 
 impl TerrainSnapshot {
-    #[must_use = "Poll the pending collision snapshot after submission"]
     /// Begin mapping the recorded snapshot after submission.
-    pub fn begin(self) -> PendingTerrain {
-        PendingTerrain {
+    ///
+    /// # Errors
+    /// Rejects snapshots from unsubmitted or abandoned recordings.
+    pub fn begin(self) -> io::Result<PendingTerrain> {
+        Ok(PendingTerrain {
             request: self.request,
             side: self.side,
-            data: self.data.begin(),
-        }
+            data: self.data.begin()?,
+        })
     }
 }
 

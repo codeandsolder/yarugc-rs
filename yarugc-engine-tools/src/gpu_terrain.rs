@@ -141,7 +141,12 @@ fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     gpu.encode(device, commands, submission, &[reused])?;
     let fourth = gpu.snapshot(device, commands, submission, 0)?;
     let _ = recording.submit(queue);
-    let pending = [first.begin(), second.begin(), third.begin(), fourth.begin()];
+    let pending = [
+        first.begin()?,
+        second.begin()?,
+        third.begin()?,
+        fourth.begin()?,
+    ];
     let [a, b, c, d]: [CollisionGrid; 4] = pending
         .map(|p| wait(device, p))
         .into_iter()
@@ -255,7 +260,7 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         "Regular grid remains available after point dispatch"
     );
     let _ = recording.submit(queue);
-    let mut pending = [expected.begin(), ordered.begin(), unordered.begin()];
+    let mut pending = [expected.begin()?, ordered.begin()?, unordered.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let [expected, ordered, reversed] = pending.each_mut().map(|value| {
         value
@@ -373,7 +378,7 @@ fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u1
     let (commands, submission) = recording.parts();
     let snapshot = gpu.snapshot(device, commands, submission, 0)?;
     let _ = recording.submit(queue);
-    let data = wait(device, snapshot.begin())?;
+    let data = wait(device, snapshot.begin()?)?;
     reference::compare(region, &data)?;
     let wet = data.samples.iter().filter(|s| s.water_kind == 2).count();
     println!(

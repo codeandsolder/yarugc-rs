@@ -41,7 +41,7 @@ fn read_state(
     )?;
     let snapshot = physics.snapshot(device, commands, submission)?;
     let _ = recording.submit(queue);
-    let mut pending = snapshot.begin();
+    let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(pending
         .try_take()?
@@ -292,7 +292,7 @@ fn reverse_hinge(
     )?;
     let snapshot = physics.snapshot(device, commands, submission)?;
     let _ = recording.submit(queue);
-    let mut pending = snapshot.begin();
+    let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let states = pending
         .try_take()?
