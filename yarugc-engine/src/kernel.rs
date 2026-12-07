@@ -112,10 +112,19 @@ impl Kernel {
                 resource: buffer.as_entire_binding(),
             })
             .collect::<Vec<_>>();
+        self.bind_entries(device, label, &entries)
+    }
+
+    pub(super) fn bind_entries(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        entries: &[wgpu::BindGroupEntry<'_>],
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
             layout: &self.layout,
-            entries: &entries,
+            entries,
         })
     }
     pub(super) fn dispatch(
