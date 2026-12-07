@@ -6,6 +6,7 @@
 mod compound;
 use super::{Result, encoder};
 use std::{io, time::Instant};
+use yarugc_engine::gpu_work::Submission;
 use yarugc_engine::terrain::{
     TerrainGpu,
     physics::{
@@ -49,9 +50,11 @@ fn sample(
     steps: u32,
 ) -> Result<Vec<RigidBody>> {
     let mut commands = encoder(device);
+    let submission = Submission::default();
     physics.encode(
         device,
         &mut commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick,
@@ -60,7 +63,7 @@ fn sample(
         },
     )?;
     let snapshot = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(pending

@@ -318,7 +318,7 @@ impl Articulation {
 
     /// Encode changes rather than queue-write over in-flight batches.
     pub(super) fn drive(
-        &mut self,
+        &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         index: usize,
@@ -326,7 +326,7 @@ impl Articulation {
     ) -> io::Result<()> {
         let joint = self
             .joints
-            .get_mut(index)
+            .get(index)
             .ok_or_else(|| invalid("unknown articulated joint"))?;
         if !drive.valid()
             || matches!(joint.kind, JointKind::Fixed | JointKind::Spherical)
@@ -334,8 +334,7 @@ impl Articulation {
         {
             return Err(invalid("invalid joint drive"));
         }
-        joint.drive = drive;
-        let record = Record::joint(*joint);
+        let record = Record::joint(Joint { drive, ..*joint });
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("joint drive update"),
             contents: bytemuck::bytes_of(&record),

@@ -11,6 +11,7 @@ use std::{
     io,
     time::{Duration, Instant},
 };
+use yarugc_engine::gpu_work::Submission;
 use yarugc_engine::i_love_proland::terrain::{Region, RegionCell, RegionChart};
 use yarugc_engine::terrain::{
     TerrainGpu, TerrainRequest,
@@ -86,12 +87,13 @@ fn simulate(
     clock.advance(Duration::from_millis(100), 60_000_000)?;
     let start = Instant::now();
     let mut commands = encoder(device);
+    let submission = Submission::default();
     while let Some(batch) = clock.plan(batch_size, 1440) {
-        physics.encode(device, &mut commands, terrain, batch)?;
+        physics.encode(device, &mut commands, &submission, terrain, batch)?;
         clock.submitted(batch)?;
     }
     let snapshot = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let output = pending
@@ -139,20 +141,22 @@ fn check_presentation(
     )?;
     let mut history = PresentationHistory::new(device, &physics)?;
     let mut commands = encoder(device);
+    let submission = Submission::default();
     let midpoint = PresentationTime {
         tick: epoch + 120,
         fraction: 0.5,
     };
     assert!(
         history
-            .interpolate(device, &mut commands, midpoint)
+            .interpolate(device, &mut commands, &submission, midpoint)
             .is_err(),
         "Interpolation outside the available history must be rejected"
     );
-    history.capture(&mut commands);
+    history.capture(&mut commands, &submission)?;
     physics.encode(
         device,
         &mut commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick: epoch,
@@ -160,7 +164,7 @@ fn check_presentation(
             hz: CONFIG.hz,
         },
     )?;
-    history.capture(&mut commands);
+    history.capture(&mut commands, &submission)?;
     let mut snapshots = Vec::new();
     for time in [
         PresentationTime {
@@ -173,11 +177,11 @@ fn check_presentation(
             fraction: 0.0,
         },
     ] {
-        history.interpolate(device, &mut commands, time)?;
+        history.interpolate(device, &mut commands, &submission, time)?;
         snapshots.push(history.snapshot(device, &mut commands));
     }
     let final_state = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let mut pending: Vec<_> = snapshots
         .into_iter()
         .map(yarugc_engine::readback::RecordedReadback::begin)
@@ -238,9 +242,11 @@ fn check_prediction(
         sphere,
     )?;
     let mut prediction_commands = encoder(device);
+    let submission = Submission::default();
     predictor.encode(
         device,
         &mut prediction_commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick: 0,
@@ -249,7 +255,7 @@ fn check_prediction(
         },
     )?;
     let predicted = predictor.snapshot(device, &mut prediction_commands);
-    queue.submit([prediction_commands.finish()]);
+    let _ = submission.submit(queue, prediction_commands);
     let mut pending = predicted.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let predicted = pending
@@ -307,9 +313,11 @@ fn check_compliance(
         &sphere,
     )?;
     let mut commands = encoder(device);
+    let submission = Submission::default();
     physics.encode(
         device,
         &mut commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick: 0,
@@ -320,6 +328,7 @@ fn check_compliance(
     let events = physics.encode_contacts(
         device,
         &mut commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick: 1024,
@@ -328,7 +337,8 @@ fn check_compliance(
         },
     )?;
     let state = physics.snapshot(device, &mut commands);
-    let (events, state) = yarugc_engine_tools::read_pair(device, queue, commands, events, state)?;
+    let (events, state) =
+        yarugc_engine_tools::read_pair(device, queue, commands, submission, events, state)?;
     assert_eq!(
         events.len(),
         416,

@@ -6,10 +6,15 @@
 use super::{Result, device};
 use wgpu::util::DeviceExt;
 use yarugc_engine::{
+    gpu_work::Submission,
     readback::PendingReadback,
     terrain::{
+        TerrainRequest, TerrainSample,
         mesh_contacts::{BodyMeshInstance, MeshContact, MeshImpact, MeshImpactLink, MeshImpulses},
-        physics::{PresentationHistory, PresentationTime, RenderPose, RigidBody},
+        physics::{
+            Collider, ContactMaterial, ContactMaterialField, PhysicsConfig, PhysicsGpu, PinnedGrid,
+            PresentationHistory, PresentationTime, RenderPose, RigidBody, StepBatch,
+        },
     },
 };
 
@@ -188,10 +193,16 @@ fn sample(
     history: &PresentationHistory,
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
+    submission: &Submission,
     tick: u64,
     fraction: f32,
 ) -> Result<yarugc_engine::readback::RecordedReadback<RenderPose>> {
-    history.interpolate(device, encoder, PresentationTime { tick, fraction })?;
+    history.interpolate(
+        device,
+        encoder,
+        submission,
+        PresentationTime { tick, fraction },
+    )?;
     Ok(history.snapshot(device, encoder))
 }
 
@@ -217,16 +228,31 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
     let mut history = PresentationHistory::from_states(&device, &bodies)?;
     assert_eq!(history.history_bytes(), 2 * 2 * 48);
     let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    assert!(sample(&history, &device, &mut commands, epoch, 0.).is_err());
-    history.capture(&mut commands);
-    let first = sample(&history, &device, &mut commands, epoch, 0.)?;
+    let submission = Submission::default();
+    assert!(sample(&history, &device, &mut commands, &submission, epoch, 0.).is_err());
+    history.capture(&mut commands, &submission)?;
+    let first = sample(&history, &device, &mut commands, &submission, epoch, 0.)?;
     commands.copy_buffer_to_buffer(&replacement, 0, &bodies, 0, bodies.size());
-    history.capture(&mut commands);
+    history.capture(&mut commands, &submission)?;
     // Mutate the live storage again; captured states must remain independent.
     commands.clear_buffer(&bodies, 0, None);
-    let midpoint = sample(&history, &device, &mut commands, epoch + 1, 0.5)?;
-    let last = sample(&history, &device, &mut commands, epoch + 10, 0.)?;
-    queue.submit([commands.finish()]);
+    let midpoint = sample(
+        &history,
+        &device,
+        &mut commands,
+        &submission,
+        epoch + 1,
+        0.5,
+    )?;
+    let last = sample(
+        &history,
+        &device,
+        &mut commands,
+        &submission,
+        epoch + 10,
+        0.,
+    )?;
+    let _ = submission.submit(&queue, commands);
     let pending = [first.begin(), midpoint.begin(), last.begin()];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let [first, midpoint, last] = pending.map(take);
@@ -255,6 +281,184 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
             .chain(&last)
             .all(|pose| pose.rotation[..3].iter().all(|v| v.abs() < 1e-6)
                 && (pose.rotation[3] - 1.0).abs() < 1e-6)
+    );
+    Ok(())
+}
+
+fn flat_grid(device: &wgpu::Device) -> Result<PinnedGrid> {
+    use yarugc_engine::i_love_proland::terrain::RegionChart;
+    Ok(PinnedGrid::upload(
+        device,
+        RegionChart {
+            radius_m: 600_000.,
+            latitude_rad: 0.,
+            longitude_rad: 0.,
+            spacing_m: 16.,
+            cells: 8,
+        },
+        TerrainRequest {
+            origin_ticks: [0; 2],
+            spacing_ticks: 16,
+            slot: 0,
+        },
+        65,
+        &vec![
+            TerrainSample {
+                bed_m: 0.,
+                water_m: 0.,
+                rgba: 0,
+                water_kind: 0
+            };
+            65 * 65
+        ],
+    )?)
+}
+
+fn advance_and_capture(
+    device: &wgpu::Device,
+    commands: &mut wgpu::CommandEncoder,
+    submission: &Submission,
+    terrain: &PinnedGrid,
+    physics: &mut PhysicsGpu,
+    history: &mut PresentationHistory,
+    start_tick: u64,
+) -> Result<()> {
+    physics.encode(
+        device,
+        commands,
+        submission,
+        terrain,
+        StepBatch {
+            start_tick,
+            steps: 4,
+            hz: 4,
+        },
+    )?;
+    history.capture(commands, submission)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> Result<()> {
+    let (_, device, queue) = device()?;
+    let terrain = flat_grid(&device)?;
+    let mut initial = body();
+    initial.position = [16., 16., 10., 1.];
+    initial.velocity = [2., 0., 0., 0.];
+    initial.clock = [0; 4];
+    let mut physics = PhysicsGpu::new(
+        &device,
+        &terrain,
+        0,
+        PhysicsConfig {
+            initial_tick: 0,
+            hz: 4,
+            gravity_m_s2: 0.,
+            contact_slop_m: 0.001,
+            solver_iterations: 4,
+            material: ContactMaterialField::Uniform(ContactMaterial::RIGID),
+            stop_at_contact: false,
+        },
+        &[initial],
+        &[Collider::sphere([0.; 3], 1.5)],
+    )?;
+    let mut history = PresentationHistory::new(&device, &physics)?;
+    let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let first = Submission::default();
+    history.capture(&mut commands, &first)?;
+    advance_and_capture(
+        &device,
+        &mut commands,
+        &first,
+        &terrain,
+        &mut physics,
+        &mut history,
+        0,
+    )?;
+    assert_eq!(
+        physics.submitted_tick(),
+        0,
+        "recording cannot advance submitted tick"
+    );
+    assert_eq!(
+        physics.recording_tick(&first)?,
+        4,
+        "same encoder sees its own writes"
+    );
+    let _ = first.submit(&queue, commands);
+    verify_discarded_physics(&device, &queue, &terrain, &mut physics, &mut history)
+}
+
+fn verify_discarded_physics(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    terrain: &PinnedGrid,
+    physics: &mut PhysicsGpu,
+    history: &mut PresentationHistory,
+) -> Result<()> {
+    let mut discarded = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let abandon = Submission::default();
+    advance_and_capture(
+        device,
+        &mut discarded,
+        &abandon,
+        terrain,
+        physics,
+        history,
+        4,
+    )?;
+    assert_eq!(
+        physics.submitted_tick(),
+        4,
+        "pending batch is not committed"
+    );
+    let retry = Submission::default();
+    let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    assert!(
+        physics.recording_tick(&retry).is_err(),
+        "unrelated pending tick must be rejected"
+    );
+    assert!(
+        sample(history, device, &mut commands, &retry, 2, 0.).is_err(),
+        "unrelated pending capture must be rejected"
+    );
+    drop(discarded);
+    drop(abandon);
+    assert_eq!(
+        physics.recording_tick(&retry)?,
+        4,
+        "abandonment restores submitted baseline"
+    );
+    let prior = sample(history, device, &mut commands, &retry, 2, 0.)?;
+    advance_and_capture(device, &mut commands, &retry, terrain, physics, history, 4)?;
+    let pose = sample(history, device, &mut commands, &retry, 6, 0.)?;
+    let body = physics.snapshot(device, &mut commands);
+    let _ = retry.submit(queue, commands);
+    assert_eq!(physics.submitted_tick(), 8, "retry advances exactly once");
+    let mut prior = prior.begin();
+    let mut pose = pose.begin();
+    let mut body = body.begin();
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let before = prior.try_take()?.ok_or("missing prior pose")?;
+    let after = pose.try_take()?.ok_or("missing retry pose")?;
+    let final_state = body.try_take()?.ok_or("missing final physics state")?;
+    assert!(
+        (before[0].position[0] - 17.).abs() < 1e-4,
+        "prior interpolation must survive discarded capture: {before:?}"
+    );
+    assert!(
+        (after[0].position[0] - 19.).abs() < 1e-4,
+        "retry interpolation must use actual submitted ticks: {after:?}"
+    );
+    assert!(
+        (final_state[0].position[0] - 20.).abs() < 1e-4,
+        "discarded steps must not execute: {final_state:?}"
+    );
+    assert_eq!(
+        final_state[0].completed_tick(),
+        8,
+        "GPU and submitted clock must agree"
     );
     Ok(())
 }
