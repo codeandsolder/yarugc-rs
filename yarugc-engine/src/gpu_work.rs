@@ -126,6 +126,7 @@ impl Submission {
     }
 
     /// Submit the associated encoder and publish its recording identity.
+    #[must_use = "Use the submission index for an explicit wait, or discard it for ordered asynchronous work"]
     pub fn submit(
         self,
         queue: &wgpu::Queue,
@@ -326,7 +327,7 @@ impl GpuWorkLane {
             });
         let submission = Submission::default();
         let value = encode(&mut encoder, &submission)?;
-        submission.submit(gpu.queue, encoder);
+        let _ = submission.submit(gpu.queue, encoder);
         let receipt = GpuReceipt::after(gpu.queue, started, keep);
         self.optional = Some(Flight {
             class: budget.class,

@@ -92,7 +92,7 @@ fn readback(
         },
         output.size(),
     );
-    submission.submit(queue, encoder);
+    let _ = submission.submit(queue, encoder);
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {

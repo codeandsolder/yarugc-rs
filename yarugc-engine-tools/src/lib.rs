@@ -428,7 +428,7 @@ mod tests {
             },
             "two vertex ranges and one adjacent anchor range"
         );
-        submission.submit(&queue, encoder);
+        let _ = submission.submit(&queue, encoder);
         assert_eq!(
             read_words::<u32>(gpu, old.vertices(), 0, 12)?,
             before,
@@ -526,7 +526,7 @@ mod tests {
             u64::from(capacity) * 32 * 32,
             "compact mixed-cut descriptors"
         );
-        submission.submit(&queue, encoder);
+        let _ = submission.submit(&queue, encoder);
         let mesh = read_words::<SurfaceVertex>(
             gpu,
             arena.vertices(),
@@ -716,7 +716,7 @@ mod tests {
         let stats = surface.encode(gpu, &mut encoder, &submission, &mut arena, &[tile(&a)])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         verify_compact_allocation(&surface, stats, cells);
-        submission.submit(queue, encoder);
+        let _ = submission.submit(queue, encoder);
         let snapshot = arena.sources().capture([slot])?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let submission = Submission::default();
@@ -730,7 +730,7 @@ mod tests {
             stats.topology_upload_bytes, 0,
             "unchanged cut uploads no topology"
         );
-        submission.submit(queue, encoder);
+        let _ = submission.submit(queue, encoder);
         let old_bytes = read_words::<u32>(
             gpu,
             arena.vertices(),
@@ -769,7 +769,7 @@ mod tests {
                 .is_err(),
             "raw surface cannot be reused as packed geometry"
         );
-        submission.submit(queue, encoder);
+        let _ = submission.submit(queue, encoder);
         assert_eq!(
             read_words::<u32>(
                 gpu,
@@ -892,7 +892,7 @@ mod tests {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let publication = Submission::default();
         let stats = surface.encode(gpu, &mut encoder, &publication, arena, &[tile])?;
-        publication.submit(gpu.queue, encoder);
+        let _ = publication.submit(gpu.queue, encoder);
         Ok(stats)
     }
 
@@ -905,7 +905,7 @@ mod tests {
         before: &[u32],
         snapshot: &yarugc_engine::terrain::slots::SlotSnapshot,
     ) -> Result<()> {
-        let GpuContext { device, queue } = gpu;
+        let device = gpu.device;
         let layout = arena.layout();
         // Abandon an in-place update after the previous cut was submitted.
         let other = regional_source(config, 1600)?;
@@ -1026,7 +1026,7 @@ mod tests {
             stats.uploads.copies.commands, 0,
             "changed anchor is uploaded, not copied"
         );
-        submission.submit(queue, encoder);
+        let _ = submission.submit(queue, encoder);
         assert_eq!(
             read_words::<u32>(
                 gpu,
