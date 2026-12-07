@@ -19,6 +19,8 @@ mod window;
 pub use compositor::{Composition, CompositionError, Compositor, Layer, Surface};
 pub use geometry::{Placement, SlotGeometry};
 pub use input::{InputRouter, PlacedWindow};
+#[cfg(feature = "settings")]
+pub use masonry;
 pub use masonry_core;
 pub use masonry_imaging;
 pub use masonry_imaging::AlphaMode;

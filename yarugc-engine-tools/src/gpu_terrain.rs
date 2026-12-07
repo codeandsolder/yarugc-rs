@@ -13,8 +13,8 @@ mod reference;
 mod regeneration;
 // Actual device probe: deterministic overlapping grids, independent
 // collision snapshot ownership, real channel samples, batched timings.
-use i_love_proland::terrain::{Reach, Region, RegionCell, RegionChart, Section};
 use std::{error::Error, io, path::Path, time::Instant};
+use yarugc_engine::i_love_proland::terrain::{Reach, Region, RegionCell, RegionChart, Section};
 use yarugc_engine::terrain::{
     CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
 };

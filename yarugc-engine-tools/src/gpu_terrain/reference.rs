@@ -3,7 +3,7 @@
 
 //! Validate the conservative CPU envelope against the authoritative GPU field.
 use super::Result;
-use i_love_proland::terrain::Region;
+use yarugc_engine::i_love_proland::terrain::Region;
 use yarugc_engine::terrain::CollisionGrid;
 
 pub(super) fn compare(region: &Region, grid: &CollisionGrid) -> Result<()> {

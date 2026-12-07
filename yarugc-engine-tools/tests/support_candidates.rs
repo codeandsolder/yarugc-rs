@@ -3,13 +3,13 @@
 
 //! CPU broad-phase comparison using adaptive cube-sphere viewpoint cuts.
 
-use planetmap::{Chunk, cache::viewpoint_refinement, cubemap::Face};
 use std::{
     error::Error,
     hint::black_box,
     io,
     time::{Duration, Instant},
 };
+use yarugc_engine::planetmap::{Chunk, cache::viewpoint_refinement, cubemap::Face};
 use yarugc_engine::terrain::support::SupportCandidates;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
