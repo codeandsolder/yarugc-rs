@@ -21,7 +21,7 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
-use yarugc::masonry_imaging::texture_render::{Backend, Renderer};
+use yarugc::imaging::texture_render::{Backend, Renderer};
 #[path = "support/adapter.rs"]
 mod adapter;
 mod support;
@@ -146,7 +146,7 @@ impl App {
         let mut imaging = Renderer::new(Backend::VelloHybrid)?;
         let font = peniko::FontData::new(
             peniko::Blob::new(Arc::new(include_bytes!(
-                "../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf"
+                "../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf"
             ))),
             0,
         );

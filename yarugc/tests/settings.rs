@@ -6,17 +6,17 @@
 
 use std::sync::Arc;
 
-use masonry::accesskit::{Action, ActionRequest, TreeId};
-use masonry::widgets::{Button, Label, RadioButton};
-use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
-use masonry_core::core::{Widget, WidgetId, WidgetRef};
-use masonry_core::dpi::PhysicalSize;
-use masonry_core::parley::fontique::{FallbackKey, Script};
-use masonry_core::peniko::Blob;
 use yarugc::settings::{
     Binding, GraphicsCapabilities, Reconstruction, Settings, SettingsEditor, SettingsTheme,
     SettingsWindow,
 };
+use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
+use yarugc_ui_core::core::{Widget, WidgetId, WidgetRef};
+use yarugc_ui_core::dpi::PhysicalSize;
+use yarugc_ui_core::parley::fontique::{FallbackKey, Script};
+use yarugc_ui_core::peniko::Blob;
+use yarugc_widgets::accesskit::{Action, ActionRequest, TreeId};
+use yarugc_widgets::widgets::{Button, Label, RadioButton};
 
 fn button(widget: WidgetRef<'_, dyn Widget>, caption: &str) -> Option<WidgetId> {
     let children = widget.children();
@@ -35,7 +35,7 @@ fn button(widget: WidgetRef<'_, dyn Widget>, caption: &str) -> Option<WidgetId> 
 }
 
 fn layout_button(
-    root: &mut masonry_core::app::RenderRoot,
+    root: &mut yarugc_ui_core::app::RenderRoot,
     caption: &str,
 ) -> Result<WidgetId, String> {
     let _ = root.redraw();
@@ -76,10 +76,10 @@ fn editor() -> SettingsEditor {
     SettingsEditor::new(defaults.clone(), defaults, capabilities)
 }
 
-fn fonts() -> masonry_core::parley::FontContext {
-    let mut font_context = masonry_core::app::empty_font_context();
+fn fonts() -> yarugc_ui_core::parley::FontContext {
+    let mut font_context = yarugc_ui_core::app::empty_font_context();
     let font: &[u8] =
-        include_bytes!("../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+        include_bytes!("../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
     let families = font_context
         .collection
         .register_fonts(Blob::new(Arc::new(font)), None);
@@ -96,7 +96,7 @@ fn widget_actions_stage_and_apply_settings() -> Result<(), String> {
         editor(),
         SettingsTheme::default(),
         RenderRootOptions {
-            default_properties: Arc::new(masonry::theme::default_property_set()),
+            default_properties: Arc::new(yarugc_widgets::theme::default_property_set()),
             diagnostics: RenderDiagnostics::default(),
             font_context: fonts(),
             size_policy: WindowSizePolicy::User,
@@ -160,12 +160,12 @@ fn overlay_pointer(
 #[cfg(not(target_arch = "wasm32"))]
 #[ignore = "requires a working wgpu adapter"]
 fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String> {
-    use masonry_core::core::{
+    use yarugc::{AlphaMode, Compositor, settings::SettingsOverlay};
+    use yarugc_imaging::texture_render::Backend;
+    use yarugc_ui_core::core::{
         TextEvent,
         keyboard::{Code, KeyState, KeyboardEvent},
     };
-    use masonry_imaging::texture_render::Backend;
-    use yarugc::{AlphaMode, Compositor, settings::SettingsOverlay};
 
     let instance = wgpu::Instance::default();
     let adapter =

@@ -31,7 +31,7 @@ TOI = "TOI" # Time of impact
 # Include .github, .cargo, etc.
 ignore-hidden = false
 extend-exclude = [
-    "masonry/resources/i18n",
+    "yarugc_widgets/resources/i18n",
     # /.git isn't in .gitignore, because git never tracks it.
     # Typos doesn't know that, though.
     "/.git",

@@ -67,8 +67,8 @@ fn present_window<'a>(
     extent: [u32; 2],
 ) -> host_contract::LocalFuture<'a> {
     Box::pin(async move {
-        use masonry_imaging::texture_render::{Backend, Renderer};
         use yarugc::{Compositor, Layer, Refresh};
+        use yarugc_imaging::texture_render::{Backend, Renderer};
         let config = surface
             .get_default_config(adapter, extent[0], extent[1])
             .ok_or("canvas configuration unavailable")?;

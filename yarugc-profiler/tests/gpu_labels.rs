@@ -13,7 +13,7 @@ use std::{
 };
 use yarugc::{
     GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch,
-    masonry_imaging::texture_render::{Backend, Renderer},
+    yarugc_imaging::texture_render::{Backend, Renderer},
 };
 use yarugc_engine::{
     buffer::{LeasePlacement, WriteRing},
@@ -310,7 +310,7 @@ fn gpu_generated_labels_match_shared_atlas() -> Result<()> {
     let mut imaging = Renderer::new(Backend::VelloHybrid)?;
     let font = peniko::FontData::new(
         peniko::Blob::new(Arc::new(include_bytes!(
-            "../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf"
+            "../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf"
         ))),
         0,
     );

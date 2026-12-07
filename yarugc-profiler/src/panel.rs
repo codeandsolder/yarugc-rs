@@ -13,7 +13,7 @@ use std::{
 };
 use yarugc::{
     GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch,
-    masonry_imaging::texture_render::Renderer,
+    yarugc_imaging::texture_render::Renderer,
 };
 use yarugc_engine::{
     gpu_work::GpuContext,

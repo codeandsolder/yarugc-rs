@@ -11,10 +11,10 @@ mod compute;
 mod opaque;
 
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
-use masonry_core::kurbo::Affine;
 use peniko::{Blob, Color, Fill, FontData};
 use wgpu::{CommandEncoder, Device, Queue, RenderPass};
 use yarugc::{AlphaMode, Compositor, Surface};
+use yarugc_ui_core::kurbo::Affine;
 
 const WIDTH: u32 = 2048;
 const HEIGHT: u32 = 512;
@@ -25,7 +25,7 @@ const CELL_HEIGHT: u16 = 32;
 const SIZE: f32 = 18.0;
 const SAMPLES: u32 = 48;
 const FONT: &[u8] =
-    include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+    include_bytes!("../../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ALPHABET: &str = "0123456789.-+− kmµ/s°";
 

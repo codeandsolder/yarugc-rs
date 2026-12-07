@@ -5,9 +5,9 @@
 
 use super::{GlyphMap, ReadoutError, ReadoutRenderer, TextViewport};
 use bytemuck::Zeroable;
-use masonry_imaging::PreparedOutlineGlyphs;
 use std::{collections::HashMap, sync::Arc};
 use wgpu::util::DeviceExt;
+use yarugc_imaging::PreparedOutlineGlyphs;
 
 // A bounded cache for stable technical labels. Dynamic status strings are
 // streamed separately; neither can evict a run referenced by the current draw.

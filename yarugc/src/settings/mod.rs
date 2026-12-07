@@ -10,12 +10,12 @@ mod overlay;
 mod view;
 mod window;
 
-pub use masonry_core::core::keyboard::{Code, Modifiers};
-use masonry_core::core::keyboard::{KeyState, KeyboardEvent};
-use masonry_core::core::{Handled, TextEvent};
 pub use overlay::SettingsOverlay;
 pub use view::{SettingsTheme, settings_view};
 pub use window::SettingsWindow;
+pub use yarugc_ui_core::core::keyboard::{Code, Modifiers};
+use yarugc_ui_core::core::keyboard::{KeyState, KeyboardEvent};
+use yarugc_ui_core::core::{Handled, TextEvent};
 
 pub use crate::graphics::{GraphicsCapabilities, GraphicsSettings, Reconstruction};
 

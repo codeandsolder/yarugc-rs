@@ -4,9 +4,9 @@
 //! Shared atlas rendering for GPU-produced glyph cells and indirect counts.
 
 use super::{ReadoutError, ReadoutRenderer, TextViewport};
-use masonry_imaging::PreparedOutlineGlyphs;
 use std::{num::NonZeroU32, sync::Arc};
 use wgpu::util::DeviceExt;
+use yarugc_imaging::PreparedOutlineGlyphs;
 
 /// One positioned glyph in the shared fixed-cell atlas. The producing
 /// compute shader writes this 16-byte layout directly.

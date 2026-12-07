@@ -115,7 +115,7 @@ impl DepthMotion {
         params: DepthMotionParams,
     ) {
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        masonry_imaging::texture_render::fullscreen_pass(
+        yarugc_imaging::texture_render::fullscreen_pass(
             encoder,
             "reconstruct camera motion",
             target,

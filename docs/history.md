@@ -1,13 +1,13 @@
 # History of Masonry and Xilem
 
-These crates evolved from various experiments in the Linebender community (Druid, masonry, idiopath, lasagna, crochet, etc)
+These crates evolved from various experiments in the Linebender community (Druid, yarugc_widgets, idiopath, lasagna, crochet, etc)
 
 This document describes the high-level architecture of Xilem.
 If you want to familiarize yourself with the code base, you are just in the right place!
 
 An exploration of the ideas implemented in Xilem can be found in the following blog posts:
 
-- [Announcing Masonry 0.1, and my vision for Rust UI (2023)](https://poignardazur.github.io/2023/02/02/masonry-01-and-my-vision-for-rust-ui/)
+- [Announcing Masonry 0.1, and my vision for Rust UI (2023)](https://poignardazur.github.io/2023/02/02/yarugc_widgets-01-and-my-vision-for-rust-ui/)
 - [Xilem: an architecture for UI in Rust (2022)](https://raphlinus.github.io/rust/gui/2022/05/07/ui-architecture.html)
 - [Advice for the next dozen Rust GUIs (2022)](https://raphlinus.github.io/rust/gui/2022/07/15/next-dozen-guis.html)
 

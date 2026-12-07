@@ -1,12 +1,12 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use masonry_core::app::RenderRoot;
-use masonry_core::core::{
+use yarugc_ui_core::app::RenderRoot;
+use yarugc_ui_core::core::{
     Handled, PointerEvent, PointerState, ScrollDelta, TextEvent, WidgetId, pointer_event_state,
 };
-use masonry_core::dpi::{PhysicalPosition, PhysicalSize};
-use masonry_core::kurbo::{Affine, Point, Vec2};
+use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
+use yarugc_ui_core::kurbo::{Affine, Point, Vec2};
 
 use crate::Placement;
 

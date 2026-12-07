@@ -1,9 +1,9 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use masonry_core::app::RenderRoot;
-use masonry_core::core::WidgetId;
-use masonry_core::kurbo::{Affine, Point, Rect, Vec2};
+use yarugc_ui_core::app::RenderRoot;
+use yarugc_ui_core::core::WidgetId;
+use yarugc_ui_core::kurbo::{Affine, Point, Rect, Vec2};
 
 /// Affine placement of a texture's unit square in physical pixels, with a
 /// convex clip polygon. This geometry can be retained independently of content.

@@ -1,0 +1,40 @@
+[package]
+name = "yarugc_ui_core"
+version.workspace = true # We mimic Xilem's version
+description = "Traits and types of the Masonry toolkit."
+keywords = ["gui", "ui", "toolkit"]
+categories = ["gui", "internationalization", "accessibility"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+# There are no platform specific docs.
+default-target = "x86_64-unknown-linux-gnu"
+targets = []
+
+[features]
+default = []
+[dependencies]
+accesskit.workspace = true
+anymap3 = "1.0.1"
+anymore.workspace = true
+cursor-icon = "1.2.0"
+dpi.workspace = true
+imaging.workspace = true
+kurbo.workspace = true
+parley.workspace = true
+skrifa.workspace = true
+peniko.workspace = true
+smallvec.workspace = true
+tracing = { workspace = true, features = ["std"] }
+tree_arena.workspace = true
+ui-events.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time.workspace = true
+
+[lints]
+workspace = true

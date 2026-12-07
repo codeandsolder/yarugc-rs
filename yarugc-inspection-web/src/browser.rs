@@ -1,14 +1,6 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use masonry_core::core::{
-    ScrollDelta, TextEvent,
-    keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers},
-};
-use masonry_core::dpi::PhysicalPosition;
-use masonry_core::parley::fontique::{FallbackKey, Script};
-use masonry_core::peniko::Blob;
-use masonry_imaging::texture_render::Backend;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{
@@ -25,6 +17,14 @@ use yarugc_engine::{
     },
     scene::{SceneConfig, Viewport},
 };
+use yarugc_imaging::texture_render::Backend;
+use yarugc_ui_core::core::{
+    ScrollDelta, TextEvent,
+    keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers},
+};
+use yarugc_ui_core::dpi::PhysicalPosition;
+use yarugc_ui_core::parley::fontique::{FallbackKey, Script};
+use yarugc_ui_core::peniko::Blob;
 
 use crate::reconstruction::{Panel, temporal};
 
@@ -355,9 +355,9 @@ pub async fn create_viewport(
     let updated_settings = Some(serde_json::to_string(&applied).map_err(error)?);
     let graphics = applied.graphics;
     let scene = create_scene(&device, config.format, graphics, extent, panels)?;
-    let mut fonts = masonry_core::app::empty_font_context();
+    let mut fonts = yarugc_ui_core::app::empty_font_context();
     let font: &[u8] =
-        include_bytes!("../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+        include_bytes!("../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
     let families = fonts
         .collection
         .register_fonts(Blob::new(Arc::new(font)), None);
@@ -664,7 +664,7 @@ impl InspectionViewport {
         let event = KeyboardEvent {
             code,
             key: key.parse::<Key>().unwrap_or(Key::Named(
-                masonry_core::core::keyboard::NamedKey::Unidentified,
+                yarugc_ui_core::core::keyboard::NamedKey::Unidentified,
             )),
             state: if pressed {
                 KeyState::Down

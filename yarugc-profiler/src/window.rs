@@ -15,7 +15,7 @@ use winit::{
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
 };
-use yarugc::masonry_imaging::texture_render::Renderer;
+use yarugc::imaging::texture_render::Renderer;
 use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
