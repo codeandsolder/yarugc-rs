@@ -1911,7 +1911,7 @@ mod tests {
 
     #[test]
     fn impostor_shader_validates_without_an_adapter() {
-        use wgpu::naga::{
+        use naga::{
             front::wgsl,
             valid::{Capabilities, ValidationFlags, Validator},
         };
