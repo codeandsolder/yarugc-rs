@@ -1,7 +1,7 @@
 // Copyright 2024 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! A widget gallery for yarugc_app/yarugc_widgets
+//! A widget gallery for the retained UI and reactive app adapter
 
 use yarugc_app::RunError;
 use yarugc_app::style::Style as _;

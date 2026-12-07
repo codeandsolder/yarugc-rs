@@ -1,7 +1,7 @@
 // Copyright 2019 the Xilem Authors and the Druid Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! This is a very small example of how to setup a yarugc_widgets application.
+//! This is a very small example of how to setup a native retained-UI application.
 //! It does the almost bare minimum while still being useful.
 
 // On Windows platform, don't show a console when opening the app.
