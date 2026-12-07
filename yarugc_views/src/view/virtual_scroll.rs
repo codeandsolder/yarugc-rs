@@ -558,6 +558,33 @@ mod tests {
     }
 
     #[test]
+    fn repeated_reveal_returns_to_target_after_scroll() {
+        let mut ctx = view_context();
+        let component = |(): &mut (), _| spinner();
+        let original = virtual_scroll::<_, (), _, _>(100, component).jump_to(Some(80));
+        let reveal = virtual_scroll::<_, (), _, _>(100, component)
+            .jump_to(Some(80))
+            .jump_revision(1);
+        let (pod, mut state) = original.build(&mut ctx, &mut ());
+        let (mut root, receive) = render_root(pod.new_widget, (100, 200));
+        let initial = next_fetch(&receive);
+        assert!(initial.target().contains(&80), "initial reveal reaches target");
+        root.edit_base_layer(|mut element: yarugc_widgets::core::WidgetMut<'_, widgets::VirtualScroll>| {
+            assert!(matches!(original.message(&mut state, &mut message(initial), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild));
+            original.rebuild(&original, &mut state, &mut ctx, element.reborrow_mut(), &mut ());
+            widgets::VirtualScroll::scroll_to(&mut element, 0);
+        }).unwrap();
+        let away = next_fetch(&receive);
+        assert!(away.target().contains(&0), "viewport moved away from target");
+        root.edit_base_layer(|mut element: yarugc_widgets::core::WidgetMut<'_, widgets::VirtualScroll>| {
+            assert!(matches!(original.message(&mut state, &mut message(away), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild));
+            reveal.rebuild(&original, &mut state, &mut ctx, element, &mut ());
+        }).unwrap();
+        let repeated = next_fetch(&receive);
+        assert!(repeated.target().contains(&80), "same-index reveal returns to target");
+    }
+
+    #[test]
     fn shrink_regrow_rejects_messages_from_retired_generation() {
         let mut ctx = view_context();
         let component = |(): &mut (), _| spinner();
