@@ -150,7 +150,7 @@ fn device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
 fn gpu_parity(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    compactor: &GpuCompactor,
+    compactor: &mut GpuCompactor,
     candidates: &[PackedInstance],
     view: GpuView,
     expected: &Expected,
@@ -160,7 +160,8 @@ fn gpu_parity(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("i-love-proland correctness and readback"),
     });
-    compactor.encode(queue, &mut encoder, view)?;
+    let submission = Submission::default();
+    compactor.encode(queue, &mut encoder, &submission, view)?;
     let args = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("indexed draw readback"),
         size: u64::try_from(bins)? * 20,
@@ -211,7 +212,7 @@ fn gpu_parity(
         encoder.copy_buffer_to_buffer(binding.buffer, binding.offset, &buffer, 0, source_size);
         Some(buffer)
     };
-    queue.submit(Some(encoder.finish()));
+    let _ = submission.submit(queue, encoder);
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let gpu_ms = start.elapsed().as_secs_f64() * 1000.0;
     if let Some(source) = source {
@@ -302,8 +303,9 @@ fn benchmark(
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("i-love-proland end-to-end GPU latency probe"),
         });
-        compactor.encode(queue, &mut encoder, view)?;
-        queue.submit(Some(encoder.finish()));
+        let submission = Submission::default();
+        compactor.encode(queue, &mut encoder, &submission, view)?;
+        let _ = submission.submit(queue, encoder);
         device.poll(wgpu::PollType::wait_indefinitely())?;
     }
     Ok(start.elapsed().as_secs_f64() * 1000.0 / f64::from(REPETITIONS))
@@ -513,12 +515,22 @@ fn validate_abandoned_patch(
             .is_err(),
         "Overlapping candidate writes must be rejected"
     );
+    let mut unrelated = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    assert!(
+        compactor
+            .encode(queue, &mut unrelated, &Submission::default(), view)
+            .is_err(),
+        "Unrelated encoder cannot consume a pending patch"
+    );
+    compactor.encode(queue, &mut encoder, &abandoned, view)?;
     drop(encoder);
     drop(abandoned);
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     assert!(
-        compactor.encode(queue, &mut encoder, view).is_err(),
+        compactor
+            .encode(queue, &mut encoder, &Submission::default(), view)
+            .is_err(),
         "Abandoned patch must not classify stale records"
     );
     let retry = Submission::default();
@@ -539,7 +551,46 @@ fn validate_abandoned_patch(
     retry.submitted();
     let (reference, _) = reference(expected, view, compactor.mesh_lods());
     gpu_parity(device, queue, compactor, expected, view, &reference)?;
+    validate_abandoned_classification(device, queue, compactor, expected, view)?;
     println!("GPU_ABANDONED_CANDIDATE_PATCH_RECOVERY PASS");
+    Ok(())
+}
+
+fn validate_abandoned_classification(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    compactor: &mut GpuCompactor,
+    expected: &[PackedInstance],
+    view: GpuView,
+) -> Result<(), Box<dyn Error>> {
+    assert!(
+        compactor.classification_reusable(),
+        "Submitted classification can be frozen"
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let abandoned = Submission::default();
+    compactor.encode(queue, &mut encoder, &abandoned, view)?;
+    assert!(
+        !compactor.classification_reusable(),
+        "Pending classification must not seed a later frozen frame"
+    );
+    drop(encoder);
+    drop(abandoned);
+    assert!(
+        !compactor.classification_reusable(),
+        "Discarded indirect arguments are invalid"
+    );
+    assert!(
+        compactor.candidates_reusable(),
+        "Classification discard does not invalidate source candidates"
+    );
+    let (reference, _) = reference(expected, view, compactor.mesh_lods());
+    gpu_parity(device, queue, compactor, expected, view, &reference)?;
+    assert!(
+        compactor.classification_reusable(),
+        "Reclassification restores frozen draw reuse"
+    );
+    println!("GPU_ABANDONED_CLASSIFICATION_RECOVERY PASS");
     Ok(())
 }
 
@@ -580,7 +631,7 @@ fn validate_projected_lod_parity(
         let (draws, _) = gpu_parity(
             device,
             queue,
-            &projected_compactor,
+            &mut projected_compactor,
             candidates,
             projected_view,
             &expected,
@@ -622,6 +673,49 @@ fn reference_lods() -> Result<MeshLods, Box<dyn Error>> {
     ])?)
 }
 
+fn validate_authored_handoff(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &CompactionPipeline,
+    candidates: &[PackedInstance],
+    lods: &MeshLods,
+    view: GpuView,
+) -> Result<(), Box<dyn Error>> {
+    let mut preferred = lods.tiers().to_vec();
+    preferred
+        .last_mut()
+        .ok_or("missing authored tier")?
+        .prefer_mesh = true;
+    let preferred = MeshLods::new(preferred)?;
+    let authored_view = view.with_explicit_population();
+    let (authored_reference, _) = reference(candidates, authored_view, &preferred);
+    let mut authored = GpuCompactor::new(pipeline, u32::try_from(candidates.len())?, preferred, 6)?;
+    assert!(
+        !authored.set_candidates(queue, candidates)?,
+        "Authored population must fit its allocated capacity"
+    );
+    let (authored_draws, _) = gpu_parity(
+        device,
+        queue,
+        &mut authored,
+        candidates,
+        authored_view,
+        &authored_reference,
+    )?;
+    assert!(
+        authored_draws[authored.bin_count() - 2].instance_count > 0,
+        "Authored preferred mesh tier must remain populated"
+    );
+    println!(
+        "GPU_AUTHORED_HANDOFF_PARITY bins={:?}",
+        authored_draws
+            .iter()
+            .map(|d| d.instance_count)
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let (candidates, generation_ms) = generate_sample()?;
     let view = GpuView::unculled(540.0, 32.0, 1.0)?.with_source_center([0.12, 0.4, -0.19])?;
@@ -635,8 +729,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         !compactor.set_candidates(&queue, &candidates)?,
         "Initial candidate batch must fit the allocated capacity"
     );
-    let (draws, first_gpu_ms) =
-        gpu_parity(&device, &queue, &compactor, &candidates, view, &expected)?;
+    let (draws, first_gpu_ms) = gpu_parity(
+        &device,
+        &queue,
+        &mut compactor,
+        &candidates,
+        view,
+        &expected,
+    )?;
     assert!(
         draws.iter().all(|draw| draw.instance_count > 0),
         "Fixture must exercise every visual LOD bin"
@@ -662,44 +762,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (culled_draws, _) = gpu_parity(
         &device,
         &queue,
-        &compactor,
+        &mut compactor,
         &candidates,
         frustum,
         &frustum_reference,
     )?;
-    let mut preferred = compactor.mesh_lods().tiers().to_vec();
-    preferred
-        .last_mut()
-        .ok_or("missing authored tier")?
-        .prefer_mesh = true;
-    let preferred = MeshLods::new(preferred)?;
-    let authored_view = view.with_explicit_population();
-    let (authored_reference, _) = reference(&candidates, authored_view, &preferred);
-    let mut authored =
-        GpuCompactor::new(&pipeline, u32::try_from(candidates.len())?, preferred, 6)?;
-    assert!(
-        !authored.set_candidates(&queue, &candidates)?,
-        "Authored population must fit its allocated capacity"
-    );
-    let (authored_draws, _) = gpu_parity(
+    validate_authored_handoff(
         &device,
         &queue,
-        &authored,
+        &pipeline,
         &candidates,
-        authored_view,
-        &authored_reference,
+        compactor.mesh_lods(),
+        view,
     )?;
-    assert!(
-        authored_draws[authored.bin_count() - 2].instance_count > 0,
-        "Authored preferred mesh tier must remain populated"
-    );
-    println!(
-        "GPU_AUTHORED_HANDOFF_PARITY bins={:?}",
-        authored_draws
-            .iter()
-            .map(|d| d.instance_count)
-            .collect::<Vec<_>>()
-    );
     validate_projected_lod_parity(
         &device,
         &queue,

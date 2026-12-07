@@ -9,7 +9,7 @@
 //! impostor selection. GPU atomic append order has no persistence semantics.
 
 use crate::{
-    gpu_work::{SubmissionStamp, SubmissionState},
+    gpu_work::{Submission, SubmissionStamp, SubmissionState},
     vegetation::{Error, Result},
 };
 use i_love_proland::Instance;
@@ -780,6 +780,7 @@ pub struct GpuCompactor {
     templates: Vec<IndexedDraw>,
     patch_storage: Option<PatchStorage>,
     pending_sparse: Option<SubmissionStamp>,
+    classification: Option<SubmissionStamp>,
 }
 
 const fn gcd(mut a: u64, mut b: u64) -> u64 {
@@ -1017,6 +1018,7 @@ impl GpuCompactor {
             templates,
             patch_storage: None,
             pending_sparse: None,
+            classification: None,
         })
     }
 
@@ -1125,6 +1127,7 @@ impl GpuCompactor {
         }
         self.count = count;
         self.pending_sparse = None;
+        self.classification = None;
         Ok(grew)
     }
 
@@ -1134,24 +1137,42 @@ impl GpuCompactor {
         self.count
     }
 
+    /// Whether the most recent classification belongs to a submitted frame.
+    #[must_use = "Do not draw frozen visibility from an abandoned recording"]
+    pub fn classification_reusable(&self) -> bool {
+        self.classification
+            .as_ref()
+            .is_some_and(SubmissionStamp::is_submitted)
+    }
+
     /// Reset indexed indirect records and classify the resident candidates.
     /// Any number of separately submitted frames can reuse the same input.
     ///
     /// # Errors
     /// Rejects a GPU LOD layout that cannot fit the shader uniform ABI.
     pub fn encode(
-        &self,
+        &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         view: GpuView,
     ) -> Result<()> {
         if self
             .pending_sparse
             .as_ref()
-            .is_some_and(|stamp| stamp.state() == SubmissionState::Abandoned)
+            .is_some_and(|stamp| !stamp.available_in(submission))
         {
             return Err(Error::InvalidConfiguration(
-                "candidate contents belong to an abandoned recording",
+                "candidate contents belong to an unavailable recording",
+            ));
+        }
+        if self
+            .classification
+            .as_ref()
+            .is_some_and(|stamp| stamp.state() == SubmissionState::Recording)
+        {
+            return Err(Error::InvalidConfiguration(
+                "previous classification is still recording",
             ));
         }
         let count = self.count;
@@ -1188,6 +1209,7 @@ impl GpuCompactor {
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniform));
         queue.write_buffer(&self.indirect, 0, bytemuck::cast_slice(&self.templates));
+        self.classification = Some(submission.stamp());
         if count == 0 {
             return Ok(());
         }

@@ -3,9 +3,9 @@
 
 //! Matched-geometry A/B for atlas padding, with interleaved GPU queries.
 use super::{
-    ForestPass, ForestQueries, HEIGHT, WIDTH, background_pipeline, capture, create_device,
-    generate_forest, make_frame_targets, pitched_view, reference_pipelines, render_frame,
-    render_frame_with_queries, sample_tree, write_ppm,
+    ForestPass, ForestQueries, HEIGHT, Submission, WIDTH, background_pipeline, capture,
+    create_device, generate_forest, make_frame_targets, pitched_view, reference_pipelines,
+    render_frame, render_frame_with_queries, sample_tree, write_ppm,
 };
 use std::error::Error;
 use yarugc_engine::vegetation::{
@@ -191,7 +191,7 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
     });
     for frame in 0..8 + FRAMES + 2 {
         let mode = usize::try_from((frame % 2) ^ ((frame / 2) % 2))?;
-        let scene = ForestPass {
+        let mut scene = ForestPass {
             queue: &queue,
             renderer: &mut renderers[mode],
             candidates: &candidates,
@@ -201,9 +201,10 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
             background: &background,
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let submission = Submission::default();
         if frame >= 8 + FRAMES {
-            render_frame(&mut encoder, &scene)?;
-            let pixels = capture(&device, &queue, encoder, &targets.color)?;
+            render_frame(&mut encoder, &mut scene, &submission)?;
+            let pixels = capture(&device, &queue, encoder, submission, &targets.color)?;
             let name = ["padded", "tight"][mode];
             write_ppm(&format!("{prefix}-{name}.ppm"), WIDTH, HEIGHT, &pixels)?;
         } else {
@@ -213,8 +214,8 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
                     timestamps: Some((&timestamps, 2 * i)),
                     fragments: Some((&fragments, i)),
                 });
-            render_frame_with_queries(&mut encoder, &scene, query)?;
-            queue.submit(Some(encoder.finish()));
+            render_frame_with_queries(&mut encoder, &mut scene, &submission, query)?;
+            let _ = submission.submit(&queue, encoder);
         }
     }
     summarize(
