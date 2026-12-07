@@ -19,7 +19,7 @@ use yarugc::ui::dpi::PhysicalPosition;
 use yarugc::ui::parley::fontique::{FallbackKey, Script};
 use yarugc::ui::peniko::Blob;
 use yarugc_engine::{
-    gpu_work::Submission,
+    gpu_work::{Recording, Submission},
     graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
     inspection::{
         Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation, PickQuery,
@@ -775,35 +775,30 @@ impl InspectionViewport {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let submission = Submission::default();
+        let mut recording = Recording::new(
+            self.device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let (encoder, submission) = recording.parts();
         self.scene.encode_panels(
             &self.queue,
             &self.meshes,
-            &mut encoder,
+            encoder,
             &view,
             PanelFrame {
                 camera,
                 wireframe,
                 start,
             },
-            &submission,
+            submission,
         )?;
         if self.settings_open {
             self.settings.resize(output, scale);
             self.settings
-                .draw(
-                    &self.adapter,
-                    &self.device,
-                    &self.queue,
-                    &mut encoder,
-                    &view,
-                )
+                .draw(&self.adapter, &self.device, &self.queue, encoder, &view)
                 .map_err(error)?;
         }
-        let _ = submission.submit(&self.queue, encoder);
+        let _ = recording.submit(&self.queue);
         self.queue.present(frame);
         self.record_presented(camera, start, state_bits, wireframe);
         Ok(self.scene.graphics.reconstruction.is_temporal() && self.scene.settle > 0)

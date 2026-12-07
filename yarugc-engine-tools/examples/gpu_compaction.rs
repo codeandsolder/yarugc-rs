@@ -15,7 +15,7 @@ use yarugc_engine::vegetation::gpu::{
     CandidatePatch, CompactionPipeline, GpuCompactor, GpuView, IndexedDraw, MeshLod, MeshLods,
     PackedInstance, RenderPose, VisualLod, classify_cpu,
 };
-use yarugc_engine::{buffer::DenseTransfer, gpu_work::Submission};
+use yarugc_engine::{buffer::DenseTransfer, gpu_work::Recording};
 
 type Expected = Vec<BTreeMap<u128, PackedInstance>>;
 
@@ -157,11 +157,13 @@ fn gpu_parity(
 ) -> Result<(Vec<IndexedDraw>, f64), Box<dyn Error>> {
     let start = Instant::now();
     let bins = compactor.bin_count();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("i-love-proland correctness and readback"),
-    });
-    let submission = Submission::default();
-    compactor.encode(queue, &mut encoder, &submission, view)?;
+    let mut recording = Recording::new(device.create_command_encoder(
+        &wgpu::CommandEncoderDescriptor {
+            label: Some("i-love-proland correctness and readback"),
+        },
+    ));
+    let (encoder, submission) = recording.parts();
+    compactor.encode(queue, encoder, submission, view)?;
     let args = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("indexed draw readback"),
         size: u64::try_from(bins)? * 20,
@@ -212,7 +214,7 @@ fn gpu_parity(
         encoder.copy_buffer_to_buffer(binding.buffer, binding.offset, &buffer, 0, source_size);
         Some(buffer)
     };
-    let _ = submission.submit(queue, encoder);
+    let _ = recording.submit(queue);
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let gpu_ms = start.elapsed().as_secs_f64() * 1000.0;
     if let Some(source) = source {
@@ -300,12 +302,14 @@ fn benchmark(
         if let Some(candidates) = candidates {
             compactor.set_candidates(queue, candidates)?;
         }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("i-love-proland end-to-end GPU latency probe"),
-        });
-        let submission = Submission::default();
-        compactor.encode(queue, &mut encoder, &submission, view)?;
-        let _ = submission.submit(queue, encoder);
+        let mut recording = Recording::new(device.create_command_encoder(
+            &wgpu::CommandEncoderDescriptor {
+                label: Some("i-love-proland end-to-end GPU latency probe"),
+            },
+        ));
+        let (encoder, submission) = recording.parts();
+        compactor.encode(queue, encoder, submission, view)?;
+        let _ = recording.submit(queue);
         device.poll(wgpu::PollType::wait_indefinitely())?;
     }
     Ok(start.elapsed().as_secs_f64() * 1000.0 / f64::from(REPETITIONS))
@@ -427,15 +431,12 @@ fn validate_sparse_patches(
             .iter()
             .map(|&slot| Ok(CandidatePatch::new(slot, expected[usize::try_from(slot)?])))
             .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let submission = Submission::default();
-        let update = compactor.update_candidates(
-            queue,
-            &mut encoder,
-            &submission,
-            expected,
-            Some(&records),
-        )?;
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let (encoder, submission) = recording.parts();
+        let update =
+            compactor.update_candidates(queue, encoder, submission, expected, Some(&records))?;
         assert_eq!(
             update.transfer, mode,
             "Select the smallest admissible upload"
@@ -444,8 +445,7 @@ fn validate_sparse_patches(
             !update.buffer.reallocated,
             "Existing capacity must be retained"
         );
-        queue.submit(Some(encoder.finish()));
-        submission.submitted();
+        let _ = recording.submit(queue);
         let (reference, _) = reference(expected, view, compactor.mesh_lods());
         gpu_parity(device, queue, compactor, expected, view, &reference)?;
         Ok(())
@@ -496,10 +496,11 @@ fn validate_abandoned_patch(
         CandidatePatch::new(0, expected[0]),
         CandidatePatch::new(3, expected[3]),
     ];
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let abandoned = Submission::default();
+    let mut abandoned_recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (encoder, abandoned) = abandoned_recording.parts();
     let update =
-        compactor.update_candidates(queue, &mut encoder, &abandoned, expected, Some(&patches))?;
+        compactor.update_candidates(queue, encoder, abandoned, expected, Some(&patches))?;
     assert_eq!(
         update.transfer,
         DenseTransfer::Sparse,
@@ -511,32 +512,32 @@ fn validate_abandoned_patch(
     );
     assert!(
         compactor
-            .update_candidates(queue, &mut encoder, &abandoned, expected, Some(&[]))
+            .update_candidates(queue, encoder, abandoned, expected, Some(&[]))
             .is_err(),
         "Overlapping candidate writes must be rejected"
     );
-    let mut unrelated = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut unrelated_recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (unrelated, unrelated_submission) = unrelated_recording.parts();
     assert!(
         compactor
-            .encode(queue, &mut unrelated, &Submission::default(), view)
+            .encode(queue, unrelated, unrelated_submission, view)
             .is_err(),
         "Unrelated encoder cannot consume a pending patch"
     );
-    compactor.encode(queue, &mut encoder, &abandoned, view)?;
-    drop(encoder);
-    drop(abandoned);
+    compactor.encode(queue, encoder, abandoned, view)?;
+    drop(abandoned_recording);
 
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut retry_recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (encoder, retry) = retry_recording.parts();
     assert!(
-        compactor
-            .encode(queue, &mut encoder, &Submission::default(), view)
-            .is_err(),
+        compactor.encode(queue, encoder, retry, view).is_err(),
         "Abandoned patch must not classify stale records"
     );
-    let retry = Submission::default();
     // The CPU population has already adopted the new identities, so a dirty
     // comparison now yields no records. Full recovery is still mandatory.
-    let update = compactor.update_candidates(queue, &mut encoder, &retry, expected, Some(&[]))?;
+    let update = compactor.update_candidates(queue, encoder, retry, expected, Some(&[]))?;
     assert_eq!(
         update.transfer,
         DenseTransfer::Replace,
@@ -547,8 +548,7 @@ fn validate_abandoned_patch(
         size_of_val(expected),
         "Recovery must upload every resident record"
     );
-    queue.submit([encoder.finish()]);
-    retry.submitted();
+    let _ = retry_recording.submit(queue);
     let (reference, _) = reference(expected, view, compactor.mesh_lods());
     gpu_parity(device, queue, compactor, expected, view, &reference)?;
     validate_abandoned_classification(device, queue, compactor, expected, view)?;
@@ -567,15 +567,15 @@ fn validate_abandoned_classification(
         compactor.classification_reusable(),
         "Submitted classification can be frozen"
     );
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let abandoned = Submission::default();
-    compactor.encode(queue, &mut encoder, &abandoned, view)?;
+    let mut abandoned_recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (encoder, abandoned) = abandoned_recording.parts();
+    compactor.encode(queue, encoder, abandoned, view)?;
     assert!(
         !compactor.classification_reusable(),
         "Pending classification must not seed a later frozen frame"
     );
-    drop(encoder);
-    drop(abandoned);
+    drop(abandoned_recording);
     assert!(
         !compactor.classification_reusable(),
         "Discarded indirect arguments are invalid"

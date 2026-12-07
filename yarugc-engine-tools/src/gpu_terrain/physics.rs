@@ -11,7 +11,7 @@ use std::{
     io,
     time::{Duration, Instant},
 };
-use yarugc_engine::gpu_work::Submission;
+use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::i_love_proland::terrain::{Region, RegionCell, RegionChart};
 use yarugc_engine::terrain::{
     TerrainGpu, TerrainRequest,
@@ -86,13 +86,13 @@ fn simulate(
     // 60x warp, 100 ms host interval, 6 seconds of fixed simulation time.
     clock.advance(Duration::from_millis(100), 60_000_000)?;
     let start = Instant::now();
-    let mut commands = encoder(device);
-    let submission = Submission::default();
-    while let Some(batch) = clock.plan(physics.recording_tick(&submission)?, batch_size, 1440)? {
-        physics.encode(device, &mut commands, &submission, terrain, batch)?;
+    let mut recording = Recording::new(encoder(device));
+    let (commands, submission) = recording.parts();
+    while let Some(batch) = clock.plan(physics.recording_tick(submission)?, batch_size, 1440)? {
+        physics.encode(device, commands, submission, terrain, batch)?;
     }
-    let snapshot = physics.snapshot(device, &mut commands, &submission)?;
-    let _ = submission.submit(queue, commands);
+    let snapshot = physics.snapshot(device, commands, submission)?;
+    let _ = recording.submit(queue);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let output = pending
@@ -141,27 +141,23 @@ fn check_presentation(
         &sphere,
     )?;
     let mut history = PresentationHistory::new(device, PresentationSource::Physics(&physics))?;
-    let mut commands = encoder(device);
-    let submission = Submission::default();
+    let mut recording = Recording::new(encoder(device));
+    let (commands, submission) = recording.parts();
     let midpoint = PresentationTime {
         tick: epoch + 120,
         fraction: 0.5,
     };
     assert!(
         history
-            .interpolate(device, &mut commands, &submission, midpoint)
+            .interpolate(device, commands, submission, midpoint)
             .is_err(),
         "Interpolation outside the available history must be rejected"
     );
-    history.capture(
-        &mut commands,
-        &submission,
-        PresentationSource::Physics(&physics),
-    )?;
+    history.capture(commands, submission, PresentationSource::Physics(&physics))?;
     physics.encode(
         device,
-        &mut commands,
-        &submission,
+        commands,
+        submission,
         terrain,
         StepBatch {
             start_tick: epoch,
@@ -169,11 +165,7 @@ fn check_presentation(
             hz: CONFIG.hz,
         },
     )?;
-    history.capture(
-        &mut commands,
-        &submission,
-        PresentationSource::Physics(&physics),
-    )?;
+    history.capture(commands, submission, PresentationSource::Physics(&physics))?;
     let mut snapshots = Vec::new();
     for time in [
         PresentationTime {
@@ -186,11 +178,11 @@ fn check_presentation(
             fraction: 0.0,
         },
     ] {
-        history.interpolate(device, &mut commands, &submission, time)?;
-        snapshots.push(history.snapshot(device, &mut commands, &submission)?);
+        history.interpolate(device, commands, submission, time)?;
+        snapshots.push(history.snapshot(device, commands, submission)?);
     }
-    let final_state = physics.snapshot(device, &mut commands, &submission)?;
-    let _ = submission.submit(queue, commands);
+    let final_state = physics.snapshot(device, commands, submission)?;
+    let _ = recording.submit(queue);
     let mut pending: Vec<_> = snapshots
         .into_iter()
         .map(yarugc_engine::readback::RecordedReadback::begin)
@@ -258,12 +250,12 @@ fn check_prediction(
         initial,
         sphere,
     )?;
-    let mut prediction_commands = encoder(device);
-    let submission = Submission::default();
+    let mut recording = Recording::new(encoder(device));
+    let (prediction_commands, submission) = recording.parts();
     predictor.encode(
         device,
-        &mut prediction_commands,
-        &submission,
+        prediction_commands,
+        submission,
         terrain,
         StepBatch {
             start_tick: 0,
@@ -271,8 +263,8 @@ fn check_prediction(
             hz: CONFIG.hz,
         },
     )?;
-    let predicted = predictor.snapshot(device, &mut prediction_commands, &submission)?;
-    let _ = submission.submit(queue, prediction_commands);
+    let predicted = predictor.snapshot(device, prediction_commands, submission)?;
+    let _ = recording.submit(queue);
     let mut pending = predicted.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let predicted = pending
@@ -329,12 +321,12 @@ fn check_compliance(
         &[initial],
         &sphere,
     )?;
-    let mut commands = encoder(device);
-    let submission = Submission::default();
+    let mut recording = Recording::new(encoder(device));
+    let (commands, submission) = recording.parts();
     physics.encode(
         device,
-        &mut commands,
-        &submission,
+        commands,
+        submission,
         terrain,
         StepBatch {
             start_tick: 0,
@@ -344,8 +336,8 @@ fn check_compliance(
     )?;
     let events = physics.encode_contacts(
         device,
-        &mut commands,
-        &submission,
+        commands,
+        submission,
         terrain,
         StepBatch {
             start_tick: 1024,
@@ -353,9 +345,8 @@ fn check_compliance(
             hz: CONFIG.hz,
         },
     )?;
-    let state = physics.snapshot(device, &mut commands, &submission)?;
-    let (events, state) =
-        yarugc_engine_tools::read_pair(device, queue, commands, submission, events, state)?;
+    let state = physics.snapshot(device, commands, submission)?;
+    let (events, state) = yarugc_engine_tools::read_pair(device, queue, recording, events, state)?;
     assert_eq!(
         events.len(),
         416,
@@ -488,19 +479,19 @@ fn check_ellipsoid_compliance(
 pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = slope_region(0.0)?;
     let mut terrain = TerrainGpu::new(device, &region, 65, 1)?;
-    let mut commands = encoder(device);
-    let submission = Submission::default();
+    let mut recording = Recording::new(encoder(device));
+    let (commands, submission) = recording.parts();
     terrain.encode(
         device,
-        &mut commands,
-        &submission,
+        commands,
+        submission,
         &[TerrainRequest {
             origin_ticks: [0, 0],
             spacing_ticks: 16,
             slot: 0,
         }],
     )?;
-    let _ = submission.submit(queue, commands);
+    let _ = recording.submit(queue);
     marbles::run(device, queue, &terrain)?;
     check_presentation(device, queue, &terrain)?;
     check_ellipsoid_compliance(device, queue, &terrain)?;
@@ -610,20 +601,20 @@ fn check_compound_and_stops(
 fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) -> Result<()> {
     let region = slope_region(0.1)?;
     let mut sloped = TerrainGpu::new(device, &region, 65, 1)?;
-    let mut commands = encoder(device);
-    let submission = Submission::default();
+    let mut recording = Recording::new(encoder(device));
+    let (commands, submission) = recording.parts();
     sloped.encode(
         device,
-        &mut commands,
-        &submission,
+        commands,
+        submission,
         &[TerrainRequest {
             origin_ticks: [0, 0],
             spacing_ticks: 16,
             slot: 0,
         }],
     )?;
-    let snapshot = sloped.snapshot(device, &mut commands, &submission, 0)?;
-    let _ = submission.submit(queue, commands);
+    let snapshot = sloped.snapshot(device, commands, submission, 0)?;
+    let _ = recording.submit(queue);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let grid = pending
