@@ -736,6 +736,16 @@ mod tests {
             None,
             "Submitted point replacement invalidates physical grid"
         );
+        verify_raw_terrain_replacement(&device, before, recovered, independent_snapshot, explicit)
+    }
+
+    fn verify_raw_terrain_replacement(
+        device: &wgpu::Device,
+        before: yarugc_engine::terrain::TerrainSnapshot,
+        recovered: yarugc_engine::terrain::TerrainSnapshot,
+        independent_snapshot: yarugc_engine::terrain::TerrainSnapshot,
+        explicit: yarugc_engine::readback::RecordedReadback<yarugc_engine::terrain::TerrainSample>,
+    ) -> Result<()> {
         let mut before = before.begin();
         let mut recovered = recovered.begin();
         let mut independent = independent_snapshot.begin();
