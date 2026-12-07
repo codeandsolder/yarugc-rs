@@ -15,26 +15,23 @@ struct State {
     readers: ReaderSet,
 }
 
-#[derive(Debug)]
-struct Allocation {
-    buffer: wgpu::Buffer,
-    state: Mutex<State>,
-}
-
 /// One allocation with shared recording hazards. Clones share both storage
 /// and access state, so cached bind groups do not create independent owners.
 #[derive(Clone, Debug)]
-pub struct TrackedStorage(Arc<Allocation>);
+pub struct TrackedStorage {
+    buffer: wgpu::Buffer,
+    state: Arc<Mutex<State>>,
+}
 
 impl TrackedStorage {
     fn new(buffer: wgpu::Buffer, ready: bool) -> Self {
-        Self(Arc::new(Allocation {
+        Self {
             buffer,
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 ready: RecordedValue::new(ready),
                 readers: ReaderSet::default(),
-            }),
-        }))
+            })),
+        }
     }
 
     /// Allocate initialized storage from CPU data, with a unique hazard owner.
@@ -70,8 +67,8 @@ impl TrackedStorage {
     /// Raw binding identity. Bind groups can be cached freely, but actual
     /// access must be reserved when its commands are encoded.
     #[must_use = "Bind the allocation without duplicating its contents"]
-    pub fn buffer(&self) -> &wgpu::Buffer {
-        &self.0.buffer
+    pub const fn buffer(&self) -> &wgpu::Buffer {
+        &self.buffer
     }
 
     /// Reserve a raw GPU read before opening a pass that binds this allocation.
@@ -141,7 +138,7 @@ fn coalesce<'a>(accesses: &'a [StorageAccess<'_>]) -> io::Result<Vec<(&'a Tracke
         if let Some((previous, accumulated)) = unique.last_mut()
             && previous.buffer() == storage.buffer()
         {
-            if !Arc::ptr_eq(&previous.0, &storage.0) {
+            if !Arc::ptr_eq(&previous.state, &storage.state) {
                 return Err(io::Error::other(
                     "independently tracked aliases of GPU storage",
                 ));
@@ -161,7 +158,6 @@ fn reserve(accesses: &[StorageAccess<'_>], submission: &Submission) -> io::Resul
         .iter()
         .map(|(storage, _)| {
             storage
-                .0
                 .state
                 .lock()
                 .map_err(|_| io::Error::other("poisoned GPU storage state"))
