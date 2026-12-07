@@ -207,7 +207,7 @@ pub(super) fn exercise_sparse_composition<'a>(
                         rows_per_image: Some(texture_extent[1]),
                     },
                     surface.texture().size(),
-                );
+                )?;
             }
             for transform in [
                 Affine::new([64.0, 0.0, 0.0, 32.0, 10.25, 5.75]),
