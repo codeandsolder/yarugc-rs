@@ -9,8 +9,6 @@
 // TODO - Find some way to check that code chunks in docs
 // are up to date with this file.
 
-#![expect(missing_debug_implementations, reason = "Example code")]
-
 use crate as masonry;
 
 // Note: The "// ---" lines separate blocks of code which are included together in
@@ -42,6 +40,7 @@ use masonry::core::WidgetMut;
 use masonry::properties::Background;
 // ---
 
+#[derive(Debug)]
 pub struct ColorRectangle {
     color: Color,
 }
@@ -76,11 +75,8 @@ impl Widget for ColorRectangle {
         _props: &mut PropertiesMut<'_>,
         event: &PointerEvent,
     ) {
-        match event {
-            PointerEvent::Down(_) => {
-                ctx.submit_action::<Self::Action>(ColorRectanglePress);
-            }
-            _ => {}
+        if matches!(event, PointerEvent::Down(_)) {
+            ctx.submit_action::<Self::Action>(ColorRectanglePress);
         }
     }
 
@@ -98,11 +94,8 @@ impl Widget for ColorRectangle {
         _props: &mut PropertiesMut<'_>,
         event: &AccessEvent,
     ) {
-        match event.action {
-            accesskit::Action::Click => {
-                ctx.submit_action::<Self::Action>(ColorRectanglePress);
-            }
-            _ => {}
+        if matches!(event.action, accesskit::Action::Click) {
+            ctx.submit_action::<Self::Action>(ColorRectanglePress);
         }
     }
 
@@ -205,11 +198,8 @@ impl Widget for ColorRectangle {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::HoveredChanged(_) => {
-                ctx.request_render();
-            }
-            _ => {}
+        if matches!(event, Update::HoveredChanged(_)) {
+            ctx.request_render();
         }
     }
 }

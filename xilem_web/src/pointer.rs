@@ -324,23 +324,51 @@ mod tests {
         let mut active = Vec::new();
         let first = details(1, 1);
         let second = details(2, 2);
-        assert!(track_pointer(&mut active, PointerMsg::Down(first)).is_some());
-        assert!(track_pointer(&mut active, PointerMsg::Down(second)).is_some());
+        assert!(
+            track_pointer(&mut active, PointerMsg::Down(first)).is_some(),
+            "first pointer press is accepted"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Down(second)).is_some(),
+            "second pointer press is accepted independently"
+        );
         let moved = PointerDetails {
             position: Point::new(20.0, 30.0),
             buttons: 3,
             ..first
         };
-        assert!(track_pointer(&mut active, PointerMsg::Move(moved)).is_some());
+        assert!(
+            track_pointer(&mut active, PointerMsg::Move(moved)).is_some(),
+            "moving an active pointer updates its last position"
+        );
         let cancelled = track_pointer(&mut active, PointerMsg::Cancel(first));
         assert!(
-            matches!(cancelled, Some(PointerMsg::Cancel(p)) if p.buttons == 0 && p.position == moved.position)
+            matches!(cancelled, Some(PointerMsg::Cancel(p)) if p.buttons == 0 && p.position == moved.position),
+            "cancellation uses the latest tracked position and clears buttons"
         );
-        assert!(track_pointer(&mut active, PointerMsg::Cancel(first)).is_none());
-        assert!(track_pointer(&mut active, PointerMsg::Up(first)).is_none());
-        assert!(track_pointer(&mut active, PointerMsg::Up(second)).is_some());
-        assert!(track_pointer(&mut active, PointerMsg::Cancel(second)).is_none());
-        assert!(active.is_empty());
-        assert!(track_pointer(&mut active, PointerMsg::Move(first)).is_some());
+        assert!(
+            track_pointer(&mut active, PointerMsg::Cancel(first)).is_none(),
+            "repeated cancellation must be ignored"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Up(first)).is_none(),
+            "release after cancellation must be ignored"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Up(second)).is_some(),
+            "the other pointer is still active"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Cancel(second)).is_none(),
+            "cancellation after release must be ignored"
+        );
+        assert!(
+            active.is_empty(),
+            "both terminal events remove their pointers"
+        );
+        assert!(
+            track_pointer(&mut active, PointerMsg::Move(first)).is_some(),
+            "hover movement remains valid after cancellation"
+        );
     }
 }

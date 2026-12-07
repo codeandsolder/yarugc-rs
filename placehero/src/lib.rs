@@ -31,30 +31,10 @@ use xilem::view::{
 };
 use xilem::{EventLoopBuilder, ViewCtx, WidgetView, WindowOptions, Xilem};
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod actions;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod avatars;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod components;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod html_content;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod login_flow;
 
 pub(crate) use avatars::Avatars;
@@ -64,10 +44,6 @@ use crate::actions::Navigation;
 use crate::components::{Timeline, thread};
 use crate::login_flow::PlaceheroWithLogin;
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal types must remain crate-visible, not public API."
-)]
 mod mastodon;
 
 /// Execute the app in the given winit event loop.

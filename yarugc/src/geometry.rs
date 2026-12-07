@@ -124,10 +124,6 @@ impl Placement {
 // Reuse the clipped slot and working buffers for a series of glyph subrectangles.
 // Clip in slot-local space so the cell bounds and culling use the same coordinates.
 #[cfg(any(test, feature = "readouts"))]
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared with readout internally; public visibility conflicts with unreachable_pub"
-)]
 pub(crate) struct SubrectMesh {
     transform: Affine,
     extent: [f64; 2],
@@ -471,8 +467,10 @@ mod tests {
                 Placement::from_transform(transform).clipped(Rect::new(0.0, 12.0, 72.0, 70.0));
             let mut mesh = SubrectMesh::new(&placement, extent).unwrap();
             let area = |vertices: &[[f32; 4]]| {
-                vertices
-                    .chunks_exact(3)
+                let (triangles, remainder) = vertices.as_chunks::<3>();
+                assert!(remainder.is_empty(), "mesh must contain complete triangles");
+                triangles
+                    .iter()
                     .map(|tri| {
                         let [a, b, c] = [tri[0], tri[1], tri[2]]
                             .map(|v| Point::new(f64::from(v[0]), f64::from(v[1])));
@@ -495,8 +493,8 @@ mod tests {
                             f64::from(u).mul_add(uv_rect.width(), uv_rect.x0),
                             f64::from(v).mul_add(uv_rect.height(), uv_rect.y0),
                         );
-                    assert!((target.x - (f64::from(x) + 1.0) * 50.0).abs() < 1e-4);
-                    assert!((target.y - (1.0 - f64::from(y)) * 50.0).abs() < 1e-4);
+                    assert!((target.x - f64::from(x).mul_add(50.0, 50.0)).abs() < 1e-4);
+                    assert!((target.y - (-f64::from(y)).mul_add(50.0, 50.0)).abs() < 1e-4);
                 }
             }
         }
@@ -511,11 +509,11 @@ mod tests {
         assert_eq!(vertices.len(), 6);
         assert!(vertices.contains(&[-1.0, 0.0, 0.5, 0.0]));
         assert!(vertices.contains(&[-0.5, -1.0, 1.0, 0.5]));
-        assert!(
+        assert_eq!(
             placement
                 .translated(Vec2::new(200.0, 0.0))
-                .vertices([100, 100])
-                .is_empty()
+                .vertices([100, 100]),
+            Vec::<[f32; 4]>::new()
         );
     }
 
@@ -528,14 +526,14 @@ mod tests {
             Rect::new(2.0, 10.0, 8.0, 20.0),
         ] {
             let clipped = placement.clone().clipped(clip);
-            assert!(clipped.clip_polygon().is_empty());
-            assert!(clipped.vertices([100, 100]).is_empty());
+            assert_eq!(clipped.clip_polygon(), []);
+            assert_eq!(clipped.vertices([100, 100]), Vec::<[f32; 4]>::new());
         }
-        assert!(
+        assert_eq!(
             placement
                 .translated(Vec2::new(100.0, 0.0))
-                .vertices([100, 100])
-                .is_empty()
+                .vertices([100, 100]),
+            Vec::<[f32; 4]>::new()
         );
     }
 
@@ -548,20 +546,18 @@ mod tests {
             Rect::new(0.0, 0.0, 0.0, 1.0),
             Rect::new(0.0, 0.0, f64::NAN, 1.0),
         ] {
-            assert!(placement.subrect(rect).clip_polygon().is_empty());
-            assert!(Placement::rect(rect).clip_polygon().is_empty());
+            assert_eq!(placement.subrect(rect).clip_polygon(), []);
+            assert_eq!(Placement::rect(rect).clip_polygon(), []);
         }
-        assert!(
+        assert_eq!(
             placement
                 .translated(Vec2::new(f64::INFINITY, 0.0))
-                .clip_polygon()
-                .is_empty()
+                .clip_polygon(),
+            []
         );
-        assert!(
-            placement
-                .translated(Vec2::new(1e30, 0.0))
-                .clip_polygon()
-                .is_empty()
+        assert_eq!(
+            placement.translated(Vec2::new(1e30, 0.0)).clip_polygon(),
+            []
         );
     }
 

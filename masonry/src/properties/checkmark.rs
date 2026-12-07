@@ -7,9 +7,9 @@ use crate::core::{Property, UpdateCtx};
 use crate::peniko::color::{AlphaColor, Srgb};
 
 /// The color of a checkbox's "check" icon.
-#[expect(missing_docs, reason = "field names are self-descriptive")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CheckmarkColor {
+    /// Color of the checkmark stroke.
     pub color: AlphaColor<Srgb>,
 }
 
@@ -23,9 +23,9 @@ impl Property for CheckmarkColor {
 }
 
 /// The width of the stroke which draws a checkbox's "check" icon.
-#[expect(missing_docs, reason = "field names are self-descriptive")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CheckmarkStrokeWidth {
+    /// Stroke width in logical pixels.
     pub width: f64,
 }
 

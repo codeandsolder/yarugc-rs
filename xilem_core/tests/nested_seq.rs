@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use xilem_core::View;
 
-fn record_ops(id: u32) -> OperationView<0> {
+const fn record_ops(id: u32) -> OperationView<0> {
     OperationView(id)
 }
 

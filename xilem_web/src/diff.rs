@@ -71,19 +71,23 @@ mod tests {
     fn preserves_equal_prefix_before_end_and_suffix() {
         assert_eq!(
             diff_iters(vec![1, 2, 3].into_iter(), vec![1, 2, 3].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(3)]
+            [Diff::Skip(3)],
+            "identical sequences are represented by one skip"
         );
         assert_eq!(
             diff_iters(vec![1, 2].into_iter(), vec![1, 2, 3].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(2), Diff::Add(3)]
+            [Diff::Skip(2), Diff::Add(3)],
+            "equal prefix is preserved before adding a suffix"
         );
         assert_eq!(
             diff_iters(vec![1, 2, 3].into_iter(), vec![1, 2].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(2), Diff::Remove(1)]
+            [Diff::Skip(2), Diff::Remove(1)],
+            "equal prefix is preserved before removing a suffix"
         );
         assert_eq!(
             diff_iters(vec![1, 2, 3].into_iter(), vec![1, 4, 3].into_iter()).collect::<Vec<_>>(),
-            [Diff::Skip(1), Diff::Change(4), Diff::Skip(1)]
+            [Diff::Skip(1), Diff::Change(4), Diff::Skip(1)],
+            "a changed item must not consume equal neighbors"
         );
     }
 }

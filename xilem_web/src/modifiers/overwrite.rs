@@ -186,30 +186,51 @@ mod tests {
         let mut modifier = OverwriteBool::default();
         let mut flags = PodFlags::new(false);
         let m = &mut Modifier::new(&mut modifier, &mut flags);
-        assert!(!m.flags.needs_update());
+        assert!(
+            !m.flags.needs_update(),
+            "fresh modifier has no pending write"
+        );
         for i in 0..257 {
             OverwriteBool::push(m, i % 2 == 0);
         }
         let mut applied = Vec::new();
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(true)]);
+        assert_eq!(
+            applied,
+            [Some(true)],
+            "outermost initial value wins even with hundreds of nested modifiers"
+        );
         m.flags.clear();
 
         m.modifier.rebuild(257);
         for i in 0..256 {
             OverwriteBool::update(m, i % 2 != 0);
         }
-        assert!(!m.flags.needs_update());
+        assert!(
+            !m.flags.needs_update(),
+            "shadowed inner values must not request a DOM update"
+        );
         OverwriteBool::update(m, true);
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(true)]);
+        assert_eq!(
+            applied,
+            [Some(true)],
+            "unchanged effective value must not be written again"
+        );
 
         // A memoized inner subtree may retain a prefix of modifiers.
         m.modifier.rebuild(1);
         OverwriteBool::update(m, false);
-        assert!(m.flags.needs_update());
+        assert!(
+            m.flags.needs_update(),
+            "changed outermost value requests reconciliation"
+        );
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(true), Some(false)]);
+        assert_eq!(
+            applied,
+            [Some(true), Some(false)],
+            "only the changed outermost value is applied"
+        );
     }
 
     #[test]
@@ -221,6 +242,10 @@ mod tests {
         let mut applied = Vec::new();
         m.modifier.apply_changes(|value| applied.push(value));
         m.modifier.apply_changes(|value| applied.push(value));
-        assert_eq!(applied, [Some(false)]);
+        assert_eq!(
+            applied,
+            [Some(false)],
+            "fresh false value is applied exactly once"
+        );
     }
 }

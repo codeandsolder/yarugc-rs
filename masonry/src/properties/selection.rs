@@ -9,9 +9,9 @@ use crate::peniko::color::{AlphaColor, Srgb};
 /// The color of a [`TextArea`]'s cursor.
 ///
 /// [`TextArea`]: crate::widgets::TextArea
-#[expect(missing_docs, reason = "field names are self-descriptive")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CaretColor {
+    /// Color used to paint the insertion caret.
     pub color: AlphaColor<Srgb>,
 }
 
@@ -30,9 +30,9 @@ impl Property for CaretColor {
 ///
 /// [`ContentColor`]: crate::properties::ContentColor
 /// [`TextArea`]: crate::widgets::TextArea
-#[expect(missing_docs, reason = "field names are self-descriptive")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectionColor {
+    /// Background color behind selected text.
     pub color: AlphaColor<Srgb>,
 }
 

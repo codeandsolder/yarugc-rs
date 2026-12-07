@@ -358,13 +358,16 @@ mod tests {
                         u64::try_from(u128::from(actual) * u128::from(index) / 257).unwrap();
                     let end = start.saturating_add(actual / 13).min(actual);
                     let project = |delta: u64| {
-                        32.0 + ((delta >> 32) as f32 * 4294967296.0 + (delta as u32) as f32) * scale
+                        // The shader reconstructs the high word at an exact power of two.
+                        let ticks =
+                            ((delta >> 32) as f32).mul_add(4_294_967_296.0, (delta as u32) as f32);
+                        ticks.mul_add(scale, 32.0)
                     };
                     let first = project(start);
                     let last = project(end).max(first + 1.0).min((width + 32) as f32);
                     for x in [
                         first.floor() as u32,
-                        ((first + last) * 0.5).floor() as u32,
+                        first.midpoint(last).floor() as u32,
                         last.floor() as u32,
                     ] {
                         let point = x as f32 + 0.5;

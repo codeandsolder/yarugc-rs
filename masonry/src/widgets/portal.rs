@@ -668,25 +668,24 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
     }
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::RequestPanToChild { child, rect } if *child == self.child.id() => {
-                let portal_size = ctx.content_box().size();
-                let content_size = self.content_size;
+        if let Update::RequestPanToChild { child, rect } = event
+            && *child == self.child.id()
+        {
+            let portal_size = ctx.content_box().size();
+            let content_size = self.content_size;
 
-                self.pan_viewport_to_raw(
-                    portal_size,
-                    content_size,
-                    *rect + self.viewport_pos.to_vec2().round(),
-                );
-                ctx.request_compose();
+            self.pan_viewport_to_raw(
+                portal_size,
+                content_size,
+                *rect + self.viewport_pos.to_vec2().round(),
+            );
+            ctx.request_compose();
 
-                for (bar, viewport, content, progress) in
-                    self.scrollbar_states(portal_size, content_size)
-                {
-                    ScrollBar::synchronize_raw(ctx.get_raw_mut(bar), viewport, content, progress);
-                }
+            for (bar, viewport, content, progress) in
+                self.scrollbar_states(portal_size, content_size)
+            {
+                ScrollBar::synchronize_raw(ctx.get_raw_mut(bar), viewport, content, progress);
             }
-            _ => {}
         }
     }
 
@@ -919,7 +918,7 @@ mod tests {
     #[test]
     fn button_list() {
         let button_3 = WidgetTag::named("button-3");
-        let button_13 = WidgetTag::named("button-13");
+        let last_button = WidgetTag::named("button-13");
 
         let widget = Portal::new(NewWidget::new(
             Flex::column()
@@ -935,7 +934,7 @@ mod tests {
                 .with_fixed(button("Item 10", 20., None))
                 .with_fixed(button("Item 11", 20., None))
                 .with_fixed(button("Item 12", 20., None))
-                .with_fixed(button("Item 13", 20., Some(button_13)))
+                .with_fixed(button("Item 13", 20., Some(last_button)))
                 .with_fixed(button("Item 14", 20., None))
                 .with_fixed_spacer(10.px()),
         ))
@@ -953,7 +952,7 @@ mod tests {
         harness.scroll_into_view(harness.get_widget(button_3).unwrap().id());
         assert_render_snapshot!(harness, "portal_button_list_scroll_to_item_3");
 
-        harness.scroll_into_view(harness.get_widget(button_13).unwrap().id());
+        harness.scroll_into_view(harness.get_widget(last_button).unwrap().id());
         assert_render_snapshot!(harness, "portal_button_list_scroll_to_item_13");
     }
 
@@ -1378,7 +1377,7 @@ mod tests {
 
         assert!(repr[end..].chars().all(|c| c == '_'));
 
-        (start as f64)..(end as f64)
+        crate::layout_count(start)..crate::layout_count(end)
     }
 
     #[test]

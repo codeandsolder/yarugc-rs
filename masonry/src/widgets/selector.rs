@@ -479,7 +479,7 @@ mod tests {
         root.handle_text_event(&TextEvent::key_down(Key::Named(NamedKey::Enter)));
         let menu = root.get_layer_root(1).unwrap().id();
         root.edit_content_root(|mut owner: WidgetMut<'_, SizedBox>| {
-            SizedBox::remove_child(&mut owner)
+            SizedBox::remove_child(&mut owner);
         })
         .unwrap();
         assert!(
@@ -615,6 +615,9 @@ mod tests {
 
     #[test]
     fn menu_pointer_selection_requires_matching_press_and_release() {
+        use crate::core::{PointerId, PointerInfo, PointerState, PointerType};
+        use crate::dpi::PhysicalPosition;
+
         use crate::widgets::Flex;
 
         let selector = Selector::new(vec!["A".into(), "B".into()]).prepare();
@@ -631,11 +634,9 @@ mod tests {
             .unwrap()
             .children()
             .iter()
-            .map(|item| item.id())
+            .map(masonry_core::core::WidgetRef::id)
             .collect::<Vec<_>>();
         // A different contact cannot finish the menu's captured press.
-        use crate::core::{PointerId, PointerInfo, PointerState, PointerType};
-        use crate::dpi::PhysicalPosition;
         harness.mouse_move_to(items[0]).unwrap();
         harness.mouse_button_press(None);
         assert_eq!(harness.pointer_capture_target_id(), Some(menu));
@@ -691,8 +692,7 @@ mod tests {
 
     #[test]
     fn popup_flips_clips_scrolls_and_tracks_transformed_anchor() {
-        use crate::core::WindowEvent;
-        use crate::kurbo::{Affine, Point, Size};
+        use crate::kurbo::{Point, Size};
         use crate::properties::Dimensions;
         use crate::testing::ModularWidget;
 
@@ -731,7 +731,7 @@ mod tests {
             .children()
             .iter()
             .filter(|item| item.downcast::<crate::widgets::SelectorItem>().is_some())
-            .map(|item| item.id())
+            .map(masonry_core::core::WidgetRef::id)
             .collect::<Vec<_>>();
         let _ = harness.redraw();
         assert_eq!(
@@ -775,6 +775,17 @@ mod tests {
             Some(items[31].into())
         );
 
+        verify_transformed_popup(&mut harness, id, menu, items[31]);
+    }
+
+    fn verify_transformed_popup(
+        harness: &mut TestHarness<impl Widget>,
+        id: WidgetId,
+        menu: WidgetId,
+        last_item: WidgetId,
+    ) {
+        use crate::core::WindowEvent;
+        use crate::kurbo::Affine;
         // A transform on the owner itself moves the anchor to the top.
         harness
             .edit_widget_with_id(id, |mut widget| {
@@ -794,8 +805,8 @@ mod tests {
             .window_transform()
             .transform_rect_bbox(popup.ctx().border_box());
         assert!(bounds.x1 <= 160.0 && bounds.y1 <= 100.0);
-        harness.mouse_move_to(items[31]).unwrap();
-        harness.mouse_click_on(items[31], None).unwrap();
+        harness.mouse_move_to(last_item).unwrap();
+        harness.mouse_click_on(last_item, None).unwrap();
         assert_eq!(
             harness.pop_action::<SelectionChanged>().unwrap(),
             Some((
@@ -833,7 +844,7 @@ mod tests {
             .unwrap()
             .children()
             .iter()
-            .map(|item| item.id())
+            .map(masonry_core::core::WidgetRef::id)
             .collect::<Vec<_>>();
         let _ = harness.redraw();
         assert_eq!(

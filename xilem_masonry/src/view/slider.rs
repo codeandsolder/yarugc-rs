@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn rebuild_applies_new_configuration_atomically_and_restores_controlled_value() {
         let mut ctx = view_context();
-        let callback = |_: &mut (), _| ();
+        let callback = |(): &mut (), _| ();
         let initial = slider(0.0, 10.0, 5.0, callback).step(5.0);
         let updated = slider(20.0, 40.0, 32.0, callback).step(3.0);
         let (pod, mut state) = initial.build(&mut ctx, &mut ());

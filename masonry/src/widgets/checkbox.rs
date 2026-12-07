@@ -109,14 +109,14 @@ impl Widget for Checkbox {
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
         self.activation.update(event);
-        match event {
+        if matches!(
+            event,
             Update::HoveredChanged(_)
-            | Update::ActiveChanged(_)
-            | Update::FocusChanged(_)
-            | Update::DisabledChanged(_) => {
-                ctx.request_paint_only();
-            }
-            _ => {}
+                | Update::ActiveChanged(_)
+                | Update::FocusChanged(_)
+                | Update::DisabledChanged(_)
+        ) {
+            ctx.request_paint_only();
         }
     }
 

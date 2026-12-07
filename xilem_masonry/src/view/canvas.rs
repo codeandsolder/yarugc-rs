@@ -112,10 +112,9 @@ where
         _element: Mut<'_, Self::Element>,
         _app_state: &mut State,
     ) -> MessageResult<Action> {
-        debug_assert!(
-            message.remaining_path().is_empty(),
-            "id path should be empty in Canvas::message"
-        );
+        if !message.remaining_path().is_empty() {
+            return MessageResult::Stale;
+        }
         if message.take_message::<CanvasSizeChanged>().is_some() {
             MessageResult::RequestRebuild
         } else {

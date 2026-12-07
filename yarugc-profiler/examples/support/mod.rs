@@ -10,10 +10,6 @@ use yarugc_engine::{
     trace::{GpuInterval, TraceCapture, scope_info},
 };
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal example helpers must remain crate-visible under unreachable_pub."
-)]
 pub(crate) fn gpu_intervals(
     gpu: GpuContext<'_>,
     capture: &TraceCapture,
@@ -60,10 +56,6 @@ pub(crate) fn gpu_intervals(
     )
 }
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal example helpers must remain crate-visible under unreachable_pub."
-)]
 pub(crate) fn named_interval(intervals: &[GpuInterval], name: &str) -> Option<GpuInterval> {
     intervals
         .iter()

@@ -35,7 +35,7 @@ rm -rf target/build-perf/incremental/placehero-*
 echo "== INCREMENTAL BUILDS =="
 
 touch xilem/stress_tests/long_elem_seq.rs
-touch xilem/examples/calc.rs
+touch xilem/examples/shared/calc.rs
 touch placehero/src/main.rs
 
 echo "-- Building long_elem_seq --"

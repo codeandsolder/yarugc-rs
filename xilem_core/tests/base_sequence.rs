@@ -9,7 +9,7 @@ mod common;
 use common::*;
 use xilem_core::{DynMessage, MessageResult, View};
 
-fn record_ops(id: u32) -> OperationView<0> {
+const fn record_ops(id: u32) -> OperationView<0> {
     OperationView(id)
 }
 
@@ -294,7 +294,7 @@ fn option_message_some() {
     let seq_children = element.children.as_ref().unwrap();
     assert_eq!(seq_children.active.len(), 1);
     let child = seq_children.active.first().unwrap();
-    let path = child.view_path.to_vec();
+    let path = child.view_path.clone();
 
     ctx.with_message_context(path, DynMessage::new(()), |ctx| {
         let result = view.message(&mut state, ctx, &mut element, &mut ());
@@ -312,7 +312,7 @@ fn option_message_some_some() {
     let seq_children = element.children.as_ref().unwrap();
     assert_eq!(seq_children.active.len(), 1);
     let child = seq_children.active.first().unwrap();
-    let path = child.view_path.to_vec();
+    let path = child.view_path.clone();
 
     let view2 = sequence(0, Some(record_ops(1)));
     view2.rebuild(&view, &mut state, &mut ctx, &mut element, &mut ());
@@ -333,7 +333,7 @@ fn option_message_some_none_stale() {
     let seq_children = element.children.as_ref().unwrap();
     assert_eq!(seq_children.active.len(), 1);
     let child = seq_children.active.first().unwrap();
-    let path = child.view_path.to_vec();
+    let path = child.view_path.clone();
 
     let view2 = sequence(0, None);
     view2.rebuild(&view, &mut state, &mut ctx, &mut element, &mut ());
@@ -354,7 +354,7 @@ fn option_message_some_none_some_stale() {
     let seq_children = element.children.as_ref().unwrap();
     assert_eq!(seq_children.active.len(), 1);
     let child = seq_children.active.first().unwrap();
-    let path = child.view_path.to_vec();
+    let path = child.view_path.clone();
 
     let view2 = sequence(0, None);
     view2.rebuild(&view, &mut state, &mut ctx, &mut element, &mut ());

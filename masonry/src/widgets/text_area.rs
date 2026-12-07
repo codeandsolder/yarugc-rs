@@ -1435,7 +1435,7 @@ mod tests {
                     .expect("character index out of bounds");
                 let boxes = position.to_degenerate_range().bounding_boxes();
                 let caret = boxes.first().expect("missing box for position");
-                ((caret.x0 + caret.x1) / 2.0, (caret.y0 + caret.y1) / 2.0)
+                (caret.x0.midpoint(caret.x1), caret.y0.midpoint(caret.y1))
             };
 
             // selecting "llo w"

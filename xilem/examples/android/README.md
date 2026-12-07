@@ -1,6 +1,6 @@
 # Android examples
 
-All the examples in this folder are just glue code importing from the respective examples in the parent folder.
+Each Android example selects its application from the shared implementation in `../shared/` and uses the common Android entry point in `entry.rs`. Desktop examples in the parent folder select those same application implementations. Non-Android builds of the Android example libraries contain no platform entry point or unused application code.
 
 ## Running on Android
 

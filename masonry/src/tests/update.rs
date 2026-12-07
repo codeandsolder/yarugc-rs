@@ -285,18 +285,38 @@ fn focusable_parent(
 
 #[test]
 fn focus_order() {
-    let child_a1 = focusable_child("child_a1");
-    let child_a2 = focusable_child("child_a2");
-    let child_a3 = focusable_child("child_a3");
-    let child_b1 = focusable_child("child_b1");
-    let child_c1 = focusable_child("child_c1");
-    let child_c2 = NewWidget::new(SizedBox::empty());
-    let child_d1 = NewWidget::new(SizedBox::empty());
-    let child_d2 = focusable_child("child_d2");
-    let parent_a = focusable_parent("parent_a", vec![child_a1, child_a2, child_a3]);
-    let parent_b = focusable_parent("parent_b", vec![child_b1]);
-    let parent_c = focusable_parent("parent_c", vec![child_c1.erased(), child_c2.erased()]);
-    let parent_d = focusable_parent("parent_d", vec![child_d1.erased(), child_d2.erased()]);
+    fn get_name(harness: &TestHarness<impl Widget>, id: Option<WidgetId>) -> Option<String> {
+        Some(
+            harness
+                .get_widget_with_id(id?)
+                .unwrap()
+                .get_prop::<DebugName>()
+                .0
+                .clone(),
+        )
+    }
+
+    let first_focusable = focusable_child("child_a1");
+    let second_focusable = focusable_child("child_a2");
+    let third_focusable = focusable_child("child_a3");
+    let only_focusable = focusable_child("child_b1");
+    let before_inert = focusable_child("child_c1");
+    let inert_after = NewWidget::new(SizedBox::empty());
+    let inert_before = NewWidget::new(SizedBox::empty());
+    let after_inert = focusable_child("child_d2");
+    let parent_a = focusable_parent(
+        "parent_a",
+        vec![first_focusable, second_focusable, third_focusable],
+    );
+    let parent_b = focusable_parent("parent_b", vec![only_focusable]);
+    let parent_c = focusable_parent(
+        "parent_c",
+        vec![before_inert.erased(), inert_after.erased()],
+    );
+    let parent_d = focusable_parent(
+        "parent_d",
+        vec![inert_before.erased(), after_inert.erased()],
+    );
     let root = focusable_parent(
         "root",
         vec![
@@ -310,30 +330,19 @@ fn focus_order() {
     // ORDER IS:
     // - root
     //   - parent_a
-    //     - child_a1
-    //     - child_a2
-    //     - child_a3
+    //     - first_focusable
+    //     - second_focusable
+    //     - third_focusable
     //   - parent_b
-    //     - child_b1
+    //     - only_focusable
     //   - parent_c
-    //     - child_c1
-    //         (- child_c2)
+    //     - before_inert
+    //         (- inert_after)
     //   - parent_d
-    //         (- child_d1)
-    //     - child_d2
+    //         (- inert_before)
+    //     - after_inert
 
     let mut harness = TestHarness::create(test_property_set(), root);
-
-    fn get_name(harness: &TestHarness<impl Widget>, id: Option<WidgetId>) -> Option<String> {
-        Some(
-            harness
-                .get_widget_with_id(id?)
-                .unwrap()
-                .get_prop::<DebugName>()
-                .0
-                .clone(),
-        )
-    }
 
     let mut focusable_widgets = Vec::new();
     harness.inspect_widgets(|widget| {
@@ -649,7 +658,7 @@ fn ime_is_targeted_and_never_bubbles_or_uses_focus_fallback() {
     let child = ModularWidget::new(())
         .accepts_focus(true)
         .accepts_text_input(true)
-        .measure_fn(|_, _, _, _, _, _| 10.px())
+        .measure_fn(|(), _, _, _, _, _| 10.px())
         .record()
         .prepare()
         .with_tag(child_tag);
@@ -697,13 +706,13 @@ fn ime_is_targeted_and_never_bubbles_or_uses_focus_fallback() {
 
 fn create_icon_widget() -> ModularWidget<()> {
     ModularWidget::new(())
-        .pointer_event_fn(|_, ctx, _, event| {
+        .pointer_event_fn(|(), ctx, _, event| {
             if matches!(event, PointerEvent::Down { .. }) {
                 ctx.capture_pointer();
             }
         })
         .cursor_icon(CursorIcon::Crosshair)
-        .measure_fn(|_, _, _, _, _, _| 10.px())
+        .measure_fn(|(), _, _, _, _, _| 10.px())
 }
 
 #[test]
@@ -927,6 +936,14 @@ fn status_flag_update_order() {
     assert!(!harness.get_widget(parent1_tag).unwrap().ctx().is_hovered());
     assert!(!harness.get_widget(parent1_tag).unwrap().ctx().has_hovered());
 
+    verify_focus_update_order(&mut harness, parent1_id, &receiver);
+}
+
+fn verify_focus_update_order(
+    harness: &mut TestHarness<impl Widget>,
+    parent1_id: WidgetId,
+    receiver: &mpsc::Receiver<(String, u32)>,
+) {
     harness.focus_on(Some(parent1_id));
     let events: Vec<_> = receiver.try_iter().collect();
     assert_eq!(
@@ -940,14 +957,14 @@ fn status_flag_update_order() {
     );
     assert!(
         harness
-            .get_widget(parent1_tag)
+            .get_widget_with_id(parent1_id)
             .unwrap()
             .ctx()
             .is_focus_target()
     );
     assert!(
         harness
-            .get_widget(parent1_tag)
+            .get_widget_with_id(parent1_id)
             .unwrap()
             .ctx()
             .has_focus_target()
@@ -966,23 +983,19 @@ fn status_flag_update_order() {
     );
     assert!(
         !harness
-            .get_widget(parent1_tag)
+            .get_widget_with_id(parent1_id)
             .unwrap()
             .ctx()
             .is_focus_target()
     );
     assert!(
         !harness
-            .get_widget(parent1_tag)
+            .get_widget_with_id(parent1_id)
             .unwrap()
             .ctx()
             .has_focus_target()
     );
 }
-
-/// `RenderRoot::set_default_properties` should re-fire `property_changed` on
-/// every cached property across the tree, so a host can swap the default set at
-/// runtime and have widgets react.
 #[test]
 fn set_default_properties_refires_property_changed() {
     use std::any::TypeId;
@@ -999,11 +1012,11 @@ fn set_default_properties_refires_property_changed() {
         let changed = changed.clone();
         ModularWidget::new(())
             // Read `ContentColor` during paint so it lands in the property cache.
-            .paint_fn(|_, ctx, props, _painter| {
+            .paint_fn(|(), ctx, props, _painter| {
                 let cache = ctx.property_cache();
                 let _ = props.get::<ContentColor>(cache);
             })
-            .property_change_fn(move |_, _ctx, property_type| {
+            .property_change_fn(move |(), _ctx, property_type| {
                 changed.borrow_mut().push(property_type);
             })
     };
@@ -1045,10 +1058,10 @@ fn property_stack_selector_changes_notify_only_affected_values() {
     let count = changes.clone();
     let tag = WidgetTag::named("property-stack-probe");
     let widget = ModularWidget::new(())
-        .paint_fn(|_, ctx, props, _| {
+        .paint_fn(|(), ctx, props, _| {
             let _ = props.get::<ContentColor>(ctx.property_cache());
         })
-        .property_change_fn(move |_, ctx, property_type| {
+        .property_change_fn(move |(), ctx, property_type| {
             if property_type == TypeId::of::<ContentColor>() {
                 count.set(count.get() + 1);
                 ctx.request_paint_only();
@@ -1187,7 +1200,7 @@ fn property_change_callbacks_preserve_followup_invalidations() {
     let armed = Rc::new(Cell::new(false));
     let count = calls.clone();
     let trigger = armed.clone();
-    let widget = ModularWidget::new(()).property_change_fn(move |_, ctx, ty| {
+    let widget = ModularWidget::new(()).property_change_fn(move |(), ctx, ty| {
         if ty == TypeId::of::<ContentColor>() {
             count.set(count.get() + 1);
             if trigger.replace(false) {
@@ -1238,8 +1251,8 @@ fn status_callbacks_observe_the_new_state() {
     let tag = WidgetTag::named("status");
     let child = ModularWidget::new(())
         .accepts_focus(true)
-        .measure_fn(|_, _, _, _, _, _| 20.px())
-        .update_fn(|_, ctx, _, event| match event {
+        .measure_fn(|(), _, _, _, _, _| 20.px())
+        .update_fn(|(), ctx, _, event| match event {
             Update::DisabledChanged(value) => assert_eq!(ctx.is_disabled(), *value),
             Update::StashedChanged(value) => assert_eq!(ctx.is_stashed(), *value),
             Update::ChildFocusChanged(value) => assert_eq!(ctx.has_focus_target(), *value),

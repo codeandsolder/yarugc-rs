@@ -154,7 +154,8 @@ static DEBUG_COLOR: &[Color] = &[
 /// When painting a widget, [`PaintCtx::debug_color`][crate::core::PaintCtx::debug_color] is typically used instead.
 #[must_use = "Use the debug color."]
 pub fn get_debug_color(id: u64) -> Color {
-    let color_num = id as usize % DEBUG_COLOR.len();
+    // Reduce the full identifier before converting to the target pointer width.
+    let color_num = usize::try_from(id % DEBUG_COLOR.len() as u64).unwrap_or_default();
     DEBUG_COLOR[color_num]
 }
 
@@ -205,6 +206,23 @@ impl IdAllocator {
         }
         tracing::error!("Unique identifier space exhausted");
         std::process::abort();
+    }
+}
+
+#[cfg(test)]
+mod debug_color_tests {
+    use super::{DEBUG_COLOR, get_debug_color};
+
+    #[test]
+    fn palette_uses_the_full_identifier_on_every_target() {
+        for id in [0, 1, 1_u64 << 32, u64::MAX] {
+            let index = usize::try_from(id % DEBUG_COLOR.len() as u64).unwrap();
+            assert_eq!(
+                get_debug_color(id),
+                DEBUG_COLOR[index],
+                "ID {id} must use its full width"
+            );
+        }
     }
 }
 

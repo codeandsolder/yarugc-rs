@@ -140,19 +140,34 @@ mod tests {
         let outer = "outer".into_attr_value();
         FormValueState::push(m, inner.as_ref());
         FormValueState::push(m, outer.as_ref());
-        assert_eq!(m.modifier.value, outer);
+        assert_eq!(m.modifier.value, outer, "outermost initial form value wins");
         m.flags.clear();
         m.modifier.idx -= 2;
         FormValueState::update(m, None);
-        assert!(!m.flags.needs_update());
+        assert!(
+            !m.flags.needs_update(),
+            "inner value must not trigger a write"
+        );
         FormValueState::update(m, outer.as_ref());
-        assert!(m.flags.needs_update());
-        assert_eq!(m.modifier.value, outer);
+        assert!(
+            m.flags.needs_update(),
+            "controlled form value must reconcile even when model is unchanged"
+        );
+        assert_eq!(
+            m.modifier.value, outer,
+            "outer value still controls the input"
+        );
         m.flags.clear();
         m.modifier.idx -= 1;
         FormValueState::update(m, None);
-        assert!(m.flags.needs_update());
-        assert_eq!(m.modifier.value, None);
+        assert!(
+            m.flags.needs_update(),
+            "removing control must reconcile the previous value"
+        );
+        assert_eq!(
+            m.modifier.value, None,
+            "removed outer value relinquishes control"
+        );
     }
 
     #[test]
@@ -160,6 +175,6 @@ mod tests {
         assign_if_changed("same", "same", |_| panic!("unnecessary value write"));
         let mut result = String::new();
         assign_if_changed("old", "new", |v| result.push_str(v));
-        assert_eq!(result, "new");
+        assert_eq!(result, "new", "a changed live value is written");
     }
 }

@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use xilem_core::{DynMessage, View};
 
-fn record_ops(id: u32) -> OperationView<0> {
+const fn record_ops(id: u32) -> OperationView<0> {
     OperationView(id)
 }
 
@@ -105,10 +105,10 @@ fn two_element_message() {
     assert_eq!(seq_children.active.len(), 2);
     let first_child = &seq_children.active[0];
     assert_eq!(first_child.operations, &[Operation::Build(0)]);
-    let first_path = first_child.view_path.to_vec();
+    let first_path = first_child.view_path.clone();
     let second_child = &seq_children.active[1];
     assert_eq!(second_child.operations, &[Operation::Build(1)]);
-    let second_path = second_child.view_path.to_vec();
+    let second_path = second_child.view_path.clone();
 
     ctx.with_message_context(first_path, DynMessage::new(()), |ctx| {
         let result = view.message(&mut state, ctx, &mut element, &mut ());

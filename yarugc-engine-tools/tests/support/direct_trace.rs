@@ -85,7 +85,12 @@ fn snapshots(
     assert_eq!(offset, size, "directory accounts every GPU interval");
     queue.submit([encoder.finish()]);
     let bytes = PendingMap::begin(&output, 0..size)?.wait(device, <[u8]>::to_vec)?;
-    let mut records = bytes.chunks_exact(size_of::<Interval>());
+    let (records, remainder) = bytes.as_chunks::<{ size_of::<Interval>() }>();
+    assert!(
+        remainder.is_empty(),
+        "readback contains only complete intervals"
+    );
+    let mut records = records.iter();
     Ok(history
         .blocks()
         .map(|block| Snapshot {
@@ -94,7 +99,7 @@ fn snapshots(
             intervals: records
                 .by_ref()
                 .take(block.records as usize)
-                .map(bytemuck::pod_read_unaligned)
+                .map(|record| bytemuck::pod_read_unaligned(record))
                 .collect(),
         })
         .collect())

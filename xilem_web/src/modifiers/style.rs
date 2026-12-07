@@ -187,7 +187,10 @@ impl Styles {
                 }
             }
         }
-        debug_assert!(modifier.updated.is_empty());
+        debug_assert!(
+            modifier.updated.is_empty(),
+            "style reconciliation must consume every dirty property"
+        );
     }
 
     /// Returns a previous [`StyleModifier`], when `predicate` returns true, this is similar to [`Iterator::find`].
@@ -699,7 +702,7 @@ mod tests {
             ("margin-left", Some(CowStr::from("21px"))),
             ("margin", Some(CowStr::from("4px"))),
         ]);
-        assert_eq!(first, second);
+        assert_eq!(first, second, "fixtures contain the same properties");
         let expected = [
             ("color", Some(CowStr::from("red"))),
             ("margin", Some(CowStr::from("4px"))),
@@ -710,11 +713,13 @@ mod tests {
             expected
                 .into_iter()
                 .map(|(key, value)| (CowStr::from(key), value))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
+            "shorthand must precede its longhand for deterministic CSS precedence"
         );
         assert_eq!(
             first.styles_iter().collect::<Vec<_>>(),
-            second.styles_iter().collect::<Vec<_>>()
+            second.styles_iter().collect::<Vec<_>>(),
+            "hash insertion order must not affect modifier order"
         );
     }
 }

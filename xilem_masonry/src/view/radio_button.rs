@@ -127,10 +127,9 @@ where
         element: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        debug_assert!(
-            message.remaining_path().is_empty(),
-            "id path should be empty in RadioButton::message"
-        );
+        if !message.remaining_path().is_empty() {
+            return MessageResult::Stale;
+        }
         if element.ctx.is_disabled() || element.ctx.is_stashed() {
             return MessageResult::Stale;
         }
@@ -140,5 +139,33 @@ where
             tracing::error!("Wrong message type in RadioButton::message, got {message:?}.");
             MessageResult::Stale
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{DynMessage, Environment, ViewId};
+    use crate::test_support::{render_root, view_context};
+
+    #[test]
+    fn leaf_actions_require_a_fully_consumed_route() {
+        let view = radio_button("choice", false, |count: &mut usize| *count += 1);
+        let mut count = 0;
+        let (pod, ()) = view.build(&mut view_context(), &mut count);
+        let (mut root, _receive) = render_root(pod.new_widget, (100, 30));
+        root.edit_base_layer(|mut element: masonry::core::WidgetMut<'_, widgets::RadioButton>| {
+            let mut invalid = MessageCtx::new(
+                Environment::default(), vec![ViewId::new(1)], DynMessage::new(RadioButtonSelected)
+            );
+            let result = view.message(&mut (), &mut invalid, element.reborrow_mut(), &mut count);
+            assert!(matches!(result, MessageResult::Stale), "leaf must reject a path intended for a child");
+            assert_eq!(count, 0, "malformed route cannot invoke the callback");
+            let mut valid = MessageCtx::new(Environment::default(), Vec::new(), DynMessage::new(RadioButtonSelected));
+            let result = view.message(&mut (), &mut valid, element, &mut count);
+            assert!(matches!(result, MessageResult::Action(())), "fully routed selection is still delivered");
+            assert_eq!(count, 1, "valid selection invokes the callback once");
+        }).unwrap();
     }
 }

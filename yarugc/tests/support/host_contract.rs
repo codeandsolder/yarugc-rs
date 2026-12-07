@@ -16,25 +16,38 @@ use masonry_imaging::texture_render::{Backend, Renderer};
 use peniko::Color;
 use yarugc::{AlphaMode, CachedWindow, Composition, Compositor, Layer, Refresh, Surface};
 
+pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+// Native pollster and the browser both drive these contracts on their calling
+// thread. Retained widgets use Rc, and WebGPU handles cannot leave the browser
+// thread. The explicit local future type makes that boundary part of the API.
+pub(super) type LocalFuture<'a, T = ()> =
+    std::pin::Pin<Box<dyn Future<Output = TestResult<T>> + 'a>>;
+
 pub(super) const EXTENT: [u32; 2] = [64, 16];
 
-async fn read_composition(
+struct PendingReadback {
+    buffer: wgpu::Buffer,
+    completion: futures_channel::oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
+fn begin_read_composition(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     compositor: &Compositor,
     composition: &Composition,
     target: &Surface,
-) -> Vec<u8> {
+) -> TestResult<PendingReadback> {
     let extent = target.size();
     assert_eq!(extent[0] * 4 % 256, 0, "readback rows must be aligned");
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("host readback"),
-        size: u64::from(extent[0] * extent[1] * 4),
+        size: u64::from(extent[0]) * u64::from(extent[1]) * 4,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    draw_over_host_scene(&mut encoder, target.view(), compositor, composition);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    draw_over_host_scene(&mut encoder, target.view(), compositor, composition)?;
     encoder.copy_texture_to_buffer(
         target.texture().as_image_copy(),
         wgpu::TexelCopyBufferInfo {
@@ -52,14 +65,51 @@ async fn read_composition(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
-            tx.send(result).unwrap();
+            let _ = tx.send(result);
         });
-    #[cfg(not(target_arch = "wasm32"))]
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    rx.await.unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+    Ok(PendingReadback {
+        buffer,
+        completion: rx,
+    })
+}
+
+fn finish_read(buffer: &wgpu::Buffer) -> TestResult<Vec<u8>> {
+    let bytes = buffer.slice(..).get_mapped_range()?.to_vec();
     buffer.unmap();
-    bytes
+    Ok(bytes)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_composition(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    compositor: &Compositor,
+    composition: &Composition,
+    target: &Surface,
+) -> std::future::Ready<TestResult<Vec<u8>>> {
+    std::future::ready((|| -> TestResult<Vec<u8>> {
+        let PendingReadback { buffer, completion } =
+            begin_read_composition(device, queue, compositor, composition, target)?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        pollster::block_on(completion)??;
+        finish_read(&buffer)
+    })())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_composition<'a>(
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    compositor: &'a Compositor,
+    composition: &'a Composition,
+    target: &'a Surface,
+) -> LocalFuture<'a, Vec<u8>> {
+    Box::pin(async move {
+        let PendingReadback { buffer, completion } =
+            begin_read_composition(device, queue, compositor, composition, target)?;
+        completion.await??;
+        finish_read(&buffer)
+    })
 }
 
 pub(super) fn draw_over_host_scene(
@@ -67,7 +117,7 @@ pub(super) fn draw_over_host_scene(
     target: &wgpu::TextureView,
     compositor: &Compositor,
     composition: &Composition,
-) {
+) -> TestResult {
     // A real host would already have drawn its scene. Clear in an independent
     // pass and load it in the compositor pass to test the actual integration.
     for load in [wgpu::LoadOp::Clear(wgpu::Color::BLUE), wgpu::LoadOp::Load] {
@@ -84,13 +134,14 @@ pub(super) fn draw_over_host_scene(
             ..Default::default()
         });
         if load == wgpu::LoadOp::Load {
-            compositor.draw(&mut pass, composition).unwrap();
+            compositor.draw(&mut pass, composition)?;
         }
     }
+    Ok(())
 }
 
 fn assert_pixel(bytes: &[u8], x: u32, y: u32, expected: [u8; 4]) {
-    let offset = usize::try_from((y * EXTENT[0] + x) * 4).unwrap();
+    let offset = ((y * EXTENT[0] + x) * 4) as usize;
     let actual = &bytes[offset..offset + 4];
     assert!(
         actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2),
@@ -153,7 +204,7 @@ impl masonry_core::core::Widget for ExternalLayerWidget {
     }
 
     fn children_ids(&self) -> masonry_core::core::ChildrenIds {
-        Default::default()
+        masonry_core::core::ChildrenIds::new()
     }
 }
 
@@ -174,151 +225,226 @@ pub(super) fn new_test_window() -> CachedWindow {
     )
 }
 
-pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, queue: &wgpu::Queue) {
-    let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut renderer = Renderer::new(Backend::Vello).unwrap();
-    let mut window = new_test_window();
-    let refresh = |w: &mut CachedWindow, r: &mut Renderer| {
-        w.refresh(&compositor, r, adapter, device, queue).unwrap()
-    };
-    assert!(
-        matches!(
-            refresh(&mut window, &mut renderer),
-            Refresh::Painted {
-                reallocated: true,
-                ..
-            }
-        ),
-        "initial paint allocates the retained surface"
-    );
-    assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
-        "idle window stays unchanged after first paint"
-    );
-
-    let dynamic = compositor
-        .create_surface([2, 2], AlphaMode::Premultiplied)
-        .unwrap();
-    let target = compositor
-        .create_surface(EXTENT, AlphaMode::Premultiplied)
-        .unwrap();
-    write_dynamic(queue, &dynamic, [0, 128, 0, 128]);
-    let prepare = |w: &CachedWindow, x: f64| {
-        compositor
-            .prepare(
-                EXTENT,
-                &[
-                    Layer::at(w.surface().unwrap(), [x, 4.0]),
-                    Layer::at(&dynamic, [x + 1.0, 5.0]),
-                ],
-            )
-            .unwrap()
-    };
-    let composition = prepare(&window, 4.0);
-    let pixels = read_composition(device, queue, &compositor, &composition, &target).await;
-    assert_pixel(&pixels, 0, 0, [0, 0, 255, 255]);
-    assert_pixel(&pixels, 4, 4, [128, 0, 127, 255]);
-    assert_pixel(&pixels, 5, 5, [64, 128, 63, 255]);
-
-    // Changing only dynamic data preserves the static texture AND the
-    // prepared composition, so the root never performs another paint.
-    write_dynamic(queue, &dynamic, [128, 128, 0, 128]);
-    assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
-        "updating dynamic data does not repaint the window"
-    );
-    let pixels = read_composition(device, queue, &compositor, &composition, &target).await;
-    assert_pixel(&pixels, 5, 5, [192, 128, 63, 255]);
-
-    // Moving the window requires only a placement update, with viewport clipping.
-    let moved = prepare(&window, -1.0);
-    assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
-        "moving a layer does not repaint the window"
-    );
-    let pixels = read_composition(device, queue, &compositor, &moved, &target).await;
-    assert_pixel(&pixels, 0, 4, [128, 0, 127, 255]);
-    assert_pixel(&pixels, 0, 5, [192, 128, 63, 255]);
-    assert_pixel(&pixels, 3, 5, [0, 0, 255, 255]);
-
-    {
-        // Failed visual refreshes must not consume the incremental accessibility
-        // update: retry after removing an unsupported external layer.
-        let base_id = window.root().get_layer_root(0).unwrap().id();
-        let external = NewWidget::new(ExternalLayerWidget);
-        let external_id = external.id();
-        window.root().add_layer(
-            external,
-            masonry::core::LayerPlacement::Absolute(masonry::kurbo::Point::ZERO),
-        );
-        window
-            .root()
-            .handle_window_event(WindowEvent::EnableAccessTree);
-        assert!(
-            matches!(
-                window.refresh(&compositor, &mut renderer, adapter, device, queue),
-                Err(yarugc::RefreshError::ExternalLayer(error)) if error.widget_id == external_id
-            ),
-            "unsupported external layer must return a typed error"
-        );
-        window.root().remove_layer(external_id);
-        let Refresh::Painted {
-            accessibility: Some(update),
-            ..
-        } = refresh(&mut window, &mut renderer)
-        else {
-            panic!("the successful retry must deliver accessibility");
+pub(super) fn exercise<'a>(
+    adapter: &'a wgpu::Adapter,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut renderer = Renderer::new(Backend::Vello)?;
+        let mut window = new_test_window();
+        let gpu = HostGpu {
+            adapter,
+            device,
+            queue,
+            compositor: &compositor,
         };
-        assert!(
-            update.nodes.iter().any(|(id, _)| *id == base_id),
-            "retry must include the original base widget"
-        );
-        assert!(
-            matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
-            "accessibility retry settles back to idle"
-        );
-    }
-
-    // Changing rasterizer must repaint even though the widget tree is idle.
-    // Hybrid emits premultiplied alpha, unlike compute Vello. The compositor
-    // must use the new encoding rather than multiply RGB a second time.
-    let mut hybrid = Renderer::new(Backend::VelloHybrid).unwrap();
-    for (renderer, encoding) in [
-        (&mut hybrid, AlphaMode::Premultiplied),
-        (&mut renderer, AlphaMode::Straight),
-    ] {
+        let refresh = |w: &mut CachedWindow, r: &mut Renderer| gpu.refresh(w, r);
         assert!(
             matches!(
-                refresh(&mut window, renderer),
+                refresh(&mut window, &mut renderer)?,
                 Refresh::Painted {
                     reallocated: true,
                     ..
                 }
             ),
-            "changing alpha encoding reallocates and repaints the retained surface"
+            "initial paint allocates the retained surface"
         );
-        assert_eq!(
-            window.surface().unwrap().alpha_mode(),
-            encoding,
-            "surface encoding must match renderer output"
-        );
-        let composition = prepare(&window, 4.0);
-        let pixels = read_composition(device, queue, &compositor, &composition, &target).await;
-        assert_pixel(&pixels, 4, 4, [128, 0, 127, 255]);
-        assert_pixel(&pixels, 5, 5, [192, 128, 63, 255]);
         assert!(
-            matches!(refresh(&mut window, renderer), Refresh::Unchanged),
-            "new backend becomes idle after successful paint"
+            matches!(refresh(&mut window, &mut renderer)?, Refresh::Unchanged),
+            "idle window stays unchanged after first paint"
         );
-    }
 
+        let dynamic = compositor
+            .create_surface([2, 2], AlphaMode::Premultiplied)
+            .ok_or("test surface extent must be supported")?;
+        let target = compositor
+            .create_surface(EXTENT, AlphaMode::Premultiplied)
+            .ok_or("test surface extent must be supported")?;
+        write_dynamic(queue, &dynamic, [0, 128, 0, 128]);
+        let prepare = |w: &CachedWindow, x: f64| prepare_dynamic(&compositor, w, &dynamic, x);
+        let composition = prepare(&window, 4.0)?;
+        let pixels = read_composition(device, queue, &compositor, &composition, &target).await?;
+        assert_pixel(&pixels, 0, 0, [0, 0, 255, 255]);
+        assert_pixel(&pixels, 4, 4, [128, 0, 127, 255]);
+        assert_pixel(&pixels, 5, 5, [64, 128, 63, 255]);
+
+        // Changing only dynamic data preserves the static texture AND the
+        // prepared composition, so the root never performs another paint.
+        write_dynamic(queue, &dynamic, [128, 128, 0, 128]);
+        assert!(
+            matches!(refresh(&mut window, &mut renderer)?, Refresh::Unchanged),
+            "updating dynamic data does not repaint the window"
+        );
+        let pixels = read_composition(device, queue, &compositor, &composition, &target).await?;
+        assert_pixel(&pixels, 5, 5, [192, 128, 63, 255]);
+
+        // Moving the window requires only a placement update, with viewport clipping.
+        let moved = prepare(&window, -1.0)?;
+        assert!(
+            matches!(refresh(&mut window, &mut renderer)?, Refresh::Unchanged),
+            "moving a layer does not repaint the window"
+        );
+        let pixels = read_composition(device, queue, &compositor, &moved, &target).await?;
+        assert_pixel(&pixels, 0, 4, [128, 0, 127, 255]);
+        assert_pixel(&pixels, 0, 5, [192, 128, 63, 255]);
+        assert_pixel(&pixels, 3, 5, [0, 0, 255, 255]);
+
+        verify_accessibility_retry(&gpu, &mut window, &mut renderer)?;
+        verify_backend_change(&gpu, &mut window, &mut renderer, &dynamic, &target).await?;
+        verify_resize_and_diagnostics(&gpu, &mut window, &mut renderer)
+    })
+}
+
+struct HostGpu<'a> {
+    adapter: &'a wgpu::Adapter,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    compositor: &'a Compositor,
+}
+impl HostGpu<'_> {
+    fn refresh(
+        &self,
+        window: &mut CachedWindow,
+        renderer: &mut Renderer,
+    ) -> Result<Refresh, yarugc::RefreshError> {
+        window.refresh(
+            self.compositor,
+            renderer,
+            self.adapter,
+            self.device,
+            self.queue,
+        )
+    }
+}
+
+fn prepare_dynamic(
+    compositor: &Compositor,
+    window: &CachedWindow,
+    dynamic: &Surface,
+    x: f64,
+) -> TestResult<Composition> {
+    Ok(compositor.prepare(
+        EXTENT,
+        &[
+            Layer::at(
+                window
+                    .surface()
+                    .ok_or("window must have a painted surface")?,
+                [x, 4.0],
+            ),
+            Layer::at(dynamic, [x + 1.0, 5.0]),
+        ],
+    )?)
+}
+fn verify_accessibility_retry(
+    gpu: &HostGpu<'_>,
+    window: &mut CachedWindow,
+    renderer: &mut Renderer,
+) -> TestResult {
+    // Failed visual refreshes must not consume the incremental accessibility
+    // update: retry after removing an unsupported external layer.
+    let base_id = window
+        .root()
+        .get_layer_root(0)
+        .ok_or("base layer must exist")?
+        .id();
+    let external = NewWidget::new(ExternalLayerWidget);
+    let external_id = external.id();
+    window.root().add_layer(
+        external,
+        masonry::core::LayerPlacement::Absolute(masonry::kurbo::Point::ZERO),
+    );
+    window
+        .root()
+        .handle_window_event(WindowEvent::EnableAccessTree);
+    assert!(
+        matches!(
+            gpu.refresh(window, renderer),
+            Err(yarugc::RefreshError::ExternalLayer(error)) if error.widget_id == external_id
+        ),
+        "unsupported external layer must return a typed error"
+    );
+    window.root().remove_layer(external_id);
+    let Refresh::Painted {
+        accessibility: Some(update),
+        ..
+    } = gpu.refresh(window, renderer)?
+    else {
+        return Err("the successful retry must deliver accessibility".into());
+    };
+    assert!(
+        update.nodes.iter().any(|(id, _)| *id == base_id),
+        "retry must include the original base widget"
+    );
+    assert!(
+        matches!(gpu.refresh(window, renderer)?, Refresh::Unchanged),
+        "accessibility retry settles back to idle"
+    );
+    Ok(())
+}
+fn verify_backend_change<'a>(
+    gpu: &'a HostGpu<'_>,
+    window: &'a mut CachedWindow,
+    renderer: &'a mut Renderer,
+    dynamic: &'a Surface,
+    target: &'a Surface,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        // Changing rasterizer must repaint even though the widget tree is idle.
+        // Hybrid emits premultiplied alpha, unlike compute Vello. The compositor
+        // must use the new encoding rather than multiply RGB a second time.
+        let mut hybrid = Renderer::new(Backend::VelloHybrid)?;
+        for (renderer, encoding) in [
+            (&mut hybrid, AlphaMode::Premultiplied),
+            (renderer, AlphaMode::Straight),
+        ] {
+            assert!(
+                matches!(
+                    gpu.refresh(window, renderer)?,
+                    Refresh::Painted {
+                        reallocated: true,
+                        ..
+                    }
+                ),
+                "changing alpha encoding reallocates and repaints the retained surface"
+            );
+            assert_eq!(
+                window
+                    .surface()
+                    .ok_or("window must have a painted surface")?
+                    .alpha_mode(),
+                encoding,
+                "surface encoding must match renderer output"
+            );
+            let composition = prepare_dynamic(gpu.compositor, window, dynamic, 4.0)?;
+            let pixels =
+                read_composition(gpu.device, gpu.queue, gpu.compositor, &composition, target)
+                    .await?;
+            assert_pixel(&pixels, 4, 4, [128, 0, 127, 255]);
+            assert_pixel(&pixels, 5, 5, [192, 128, 63, 255]);
+            assert!(
+                matches!(gpu.refresh(window, renderer)?, Refresh::Unchanged),
+                "new backend becomes idle after successful paint"
+            );
+        }
+
+        Ok(())
+    })
+}
+fn verify_resize_and_diagnostics(
+    gpu: &HostGpu<'_>,
+    window: &mut CachedWindow,
+    renderer: &mut Renderer,
+) -> TestResult {
     // Resize invalidates the static texture; the next idle frame does not.
     window
         .root()
         .handle_window_event(WindowEvent::Resize(PhysicalSize::new(8, 8)));
     assert!(
         matches!(
-            refresh(&mut window, &mut renderer),
+            gpu.refresh(window, renderer)?,
             Refresh::Painted {
                 reallocated: true,
                 ..
@@ -327,12 +453,15 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         "resizing reallocates the retained surface"
     );
     assert_eq!(
-        window.surface().unwrap().size(),
+        window
+            .surface()
+            .ok_or("window must have a painted surface")?
+            .size(),
         [8, 8],
         "resized surface has the requested physical extent"
     );
     assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        matches!(gpu.refresh(window, renderer)?, Refresh::Unchanged),
         "resized window becomes idle after paint"
     );
 
@@ -352,7 +481,7 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         trace_passes,
     });
     assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        matches!(gpu.refresh(window, renderer)?, Refresh::Unchanged),
         "tracing alone does not invalidate pixels"
     );
     let mut other = new_test_window();
@@ -364,7 +493,7 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
     window.root().set_debug_paint(true);
     assert!(
         matches!(
-            refresh(&mut window, &mut renderer),
+            gpu.refresh(window, renderer)?,
             Refresh::Painted {
                 reallocated: false,
                 ..
@@ -379,7 +508,7 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
     window.root().set_debug_paint(false);
     assert!(
         matches!(
-            refresh(&mut window, &mut renderer),
+            gpu.refresh(window, renderer)?,
             Refresh::Painted {
                 reallocated: false,
                 ..
@@ -387,208 +516,282 @@ pub(super) async fn exercise(adapter: &wgpu::Adapter, device: &wgpu::Device, que
         ),
         "disabling debug paint removes diagnostic geometry"
     );
+    Ok(())
 }
 
 #[cfg(feature = "readouts")]
-async fn render_runs(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    compositor: &Compositor,
-    runs: &mut yarugc::TextRunBatch,
-    surface: &Surface,
-    target: &Surface,
-) -> Vec<u8> {
-    runs.prepare().unwrap();
-    let mut encoder = device.create_command_encoder(&Default::default());
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: surface.view(),
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        runs.draw(&mut pass);
-    }
-    queue.submit([encoder.finish()]);
-    let composition = compositor
-        .prepare(target.size(), &[Layer::at(surface, [0.0, 0.0])])
-        .unwrap();
-    read_composition(device, queue, compositor, &composition, target).await
-}
-
-#[cfg(feature = "readouts")]
-pub(super) async fn exercise_text_runs(device: &wgpu::Device, queue: &wgpu::Queue) {
-    use yarugc::{ReadoutRenderer, ReadoutStyle};
-
-    const EXTENT: [u32; 2] = [256, 96];
-    const FONT: &[u8] =
-        include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
-    let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut renderer = Renderer::new(Backend::VelloHybrid).unwrap();
-    let font = peniko::FontData::new(peniko::Blob::new(Arc::new(FONT)), 0);
-    let readouts = ReadoutRenderer::new(
-        &mut renderer,
-        device,
-        queue,
-        &font,
-        ReadoutStyle {
-            font_size: 14.0,
-            advance: Some(12.0),
-            hint: true,
-            normalized_coords: &[],
-        },
-        ' '..='~',
-    )
-    .unwrap();
-    let mut runs = readouts.text_runs(wgpu::TextureFormat::Rgba8Unorm).unwrap();
-    let [cell, _] = runs.cell_size();
-    let surface = compositor
-        .create_surface(EXTENT, AlphaMode::Premultiplied)
-        .unwrap();
-    let target = compositor
-        .create_surface(EXTENT, AlphaMode::Premultiplied)
-        .unwrap();
-    let first = [8.0, 0.0, 256.0, 32.0];
-    let second = [8.0, 32.0, 256.0, 64.0];
-    let third = [8.0, 64.0, 256.0, 96.0];
-    let white = [255; 4];
-    // Cached and transient runs share the same atlas and GPU cell positioning.
-    runs.begin(EXTENT);
-    runs.text(first, "Scope 123", white).unwrap();
-    runs.text(second, "XY?", white).unwrap();
-    runs.text(third, "A B", white).unwrap();
-    let expected = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
-    assert!(
-        expected.as_chunks::<4>().0.iter().any(|p| p[0] > 0),
-        "actual glyphs must be painted"
-    );
-    runs.begin(EXTENT);
-    runs.cached_text(first, "Scope 123", white).unwrap();
-    runs.text(second, "XYµ", white).unwrap();
-    runs.cached_text(third, "A B", white).unwrap();
-    assert_eq!(
-        expected,
-        render_runs(device, queue, &compositor, &mut runs, &surface, &target).await,
-        "resident and transient IDs, including fallback and spaces, must render identically"
-    );
-
-    // Add a new cached string after transient text was submitted. Resident
-    // growth moves the transient suffix; old cached offsets stay stable.
-    runs.begin(EXTENT);
-    runs.text(second, "XY?", white).unwrap();
-    runs.cached_text(first, "Scope 123", white).unwrap();
-    runs.cached_text(third, "A B with more cached glyphs", white)
-        .unwrap();
-    let changed = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
-    runs.begin(EXTENT);
-    runs.text(first, "Scope 123", white).unwrap();
-    runs.text(second, "XY?", white).unwrap();
-    runs.text(third, "A B with more cached glyphs", white)
-        .unwrap();
-    assert_eq!(
-        changed,
-        render_runs(device, queue, &compositor, &mut runs, &surface, &target).await,
-        "resident growth must preserve both old cache entries and transient content"
-    );
-
-    // Compare shader clipping against the exact manually shortened run.
-    runs.begin(EXTENT);
-    runs.cached_text([8.0, 0.0, 8.0 + 2.5 * cell, 32.0], "ABCDE", white)
-        .unwrap();
-    runs.text([-cell, 32.0, 256.0, 64.0], "XBC", white).unwrap();
-    runs.cached_text([8.0, 64.0, 256.0, 65.0], "invisible", white)
-        .unwrap();
-    let clipped = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
-    runs.begin(EXTENT);
-    runs.text(first, "AB", white).unwrap();
-    runs.text([0.0, 32.0, 256.0, 64.0], "BC", white).unwrap();
-    assert_eq!(
-        clipped,
-        render_runs(device, queue, &compositor, &mut runs, &surface, &target).await,
-        "GPU clipping must suppress partial cells and preserve the original character index"
-    );
-    runs.begin(EXTENT);
-    let empty = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await;
-    assert!(
-        empty
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|p| *p == [0, 0, 255, 255]),
-        "empty batch must not draw stale cells"
-    );
-}
-
-#[cfg(feature = "readouts")]
-pub(super) async fn exercise_readouts(
-    adapter: &wgpu::Adapter,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    #[cfg(not(target_arch = "wasm32"))] timestamps_available: bool,
-) {
-    use masonry::parley::{FontFamily, FontFamilyName, StyleProperty};
-    use masonry::widgets::{Grid, GridParams, Label};
-    use yarugc::{ReadoutError, ReadoutRenderer, ReadoutSlot, ReadoutStyle};
-
-    const EXTENT: [u32; 2] = [2048, 512];
-    const COUNT: usize = 256;
-    const COLUMNS: u16 = 16;
-    const ROWS: u16 = 16;
-    const FONT: &[u8] =
-        include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
-
-    let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut renderer = Renderer::new(Backend::VelloHybrid).unwrap();
-    let mut grid = Grid::with_dimensions(usize::from(COLUMNS), usize::from(ROWS));
-    let mut ids = Vec::with_capacity(COUNT);
-    for row in 0..ROWS {
-        for col in 0..COLUMNS {
-            let widget = NewWidget::new(SizedBox::empty())
-                .with_props(Dimensions::STRETCH)
-                .with_props(Background::Color(if (row + col) % 2 == 0 {
-                    Color::from_rgb8(16, 24, 32)
-                } else {
-                    Color::from_rgb8(24, 32, 40)
-                }));
-            ids.push(widget.id());
-            grid = grid.with(widget, GridParams::pos(col, row));
+fn render_runs<'a>(
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    compositor: &'a Compositor,
+    runs: &'a mut yarugc::TextRunBatch,
+    surface: &'a Surface,
+    target: &'a Surface,
+) -> LocalFuture<'a, Vec<u8>> {
+    Box::pin(async move {
+        {
+            runs.prepare()?;
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: surface.view(),
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                runs.draw(&mut pass);
+            }
+            queue.submit([encoder.finish()]);
         }
-    }
-    let mut window = CachedWindow::new(
-        NewWidget::new(grid).with_props(Dimensions::STRETCH),
-        RenderRootOptions {
-            default_properties: Arc::new(DefaultProperties::new()),
-            diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
-            size_policy: WindowSizePolicy::User,
-            size: PhysicalSize::new(EXTENT[0], EXTENT[1]),
-            scale_factor: 1.0,
-        },
-        |_| {},
-    );
-    let refresh = |w: &mut CachedWindow, r: &mut Renderer| {
-        w.refresh(&compositor, r, adapter, device, queue).unwrap()
-    };
-    assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Painted { .. }),
-        "readout grid is initially painted"
-    );
-    let slots: Vec<_> = ids
-        .iter()
-        .map(|&id| ReadoutSlot {
-            geometry: window.slot(id).expect("each grid cell has visible layout"),
-            cells: 10,
-            color: [1.0, 1.0, 1.0, 1.0],
-        })
-        .collect();
+        let composition = compositor.prepare(target.size(), &[Layer::at(surface, [0.0, 0.0])])?;
+        read_composition(device, queue, compositor, &composition, target).await
+    })
+}
 
-    let font = peniko::FontData::new(peniko::Blob::new(Arc::new(FONT)), 0);
+#[cfg(feature = "readouts")]
+pub(super) fn exercise_text_runs<'a>(
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        use yarugc::{ReadoutRenderer, ReadoutStyle};
+
+        const EXTENT: [u32; 2] = [256, 96];
+        const FONT: &[u8] =
+            include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+        let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut renderer = Renderer::new(Backend::VelloHybrid)?;
+        let font = peniko::FontData::new(peniko::Blob::new(Arc::new(FONT)), 0);
+        let readouts = ReadoutRenderer::new(
+            &mut renderer,
+            device,
+            queue,
+            &font,
+            ReadoutStyle {
+                font_size: 14.0,
+                advance: Some(12.0),
+                hint: true,
+                normalized_coords: &[],
+            },
+            ' '..='~',
+        )?;
+        let mut runs = readouts.text_runs(wgpu::TextureFormat::Rgba8Unorm)?;
+        let [cell, _] = runs.cell_size();
+        let surface = compositor
+            .create_surface(EXTENT, AlphaMode::Premultiplied)
+            .ok_or("test surface extent must be supported")?;
+        let target = compositor
+            .create_surface(EXTENT, AlphaMode::Premultiplied)
+            .ok_or("test surface extent must be supported")?;
+        let first = [8.0, 0.0, 256.0, 32.0];
+        let second = [8.0, 32.0, 256.0, 64.0];
+        let third = [8.0, 64.0, 256.0, 96.0];
+        let white = [255; 4];
+        // Cached and transient runs share the same atlas and GPU cell positioning.
+        runs.begin(EXTENT);
+        runs.text(first, "Scope 123", white)?;
+        runs.text(second, "XY?", white)?;
+        runs.text(third, "A B", white)?;
+        let expected =
+            render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?;
+        assert!(
+            expected.as_chunks::<4>().0.iter().any(|p| p[0] > 0),
+            "actual glyphs must be painted"
+        );
+        runs.begin(EXTENT);
+        runs.cached_text(first, "Scope 123", white)?;
+        runs.text(second, "XYµ", white)?;
+        runs.cached_text(third, "A B", white)?;
+        assert_eq!(
+            expected,
+            render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?,
+            "resident and transient IDs, including fallback and spaces, must render identically"
+        );
+
+        // Add a new cached string after transient text was submitted. Resident
+        // growth moves the transient suffix; old cached offsets stay stable.
+        runs.begin(EXTENT);
+        runs.text(second, "XY?", white)?;
+        runs.cached_text(first, "Scope 123", white)?;
+        runs.cached_text(third, "A B with more cached glyphs", white)?;
+        let changed = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?;
+        runs.begin(EXTENT);
+        runs.text(first, "Scope 123", white)?;
+        runs.text(second, "XY?", white)?;
+        runs.text(third, "A B with more cached glyphs", white)?;
+        assert_eq!(
+            changed,
+            render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?,
+            "resident growth must preserve both old cache entries and transient content"
+        );
+
+        // Compare shader clipping against the exact manually shortened run.
+        runs.begin(EXTENT);
+        runs.cached_text([8.0, 0.0, cell.mul_add(2.5, 8.0), 32.0], "ABCDE", white)?;
+        runs.text([-cell, 32.0, 256.0, 64.0], "XBC", white)?;
+        runs.cached_text([8.0, 64.0, 256.0, 65.0], "invisible", white)?;
+        let clipped = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?;
+        runs.begin(EXTENT);
+        runs.text(first, "AB", white)?;
+        runs.text([0.0, 32.0, 256.0, 64.0], "BC", white)?;
+        assert_eq!(
+            clipped,
+            render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?,
+            "GPU clipping must suppress partial cells and preserve the original character index"
+        );
+        runs.begin(EXTENT);
+        let empty = render_runs(device, queue, &compositor, &mut runs, &surface, &target).await?;
+        assert!(
+            empty
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 255, 255]),
+            "empty batch must not draw stale cells"
+        );
+        Ok(())
+    })
+}
+
+#[cfg(feature = "readouts")]
+pub(super) fn exercise_readouts<'a>(
+    adapter: &'a wgpu::Adapter,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    #[cfg(not(target_arch = "wasm32"))] timestamps_available: bool,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+        let gpu = HostGpu {
+            adapter,
+            device,
+            queue,
+            compositor: &compositor,
+        };
+        let mut renderer = Renderer::new(Backend::VelloHybrid)?;
+        let mut grid = ReadoutGrid::new(&gpu, &mut renderer)?;
+        let glyphs = verify_atlas_reuse(&gpu, &mut renderer)?;
+        let mut batch = initialize_batch(&gpu, &glyphs, &grid.slots)?;
+        let target = compositor
+            .create_surface(READOUT_EXTENT, AlphaMode::Premultiplied)
+            .ok_or("test surface extent must be supported")?;
+        let composition = compositor.prepare(
+            READOUT_EXTENT,
+            &[
+                Layer::at(
+                    grid.window
+                        .surface()
+                        .ok_or("grid must have a painted surface")?,
+                    [0.0, 0.0],
+                ),
+                Layer::at(batch.surface(), [0.0, 0.0]),
+            ],
+        )?;
+        let scene = ReadoutScene {
+            gpu: &gpu,
+            composition,
+            target: &target,
+        };
+        verify_readout_updates(&scene, &mut grid, &mut renderer, &mut batch).await?;
+        verify_sparse_reconstruction(&scene, &mut batch).await?;
+        verify_overlap(&gpu, &glyphs, &grid.slots, &target).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        benchmark_updates(
+            &scene,
+            &mut grid.window,
+            &mut renderer,
+            &mut batch,
+            timestamps_available,
+        )?;
+        verify_grid_resize(&gpu, &mut grid, &mut renderer)
+    })
+}
+#[cfg(feature = "readouts")]
+const READOUT_EXTENT: [u32; 2] = [2048, 512];
+#[cfg(feature = "readouts")]
+const READOUT_COUNT: usize = 256;
+#[cfg(feature = "readouts")]
+const READOUT_COLUMNS: u16 = 16;
+#[cfg(feature = "readouts")]
+const READOUT_ROWS: u16 = 16;
+#[cfg(feature = "readouts")]
+const READOUT_FONT: &[u8] =
+    include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+#[cfg(feature = "readouts")]
+struct ReadoutGrid {
+    window: CachedWindow,
+    ids: Vec<masonry_core::core::WidgetId>,
+    slots: Vec<yarugc::ReadoutSlot>,
+}
+#[cfg(feature = "readouts")]
+impl ReadoutGrid {
+    fn new(gpu: &HostGpu<'_>, renderer: &mut Renderer) -> TestResult<Self> {
+        use masonry::widgets::{Grid, GridParams};
+        use yarugc::ReadoutSlot;
+        let mut grid =
+            Grid::with_dimensions(usize::from(READOUT_COLUMNS), usize::from(READOUT_ROWS));
+        let mut ids = Vec::with_capacity(READOUT_COUNT);
+        for row in 0..READOUT_ROWS {
+            for col in 0..READOUT_COLUMNS {
+                let widget = NewWidget::new(SizedBox::empty())
+                    .with_props(Dimensions::STRETCH)
+                    .with_props(Background::Color(if (row + col) % 2 == 0 {
+                        Color::from_rgb8(16, 24, 32)
+                    } else {
+                        Color::from_rgb8(24, 32, 40)
+                    }));
+                ids.push(widget.id());
+                grid = grid.with(widget, GridParams::pos(col, row));
+            }
+        }
+        let mut window = CachedWindow::new(
+            NewWidget::new(grid).with_props(Dimensions::STRETCH),
+            RenderRootOptions {
+                default_properties: Arc::new(DefaultProperties::new()),
+                diagnostics: RenderDiagnostics::default(),
+                font_context: masonry_core::app::empty_font_context(),
+                size_policy: WindowSizePolicy::User,
+                size: PhysicalSize::new(READOUT_EXTENT[0], READOUT_EXTENT[1]),
+                scale_factor: 1.0,
+            },
+            |_| {},
+        );
+        assert!(
+            matches!(gpu.refresh(&mut window, renderer)?, Refresh::Painted { .. }),
+            "readout grid is initially painted"
+        );
+        let slots: Vec<_> = ids
+            .iter()
+            .map(|&id| {
+                Ok(ReadoutSlot {
+                    geometry: window
+                        .slot(id)
+                        .ok_or("each grid cell must have visible layout")?,
+                    cells: 10,
+                    color: [1.0, 1.0, 1.0, 1.0],
+                })
+            })
+            .collect::<TestResult<_>>()?;
+
+        Ok(Self { window, ids, slots })
+    }
+}
+#[cfg(feature = "readouts")]
+fn verify_atlas_reuse(
+    gpu: &HostGpu<'_>,
+    renderer: &mut Renderer,
+) -> TestResult<yarugc::ReadoutRenderer> {
+    use masonry::parley::{FontFamily, FontFamilyName, StyleProperty};
+    use masonry::widgets::Label;
+    use yarugc::{ReadoutRenderer, ReadoutStyle};
+    let font = peniko::FontData::new(peniko::Blob::new(Arc::new(READOUT_FONT)), 0);
     // Register the exact same Blob, then let Parley shape an ordinary label.
     // A single leading glyph at integral x with vertical hinting has phase 0.
     let mut label = CachedWindow::new(
@@ -613,15 +816,17 @@ pub(super) async fn exercise_readouts(
         "host registers the bundled Roboto face"
     );
     assert!(
-        matches!(refresh(&mut label, &mut renderer), Refresh::Painted { .. }),
+        matches!(gpu.refresh(&mut label, renderer)?, Refresh::Painted { .. }),
         "ordinary label rasterizes before prewarming"
     );
-    let ordinary = renderer.glyph_atlas_stats().unwrap();
+    let ordinary = renderer
+        .glyph_atlas_stats()
+        .ok_or("hybrid renderer must expose atlas statistics")?;
     assert_eq!(ordinary.entries, 1, "one ordinary glyph occupies the atlas");
     let glyphs = ReadoutRenderer::new(
-        &mut renderer,
-        device,
-        queue,
+        renderer,
+        gpu.device,
+        gpu.queue,
         &font,
         ReadoutStyle {
             font_size: 14.0,
@@ -630,9 +835,10 @@ pub(super) async fn exercise_readouts(
             normalized_coords: &[],
         },
         "0123456789.+-− kMµ°m/s".chars(),
-    )
-    .unwrap();
-    let preflight = renderer.glyph_atlas_stats().unwrap();
+    )?;
+    let preflight = renderer
+        .glyph_atlas_stats()
+        .ok_or("hybrid renderer must expose atlas statistics")?;
     assert!(preflight.entries > 0, "prewarm populates glyph entries");
     assert!(
         preflight.hits > ordinary.hits,
@@ -644,9 +850,9 @@ pub(super) async fn exercise_readouts(
         "default cell advance is integral"
     );
     let second = ReadoutRenderer::new(
-        &mut renderer,
-        device,
-        queue,
+        renderer,
+        gpu.device,
+        gpu.queue,
         &font,
         ReadoutStyle {
             font_size: 14.0,
@@ -655,14 +861,15 @@ pub(super) async fn exercise_readouts(
             normalized_coords: &[],
         },
         "0123".chars(),
-    )
-    .unwrap();
+    )?;
     assert_eq!(
         second.cell_size()[0],
         12.5,
         "explicit fractional advance is preserved"
     );
-    let reused = renderer.glyph_atlas_stats().unwrap();
+    let reused = renderer
+        .glyph_atlas_stats()
+        .ok_or("hybrid renderer must expose atlas statistics")?;
     assert_eq!(
         reused.entries, preflight.entries,
         "second subset reuses resident glyphs"
@@ -672,23 +879,45 @@ pub(super) async fn exercise_readouts(
         "all four prewarmed glyphs are atlas hits"
     );
     drop(second);
-    let mut batch = glyphs.prepare(&compositor, EXTENT, &slots).unwrap();
+    Ok(glyphs)
+}
+#[cfg(feature = "readouts")]
+impl HostGpu<'_> {
+    fn draw_batch(&self, batch: &mut yarugc::ReadoutBatch) -> bool {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let rendered = batch.render(&mut encoder);
+        if rendered {
+            self.queue.submit(Some(encoder.finish()));
+        }
+        rendered
+    }
+}
+#[cfg(feature = "readouts")]
+fn initialize_batch(
+    gpu: &HostGpu<'_>,
+    glyphs: &yarugc::ReadoutRenderer,
+    slots: &[yarugc::ReadoutSlot],
+) -> TestResult<yarugc::ReadoutBatch> {
+    use yarugc::ReadoutError;
+    let mut batch = glyphs.prepare(gpu.compositor, READOUT_EXTENT, slots)?;
     assert_eq!(
         batch.cell_count(),
-        COUNT * 10,
+        READOUT_COUNT * 10,
         "all fixed-width slots retain their cells"
     );
     assert!(
-        batch.set_text(0, "−1.0 µm").unwrap(),
+        batch.set_text(0, "−1.0 µm")?,
         "first telemetry value changes glyphs"
     );
     assert!(
-        !batch.set_text(0, "−1.0 µm").unwrap(),
+        !batch.set_text(0, "−1.0 µm")?,
         "identical telemetry value does not change glyphs"
     );
-    for i in 0..COUNT {
+    for i in 0..READOUT_COUNT {
         assert!(
-            batch.set_text(i, "999 m").unwrap(),
+            batch.set_text(i, "999 m")?,
             "slot {i} receives its initial value"
         );
     }
@@ -703,18 +932,12 @@ pub(super) async fn exercise_readouts(
         "unavailable glyph returns a typed error"
     );
     assert!(
-        !batch.set_text(0, "999 m").unwrap(),
+        !batch.set_text(0, "999 m")?,
         "errors cannot mutate previous text"
     );
-    let draw_batch = |batch: &mut yarugc::ReadoutBatch| {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let rendered = batch.render(&mut encoder);
-        if rendered {
-            queue.submit(Some(encoder.finish()));
-        }
-        rendered
-    };
-    let mut discarded = device.create_command_encoder(&Default::default());
+    let mut discarded = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     assert!(
         batch.render(&mut discarded),
         "discarded encoder initially has work"
@@ -722,204 +945,299 @@ pub(super) async fn exercise_readouts(
     drop(discarded);
     batch.invalidate_surface();
     assert!(
-        draw_batch(&mut batch),
+        gpu.draw_batch(&mut batch),
         "explicit invalidation recovers discarded encoder"
     );
     assert!(
-        !draw_batch(&mut batch),
+        !gpu.draw_batch(&mut batch),
         "unchanged dynamic layer must not encode work"
     );
 
-    let target = compositor
-        .create_surface(EXTENT, AlphaMode::Premultiplied)
-        .unwrap();
-    let composition = compositor
-        .prepare(
-            EXTENT,
-            &[
-                Layer::at(window.surface().unwrap(), [0.0, 0.0]),
-                Layer::at(batch.surface(), [0.0, 0.0]),
-            ],
-        )
-        .unwrap();
-    let before = read_composition(device, queue, &compositor, &composition, &target).await;
-
-    for i in 0..COUNT {
-        assert!(
-            batch.set_text(i, "1.00 km").unwrap(),
-            "slot {i} changes to new magnitude and units"
-        );
-    }
-    assert!(
-        draw_batch(&mut batch),
-        "updated dynamic layer encodes a draw"
-    );
-    assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
-        "dynamic updates never repaint static grid"
-    );
-    let after = read_composition(device, queue, &compositor, &composition, &target).await;
-    let width = usize::try_from(EXTENT[0]).unwrap();
-    let cell_width = width / usize::from(COLUMNS);
-    let cell_height = usize::try_from(EXTENT[1]).unwrap() / usize::from(ROWS);
-    for (i, (&id, slot)) in ids.iter().zip(&slots).enumerate() {
-        assert_eq!(
-            window.slot(id).unwrap(),
-            slot.geometry,
-            "slot {i} must retain layout"
-        );
-        let x = (i % usize::from(COLUMNS)) * cell_width;
-        let y = (i / usize::from(COLUMNS)) * cell_height;
-        let changed = (y..y + cell_height).any(|row| {
-            let start = (row * width + x) * 4;
-            let end = start + cell_width * 4;
-            before[start..end] != after[start..end]
-        });
-        assert!(
-            changed,
-            "readout {i} must actually change its rendered pixels"
-        );
-    }
-
-    // A changed slot should reconstruct only its actual tiles, and produce
-    // exactly the same image as reconstructing the entire layer.
-    assert!(
-        batch.set_text(0, "0").unwrap(),
-        "sparse update changes the first slot"
-    );
-    assert!(draw_batch(&mut batch), "sparse update encodes work");
-    let sparse_stats = batch.last_raster_stats().unwrap();
-    assert!(
-        !sparse_stats.full,
-        "single-slot update uses sparse reconstruction"
-    );
-    assert!(
-        sparse_stats.pixels < u64::from(EXTENT[0]) * u64::from(EXTENT[1]),
-        "sparse reconstruction covers fewer pixels than the surface"
-    );
-    let sparse_pixels = read_composition(device, queue, &compositor, &composition, &target).await;
-    batch.invalidate_surface();
-    assert!(
-        draw_batch(&mut batch),
-        "explicit invalidation encodes full reconstruction"
-    );
-    let full_stats = batch.last_raster_stats().unwrap();
-    assert!(full_stats.full, "invalidated layer reconstructs fully");
-    assert!(
-        sparse_stats.vertices < full_stats.vertices,
-        "sparse reconstruction emits fewer vertices"
-    );
-    assert_eq!(
-        sparse_pixels,
-        read_composition(device, queue, &compositor, &composition, &target).await,
-        "sparse and full reconstruction produce identical pixels"
-    );
-    assert!(
-        batch.set_text(0, "1.00 km").unwrap(),
-        "restore first readout value"
-    );
-    assert!(draw_batch(&mut batch), "restored readout encodes work");
-
-    // The test below uses a second slot at the same transformed geometry.
-    // Reconstructing a changed lower readout must retain the translucent
-    // unchanged readout drawn over it, in the same painter order.
-    let mut overlap_slots = slots.clone();
-    overlap_slots.insert(
-        1,
-        ReadoutSlot {
-            geometry: slots[0].geometry.clone(),
-            cells: 10,
-            color: [0.2, 0.8, 0.3, 0.5],
-        },
-    );
-    let mut overlap = glyphs.prepare(&compositor, EXTENT, &overlap_slots).unwrap();
-    assert!(
-        overlap.set_text(0, "999 m").unwrap(),
-        "initialize lower overlapping slot"
-    );
-    assert!(
-        overlap.set_text(1, "999 m").unwrap(),
-        "initialize upper overlapping slot"
-    );
-    assert!(
-        overlap.set_text(COUNT, "1.00 km").unwrap(),
-        "initialize final slot"
-    );
-    assert!(
-        draw_batch(&mut overlap),
-        "initial overlapping batch encodes work"
-    );
-    let overlap_composition = compositor
-        .prepare(EXTENT, &[Layer::at(overlap.surface(), [0., 0.])])
-        .unwrap();
-    assert!(
-        overlap.set_text(0, "1").unwrap(),
-        "change lower readout independently"
-    );
-    assert!(draw_batch(&mut overlap), "overlapping damage encodes work");
-    assert!(
-        !overlap.last_raster_stats().unwrap().full,
-        "overlap update remains sparse"
-    );
-    let partial = read_composition(device, queue, &compositor, &overlap_composition, &target).await;
-    overlap.invalidate_surface();
-    assert!(
-        draw_batch(&mut overlap),
-        "invalidated overlapping layer encodes work"
-    );
-    assert_eq!(
-        partial,
-        read_composition(device, queue, &compositor, &overlap_composition, &target).await,
-        "sparse overlap reconstruction matches full painter order"
-    );
-
+    Ok(batch)
+}
+#[cfg(feature = "readouts")]
+struct ReadoutScene<'a> {
+    gpu: &'a HostGpu<'a>,
+    composition: Composition,
+    target: &'a Surface,
+}
+#[cfg(feature = "readouts")]
+impl ReadoutScene<'_> {
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        // Exercise the CPU-only update path without measuring text formatting,
-        // layout, GPU execution, or texture allocation. This is not a frame benchmark.
-        for count in [1, 8, 64, COUNT] {
-            const ITERATIONS: u32 = 1000;
-            let start = std::time::Instant::now();
-            for frame in 0..ITERATIONS {
-                let text = if frame % 2 == 0 { "999 m" } else { "1.00 km" };
-                for slot in 0..count {
-                    std::hint::black_box(batch.set_text(slot, text).unwrap());
-                }
-            }
-            eprintln!(
-                "readout update: {count} slots, {:?} mean per iteration",
-                start.elapsed() / ITERATIONS
-            );
-        }
-        assert!(
-            draw_batch(&mut batch),
-            "changed benchmark values require rendering"
-        );
-        assert!(
-            matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
-            "benchmark must not repaint the static grid"
-        );
-
-        if timestamps_available {
-            measure_readout_gpu(
-                device,
-                queue,
-                &compositor,
-                &composition,
-                &target,
-                &mut batch,
-                COUNT,
-            );
-        }
+    fn read(&self) -> std::future::Ready<TestResult<Vec<u8>>> {
+        read_composition(
+            self.gpu.device,
+            self.gpu.queue,
+            self.gpu.compositor,
+            &self.composition,
+            self.target,
+        )
     }
+    #[cfg(target_arch = "wasm32")]
+    fn read(&self) -> LocalFuture<'_, Vec<u8>> {
+        Box::pin(async move {
+            read_composition(
+                self.gpu.device,
+                self.gpu.queue,
+                self.gpu.compositor,
+                &self.composition,
+                self.target,
+            )
+            .await
+        })
+    }
+}
+#[cfg(feature = "readouts")]
+fn verify_readout_updates<'a>(
+    scene: &'a ReadoutScene<'_>,
+    grid: &'a mut ReadoutGrid,
+    renderer: &'a mut Renderer,
+    batch: &'a mut yarugc::ReadoutBatch,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        let before = scene.read().await?;
 
+        for i in 0..READOUT_COUNT {
+            assert!(
+                batch.set_text(i, "1.00 km")?,
+                "slot {i} changes to new magnitude and units"
+            );
+        }
+        assert!(
+            scene.gpu.draw_batch(batch),
+            "updated dynamic layer encodes a draw"
+        );
+        assert!(
+            matches!(
+                scene.gpu.refresh(&mut grid.window, renderer)?,
+                Refresh::Unchanged
+            ),
+            "dynamic updates never repaint static grid"
+        );
+        let after = scene.read().await?;
+        let width = usize::try_from(READOUT_EXTENT[0])?;
+        let cell_width = width / usize::from(READOUT_COLUMNS);
+        let cell_height = usize::try_from(READOUT_EXTENT[1])? / usize::from(READOUT_ROWS);
+        for (i, (&id, slot)) in grid.ids.iter().zip(&grid.slots).enumerate() {
+            assert_eq!(
+                grid.window
+                    .slot(id)
+                    .ok_or("grid cell must retain visible geometry")?,
+                slot.geometry,
+                "slot {i} must retain layout"
+            );
+            let x = (i % usize::from(READOUT_COLUMNS)) * cell_width;
+            let y = (i / usize::from(READOUT_COLUMNS)) * cell_height;
+            let changed = (y..y + cell_height).any(|row| {
+                let start = (row * width + x) * 4;
+                let end = start + cell_width * 4;
+                before[start..end] != after[start..end]
+            });
+            assert!(
+                changed,
+                "readout {i} must actually change its rendered pixels"
+            );
+        }
+
+        Ok(())
+    })
+}
+#[cfg(feature = "readouts")]
+fn verify_sparse_reconstruction<'a>(
+    scene: &'a ReadoutScene<'_>,
+    batch: &'a mut yarugc::ReadoutBatch,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        // A changed slot should reconstruct only its actual tiles, and produce
+        // exactly the same image as reconstructing the entire layer.
+        assert!(
+            batch.set_text(0, "0")?,
+            "sparse update changes the first slot"
+        );
+        assert!(scene.gpu.draw_batch(batch), "sparse update encodes work");
+        let sparse_stats = batch
+            .last_raster_stats()
+            .ok_or("raster statistics must exist after rendering")?;
+        assert!(
+            !sparse_stats.full,
+            "single-slot update uses sparse reconstruction"
+        );
+        assert!(
+            sparse_stats.pixels < u64::from(READOUT_EXTENT[0]) * u64::from(READOUT_EXTENT[1]),
+            "sparse reconstruction covers fewer pixels than the surface"
+        );
+        let sparse_pixels = scene.read().await?;
+        batch.invalidate_surface();
+        assert!(
+            scene.gpu.draw_batch(batch),
+            "explicit invalidation encodes full reconstruction"
+        );
+        let full_stats = batch
+            .last_raster_stats()
+            .ok_or("raster statistics must exist after rendering")?;
+        assert!(full_stats.full, "invalidated layer reconstructs fully");
+        assert!(
+            sparse_stats.vertices < full_stats.vertices,
+            "sparse reconstruction emits fewer vertices"
+        );
+        assert_eq!(
+            sparse_pixels,
+            scene.read().await?,
+            "sparse and full reconstruction produce identical pixels"
+        );
+        assert!(batch.set_text(0, "1.00 km")?, "restore first readout value");
+        assert!(scene.gpu.draw_batch(batch), "restored readout encodes work");
+
+        Ok(())
+    })
+}
+#[cfg(feature = "readouts")]
+fn verify_overlap<'a>(
+    gpu: &'a HostGpu<'_>,
+    glyphs: &'a yarugc::ReadoutRenderer,
+    slots: &'a [yarugc::ReadoutSlot],
+    target: &'a Surface,
+) -> LocalFuture<'a> {
+    Box::pin(async move {
+        use yarugc::ReadoutSlot;
+        // The test below uses a second slot at the same transformed geometry.
+        // Reconstructing a changed lower readout must retain the translucent
+        // unchanged readout drawn over it, in the same painter order.
+        let mut overlap_slots = slots.to_vec();
+        overlap_slots.insert(
+            1,
+            ReadoutSlot {
+                geometry: slots[0].geometry.clone(),
+                cells: 10,
+                color: [0.2, 0.8, 0.3, 0.5],
+            },
+        );
+        let mut overlap = glyphs.prepare(gpu.compositor, READOUT_EXTENT, &overlap_slots)?;
+        assert!(
+            overlap.set_text(0, "999 m")?,
+            "initialize lower overlapping slot"
+        );
+        assert!(
+            overlap.set_text(1, "999 m")?,
+            "initialize upper overlapping slot"
+        );
+        assert!(
+            overlap.set_text(READOUT_COUNT, "1.00 km")?,
+            "initialize final slot"
+        );
+        assert!(
+            gpu.draw_batch(&mut overlap),
+            "initial overlapping batch encodes work"
+        );
+        let overlap_composition = gpu
+            .compositor
+            .prepare(READOUT_EXTENT, &[Layer::at(overlap.surface(), [0., 0.])])?;
+        assert!(
+            overlap.set_text(0, "1")?,
+            "change lower readout independently"
+        );
+        assert!(
+            gpu.draw_batch(&mut overlap),
+            "overlapping damage encodes work"
+        );
+        assert!(
+            !overlap
+                .last_raster_stats()
+                .ok_or("raster statistics must exist after rendering")?
+                .full,
+            "overlap update remains sparse"
+        );
+        let partial = read_composition(
+            gpu.device,
+            gpu.queue,
+            gpu.compositor,
+            &overlap_composition,
+            target,
+        )
+        .await?;
+        overlap.invalidate_surface();
+        assert!(
+            gpu.draw_batch(&mut overlap),
+            "invalidated overlapping layer encodes work"
+        );
+        assert_eq!(
+            partial,
+            read_composition(
+                gpu.device,
+                gpu.queue,
+                gpu.compositor,
+                &overlap_composition,
+                target
+            )
+            .await?,
+            "sparse overlap reconstruction matches full painter order"
+        );
+
+        Ok(())
+    })
+}
+#[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
+fn benchmark_updates(
+    scene: &ReadoutScene<'_>,
+    window: &mut CachedWindow,
+    renderer: &mut Renderer,
+    batch: &mut yarugc::ReadoutBatch,
+    timestamps_available: bool,
+) -> TestResult {
+    // Exercise the CPU-only update path without measuring text formatting,
+    // layout, GPU execution, or texture allocation. This is not a frame benchmark.
+    for count in [1, 8, 64, READOUT_COUNT] {
+        const ITERATIONS: u32 = 1000;
+        let start = std::time::Instant::now();
+        for frame in 0..ITERATIONS {
+            let text = if frame % 2 == 0 { "999 m" } else { "1.00 km" };
+            for slot in 0..count {
+                std::hint::black_box(batch.set_text(slot, text)?);
+            }
+        }
+        eprintln!(
+            "readout update: {count} slots, {:?} mean per iteration",
+            start.elapsed() / ITERATIONS
+        );
+    }
+    assert!(
+        scene.gpu.draw_batch(batch),
+        "changed benchmark values require rendering"
+    );
+    assert!(
+        matches!(scene.gpu.refresh(window, renderer)?, Refresh::Unchanged),
+        "benchmark must not repaint the static grid"
+    );
+
+    if timestamps_available {
+        measure_readout_gpu(
+            scene.gpu.device,
+            scene.gpu.queue,
+            scene.gpu.compositor,
+            &scene.composition,
+            scene.target,
+            batch,
+            READOUT_COUNT,
+        )?;
+    }
+    Ok(())
+}
+#[cfg(feature = "readouts")]
+fn verify_grid_resize(
+    gpu: &HostGpu<'_>,
+    grid: &mut ReadoutGrid,
+    renderer: &mut Renderer,
+) -> TestResult {
     // Resizing resolves new geometry; telemetry itself never changes it.
-    window
+    grid.window
         .root()
-        .handle_window_event(WindowEvent::Resize(PhysicalSize::new(1024, EXTENT[1])));
+        .handle_window_event(WindowEvent::Resize(PhysicalSize::new(
+            1024,
+            READOUT_EXTENT[1],
+        )));
     assert!(
         matches!(
-            refresh(&mut window, &mut renderer),
+            gpu.refresh(&mut grid.window, renderer)?,
             Refresh::Painted {
                 reallocated: true,
                 ..
@@ -928,14 +1246,17 @@ pub(super) async fn exercise_readouts(
         "resized grid reallocates its surface"
     );
     assert_ne!(
-        window.slot(ids[0]).unwrap(),
-        slots[0].geometry,
+        grid.window
+            .slot(grid.ids[0])
+            .ok_or("resized cell must have visible geometry")?,
+        grid.slots[0].geometry,
         "grid resize recomputes slot geometry"
     );
     assert!(
-        matches!(refresh(&mut window, &mut renderer), Refresh::Unchanged),
+        matches!(gpu.refresh(&mut grid.window, renderer)?, Refresh::Unchanged),
         "resized grid settles to idle"
     );
+    Ok(())
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
@@ -949,7 +1270,7 @@ fn measure_readout_gpu(
     target: &Surface,
     batch: &mut yarugc::ReadoutBatch,
     count: usize,
-) {
+) -> TestResult {
     const SAMPLES: u32 = 64;
     const QUERY_COUNT: u32 = SAMPLES * 3;
     const BYTES: u64 = QUERY_COUNT as u64 * 8;
@@ -975,11 +1296,12 @@ fn measure_readout_gpu(
             let text = if frame % 2 == 0 { "999 m" } else { "1.00 km" };
             for i in 0..changed {
                 assert!(
-                    batch.set_text(i, text).unwrap(),
+                    batch.set_text(i, text)?,
                     "slot {i} must change at frame {frame}"
                 );
             }
-            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             let base = frame * 3;
             encoder.write_timestamp(&query_set, base);
             assert!(
@@ -1001,34 +1323,29 @@ fn measure_readout_gpu(
                     })],
                     ..Default::default()
                 });
-                compositor.draw(&mut pass, composition).unwrap();
+                compositor.draw(&mut pass, composition)?;
             }
             encoder.write_timestamp(&query_set, base + 2);
             queue.submit(Some(encoder.finish()));
         }
-        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.resolve_query_set(&query_set, 0..QUERY_COUNT, &resolve, 0);
         encoder.copy_buffer_to_buffer(&resolve, 0, &read, 0, Some(BYTES));
         queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         read.slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        rx.recv().unwrap().unwrap();
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        rx.recv()??;
         {
-            let bytes = read.slice(..).get_mapped_range().unwrap();
-            let stamps: &[u64] = bytemuck::cast_slice(&bytes);
-            let period = f64::from(queue.get_timestamp_period());
-            let mut raster: Vec<_> = stamps
-                .chunks_exact(3)
-                .map(|s| (s[1] - s[0]) as f64 * period / 1000.0)
-                .collect();
-            let mut compose: Vec<_> = stamps
-                .chunks_exact(3)
-                .map(|s| (s[2] - s[1]) as f64 * period / 1000.0)
-                .collect();
-            raster.sort_by(f64::total_cmp);
-            compose.sort_by(f64::total_cmp);
+            let bytes = read.slice(..).get_mapped_range()?;
+            let (raster, compose) = decode_readout_timings(
+                &bytes,
+                SAMPLES as usize,
+                f64::from(queue.get_timestamp_period()),
+            )?;
             let mid = raster.len() / 2;
             let p95 = raster.len() * 95 / 100;
             eprintln!(
@@ -1038,4 +1355,41 @@ fn measure_readout_gpu(
         }
         read.unmap();
     }
+    Ok(())
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
+fn decode_readout_timings(
+    bytes: &[u8],
+    samples: usize,
+    period: f64,
+) -> TestResult<(Vec<f64>, Vec<f64>)> {
+    let (words, tail) = bytes.as_chunks::<8>();
+    let (triples, remainder) = words.as_chunks::<3>();
+    assert!(
+        tail.is_empty() && remainder.is_empty(),
+        "timestamp readback must contain complete triples"
+    );
+    assert_eq!(triples.len(), samples, "one timestamp triple per sample");
+    let mut raster = Vec::with_capacity(triples.len());
+    let mut compose = Vec::with_capacity(triples.len());
+    for triple in triples {
+        let [start, middle, end] = triple.map(u64::from_ne_bytes);
+        raster.push(timestamp_micros(start, middle, period)?);
+        compose.push(timestamp_micros(middle, end, period)?);
+    }
+    raster.sort_by(f64::total_cmp);
+    compose.sort_by(f64::total_cmp);
+    Ok((raster, compose))
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "readouts"))]
+fn timestamp_micros(start: u64, end: u64, period: f64) -> TestResult<f64> {
+    let delta = end.checked_sub(start).ok_or("GPU timestamp reversed")?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Convert full-width GPU ticks to a floating-point duration for reporting"
+    )]
+    let micros = delta as f64 * period / 1000.0;
+    Ok(micros)
 }

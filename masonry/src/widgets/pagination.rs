@@ -326,11 +326,8 @@ impl Widget for Pagination {
     fn property_changed(&mut self, _ctx: &mut UpdateCtx<'_>, _property_type: TypeId) {}
 
     fn update(&mut self, ctx: &mut UpdateCtx<'_>, _props: &mut PropertiesMut<'_>, event: &Update) {
-        match event {
-            Update::WidgetAdded => {
-                self.sync_buttons(ctx);
-            }
-            _ => (),
+        if matches!(event, Update::WidgetAdded) {
+            self.sync_buttons(ctx);
         }
     }
 
