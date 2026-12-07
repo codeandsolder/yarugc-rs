@@ -11,6 +11,9 @@ categories = ["game-development", "simulation"]
 readme = "README.md"
 publish = false
 
+[features]
+vegetation-gpu = ["yarugc-engine/vegetation-gpu"]
+
 [dependencies]
 yarugc-engine = { path = "../yarugc-engine" }
 bytemuck = "1.23"
@@ -32,3 +35,19 @@ workspace = true
 [[bin]]
 name = "presentation_capture"
 path = "src/presentation_capture.rs"
+
+[[example]]
+name = "gpu_compaction"
+required-features = ["vegetation-gpu"]
+
+[[example]]
+name = "forest_render"
+required-features = ["vegetation-gpu"]
+
+[[example]]
+name = "foliage_lab"
+required-features = ["vegetation-gpu"]
+
+[[example]]
+name = "procedural_lod"
+required-features = ["vegetation-gpu"]
