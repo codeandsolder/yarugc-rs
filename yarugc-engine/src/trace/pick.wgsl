@@ -10,15 +10,6 @@ struct PickParams {
     padding: u32,
 }
 
-struct Hit {
-    event: Interval,
-    epoch: vec2u,
-    lane_id: u32,
-    clock: u32,
-    found: u32,
-    padding: u32,
-}
-
 @group(2) @binding(0) var<uniform> pick: PickParams;
 @group(2) @binding(1) var<storage, read_write> hit: Hit;
 

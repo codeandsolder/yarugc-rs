@@ -11,7 +11,7 @@ use std::num::NonZeroU32;
 const BLOCKS: u32 = 64;
 const BLOCK_COUNT: usize = BLOCKS as usize;
 const WORKGROUP: u32 = 64;
-pub(super) const BYTES: u64 = ((BLOCK_COUNT + 1) * 16) as u64;
+pub(super) const BYTES: u64 = (16 + BLOCK_COUNT * size_of::<BlockRange>()) as u64;
 pub(in crate::trace) const ARRAY_FEATURES: wgpu::Features = wgpu::Features::BUFFER_BINDING_ARRAY
     .union(wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY)
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
@@ -55,6 +55,9 @@ struct BlockRange {
     count: u32,
     destination: u32,
     group_end: u32,
+    epoch: [u32; 2],
+    lane: u32,
+    padding: u32,
 }
 
 #[derive(Debug)]
@@ -205,6 +208,9 @@ impl Directory {
                     count,
                     destination: destination.start,
                     group_end: groups,
+                    epoch: super::words(draw.location.epoch),
+                    lane: draw.location.lane,
+                    padding: 0,
                 }));
         }
         self.scratch[start..start + 8]

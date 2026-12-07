@@ -127,6 +127,32 @@ pub(super) struct Picker {
     candidates: Vec<usize>,
 }
 
+pub(super) fn hit_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("trace inspection result"),
+        size: size_of::<TraceHit>() as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+pub(super) fn copy_hit(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    result: &wgpu::Buffer,
+) -> RecordedTraceHit {
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("trace inspection staging"),
+        size: result.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_buffer_to_buffer(result, 0, &staging, 0, result.size());
+    RecordedTraceHit { staging }
+}
+
 impl Picker {
     pub(super) fn new(device: &wgpu::Device, geometry: &TraceGeometry) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -158,18 +184,13 @@ impl Picker {
                 "\n",
                 include_str!("../interval_single.wgsl"),
                 "\n",
+                include_str!("../hit.wgsl"),
+                "\n",
                 include_str!("../pick.wgsl")
             ),
             "pick_interval",
         );
-        let result = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("trace inspection result"),
-            size: size_of::<TraceHit>() as u64,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let result = hit_buffer(device);
         Self {
             pipeline,
             layout,
@@ -300,14 +321,7 @@ impl Picker {
                 pass.dispatch_workgroups(1, 1, 1);
             }
         }
-        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("trace inspection staging"),
-            size: self.result.size(),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_buffer_to_buffer(&self.result, 0, &staging, 0, self.result.size());
-        Ok(RecordedTraceHit { staging })
+        Ok(copy_hit(gpu.device, encoder, &self.result))
     }
 }
 

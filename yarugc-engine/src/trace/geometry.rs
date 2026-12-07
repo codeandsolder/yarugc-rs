@@ -4,6 +4,7 @@
 //! GPU-only geometry and label preparation from resident trace records.
 
 pub(super) mod batch;
+mod dense_pick;
 mod pick;
 mod pixels;
 mod prepare;
@@ -693,6 +694,16 @@ impl TraceGeometry {
         encoder: &mut wgpu::CommandEncoder,
         point: [u32; 2],
     ) -> Result<RecordedTraceHit> {
+        if self.ready
+            && !self.draws.is_empty()
+            && let Some(mut prepared) = self.prepared.take()
+        {
+            let result = prepared.encode_dense_pick(gpu, self, encoder, point);
+            self.prepared = Some(prepared);
+            if let Some(hit) = result? {
+                return Ok(hit);
+            }
+        }
         let mut picker = self
             .picker
             .take()

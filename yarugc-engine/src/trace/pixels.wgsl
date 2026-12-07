@@ -29,3 +29,15 @@ fn project_rectangle(bounds: vec4f, color: u32, extent: vec2f) -> PreparedRect {
 fn empty_rectangle() -> PreparedRect {
     return PreparedRect(array<f32, 4>(2.0, 2.0, 2.0, 2.0), 0u);
 }
+
+
+fn pixel_row(grid: PixelGrid, point: vec2u) -> u32 {
+    if point.x < grid.left || point.x - grid.left >= grid.width || point.y < grid.top ||
+        f32(point.y) >= grid.extent.y { return 0xffffffffu; }
+    let relative_y = point.y - grid.top;
+    let height = u32(grid.row_height);
+    let row = relative_y / height;
+    if row >= grid.rows || relative_y % height == 0u ||
+        relative_y % height >= height - 1u { return 0xffffffffu; }
+    return row;
+}
