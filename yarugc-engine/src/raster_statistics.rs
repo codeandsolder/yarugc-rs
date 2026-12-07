@@ -73,19 +73,19 @@ impl RasterStatistics {
     ///
     /// # Errors
     /// Rejects a query index outside the allocated scope count.
-    pub fn measure(
+    pub fn measure<'pass, T>(
         &self,
-        pass: &mut wgpu::RenderPass<'_>,
+        pass: &mut wgpu::RenderPass<'pass>,
         index: u32,
-        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) -> io::Result<()> {
+        draw: impl FnOnce(&mut wgpu::RenderPass<'pass>) -> T,
+    ) -> io::Result<T> {
         if index >= self.count {
             return Err(io::Error::other("raster statistics index out of bounds"));
         }
         pass.begin_pipeline_statistics_query(&self.queries, index);
-        draw(pass);
+        let result = draw(pass);
         pass.end_pipeline_statistics_query();
-        Ok(())
+        Ok(result)
     }
 
     /// Resolve all scopes into a private, submission-tracked snapshot.

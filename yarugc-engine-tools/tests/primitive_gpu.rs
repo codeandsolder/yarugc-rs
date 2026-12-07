@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 use yarugc_engine::{
     device::{AdapterSelection, DeviceRequest, NativeInstance},
+    gpu_work::Recording,
     primitive::{self, PrimitiveCapture, PrimitiveSequence},
+    raster_statistics::{self, RasterStatistics},
     upload::DeviceUploadExt,
 };
 
@@ -84,12 +86,12 @@ fn exact_visible_ids_for_reused_indirect_geometry() -> TestResult {
     let adapter = pollster::block_on(instance.select(
         AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
         None,
-        primitive::FEATURES,
+        primitive::FEATURES | raster_statistics::FEATURES,
     ))?;
     let (device, queue) = pollster::block_on(
         DeviceRequest {
             descriptor: wgpu::DeviceDescriptor {
-                required_features: primitive::FEATURES,
+                required_features: primitive::FEATURES | raster_statistics::FEATURES,
                 required_limits: wgpu::Limits {
                     max_immediate_size: primitive::IMMEDIATE_SIZE,
                     ..Default::default()
@@ -112,20 +114,41 @@ fn exact_visible_ids_for_reused_indirect_geometry() -> TestResult {
         contents: bytemuck::cast_slice(&[3u32, 2, 0, 0, 0, 3, 2, 0, 0, 0]),
         usage: wgpu::BufferUsages::INDIRECT,
     });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let statistics = RasterStatistics::new(&device, 2)?;
     let mut seq = PrimitiveSequence::default();
     {
-        let mut pass = target.begin(&mut encoder);
+        let mut pass = target.begin(recording.encoder());
         pass.set_pipeline(&pipeline);
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-        seq.draw_indirect(&mut pass, 1, &commands, 0, 2)?;
+        statistics.measure(&mut pass, 0, |pass| {
+            seq.draw_indirect(pass, 1, &commands, 0, 2)
+        })??;
         seq.bind(&mut pass, 2)?;
         // A closer triangle exactly occludes the first indirect draw's
         // bottom instance. The other three identities survive unchanged.
-        pass.draw_indexed(0..3, 0, 0..1);
+        statistics.measure(&mut pass, 1, |pass| pass.draw_indexed(0..3, 0, 0..1))?;
     }
-    target.record(&mut encoder);
-    let _ = queue.submit([encoder.finish()]);
+    target.record(recording.encoder());
+    let snapshot = statistics.resolve(&device, &mut recording);
+    recording.submit(&queue);
+    let mut pending = snapshot.begin()?;
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let counters = pending.try_take()?.ok_or("statistics not mapped")?;
+    assert_eq!(counters.len(), 2);
+    assert_eq!(
+        counters[0].clipper_invocations, 4,
+        "two draws, two instances each"
+    );
+    assert_eq!(
+        counters[1].clipper_invocations, 1,
+        "one foreground triangle"
+    );
+    assert!(
+        counters.iter().all(|scope| scope.fragment_invocations > 0),
+        "both scopes execute fragments"
+    );
     let keys = target.read()?.wait(&device, |rows| {
         rows.rows()
             .flat_map(|row| row.as_chunks::<16>().0.iter().map(primitive::decode))
