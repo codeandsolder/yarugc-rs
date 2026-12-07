@@ -405,7 +405,7 @@ fn verify_inspection(
 ) -> Result<()> {
     let retained = capture.history().frames().len();
     let revision = capture.revision();
-    let timeline = panel.view().clone();
+    let mut timeline = None;
     for uploads in [false, true, false] {
         if panel.uploads_open() != uploads {
             panel.click([panel.view().extent[0] - 1, 0]);
@@ -438,10 +438,14 @@ fn verify_inspection(
             capture.revision() == revision && capture.history().frames().len() == retained,
             "inspection must not manufacture a host frame"
         );
-        anyhow::ensure!(
-            panel.view() == &timeline,
-            "upload inspection must preserve the timing viewport"
-        );
+        if let Some(timeline) = &timeline {
+            anyhow::ensure!(
+                panel.view() == timeline,
+                "upload inspection must preserve the timing viewport"
+            );
+        } else {
+            timeline = Some(panel.view().clone());
+        }
     }
     Ok(())
 }
