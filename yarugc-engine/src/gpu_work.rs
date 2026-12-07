@@ -162,7 +162,7 @@ impl Recording {
     }
 
     /// Inspect the recording identity without changing encoded commands.
-    #[must_use]
+    #[must_use = "Use the identity of this recording for resource dependencies"]
     pub const fn submission(&self) -> &Submission {
         &self.submission
     }
