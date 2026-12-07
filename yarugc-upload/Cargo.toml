@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Central GPU host uploads and per-source traffic accounting"
+keywords = ["gpu", "wgpu", "graphics", "telemetry"]
+categories = ["graphics", "rendering", "development-tools::profiling"]
 
 [dependencies]
 anyhow = "1"

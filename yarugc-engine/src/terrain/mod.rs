@@ -128,6 +128,7 @@ fn storage(device: &wgpu::Device, label: &str, contents: &[u8]) -> io::Result<wg
 }
 
 // Concatenate existing producer slices directly into one mapped allocation.
+#[track_caller]
 fn storage_chunks<'a>(
     device: &wgpu::Device,
     label: &str,

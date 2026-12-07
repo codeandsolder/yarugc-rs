@@ -3,7 +3,7 @@
 
 //! Central host-to-GPU upload boundary, shared by the engine and UI.
 //!
-//! Counts supplied host bytes, not measured PCIe traffic or GPU execution.
+//! Counts supplied host bytes, not measured `PCIe` traffic or GPU execution.
 //! Recorded staging counts the host allocation even if its recording is
 //! abandoned. GPU-to-GPU copies and zero-only allocations are not uploads.
 
@@ -159,6 +159,7 @@ pub fn record(source: UploadSource, bytes: u64, label: Option<&str>) {
         let count = counts.entry(source).or_default();
         count.calls = count.calls.saturating_add(1);
         count.bytes = count.bytes.saturating_add(bytes);
+        drop(counts);
     }
     tracing::trace!(target: "yarugc::gpu_upload", source = source.file, line = source.line, column = source.column, path = source.kind.name(), bytes, label = label.unwrap_or(""), "GPU host upload");
 }
@@ -176,6 +177,7 @@ pub fn initialize_at(
 }
 
 /// Encode a host-to-buffer copy inside the caller's command recording.
+///
 /// Unlike a queue write, this cannot overwrite an earlier pass's inputs.
 /// Counts the host staging bytes even if the commands are later discarded.
 #[track_caller]

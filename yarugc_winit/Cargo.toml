@@ -27,7 +27,6 @@ diagnostics = ["dep:yarugc_diagnostics"]
 tracy = ["diagnostics", "dep:tracing-tracy", "yarugc_diagnostics/tracy"]
 
 [dependencies]
-yarugc-upload.workspace = true
 yarugc_widgets.workspace = true
 yarugc_ui_core.workspace = true
 parley = { workspace = true, features = ["system"] }
@@ -60,6 +59,9 @@ wgpu = { workspace = true, features = ["dx12", "vulkan", "gles"] }
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # Metal also integrates with CoreAnimation during macOS window resizing.
 wgpu = { workspace = true, features = ["metal"] }
+
+[dev-dependencies]
+yarugc-upload.workspace = true
 
 [lints]
 workspace = true
