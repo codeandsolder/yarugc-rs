@@ -50,8 +50,9 @@ pub struct WorkBudget {
 }
 
 /// Whether commands that produce a cached GPU resource have been submitted.
+///
 /// Submission is sufficient for later work on the same ordered queue;
-/// actual asynchronous completion remains the responsibility of GpuReceipt.
+/// actual asynchronous completion remains the responsibility of `GpuReceipt`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SubmissionState {
     /// Commands are still being recorded.
