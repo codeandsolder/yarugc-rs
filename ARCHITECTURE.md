@@ -1,97 +1,33 @@
-# ARCHITECTURE
+# YARUGC architecture
 
-This repository holds the source code for the Xilem project and the Masonry project, including their sub-crates.
+The runtime is split by ownership, not by upstream project identity.
 
-- Xilem is a family of high-level GUI frameworks. Xilem apps are written with idiomatic Rust code, with little to no reliance on macros and DSLs.
-    - **`xilem_core`** includes the traits that define Xilem.
-    - **`xilem_masonry`** is the natively compiled framework, built on Masonry.
-    - **`xilem`** is a batteries-included wrapper for `xilem_masonry` using `winit` for platform support.
-    - **`xilem_web`** is the web framework, built on the DOM.
-- Masonry is a foundational framework for building high-level Rust GUI libraries.
-    - **`masonry_core`** includes the base GUI engine.
-    - **`masonry_testing`** includes a harness, helper macros and functions, etc, for testing apps built with Masonry.
-    - **`masonry`** includes a baseline set of widgets and properties, a default theme, unit tests for widgets, and unit tests for `masonry_core`.
-    - **`masonry_winit`** is the winit backend.
+- `yarugc-engine`: simulation, terrain, shared GPU resource residency and scene algorithms. It must remain usable without a UI or native event loop.
+- `yarugc`: host-owned retained UI surfaces, input routing, composition, readouts and settings.
+- `yarugc-profiler`: CPU/GPU trace capture and presentation; capture is independent of the inspection frontend.
+- `yarugc-engine-tools` and `yarugc-inspection-web`: native and WebGPU inspection of the same runtime.
+- `yarugc_ui_core`: retained widget state, layout, event routing and accessibility.
+- `yarugc_widgets`: reusable controls and themes; depends on the retained core.
+- `yarugc_imaging`: GPU backend adapters, separate from widget state and layout.
+- `yarugc_view_core` and `yarugc_views`: declarative view identity and native retained-view implementation.
+- `yarugc_winit` and `yarugc_app`: optional native platform and convenience application layers.
+- `yarugc_dom`: DOM adapter for reactive views; not the WebGPU inspection runtime.
+- `yarugc_ui_testing` and `yarugc_diagnostics`: headless regression harness and opt-in diagnostics.
 
-See [xilem/ARCHITECTURE.md](./xilem/ARCHITECTURE.md) and [masonry/ARCHITECTURE.md](./masonry/ARCHITECTURE.md) for more details on each project.
+Applications use the high-level ownership APIs. For example, the retained UI
+exposes `yarugc::ui`, `yarugc::widgets` and `yarugc::imaging`. Consumers do
+not independently pin these implementation crates. Platform support, the DOM
+adapter, and diagnostics remain opt-in. The tree arena is a small internal
+data-structure dependency.
 
-This repo also holds `tree_arena`, a crate which implements a hierarchical container, which has some properties of a tree (given a mutable reference to a node, you can get disjoint references to its value and children), while allowing `O(1)` (in unsafe mode) access to any element.
+Terrain topology belongs to Planetmap; deterministic placement and procedural
+foliage geometry belong to Proland. They are shared through the engine API
+rather than independently pinned by applications.
 
-```mermaid
-graph TD
-%%   subgraph Masonry
-    masonry[Masonry]
-    masonry_core[Masonry Core]
-%%   end
-    %% subgraph Masonry Drivers
-        masonry_testing[Masonry Testing]
-        masonry_winit[Masonry Winit]
-        masonry_android_view[Masonry Android View]
-    %% end
-%%   subgraph Xilem
-    xilem[Xilem]
-    xilem_masonry[Xilem Masonry]
-    xilem_core[Xilem Core]
-    xilem_web[Xilem Web]
-%%   end
-%%   subgraph Vello
-        vello[Vello]
-        vello_encoding[Vello Encoding]
-        vello_shaders[Vello Shaders]
-        peniko[Peniko]
-%%   end
-%%   subgraph Parley
-    parley[Parley]
-    fontique[Fontique]
-%%   end
-tree_arena[Tree Arena]
-%%   subgraph Font Infrastructure
-    linebender_resource_handle[Linebender Resource Handle]
-    skrifa["Skrifa (Google Fonts)"]
-    swash[Swash]
-    harfrust["HarfRust (HarfBuzz)"]
-%%   end
+## Inherited implementation
 
-color[Color]
-kurbo[Kurbo]
-web_sys["web-sys (wasm-bindgen)"]
-
-wgpu["Wgpu (gfx-rs)"]
-
-fontique --> linebender_resource_handle
-masonry-->masonry_core
-masonry-- (dev) -->masonry_testing
-masonry_testing-->masonry_core
-
-masonry_android_view --> masonry_core
-masonry_winit --> masonry_core
-harfrust --> skrifa
-swash --> skrifa
-parley --> swash
-parley --> harfrust
-parley --> fontique
-
-peniko --> color
-peniko --> kurbo
-
-vello --> vello_shaders
-vello_shaders --> vello_encoding
-vello --> vello_encoding
-vello_encoding --> skrifa
-vello --> wgpu
-
-vello --> peniko
-vello --> linebender_resource_handle
-
-xilem_web --> web_sys
-xilem_web --> xilem_core
-masonry_core -->  vello
-masonry_core -->  parley
-masonry_core -->  tree_arena
-
-xilem_masonry --> xilem_core
-xilem_masonry --> masonry
-
-xilem --> xilem_masonry
-xilem --> masonry_winit
-```
+The UI core and declarative view system originated in Linebender's
+[Xilem/Masonry](https://github.com/linebender/xilem) project. See the retained
+[widget architecture](yarugc_widgets/ARCHITECTURE.md) and
+[reactive view architecture](yarugc_app/ARCHITECTURE.md) for lower-level
+details. The original contributor history and Apache-2.0 license are preserved.

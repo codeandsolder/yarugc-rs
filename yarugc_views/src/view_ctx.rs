@@ -1,0 +1,157 @@
+// Copyright 2025 the Xilem Authors
+// SPDX-License-Identifier: Apache-2.0
+
+use std::any::TypeId;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use yarugc_widgets::core::{FromDynWidget, Property, Widget, WidgetId};
+
+use crate::Pod;
+use crate::core::{Environment, RawProxy, ViewId, ViewPathTracker};
+
+/// A context type passed to various methods of Xilem traits.
+pub struct ViewCtx {
+    /// The map from a widgets id to its position in the View tree.
+    ///
+    /// This includes only the widgets which might send actions
+    widget_map: HashMap<WidgetId, Vec<ViewId>>,
+    id_path: Vec<ViewId>,
+    proxy: Arc<dyn RawProxy>,
+    props_changed: HashSet<(WidgetId, TypeId)>,
+    transforms_changed: HashSet<WidgetId>,
+    environment: Environment,
+}
+
+impl std::fmt::Debug for ViewCtx {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ViewCtx")
+            .field("action_sources", &self.widget_map.len())
+            .field("id_path", &self.id_path)
+            .field("changed_properties", &self.props_changed.len())
+            .field("changed_transforms", &self.transforms_changed.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ViewPathTracker for ViewCtx {
+    fn push_id(&mut self, id: ViewId) {
+        self.id_path.push(id);
+    }
+
+    fn pop_id(&mut self) {
+        self.id_path.pop();
+    }
+
+    fn view_path(&mut self) -> &[ViewId] {
+        &self.id_path
+    }
+
+    fn environment(&mut self) -> &mut Environment {
+        &mut self.environment
+    }
+}
+
+impl ViewCtx {
+    /// Returns the list of ids of [`WidgetView`](crate::WidgetView)s that must be traversed to get the widget with the given id.
+    ///
+    /// Only applies to widgets on which [`Self::record_action_source`] was called.
+    #[must_use = "Use the returned value."]
+    pub fn get_id_path(&self, widget_id: WidgetId) -> Option<&Vec<ViewId>> {
+        self.widget_map.get(&widget_id)
+    }
+
+    /// Helper method which passes through the returned `Pod` and passes its id to [`Self::record_action_source`].
+    pub fn with_action_widget<W: Widget + FromDynWidget + ?Sized>(
+        &mut self,
+        value: Pod<W>,
+    ) -> Pod<W> {
+        self.record_action_source(value.new_widget.id());
+        value
+    }
+
+    /// Records that the actions from the widget `id` should be routed to this view.
+    pub fn record_action_source(&mut self, id: WidgetId) {
+        let path = self.id_path.clone();
+        self.widget_map.insert(id, path);
+    }
+
+    /// Removes this widget's id path from the routing map.
+    pub fn teardown_action_source(&mut self, widget: WidgetId) {
+        self.widget_map.remove(&widget);
+    }
+
+    // Drop routing entries for a removed subtree, including any orphaned widget.
+    pub(crate) fn remove_action_sources_under_current_path(&mut self) {
+        self.widget_map
+            .retain(|_, path| !path.starts_with(&self.id_path));
+    }
+
+    /// Marks the property `P` of the widget with the given id as changed.
+    ///
+    /// This is used to avoid bugs when multiple `Prop` views are stacked on the same widget.
+    ///
+    /// This should be reset at the end of each rebuild.
+    pub fn mark_prop_changed<P: Property>(&mut self, id: WidgetId) {
+        self.props_changed.insert((id, TypeId::of::<P>()));
+    }
+
+    /// Marks the transform of the widget with the given id as changed.
+    ///
+    /// This is used to avoid bugs when multiple `Transformed` views are stacked on the same widget.
+    ///
+    /// This should be reset at the end of each rebuild.
+    pub fn mark_transform_changed(&mut self, id: WidgetId) {
+        self.transforms_changed.insert(id);
+    }
+
+    /// Checks if the property `P` of the widget with the given id has changed during this rebuild.
+    ///
+    /// This is used to avoid bugs when multiple `Prop` views are stacked on the same widget.
+    #[must_use = "Use the returned value."]
+    pub fn prop_has_changed<P: Property>(&self, id: WidgetId) -> bool {
+        self.props_changed.contains(&(id, TypeId::of::<P>()))
+    }
+
+    /// Checks if the transform of the widget with the given id has changed during this rebuild.
+    ///
+    /// This is used to avoid bugs when multiple `Transformed` views are stacked on the same widget.
+    #[must_use = "Use the returned value."]
+    pub fn transform_has_changed(&self, id: WidgetId) -> bool {
+        self.transforms_changed.contains(&id)
+    }
+
+    /// Resets the changed properties for all widgets.
+    ///
+    /// This should be called at the start of each rebuild.
+    pub fn reset_changed_props(&mut self) {
+        self.props_changed.clear();
+    }
+
+    /// Resets the changed transforms for all widgets.
+    ///
+    /// This should be called at the start of each rebuild.
+    pub fn reset_changed_transforms(&mut self) {
+        self.transforms_changed.clear();
+    }
+
+    /// Returns an event queue to which [`SendMessage`](crate::core::SendMessage)s can be submitted.
+    #[must_use = "Use the returned value."]
+    pub fn proxy(&self) -> Arc<dyn RawProxy + 'static> {
+        self.proxy.clone()
+    }
+
+    /// Creates a new `ViewCtx` for rebuilding the widget tree.
+    ///
+    /// You almost never need to call this method unless you're building your own framework.
+    pub fn new(proxy: Arc<dyn RawProxy>) -> Self {
+        Self {
+            widget_map: HashMap::default(),
+            id_path: Vec::new(),
+            proxy,
+            props_changed: HashSet::default(),
+            transforms_changed: HashSet::default(),
+            environment: Environment::new(),
+        }
+    }
+}

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::Placement;
-use masonry_core::kurbo::Rect;
 use wgpu::util::DeviceExt;
+use yarugc_ui_core::kurbo::Rect;
 
-use masonry_imaging::AlphaMode;
+use yarugc_imaging::AlphaMode;
 
 /// Persistent RGBA8 content, in physical pixels.
 #[derive(Debug)]

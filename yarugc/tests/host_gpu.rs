@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
-use masonry::widgets::SizedBox;
-use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
-use masonry_core::core::{DefaultProperties, NewWidget};
-use masonry_core::dpi::PhysicalSize;
-use masonry_imaging::texture_render::{Backend, Renderer};
 use yarugc::{AlphaMode, CachedWindow, CompositionError, Compositor, Layer, Refresh};
+use yarugc_imaging::texture_render::{Backend, Renderer};
+use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
+use yarugc_ui_core::core::{DefaultProperties, NewWidget};
+use yarugc_ui_core::dpi::PhysicalSize;
+use yarugc_widgets::widgets::SizedBox;
 
 #[path = "support/host_contract.rs"]
 mod host_contract;
@@ -27,29 +27,34 @@ fn shared_composited_window_input() {
 
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
-fn cached_window_and_dynamic_layer_on_host_device() {
+fn cached_window_and_dynamic_layer_on_host_device() -> host_contract::TestResult {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    pollster::block_on(host_contract::exercise(&adapter, &device, &queue));
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    pollster::block_on(host_contract::exercise(&adapter, &device, &queue))
 }
 
 #[cfg(feature = "readouts")]
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
-fn gpu_positioned_text_runs() {
+fn gpu_positioned_text_runs() -> host_contract::TestResult {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    pollster::block_on(host_contract::exercise_text_runs(&device, &queue));
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    pollster::block_on(host_contract::exercise_text_runs(&device, &queue))
 }
 
 #[cfg(feature = "readouts")]
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
-fn fixed_readouts_share_one_dynamic_layer() {
+fn fixed_readouts_share_one_dynamic_layer() -> host_contract::TestResult {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let timestamp_features =
         wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
     // Software adapters exercise the same rendering assertions, but their
@@ -63,27 +68,31 @@ fn fixed_readouts_share_one_dynamic_layer() {
             wgpu::Features::empty()
         },
         ..Default::default()
-    }))
-    .unwrap();
+    }))?;
     eprintln!("readout adapter: {:?}", adapter.get_info());
     pollster::block_on(host_contract::exercise_readouts(
         &adapter,
         &device,
         &queue,
         timestamps_available,
-    ));
+    ))
 }
 
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn composition_rejects_foreign_device_before_encoding() {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let foreign_adapter =
-        pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
     let (foreign, _) =
-        pollster::block_on(foreign_adapter.request_device(&Default::default())).unwrap();
+        pollster::block_on(foreign_adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .unwrap();
     let compositor = Compositor::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let other = Compositor::new(&foreign, wgpu::TextureFormat::Rgba8Unorm);
     let target = compositor
@@ -100,7 +109,7 @@ fn composition_rejects_foreign_device_before_encoding() {
     let filled = other.prepare(EXTENT, &[layer]).unwrap();
     let empty = other.prepare(EXTENT, &[]).unwrap();
     let local = compositor.prepare(EXTENT, &[]).unwrap();
-    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -129,8 +138,8 @@ fn composition_rejects_foreign_device_before_encoding() {
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn content_window_refresh_uses_post_rewrite_extent() {
-    use masonry_core::core::WidgetMut;
-    use masonry_core::layout::Length;
+    use yarugc_ui_core::core::WidgetMut;
+    use yarugc_ui_core::layout::Length;
 
     fn defer_resize(mut widget: WidgetMut<'_, SizedBox>, remaining: u32, side: Length) {
         if remaining == 0 {
@@ -143,8 +152,11 @@ fn content_window_refresh_uses_post_rewrite_extent() {
     }
 
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .unwrap();
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let compositor = Compositor::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut renderer = Renderer::new(Backend::Vello).unwrap();
     let mut window = CachedWindow::new(
@@ -152,7 +164,7 @@ fn content_window_refresh_uses_post_rewrite_extent() {
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
             diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
+            font_context: yarugc_ui_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::Content,
             size: PhysicalSize::new(0, 0),
             scale_factor: 1.0,

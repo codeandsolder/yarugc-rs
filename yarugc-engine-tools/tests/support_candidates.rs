@@ -3,13 +3,13 @@
 
 //! CPU broad-phase comparison using adaptive cube-sphere viewpoint cuts.
 
-use planetmap::{Chunk, cache::viewpoint_refinement, cubemap::Face};
 use std::{
     error::Error,
     hint::black_box,
     io,
     time::{Duration, Instant},
 };
+use yarugc_engine::planetmap::{Chunk, cache::viewpoint_refinement, cubemap::Face};
 use yarugc_engine::terrain::support::SupportCandidates;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -138,7 +138,7 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
         return Err(io::Error::other("benchmark candidate counts differ from reference").into());
     }
     println!(
-        "SUPPORT_CANDIDATES clearance_m={clearance_m} depth={depth} patches={} queries={} original_ms={:.3} linear_build_ms={:.3} linear_ms={:.3} cached_build_ms={:.3} cached_ms={:.3} candidates={} conservative_extra={extra}",
+        "SUPPORT_CANDIDATES clearance_m={clearance_m} depth={depth} patches={} queries={} original_ms={:.3} linear_build_ms={:.3} linear_ms={:.3} cached_build_ms={:.3} cached_ms={:.3} candidates={cached_count} conservative_extra={extra}",
         chunks.len(),
         directions.len() * ROUNDS,
         original.as_secs_f64() * 1000.0,
@@ -146,7 +146,6 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
         linear.as_secs_f64() * 1000.0,
         cached_build.as_secs_f64() * 1000.0,
         cached.as_secs_f64() * 1000.0,
-        cached_count,
     );
     Ok(())
 }

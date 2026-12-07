@@ -14,14 +14,14 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use masonry_core::kurbo::Rect;
-use masonry_imaging::{OutlineGlyphStyle, PreparedOutlineGlyphs, texture_render::Renderer};
 use peniko::FontData;
 use skrifa::{
     FontRef, MetadataProvider,
     instance::{LocationRef, NormalizedCoord, Size},
 };
 use wgpu::util::DeviceExt;
+use yarugc_imaging::{OutlineGlyphStyle, PreparedOutlineGlyphs, texture_render::Renderer};
+use yarugc_ui_core::kurbo::Rect;
 
 use crate::geometry::SubrectMesh;
 use crate::{AlphaMode, Compositor, SlotGeometry, Surface};
@@ -78,6 +78,31 @@ impl std::fmt::Display for ReadoutError {
 }
 
 impl std::error::Error for ReadoutError {}
+
+// Both generated glyphs and GPU-positioned runs use the same physical-pixel
+// to clip-space transform and fixed-cell dimensions in positioned_cell.
+#[derive(Clone, Copy, Debug)]
+struct TextViewport {
+    scale_cell: [f32; 4],
+    extent: [f32; 2],
+}
+
+impl TextViewport {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "The shared glyph shader consumes physical coordinates as f32."
+    )]
+    fn new(extent: [u32; 2], cell: [f32; 2]) -> Result<Self, ReadoutError> {
+        if extent.contains(&0) || cell.into_iter().any(|v| !v.is_finite() || v <= 0.0) {
+            return Err(ReadoutError::InvalidExtent);
+        }
+        let extent = extent.map(|value| value as f32);
+        Ok(Self {
+            scale_cell: [2.0 / extent[0], -2.0 / extent[1], cell[0], cell[1]],
+            extent,
+        })
+    }
+}
 
 /// Fixed-cell font policy, independent of geometry and current text.
 #[derive(Clone, Copy, Debug)]
@@ -892,6 +917,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_viewport_preserves_shared_glyph_coordinate_mapping() -> Result<(), ReadoutError> {
+        let view = TextViewport::new([512, 256], [12.5, 24.0])?;
+        assert_eq!(view.extent, [512.0, 256.0]);
+        assert_eq!(view.scale_cell, [1.0 / 256.0, -1.0 / 128.0, 12.5, 24.0]);
+        let [sx, sy, _, _] = view.scale_cell;
+        assert_eq!(
+            [512.0_f32.mul_add(sx, -1.0), 256.0_f32.mul_add(sy, 1.0)],
+            [1.0, -1.0]
+        );
+        for extent in [[0, 256], [512, 0], [0, 0]] {
+            assert!(TextViewport::new(extent, [12.5, 24.0]).is_err());
+        }
+        for cell in [
+            [0.0, 24.0],
+            [12.5, -1.0],
+            [f32::NAN, 24.0],
+            [12.5, f32::INFINITY],
+        ] {
+            assert!(TextViewport::new([512, 256], cell).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn ink_envelope_contains_every_glyph_with_guard_and_cell_clipping() {
         let glyph = |width: f32, height: f32, x: f32, y: f32| {
             [
@@ -964,7 +1013,7 @@ mod tests {
     fn preflight_deduplicates_and_maps_only_requested_glyphs() {
         let font = FontData::new(
             peniko::Blob::new(Arc::new(include_bytes!(
-                "../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf"
+                "../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf"
             ))),
             0,
         );

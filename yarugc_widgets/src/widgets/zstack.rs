@@ -1,0 +1,399 @@
+// Copyright 2024 the Xilem Authors
+// SPDX-License-Identifier: Apache-2.0
+
+use accesskit::{Node, Role};
+use include_doc_path::include_doc_path;
+use tracing::trace_span;
+
+use crate::core::{
+    AccessCtx, ChildrenIds, CollectionWidget, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
+    PropertiesRef, RegisterCtx, Widget, WidgetId, WidgetMut, WidgetPod,
+};
+use crate::imaging::Painter;
+use crate::kurbo::{Axis, Rect, Size};
+use crate::layout::{LayoutSize, LenReq, Length, SizeDef, UnitPoint};
+
+#[derive(Debug)]
+struct Child {
+    widget: WidgetPod<dyn Widget>,
+    alignment: ChildAlignment,
+}
+
+/// An option specifying how a child widget is aligned within a [`ZStack`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChildAlignment {
+    /// Specifies that the child should use the global alignment as specified by the parent [`ZStack`] widget.
+    ParentAligned,
+    /// Specifies that the child should override the global alignment specified by the parent [`ZStack`] widget.
+    SelfAligned(UnitPoint),
+}
+
+impl From<UnitPoint> for ChildAlignment {
+    fn from(value: UnitPoint) -> Self {
+        Self::SelfAligned(value)
+    }
+}
+
+impl Child {
+    fn new(widget: WidgetPod<dyn Widget>, alignment: ChildAlignment) -> Self {
+        Self { widget, alignment }
+    }
+
+    const fn update_alignment(&mut self, alignment: ChildAlignment) {
+        self.alignment = alignment;
+    }
+}
+
+/// A widget container that lays the child widgets on top of each other.
+///
+/// The alignment of how the children are placed can be specified globally using [`with_alignment`][Self::with_alignment].
+/// Each child can additionally override the global alignment using [`ChildAlignment::SelfAligned`].
+///
+#[doc = concat!(
+    "![Red foreground widget on top of blue background widget](",
+    include_doc_path!("screenshots/zstack_alignment_default.png"),
+    ")",
+)]
+#[derive(Debug)]
+pub struct ZStack {
+    children: Vec<Child>,
+    alignment: UnitPoint,
+}
+
+// --- MARK: DEFAULT
+impl Default for ZStack {
+    fn default() -> Self {
+        Self {
+            children: Vec::default(),
+            alignment: UnitPoint::CENTER,
+        }
+    }
+}
+
+// --- MARK: BUILDERS
+impl ZStack {
+    /// Constructs a new empty `ZStack` widget.
+    #[must_use = "Use the returned value."]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Changes the alignment of the children.
+    #[must_use = "Use the configured value."]
+    pub fn with_alignment(mut self, alignment: impl Into<UnitPoint>) -> Self {
+        self.alignment = alignment.into();
+        self
+    }
+
+    /// Appends a child widget to the `ZStack`.
+    #[must_use = "Use the configured value."]
+    pub fn with(
+        mut self,
+        child: NewWidget<impl Widget + ?Sized>,
+        alignment: impl Into<ChildAlignment>,
+    ) -> Self {
+        let child = Child::new(child.erased().into_pod(), alignment.into());
+        self.children.push(child);
+        self
+    }
+}
+
+// --- MARK: WIDGETMUT
+impl ZStack {
+    /// Changes the alignment of the `ZStack`.
+    ///
+    /// See also [`with_alignment`][Self::with_alignment].
+    pub fn set_alignment(this: &mut WidgetMut<'_, Self>, alignment: impl Into<UnitPoint>) {
+        this.widget.alignment = alignment.into();
+        this.ctx.request_layout();
+    }
+}
+
+// --- MARK: COLLECTIONWIDGET
+impl CollectionWidget<ChildAlignment> for ZStack {
+    collection_accessors!(child => child.widget.id());
+
+    /// Appends a child widget to the collection.
+    fn add(
+        this: &mut WidgetMut<'_, Self>,
+        child: NewWidget<impl Widget + ?Sized>,
+        params: impl Into<ChildAlignment>,
+    ) {
+        let child = Child::new(child.erased().into_pod(), params.into());
+        this.widget.children.push(child);
+        this.ctx.children_changed();
+    }
+
+    /// Inserts a child widget at the given index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `idx` is larger than the number of children.
+    fn insert(
+        this: &mut WidgetMut<'_, Self>,
+        idx: usize,
+        child: NewWidget<impl Widget + ?Sized>,
+        params: impl Into<ChildAlignment>,
+    ) -> Result<(), crate::core::CollectionError> {
+        crate::check_insert_slot(idx, this.widget.children.len())?;
+        let child = Child::new(child.erased().into_pod(), params.into());
+        this.widget.children.insert(idx, child);
+        this.ctx.children_changed();
+        Ok(())
+    }
+
+    /// Replaces the child widget at the given index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `idx` is out of bounds.
+    fn set(
+        this: &mut WidgetMut<'_, Self>,
+        idx: usize,
+        child: NewWidget<impl Widget + ?Sized>,
+        params: impl Into<ChildAlignment>,
+    ) -> Result<(), crate::core::CollectionError> {
+        crate::check_slot(idx, this.widget.children.len())?;
+        let child = Child::new(child.erased().into_pod(), params.into());
+        let old_child = std::mem::replace(&mut this.widget.children[idx], child);
+        this.ctx.remove_child(old_child.widget);
+        Ok(())
+    }
+
+    /// Sets the child alignment at the given index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `idx` is out of bounds.
+    fn set_params(
+        this: &mut WidgetMut<'_, Self>,
+        idx: usize,
+        params: impl Into<ChildAlignment>,
+    ) -> Result<(), crate::core::CollectionError> {
+        crate::check_slot(idx, this.widget.children.len())?;
+        let child = &mut this.widget.children[idx];
+        child.update_alignment(params.into());
+        this.ctx.request_layout();
+        Ok(())
+    }
+
+    /// Swaps the index of two children.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `a` or `b` are out of bounds.
+    fn swap(
+        this: &mut WidgetMut<'_, Self>,
+        a: usize,
+        b: usize,
+    ) -> Result<(), crate::core::CollectionError> {
+        crate::swap_slots(&mut this.widget.children, a, b)?;
+        this.ctx.children_changed();
+        Ok(())
+    }
+
+    /// Removes the child at the given index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `idx` is out of bounds.
+    fn remove(
+        this: &mut WidgetMut<'_, Self>,
+        idx: usize,
+    ) -> Result<(), crate::core::CollectionError> {
+        crate::check_slot(idx, this.widget.children.len())?;
+        let child = this.widget.children.remove(idx);
+        this.ctx.remove_child(child.widget);
+        Ok(())
+    }
+
+    /// Removes all children.
+    fn clear(this: &mut WidgetMut<'_, Self>) {
+        for child in this.widget.children.drain(..) {
+            this.ctx.remove_child(child.widget);
+        }
+    }
+}
+
+// --- MARK: IMPL WIDGET
+impl Widget for ZStack {
+    type Action = NoAction;
+
+    fn measure(
+        &mut self,
+        ctx: &mut MeasureCtx<'_>,
+        _props: &PropertiesRef<'_>,
+        axis: Axis,
+        len_req: LenReq,
+        cross_length: Option<Length>,
+    ) -> Length {
+        let auto_length = len_req.into();
+        let context_size = LayoutSize::maybe(axis.cross(), cross_length);
+
+        let mut length = Length::ZERO;
+        for child in &mut self.children {
+            let child_length =
+                ctx.compute_length(&child.widget, auto_length, context_size, axis, cross_length);
+            length = length.max(child_length);
+        }
+
+        length
+    }
+
+    fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, size: Size) {
+        let context_size = size.into();
+        let auto_size = SizeDef::fit(size);
+        let mut min_baseline = f64::INFINITY;
+        let mut max_baseline = f64::NEG_INFINITY;
+        for child in &mut self.children {
+            let child_size = ctx.compute_size(&child.widget, auto_size, context_size);
+            ctx.run_layout(&child.widget, child_size);
+
+            let child_alignment = match child.alignment {
+                ChildAlignment::SelfAligned(alignment) => alignment,
+                ChildAlignment::ParentAligned => self.alignment,
+            };
+
+            let extra_width = size.width - child_size.width;
+            let extra_height = size.height - child_size.height;
+            let child_origin =
+                child_alignment.resolve(Rect::new(0., 0., extra_width, extra_height));
+            ctx.place_child(&child.widget, child_origin);
+
+            if let Some(placement) = ctx.child_placement(&child.widget) {
+                let (first, last) = placement.parent_baselines();
+                min_baseline = min_baseline.min(first);
+                max_baseline = max_baseline.max(last);
+            }
+        }
+        if min_baseline.is_finite() && max_baseline.is_finite() {
+            ctx.set_baselines(min_baseline, max_baseline);
+        } else {
+            ctx.clear_baselines();
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _ctx: &mut PaintCtx<'_>,
+        _props: &PropertiesRef<'_>,
+        _painter: &mut Painter<'_>,
+    ) {
+    }
+
+    fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
+        for child in self.children.iter_mut().map(|x| &mut x.widget) {
+            ctx.register_child(child);
+        }
+    }
+
+    fn children_ids(&self) -> ChildrenIds {
+        self.children
+            .iter()
+            .map(|child| &child.widget)
+            .map(WidgetPod::id)
+            .collect()
+    }
+
+    fn accessibility_role(&self) -> Role {
+        Role::GenericContainer
+    }
+
+    fn accessibility(
+        &mut self,
+        _ctx: &mut AccessCtx<'_>,
+        _props: &PropertiesRef<'_>,
+        _node: &mut Node,
+    ) {
+    }
+
+    fn make_trace_span(&self, id: WidgetId) -> tracing::Span {
+        trace_span!("ZStack", id = id.trace())
+    }
+}
+
+// --- MARK: TESTS
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::PropertySet;
+    use crate::layout::AsUnit;
+    use crate::peniko::color::palette;
+    use crate::properties::{Background, BorderColor, BorderWidth};
+    use crate::testing::{TestHarness, assert_render_snapshot};
+    use crate::theme::test_property_set;
+    use crate::widgets::{Label, SizedBox};
+
+    #[test]
+    fn zstack_alignments_parent_aligned() {
+        let mut bg_props = PropertySet::new();
+        bg_props.insert(Background::Color(palette::css::BLUE));
+        bg_props.insert(BorderColor::new(palette::css::TEAL));
+        bg_props.insert(BorderWidth::all(2.px()));
+
+        let mut fg_props = PropertySet::new();
+        fg_props.insert(Background::Color(palette::css::RED));
+        fg_props.insert(BorderColor::new(palette::css::PINK));
+        fg_props.insert(BorderWidth::all(2.px()));
+
+        let widget = ZStack::new()
+            .with(
+                NewWidget::new(
+                    SizedBox::new(Label::new("Background").prepare())
+                        .width(200.px())
+                        .height(100.px()),
+                )
+                .with_props(bg_props),
+                ChildAlignment::ParentAligned,
+            )
+            .with(
+                NewWidget::new(SizedBox::new(Label::new("Foreground").prepare()))
+                    .with_props(fg_props),
+                ChildAlignment::ParentAligned,
+            )
+            .prepare();
+
+        let mut harness = TestHarness::create(test_property_set(), widget);
+        assert_render_snapshot!(harness, "zstack_alignment_default");
+
+        let all_cases = [
+            (UnitPoint::TOP_LEFT, "top_left"),
+            (UnitPoint::TOP, "top_center"),
+            (UnitPoint::TOP_RIGHT, "top_right"),
+            (UnitPoint::LEFT, "center_left"),
+            (UnitPoint::CENTER, "center_center"),
+            (UnitPoint::RIGHT, "center_right"),
+            (UnitPoint::BOTTOM_LEFT, "bottom_left"),
+            (UnitPoint::BOTTOM, "bottom_center"),
+            (UnitPoint::BOTTOM_RIGHT, "bottom_right"),
+            (UnitPoint::new(0.2, 1.0), "bottom_leftish"),
+        ];
+
+        for (align, name) in all_cases {
+            harness
+                .edit_root_widget(|mut zstack| {
+                    ZStack::set_alignment(&mut zstack, align);
+                })
+                .unwrap();
+            assert_render_snapshot!(harness, &format!("zstack_alignment_{name}"));
+        }
+    }
+
+    #[test]
+    fn zstack_alignments_self_aligned() {
+        let widget = ZStack::new()
+            .with_alignment(UnitPoint::CENTER)
+            .with(
+                Label::new("ParentAligned").prepare(),
+                ChildAlignment::ParentAligned,
+            )
+            .with(Label::new("TopLeft").prepare(), UnitPoint::TOP_LEFT)
+            .with(Label::new("TopRight").prepare(), UnitPoint::TOP_RIGHT)
+            .with(Label::new("BottomLeft").prepare(), UnitPoint::BOTTOM_LEFT)
+            .with(Label::new("BottomRight").prepare(), UnitPoint::BOTTOM_RIGHT)
+            .prepare();
+
+        let mut harness = TestHarness::create(test_property_set(), widget);
+        assert_render_snapshot!(harness, "zstack_alignments_self_aligned");
+    }
+}

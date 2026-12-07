@@ -3,11 +3,11 @@
 
 //! GPU-positioned fixed-cell text runs sharing the retained readout atlas.
 
-use super::{GlyphMap, ReadoutError, ReadoutRenderer};
+use super::{GlyphMap, ReadoutError, ReadoutRenderer, TextViewport};
 use bytemuck::Zeroable;
-use masonry_imaging::PreparedOutlineGlyphs;
 use std::{collections::HashMap, sync::Arc};
 use wgpu::util::DeviceExt;
+use yarugc_imaging::PreparedOutlineGlyphs;
 
 // A bounded cache for stable technical labels. Dynamic status strings are
 // streamed separately; neither can evict a run referenced by the current draw.
@@ -466,10 +466,6 @@ impl TextRunBatch {
     ///
     /// # Errors
     /// Reports unsupported extents or buffer limits.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels are GPU f32 coordinates."
-    )]
     pub fn prepare(&mut self) -> Result<(), ReadoutError> {
         if self.extent.contains(&0) {
             return Err(ReadoutError::InvalidExtent);
@@ -483,15 +479,10 @@ impl TextRunBatch {
             self.ids
                 .capacity(&self.device, &self.store.resident, &self.store.transient)?;
         if self.uploaded_view != (self.extent, count, resident_cells) {
-            let extent = self.extent.map(|v| v as f32);
+            let view = TextViewport::new(self.extent, self.cell)?;
             let viewport = Viewport {
-                scale_cell: [
-                    2.0 / extent[0],
-                    -2.0 / extent[1],
-                    self.cell[0],
-                    self.cell[1],
-                ],
-                extent,
+                scale_cell: view.scale_cell,
+                extent: view.extent,
                 runs: count,
                 resident_cells,
             };

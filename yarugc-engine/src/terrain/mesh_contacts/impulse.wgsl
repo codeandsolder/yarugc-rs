@@ -18,7 +18,7 @@ struct Impact {
 @group(0) @binding(3) var<storage,read_write> raw:array<Impact>;
 @group(0) @binding(4) var<storage,read> offsets:array<u32>;
 @group(0) @binding(5) var<storage,read> adjacency:array<u32>;
-@group(0) @binding(6) var<storage,read_write> output_bodies:array<Body>;
+@group(0) @binding(6) var<storage,read_write> authoritative:array<Body>;
 @group(0) @binding(7) var<storage,read_write> applied:array<Impact>;
 
 @group(0) @binding(8) var<storage,read> instances:array<MeshInstance>;
@@ -107,8 +107,11 @@ fn degree(body:u32)->u32{
 @compute @workgroup_size(64)
 fn gather_impulses(@builtin(global_invocation_id) id:vec3<u32>){
     let i=id.x;
-    if i>=arrayLength(&bodies){return;}
-    let body=bodies[i];
+    if i>=arrayLength(&authoritative){return;}
+    // Prediction has completed before this dispatch. Each invocation owns
+    // exactly one body, and all cross-body reads below are of immutable
+    // adjacency and predicted impulses, never another body's state.
+    let body=authoritative[i];
     var impulse=vec3<f32>(0.0);
     var torque=vec3<f32>(0.0);
     let own_degree=degree(i);
@@ -128,5 +131,11 @@ fn gather_impulses(@builtin(global_invocation_id) id:vec3<u32>){
         // One writer per event. The immutable raw array is never mutated.
         if i==pair.x{applied[j]=event;}
     }
-    output_bodies[i]=apply_pair_effect(body,impulse,torque,vec3<f32>(0.0));
+    // No position correction in this solver. Preserve every other field,
+    // including signed zero and unchanged metadata, without a second body
+    // allocation or a GPU-to-GPU copy.
+    if own_degree!=0u{
+        authoritative[i].velocity=vec4<f32>(body.velocity.xyz+impulse*body.position.w,body.velocity.w);
+        authoritative[i].angular=vec4<f32>(body.angular.xyz+inverse_world_inertia(body,torque),body.angular.w);
+    }
 }

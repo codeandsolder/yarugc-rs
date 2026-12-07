@@ -1,0 +1,40 @@
+[package]
+name = "yarugc_imaging"
+version.workspace = true # We mimic Xilem's version
+description = "Backend adapters for rendering Masonry retained imaging scenes."
+keywords = ["gui", "ui", "toolkit"]
+categories = ["gui", "internationalization", "accessibility"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[package.metadata.docs.rs]
+all-features = true
+# There are no platform specific docs.
+default-target = "x86_64-unknown-linux-gnu"
+targets = []
+
+[features]
+default = []
+imaging_vello = ["dep:imaging_vello"]
+imaging_vello_hybrid = ["dep:imaging_vello_hybrid"]
+imaging_skia = ["dep:imaging_skia"]
+
+[dependencies]
+yarugc_ui_core.workspace = true
+imaging_wgpu.workspace = true
+thiserror = "2.0.18"
+imaging_vello = { workspace = true, optional = true }
+imaging_vello_hybrid = { workspace = true, optional = true }
+wgpu.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+imaging_skia = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["webgpu"] }
+
+[lints]
+workspace = true

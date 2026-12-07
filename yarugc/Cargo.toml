@@ -12,21 +12,35 @@ readme = "README.md"
 
 [features]
 default = []
-readouts = ["dep:skrifa", "masonry_imaging/imaging_vello_hybrid"]
+imaging_vello = ["yarugc_imaging/imaging_vello"]
+readouts = ["dep:num-traits", "dep:skrifa", "yarugc_imaging/imaging_vello_hybrid"]
+settings = [
+    "dep:num-traits",
+    "dep:yarugc_views",
+    "dep:serde",
+    "dep:keyboard-types",
+    "dep:yarugc_widgets",
+]
 
 [dependencies]
+num-traits = { workspace = true, optional = true }
+thiserror = "2.0.18"
 bytemuck = { version = "1.25.0", features = ["derive"] }
-masonry_core.workspace = true
-masonry_imaging.workspace = true
+yarugc_widgets = { workspace = true, optional = true }
+yarugc_ui_core.workspace = true
+yarugc_imaging.workspace = true
 wgpu.workspace = true
 peniko.workspace = true
+yarugc_views = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+keyboard-types = { version = "0.8", features = ["serde"], optional = true }
 
 skrifa = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-channel = "0.3.34"
-masonry_imaging = { workspace = true, features = ["imaging_vello", "imaging_vello_hybrid"] }
-masonry.workspace = true
+yarugc_imaging = { workspace = true, features = ["imaging_vello", "imaging_vello_hybrid"] }
+yarugc_widgets.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles", "parking_lot"] }

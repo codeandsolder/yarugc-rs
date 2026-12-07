@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use anyhow::{Context, Result};
+use num_traits::ToPrimitive;
 use peniko::FontData;
 use std::{
     cell::Ref,
@@ -11,8 +12,7 @@ use std::{
     time::Duration,
 };
 use yarugc::{
-    GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch,
-    masonry_imaging::texture_render::Renderer,
+    GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch, imaging::texture_render::Renderer,
 };
 use yarugc_engine::{
     gpu_work::GpuContext,
@@ -27,7 +27,7 @@ use yarugc_engine::{
 
 use crate::{
     chrome::Chrome,
-    view::{LaneKey, LaneLayout, TraceView, duration},
+    view::{LaneKey, LaneLayout, ScreenRect, TraceView, duration},
 };
 
 const WHITE: [u8; 4] = [231, 238, 247, 255];
@@ -219,20 +219,16 @@ impl ProfilerPanel {
     }
 
     /// Change the viewport dimensions, in physical pixels.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "The validated positive glyph cell size determines physical pixel spacing."
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "The validated positive glyph cell size determines physical pixel spacing."
-    )]
     pub fn resize(&mut self, extent: [u32; 2]) {
         if self.view.extent != extent {
             self.invalidate_inspection();
         }
         self.view.extent = extent;
-        self.view.row_height = (self.text.cell_size()[1].ceil() as u32)
+        self.hover(self.cursor);
+        self.view.row_height = self.text.cell_size()[1]
+            .ceil()
+            .to_u32()
+            .unwrap_or(u32::MAX)
             .saturating_add(6)
             .max(20);
         self.view.header_height = self.view.row_height.saturating_mul(4);
@@ -437,6 +433,7 @@ impl ProfilerPanel {
 
     /// Set hover location in physical pixels.
     pub fn hover(&mut self, cursor: Option<[u32; 2]>) {
+        let cursor = cursor.filter(|&point| self.view.contains(point));
         if self.cursor != cursor {
             self.hover_hit = None;
             self.last_pick = None;
@@ -526,13 +523,12 @@ impl ProfilerPanel {
 
     /// Click a lane header or request targeted GPU event inspection.
     pub fn click(&mut self, point: [u32; 2]) {
+        if !self.view.contains(point) {
+            return;
+        }
         let [x, y] = point;
-        if y >= self
-            .view
-            .header_height
-            .saturating_sub(self.view.row_height.saturating_mul(2))
-            && y < self.view.header_height.saturating_sub(self.view.row_height)
-        {
+        let [top, bottom] = self.view.history_band();
+        if (top..bottom).contains(&y) {
             let frame = self.view.overview_hit(&self.capture.history(), x);
             if let Some(frame) = frame {
                 self.select_frame(frame);
@@ -543,7 +539,7 @@ impl ProfilerPanel {
             let lane = self
                 .view
                 .rows(&self.lanes)
-                .find(|row| y >= row.y && y - row.y < self.view.row_height)
+                .find(|row| (row.y..row.bottom).contains(&y))
                 .map(|row| row.key);
             if let Some(lane) = lane {
                 if !self.view.collapsed.remove(&lane) {
@@ -755,18 +751,13 @@ impl ProfilerPanel {
             .zip(gpu_rows)
             .and_then(|(ring, rows)| {
                 let anchor_epoch = self.view.gpu_anchor?;
-                let start = ns_to_ticks(self.view.gpu_offset, ring.period_ns());
-                let end_ns = self
-                    .view
-                    .gpu_offset
-                    .saturating_add(i64::try_from(self.view.duration).unwrap_or(i64::MAX));
+                let ticks = ring
+                    .period()
+                    .viewport(self.view.gpu_offset, self.view.duration)?;
                 Some(TraceGpuView {
                     ring,
                     anchor_epoch,
-                    ticks: [
-                        start,
-                        ns_to_ticks(end_ns, ring.period_ns()).max(start.saturating_add(1)),
-                    ],
+                    ticks,
                     frame_only: self.view.frame.is_some(),
                     first_depth: rows.first_depth,
                     count: rows.count,
@@ -922,15 +913,12 @@ impl ProfilerPanel {
             let (clock, elapsed) = if hit.clock == 0 {
                 ("CPU", elapsed)
             } else {
-                (
-                    "GPU*",
-                    ticks_to_ns(
-                        elapsed,
-                        self.capture
-                            .gpu_history()
-                            .map_or(1.0, |ring| ring.period_ns()),
-                    ),
-                )
+                let Some(ring) = self.capture.gpu_history() else {
+                    key.detail
+                        .push_str("Selected GPU timestamp history is unavailable");
+                    return Ok(());
+                };
+                ("GPU*", ring.period().ticks_to_ns(elapsed))
             };
             let lane = if hit.clock == 0 {
                 self.lanes
@@ -958,45 +946,56 @@ impl ProfilerPanel {
         Ok(())
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels are converted to GPU f32 coordinates."
-    )]
     fn prepare_text(&mut self, key: &TextKey) -> Result<()> {
-        let [w, h] = self.view.extent.map(|v| v as f32);
-        let row_height = self.view.row_height as f32;
-        let header = self.view.header_height as f32;
-        let label_width = self.view.label_width as f32;
+        let [w, _] = self.view.extent;
+        let row_height = self.view.row_height;
+        let label_width = self.view.label_width;
+        let [history_top, history_bottom] = self.view.history_band();
+        let [ruler_top, ruler_bottom] = self.view.ruler_band();
+        let bounds = |pixels| ScreenRect::pixels(pixels).shader_bounds();
         self.text.begin(self.view.extent);
-        self.text
-            .text([8.0, 0.0, w - 8.0, row_height], &key.status, ACCENT)?;
-        let detail_bounds = [8.0, row_height, w - 8.0, row_height * 2.0];
+        self.text.text(
+            bounds([8, 0, w.saturating_sub(8), row_height]),
+            &key.status,
+            ACCENT,
+        )?;
+        let detail_bounds = bounds([
+            8,
+            row_height,
+            w.saturating_sub(8),
+            row_height.saturating_mul(2),
+        ]);
         if key.detail == CONTROLS {
             self.text.cached_text(detail_bounds, CONTROLS, WHITE)?;
         } else {
             self.text.text(detail_bounds, &key.detail, WHITE)?;
         }
         self.text.cached_text(
-            [
-                8.0,
-                2.0_f32.mul_add(-row_height, header),
-                label_width - 4.0,
-                header - row_height,
-            ],
+            bounds([
+                8,
+                history_top,
+                label_width.saturating_sub(4),
+                history_bottom,
+            ]),
             "FRAME HISTORY",
             MUTED,
         )?;
         self.text.cached_text(
-            [8.0, header - row_height, label_width - 4.0, header],
+            bounds([8, ruler_top, label_width.saturating_sub(4), ruler_bottom]),
             "THREAD / GPU QUEUE",
             MUTED,
         )?;
         for tick in self.view.ticks() {
-            let x = self.view.tick_pixel(tick) as f32;
+            let x = self.view.tick_pixel(tick);
             self.label_scratch.clear();
             write!(self.label_scratch, "{}", DurationDisplay(tick))?;
             self.text.text(
-                [x + 4.0, header - row_height, (x + 98.0).min(w), header],
+                bounds([
+                    x.saturating_add(4),
+                    ruler_top,
+                    x.saturating_add(98).min(w),
+                    ruler_bottom,
+                ]),
                 &self.label_scratch,
                 MUTED,
             )?;
@@ -1007,7 +1006,6 @@ impl ProfilerPanel {
                 .iter()
                 .find(|lane| lane.key == row.key)
                 .context("missing visible lane")?;
-            let y = row.y as f32;
             let prefix = if row.key == LaneKey::Gpu {
                 "GPU*"
             } else {
@@ -1029,7 +1027,7 @@ impl ProfilerPanel {
                 write!(self.label_scratch, "    depth {}", row.depth)?;
             }
             self.text.cached_text(
-                [8.0, y, label_width - 4.0, (y + row_height).min(h)],
+                bounds([8, row.y, label_width.saturating_sub(4), row.bottom]),
                 &self.label_scratch,
                 if row.key == LaneKey::Gpu {
                     ACCENT
@@ -1082,7 +1080,10 @@ impl ProfilerPanel {
         let Some(point) = self.select_at.or(self.cursor) else {
             return Ok(());
         };
-        if point[0] < self.view.label_width || point[1] < self.view.header_height {
+        if !self.view.contains(point)
+            || point[0] < self.view.label_width
+            || point[1] < self.view.header_height
+        {
             return Ok(());
         }
         let request = PickRequest {
@@ -1210,34 +1211,6 @@ const fn scope_color(id: u32) -> u32 {
         [85, 121, 142, 255],
     ];
     u32::from_le_bytes(COLORS[(id.wrapping_mul(0x9e37_79b9) >> 29) as usize])
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "The device timestamp period is an f32 calibration factor."
-)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Rounded relative ticks saturate to the native signed range."
-)]
-fn ns_to_ticks(ns: i64, period: f32) -> i64 {
-    (ns as f64 / f64::from(period)).round() as i64
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Device timestamp period is an f32 calibration factor."
-)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Rounded relative duration saturates to the native unsigned range."
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Timestamp periods and durations are positive."
-)]
-fn ticks_to_ns(ticks: u64, period: f32) -> u64 {
-    (ticks as f64 * f64::from(period)).round() as u64
 }
 
 struct DurationDisplay(u64);

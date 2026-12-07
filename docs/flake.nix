@@ -51,8 +51,8 @@
       {
         devShells.default = mkDevShell (masonryPackages ++ webPackages);
 
-        devShells.xilem_web = mkDevShell webPackages;
-        devShells.xilem = mkDevShell masonryPackages;
-        devShells.masonry = mkDevShell masonryPackages;
+        devShells.yarugc_dom = mkDevShell webPackages;
+        devShells.yarugc_app = mkDevShell masonryPackages;
+        devShells.yarugc_widgets = mkDevShell masonryPackages;
       });
 }

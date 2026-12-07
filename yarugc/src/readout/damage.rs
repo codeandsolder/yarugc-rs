@@ -5,6 +5,7 @@
 //! Each tile retains painter-ordered vertex ranges, including unchanged cells
 //! that overlap the changed cell. Clear and reconstruct disjoint tiles.
 
+use num_traits::ToPrimitive;
 use std::ops::Range;
 
 use super::ReadoutError;
@@ -141,7 +142,7 @@ impl DamageGrid {
         let Some(first) = group.first() else {
             return Ok(());
         };
-        let Some(rect) = vertex_bounds(self.extent, group) else {
+        let Some(rect) = vertex_bounds(self.extent, group)? else {
             return Ok(());
         };
         let columns = (rect.x / TILE_SIZE)..(rect.x + rect.width).div_ceil(TILE_SIZE);
@@ -238,20 +239,18 @@ impl DamageGrid {
     }
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "Conservative integer bounds are clamped to the finite u32 texture extent."
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "Conservative integer bounds are clamped to the nonnegative texture extent."
-)]
-fn vertex_bounds(extent: [u32; 2], group: &[[u32; 9]]) -> Option<PixelRect> {
+fn vertex_bounds(extent: [u32; 2], group: &[[u32; 9]]) -> Result<Option<PixelRect>, ReadoutError> {
+    if group.is_empty() {
+        return Ok(None);
+    }
     let [width, height] = extent.map(f64::from);
     let mut min = [width, height];
     let mut max = [0.0_f64; 2];
     for vertex in group {
         let [x, y] = [vertex[0], vertex[1]].map(|bits| f64::from(f32::from_bits(bits)));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(ReadoutError::InvalidExtent);
+        }
         let position = [(x + 1.0) * width * 0.5, (1.0 - y) * height * 0.5];
         for axis in 0..2 {
             min[axis] = min[axis].min(position[axis]);
@@ -259,16 +258,22 @@ fn vertex_bounds(extent: [u32; 2], group: &[[u32; 9]]) -> Option<PixelRect> {
         }
     }
     // Include a pixel of guard for GPU viewport conversion/subpixel rounding.
-    let x = (min[0].floor() - 1.0).clamp(0.0, width) as u32;
-    let y = (min[1].floor() - 1.0).clamp(0.0, height) as u32;
-    let end_x = (max[0].ceil() + 1.0).clamp(0.0, width) as u32;
-    let end_y = (max[1].ceil() + 1.0).clamp(0.0, height) as u32;
-    (end_x > x && end_y > y).then_some(PixelRect {
+    let quantize = |value: f64, bound: f64| {
+        value
+            .clamp(0.0, bound)
+            .to_u32()
+            .ok_or(ReadoutError::InvalidExtent)
+    };
+    let x = quantize(min[0].floor() - 1.0, width)?;
+    let y = quantize(min[1].floor() - 1.0, height)?;
+    let end_x = quantize(max[0].ceil() + 1.0, width)?;
+    let end_y = quantize(max[1].ceil() + 1.0, height)?;
+    Ok((end_x > x && end_y > y).then_some(PixelRect {
         x,
         y,
         width: end_x.saturating_sub(x),
         height: end_y.saturating_sub(y),
-    })
+    }))
 }
 
 pub(super) fn clear_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
@@ -307,19 +312,50 @@ pub(super) fn clear_pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
 mod tests {
     use super::*;
 
-    fn cell(id: u32, x: f32, y: f32, width: f32, height: f32) -> [[u32; 9]; 6] {
+    fn cell(id: u32, left: f32, top: f32, width: f32, height: f32) -> [[u32; 9]; 6] {
         let vertex = |x: f32, y: f32| {
-            let mut v = [0; 9];
-            v[0] = x.to_bits();
-            v[1] = y.to_bits();
-            v[4] = id;
-            v
+            let mut data = [0; 9];
+            data[0] = x.to_bits();
+            data[1] = y.to_bits();
+            data[4] = id;
+            data
         };
-        let a = vertex(x, y);
-        let b = vertex(x + width, y);
-        let c = vertex(x + width, y - height);
-        let d = vertex(x, y - height);
-        [a, b, c, a, c, d]
+        let top_left = vertex(left, top);
+        let top_right = vertex(left + width, top);
+        let bottom_right = vertex(left + width, top - height);
+        let bottom_left = vertex(left, top - height);
+        [
+            top_left,
+            top_right,
+            bottom_right,
+            top_left,
+            bottom_right,
+            bottom_left,
+        ]
+    }
+
+    #[test]
+    fn bounds_quantization_rejects_nonfinite_vertices_and_preserves_guard_pixels()
+    -> Result<(), ReadoutError> {
+        let extent = [128, 64];
+        let vertices = cell(0, -0.5, 0.5, 0.25, 0.25);
+        assert_eq!(
+            vertex_bounds(extent, &vertices)?,
+            Some(PixelRect {
+                x: 31,
+                y: 15,
+                width: 18,
+                height: 10
+            })
+        );
+        assert_eq!(vertex_bounds(extent, &[])?, None);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut malformed = vertices;
+            malformed[0][0] = bad.to_bits();
+            assert!(vertex_bounds(extent, &malformed).is_err());
+            assert!(DamageGrid::new(extent, &malformed).is_err());
+        }
+        Ok(())
     }
 
     #[test]

@@ -4,14 +4,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use masonry_core::accesskit::TreeUpdate;
-use masonry_core::app::{
+use peniko::Color;
+use yarugc_imaging::texture_render::{Backend, RenderTarget, Renderer};
+use yarugc_ui_core::accesskit::TreeUpdate;
+use yarugc_ui_core::app::{
     PreparedFrame, RenderRoot, RenderRootOptions, RenderRootSignal, UnresolvedExternalLayer,
 };
-use masonry_core::core::{NewWidget, Widget};
-use masonry_core::kurbo::Affine;
-use masonry_imaging::texture_render::{Backend, RenderTarget, Renderer};
-use peniko::Color;
+use yarugc_ui_core::core::{NewWidget, Widget};
+use yarugc_ui_core::kurbo::Affine;
 
 use crate::{Compositor, Surface};
 
@@ -41,7 +41,7 @@ pub enum RefreshError {
     /// This flattened window cannot contain external placeholders.
     ExternalLayer(UnresolvedExternalLayer),
     /// Failed to rasterize the scene.
-    Render(masonry_imaging::texture_render::Error),
+    Render(yarugc_imaging::texture_render::Error),
 }
 
 impl std::fmt::Display for RefreshError {
@@ -118,7 +118,7 @@ impl CachedWindow {
     }
 
     /// Resolve a GPU instrument slot after layout has been refreshed.
-    pub fn slot(&self, id: masonry_core::core::WidgetId) -> Option<crate::SlotGeometry> {
+    pub fn slot(&self, id: yarugc_ui_core::core::WidgetId) -> Option<crate::SlotGeometry> {
         crate::SlotGeometry::resolve(&self.root, id)
     }
 

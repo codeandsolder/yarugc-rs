@@ -3,7 +3,7 @@
 
 //! Small metadata-only timeline background, frame strip and ruler.
 
-use super::view::{LaneKey, LaneLayout, TraceView, duration};
+use super::view::{LaneKey, LaneLayout, ScreenRect, TraceView, duration};
 use anyhow::Result;
 use yarugc_engine::{buffer::ResidentBuffer, gpu_work::GpuContext, trace::TraceHistory};
 
@@ -15,10 +15,6 @@ struct Rect {
 }
 
 #[derive(Debug)]
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Shared profiler internals must stay crate-visible; public declarations conflict with unreachable_pub."
-)]
 pub(crate) struct Chrome {
     pipeline: wgpu::RenderPipeline,
     buffer: ResidentBuffer,
@@ -70,31 +66,20 @@ impl Chrome {
         }
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels enter clip-space coordinates."
-    )]
-    fn rect(&mut self, extent: [u32; 2], bounds: [f32; 4], color: [u8; 4]) {
-        let [w, h] = extent.map(|value| value as f32);
-        let [x0, y0, x1, y1] = bounds;
+    fn rect(&mut self, extent: [u32; 2], bounds: ScreenRect, color: [u8; 4]) {
         self.rects.push(Rect {
-            bounds: [
-                2.0 * x0 / w - 1.0,
-                1.0 - 2.0 * y0 / h,
-                2.0 * x1 / w - 1.0,
-                1.0 - 2.0 * y1 / h,
-            ],
+            bounds: bounds.clip_space(extent).shader_bounds(),
             color,
         });
     }
 
     #[expect(
         clippy::cast_precision_loss,
-        reason = "Overview bars use relative duration and physical pixels."
+        reason = "Only relative frame durations are converted for overview height ratios."
     )]
     fn overview(&mut self, history: &TraceHistory, view: &TraceView) {
-        let bottom = view.header_height.saturating_sub(view.row_height) as f32;
-        let height = view.row_height as f32;
+        let [top, bottom] = view.history_band().map(f64::from);
+        let height = bottom - top;
         let peak = history
             .frames()
             .iter()
@@ -102,10 +87,10 @@ impl Chrome {
             .map(duration)
             .max()
             .unwrap_or(1)
-            .max(1);
+            .max(1) as f64;
         for (x, frame, selected) in view.overview(history) {
-            let ratio = duration(frame) as f32 / peak as f32;
-            let x = x as f32;
+            let ratio = duration(frame) as f64 / peak;
+            let x = f64::from(x);
             let color = if selected {
                 [250, 231, 141, 255]
             } else if duration(frame) > 33_333_333 {
@@ -115,23 +100,17 @@ impl Chrome {
             };
             self.rect(
                 view.extent,
-                [
+                ScreenRect::fractional([
                     x,
-                    ratio
-                        .mul_add(-(height - 4.0), bottom - 2.0)
-                        .max(bottom - height),
+                    ratio.mul_add(-(height - 4.0), bottom - 2.0).max(top),
                     x + 4.0,
                     bottom - 2.0,
-                ],
+                ]),
                 color,
             );
         }
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Physical pixels enter clip-space coordinates."
-    )]
     pub(crate) fn prepare(
         &mut self,
         gpu: GpuContext<'_>,
@@ -147,12 +126,7 @@ impl Chrome {
         }
         self.rect(
             view.extent,
-            [
-                0.0,
-                0.0,
-                width as f32,
-                view.header_height.min(height) as f32,
-            ],
+            ScreenRect::pixels([0, 0, width, view.header_height.min(height)]),
             [18, 24, 34, 255],
         );
         self.overview(history, view);
@@ -164,26 +138,16 @@ impl Chrome {
             };
             self.rect(
                 view.extent,
-                [
-                    0.0,
-                    row.y as f32,
-                    width as f32,
-                    row.y.saturating_add(view.row_height).min(height) as f32,
-                ],
+                ScreenRect::pixels([0, row.y, width, row.bottom]),
                 color,
             );
         }
         for tick in view.ticks() {
-            let x = view.tick_pixel(tick) as f32;
-            if x < width as f32 {
+            let x = view.tick_pixel(tick);
+            if x < width {
                 self.rect(
                     view.extent,
-                    [
-                        x,
-                        view.header_height.saturating_sub(view.row_height) as f32,
-                        x + 1.0,
-                        height as f32,
-                    ],
+                    ScreenRect::pixels([x, view.ruler_band()[0], x + 1, height]),
                     [65, 77, 94, 255],
                 );
             }

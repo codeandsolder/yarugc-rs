@@ -1,0 +1,255 @@
+// Copyright 2020 the Xilem Authors and the Druid Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Miscellaneous utility functions.
+
+use peniko::Color;
+
+/// Panic in debug and `tracing::error` in release mode.
+///
+/// This macro is in some way a combination of `panic` and `debug_assert`,
+/// but it will log the provided message instead of ignoring it in release builds.
+///
+/// It's useful when a backtrace would aid debugging but a crash can be avoided in release.
+#[macro_export]
+macro_rules! debug_panic {
+    ($msg:expr$(,)?) => {
+        if cfg!(debug_assertions) {
+            panic!($msg);
+        } else {
+            tracing::error!($msg);
+        }
+    };
+    ($fmt:expr, $($arg:tt)+) => {
+        if cfg!(debug_assertions) {
+            panic!($fmt, $($arg)*);
+        } else {
+            tracing::error!($fmt, $($arg)*);
+        }
+    };
+}
+
+use crate::core::{Widget, WidgetId};
+pub use crate::debug_panic;
+
+/// Provides sanitization of values.
+///
+/// This is a generic trait that doesn't specify what sanitization exactly means,
+/// as that will be implementations specific per type.
+///
+/// Right now it is also implemented for `f64` and `Option<f64>` in a way
+/// where it forbids non-finite and negative values. This is immediately useful for
+/// Masonry itself but is likely to go away as we migrate our float usage to newtypes.
+pub trait Sanitize {
+    /// Returns the sanitized value.
+    ///
+    /// Generally should remove all invariants.
+    /// Depending on the implementation, may also panic or log.
+    ///
+    /// See the specific implementation docs for more details.
+    #[track_caller]
+    #[must_use = "Use the sanitized value."]
+    fn sanitize(self, name: &str) -> Self;
+}
+
+impl Sanitize for f64 {
+    /// Ensures the value is finite and non-negative.
+    ///
+    /// Non-finite or negative value falls back to zero.
+    ///
+    /// `name` is how the value will be named in the log message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the value is non-finite or negative and debug assertions are enabled.
+    #[track_caller]
+    fn sanitize(self, name: &str) -> Self {
+        if !self.is_finite() {
+            debug_panic!("{name} must be finite. Received: {self}");
+            0.
+        } else if self < 0. {
+            debug_panic!("{name} must be non-negative. Received: {self}");
+            0.
+        } else {
+            self
+        }
+    }
+}
+
+impl Sanitize for Option<f64> {
+    /// Ensures the value is finite and non-negative.
+    ///
+    /// Non-finite or negative value falls back to `None`.
+    ///
+    /// `name` is how the value will be named in the log message.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the value is non-finite or negative and debug assertions are enabled.
+    #[track_caller]
+    fn sanitize(self, name: &str) -> Self {
+        self.filter(|val| {
+            if !val.is_finite() {
+                debug_panic!("{name} must be finite. Received: {val}");
+                false
+            } else if *val < 0.0 {
+                debug_panic!("{name} must be non-negative. Received: {val}");
+                false
+            } else {
+                true
+            }
+        })
+    }
+}
+
+// ---
+
+pub(crate) type AnyMap = anymap3::Map<dyn anymap3::CloneAny + Send + Sync>;
+
+/// Convert a 2d rectangle from Parley to one used for drawing in Vello and other maths.
+#[must_use = "Use the converted rectangle."]
+pub const fn bounding_box_to_rect(bb: parley::BoundingBox) -> kurbo::Rect {
+    kurbo::Rect {
+        x0: bb.x0,
+        y0: bb.y0,
+        x1: bb.x1,
+        y1: bb.y1,
+    }
+}
+
+// ---
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::{Duration, Instant};
+
+#[cfg(target_arch = "wasm32")]
+pub use web_time::{Duration, Instant};
+
+// ---
+
+static DEBUG_COLOR: &[Color] = &[
+    Color::from_rgb8(230, 25, 75),
+    Color::from_rgb8(60, 180, 75),
+    Color::from_rgb8(255, 225, 25),
+    Color::from_rgb8(0, 130, 200),
+    Color::from_rgb8(245, 130, 48),
+    Color::from_rgb8(70, 240, 240),
+    Color::from_rgb8(240, 50, 230),
+    Color::from_rgb8(250, 190, 190),
+    Color::from_rgb8(0, 128, 128),
+    Color::from_rgb8(230, 190, 255),
+    Color::from_rgb8(170, 110, 40),
+    Color::from_rgb8(255, 250, 200),
+    Color::from_rgb8(128, 0, 0),
+    Color::from_rgb8(170, 255, 195),
+    Color::from_rgb8(0, 0, 128),
+    Color::from_rgb8(128, 128, 128),
+    Color::from_rgb8(255, 255, 255),
+    Color::from_rgb8(0, 0, 0),
+];
+
+/// A color used for debug painting.
+///
+/// The same color is always returned given the same id, usually the id of a widget.
+/// When painting a widget, [`PaintCtx::debug_color`][crate::core::PaintCtx::debug_color] is typically used instead.
+#[must_use = "Use the debug color."]
+pub fn get_debug_color(id: u64) -> Color {
+    // Reduce the full identifier before converting to the target pointer width.
+    let color_num = usize::try_from(id % DEBUG_COLOR.len() as u64).unwrap_or_default();
+    DEBUG_COLOR[color_num]
+}
+
+// ---
+
+pub(crate) struct ParentLinkedList<'a> {
+    pub(crate) widget: &'a dyn Widget,
+    pub(crate) id: WidgetId,
+    pub(crate) parent: Option<&'a Self>,
+}
+
+/// Allocates nonzero identifiers unique within one allocator, without wrapping.
+///
+/// Use one static allocator per identifier namespace. Exhausting the counter is
+/// unrecoverable because reissuing an identifier could route an operation to an
+/// unrelated object.
+#[derive(Debug)]
+pub struct IdAllocator(std::sync::atomic::AtomicU64);
+
+impl Default for IdAllocator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IdAllocator {
+    /// Creates an allocator starting at identifier one.
+    #[must_use = "Retain the allocator to allocate unique identifiers."]
+    pub const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU64::new(1))
+    }
+
+    /// Allocates the next unique identifier.
+    #[must_use = "Use the allocated identifier."]
+    pub fn allocate(&self) -> std::num::NonZeroU64 {
+        use std::sync::atomic::Ordering;
+        let counter = &self.0;
+        let mut current = counter.load(Ordering::Relaxed);
+        while let Some(id) = std::num::NonZeroU64::new(current) {
+            let Some(next) = current.checked_add(1) else {
+                break;
+            };
+            match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return id,
+                Err(actual) => current = actual,
+            }
+        }
+        tracing::error!("Unique identifier space exhausted");
+        std::process::abort();
+    }
+}
+
+#[cfg(test)]
+mod debug_color_tests {
+    use super::{DEBUG_COLOR, get_debug_color};
+
+    #[test]
+    fn palette_uses_the_full_identifier_on_every_target() {
+        for id in [0, 1, 1_u64 << 32, u64::MAX] {
+            let index = usize::try_from(id % DEBUG_COLOR.len() as u64).unwrap();
+            assert_eq!(
+                get_debug_color(id),
+                DEBUG_COLOR[index],
+                "ID {id} must use its full width"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod id_allocator_tests {
+    use super::IdAllocator;
+
+    #[test]
+    fn concurrent_allocations_are_unique_and_nonzero() {
+        let allocator = IdAllocator::new();
+        let mut ids = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (0..1000)
+                            .map(|_| allocator.allocate().get())
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=8000).collect::<Vec<_>>());
+        assert_eq!(allocator.allocate().get(), 8001);
+    }
+}

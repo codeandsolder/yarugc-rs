@@ -1,6 +1,7 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
+use num_traits::ToPrimitive;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -14,7 +15,7 @@ use winit::{
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
 };
-use yarugc::masonry_imaging::texture_render::Renderer;
+use yarugc::imaging::texture_render::Renderer;
 use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
@@ -228,6 +229,12 @@ impl ProfilerWindow {
 
     fn resize(&mut self, width: u32, height: u32) {
         self.panel.resize([width, height]);
+        if self
+            .cursor
+            .is_some_and(|point| !self.panel.view().contains(point))
+        {
+            self.clear_pointer();
+        }
         if width != 0 && height != 0 {
             self.target.config.width = width;
             self.target.config.height = height;
@@ -255,21 +262,10 @@ impl ProfilerWindow {
             }
             WindowEvent::Occluded(value) => self.occluded = *value,
             WindowEvent::CursorMoved { position, .. } => {
-                let point = [pixel(position.x), pixel(position.y)];
-                if let Some((last, moved)) = &mut self.drag
-                    && (*moved || last[0].abs_diff(point[0]) >= 3)
-                {
-                    self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
-                    *last = point;
-                    *moved = true;
-                }
-                self.cursor = Some(point);
-                self.panel.hover(self.cursor);
+                self.pointer_moved([position.x, position.y]);
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
-                self.cursor = None;
-                self.drag = None;
-                self.panel.hover(None);
+                self.clear_pointer();
             }
             WindowEvent::MouseInput {
                 state,
@@ -289,7 +285,7 @@ impl ProfilerWindow {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
                     MouseScrollDelta::PixelDelta(point) => point.y,
                 };
-                if dy != 0.0 {
+                if dy.is_finite() && dy != 0.0 {
                     let x = self
                         .cursor
                         .map_or_else(|| self.panel.view().extent[0] / 2, |p| p[0]);
@@ -310,6 +306,28 @@ impl ProfilerWindow {
         }
         self.request_redraw();
         Ok(WindowAction::Continue)
+    }
+
+    fn clear_pointer(&mut self) {
+        self.cursor = None;
+        self.drag = None;
+        self.panel.hover(None);
+    }
+
+    fn pointer_moved(&mut self, position: [f64; 2]) {
+        let Some(point) = viewport_pixel(position, self.panel.view().extent) else {
+            self.clear_pointer();
+            return;
+        };
+        if let Some((last, moved)) = &mut self.drag
+            && (*moved || last[0].abs_diff(point[0]) >= 3)
+        {
+            self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
+            *last = point;
+            *moved = true;
+        }
+        self.cursor = Some(point);
+        self.panel.hover(self.cursor);
     }
 
     fn handle_key(&mut self, event: &KeyEvent) -> Result<()> {
@@ -476,21 +494,45 @@ impl ProfilerWindow {
     }
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "The physical pointer position is clamped to the unsigned pixel domain."
-)]
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "The physical pointer position is clamped to the unsigned pixel domain."
-)]
-fn pixel(value: f64) -> u32 {
-    value.clamp(0.0, f64::from(u32::MAX)) as u32
+fn viewport_pixel(position: [f64; 2], extent: [u32; 2]) -> Option<[u32; 2]> {
+    let coordinate = |value: f64, limit: u32| {
+        if !(0.0..f64::from(limit)).contains(&value) {
+            return None;
+        }
+        value.to_u32()
+    };
+    Some([
+        coordinate(position[0], extent[0])?,
+        coordinate(position[1], extent[1])?,
+    ])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_coordinates_are_never_clamped_into_the_viewport() {
+        let extent = [128, 64];
+        assert_eq!(viewport_pixel([0.0, 0.0], extent), Some([0, 0]));
+        assert_eq!(viewport_pixel([127.999, 63.999], extent), Some([127, 63]));
+        for point in [
+            [-0.01, 0.0],
+            [128.0, 0.0],
+            [0.0, 64.0],
+            [f64::NAN, 1.0],
+            [1.0, f64::INFINITY],
+        ] {
+            assert_eq!(viewport_pixel(point, extent), None);
+        }
+        assert_eq!(viewport_pixel([0.0; 2], [0, 64]), None);
+        let edge = f64::from(u32::MAX);
+        assert_eq!(
+            viewport_pixel([edge.next_down(), 0.0], [u32::MAX, 1]),
+            Some([u32::MAX - 1, 0])
+        );
+        assert_eq!(viewport_pixel([edge, 0.0], [u32::MAX, 1]), None);
+    }
 
     #[test]
     fn frame_cadence_preserves_phase_and_inspection_resets_it() {

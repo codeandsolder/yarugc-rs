@@ -5,7 +5,7 @@
 //! native CPU recording but retaining the independent device tick domain.
 
 use super::{DepthCounts, Interval, register_site};
-use crate::{gpu_work::GpuContext, kernel::Kernel};
+use crate::{gpu_work::GpuContext, kernel::Kernel, timing::TimestampPeriod};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{HashMap, VecDeque},
@@ -91,7 +91,7 @@ pub struct GpuTraceRing {
     binding: wgpu::BindGroup,
     pairs: u32,
     slots: u32,
-    period_ns: f32,
+    period: TimestampPeriod,
     encoder_timestamps: bool,
     scopes: Vec<ScopeMeta>,
     labels: HashMap<&'static str, u32>,
@@ -143,11 +143,7 @@ impl GpuTraceRing {
                 && query_count <= wgpu::QUERY_SET_MAX_QUERIES,
             "GPU trace timestamp queries unsupported or excessive"
         );
-        let period_ns = gpu.queue.get_timestamp_period();
-        ensure!(
-            period_ns.is_finite() && period_ns > 0.0,
-            "invalid GPU timestamp period"
-        );
+        let period = TimestampPeriod::new(gpu.queue.get_timestamp_period())?;
         let records = (pairs + 1)
             .checked_mul(slots)
             .context("GPU trace index overflow")?;
@@ -197,7 +193,7 @@ impl GpuTraceRing {
             binding,
             pairs,
             slots,
-            period_ns,
+            period,
             encoder_timestamps: device
                 .features()
                 .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
@@ -213,8 +209,8 @@ impl GpuTraceRing {
 
     /// Device-clock nanoseconds per tick.
     #[must_use = "Scale relative device tick differences"]
-    pub const fn period_ns(&self) -> f32 {
-        self.period_ns
+    pub const fn period(&self) -> TimestampPeriod {
+        self.period
     }
 
     /// GPU-readable storage shared by every retained frame.

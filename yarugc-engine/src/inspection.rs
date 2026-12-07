@@ -5,20 +5,18 @@
 
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
+use std::future::Future;
 use wgpu::util::DeviceExt;
 
 use crate::{
-    bvh::{self, Bounds, Node},
-    scene::{SceneConfig, Viewport},
+    readback::PendingMap,
+    scene::{SceneAttachments, SceneConfig, Viewport},
 };
 
 type Vec3 = [f32; 3];
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
-}
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|i| a[i] - b[i])
 }
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
@@ -31,7 +29,7 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
 /// Right-handed model orientation relative to the inspection axes.
 ///
 /// A rotation is incorporated into the view basis, so both rasterization
-/// and ray picking operate on unchanged retained vertices and spatial trees.
+/// and GPU picking operate on the same retained vertices.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orientation {
     rows: [Vec3; 3],
@@ -80,7 +78,7 @@ impl Default for Orientation {
 }
 
 /// Orthographic orbit camera, in a shared normalized geometry frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     /// Azimuth in radians.
     pub yaw: f32,
@@ -113,6 +111,11 @@ struct ViewUniform {
     y: [f32; 4],
     z: [f32; 4],
     color: [f32; 4],
+    pick_window: [f32; 4],
+    previous_x: [f32; 4],
+    previous_y: [f32; 4],
+    previous_z: [f32; 4],
+    jitter: [f32; 4],
 }
 
 impl Camera {
@@ -144,160 +147,104 @@ impl Camera {
             y: [u[0] * sy, u[1] * sy, u[2] * sy, self.pan[1]],
             z: [f[0] * 0.25, f[1] * 0.25, f[2] * 0.25, 0.5],
             color: [color[0], color[1], color[2], f32::from(u8::from(wireframe))],
+            pick_window: [0., 0., 1., 1.],
+            previous_x: [0.; 4],
+            previous_y: [0.; 4],
+            previous_z: [0.; 4],
+            jitter: [0.; 4],
         })
     }
 
-    fn ray(self, aspect: f32, point: [f32; 2]) -> Option<(Vec3, Vec3)> {
-        let (right, up, forward, [sx, sy]) = self.basis(aspect)?;
-        let horizontal = (point[0] - self.pan[0]) / sx;
-        let vertical = (point[1] - self.pan[1]) / sy;
-        Some((
-            std::array::from_fn(|i| {
-                right[i].mul_add(horizontal, up[i].mul_add(vertical, -2. * forward[i]))
-            }),
-            forward,
-        ))
+    fn pick_uniform(self, query: PickQuery) -> Result<ViewUniform> {
+        ensure!(
+            query.extent.iter().all(|v| v.is_finite() && *v > 0.)
+                && query.ndc.iter().all(|v| (-1. ..=1.).contains(v)),
+            "invalid inspection pick window"
+        );
+        let mut uniform = self
+            .uniform(query.extent[0] / query.extent[1], [0.; 3], false)
+            .ok_or_else(|| anyhow::anyhow!("invalid inspection camera"))?;
+        uniform.pick_window = [query.ndc[0], query.ndc[1], query.extent[0], query.extent[1]];
+        Ok(uniform)
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct Vertex {
-    position: Vec3,
-    normal: Vec3,
-    group: u32,
-}
+// A triangle stream is already in the shader's six-float vertex layout.
+const FLOATS_PER_VERTEX: usize = 6;
+const FLOATS_PER_TRIANGLE: usize = 3 * FLOATS_PER_VERTEX;
 
-fn intersection(
-    origin: Vec3,
-    direction: Vec3,
-    first: Vec3,
-    second: Vec3,
-    third: Vec3,
-) -> Option<f32> {
-    let edge1 = sub(second, first);
-    let edge2 = sub(third, first);
-    let perpendicular = cross(direction, edge2);
-    let det = dot(edge1, perpendicular);
-    if det.abs() <= f32::EPSILON * dot(edge1, edge1).sqrt() * dot(edge2, edge2).sqrt() {
-        return None;
-    }
-    let offset = sub(origin, first);
-    let bary_u = dot(offset, perpendicular) / det;
-    let transverse = cross(offset, edge1);
-    let bary_v = dot(direction, transverse) / det;
-    let distance = dot(edge2, transverse) / det;
-    (bary_u >= 0. && bary_v >= 0. && bary_u + bary_v <= 1. && (0. ..4.).contains(&distance))
-        .then_some(distance)
-}
-
+/// A query at the center of one pixel-sized region of the inspection viewport.
 #[derive(Clone, Copy, Debug)]
-struct PickTriangle {
-    positions: [Vec3; 3],
-    group: u32,
-    ordinal: usize,
+pub struct PickQuery {
+    extent: [f32; 2],
+    ndc: [f32; 2],
 }
 
-impl PickTriangle {
-    fn bounds(&self) -> Bounds {
-        Bounds::triangle(self.positions)
-    }
-
-    fn distance(&self, origin: Vec3, direction: Vec3) -> Option<f32> {
-        let [first, second, third] = self.positions;
-        intersection(origin, direction, first, second, third)
+impl PickQuery {
+    /// Locate the framebuffer pixel containing a physical pointer position.
+    ///
+    /// The pick uses the actual pixel center, not the fractional pointer
+    /// location, and rejects points or sample centers outside this viewport.
+    #[must_use = "Use the validated pixel query when requesting a pick"]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "The final pixel-center NDC coordinates use the shader's f32 ABI."
+    )]
+    pub fn at_pixel(viewport: Viewport, point: [f64; 2]) -> Option<Self> {
+        let [x, y, width, height] = viewport.rect().map(f64::from);
+        let contains =
+            |[px, py]: [f64; 2]| (x..x + width).contains(&px) && (y..y + height).contains(&py);
+        if !contains(point) {
+            return None;
+        }
+        let [px, py] = point.map(|v| v.floor() + 0.5);
+        if !contains([px, py]) {
+            return None;
+        }
+        let [_, _, w, h] = viewport.rect();
+        Some(Self {
+            extent: [w, h],
+            ndc: [
+                (2.0 * (px - x) / width - 1.0) as f32,
+                (1.0 - 2.0 * (py - y) / height) as f32,
+            ],
+        })
     }
 }
 
-/// CPU picking reuses the same immutable escape-link tree as static physics.
-/// Keep positions only, rather than a second copy of the GPU vertex stream.
+/// A submitted one-pixel integer ID pass. No CPU triangle data is retained.
 #[derive(Debug)]
-struct Picking {
-    triangles: Vec<PickTriangle>,
-    nodes: Vec<Node>,
+pub struct PendingPick(PendingMap);
+
+fn decode_group(bytes: &[u8]) -> std::io::Result<u32> {
+    Ok(u32::from_le_bytes(
+        bytes.try_into().map_err(std::io::Error::other)?,
+    ))
 }
 
-impl Picking {
-    fn new(vertices: &[Vertex]) -> Result<Self> {
-        let mut triangles = vertices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .enumerate()
-            .map(|(ordinal, triangle)| PickTriangle {
-                positions: triangle.map(|vertex| vertex.position),
-                group: triangle[0].group,
-                ordinal,
-            })
-            .collect::<Vec<_>>();
-        let mut nodes = Vec::new();
-        if !triangles.is_empty() {
-            bvh::build(&mut nodes, &mut triangles, 0, PickTriangle::bounds)?;
-        }
-        Ok(Self { triangles, nodes })
+impl PendingPick {
+    /// Probe the submitted GPU query; zero means no visible triangle.
+    ///
+    /// # Errors
+    /// Mapping or decoding failure, including repeated consumption.
+    pub fn try_take(&mut self) -> std::io::Result<Option<u32>> {
+        self.0.try_read(decode_group)?.transpose()
     }
 
-    fn pick(&self, origin: Vec3, direction: Vec3) -> u32 {
-        if origin.iter().chain(&direction).any(|x| !x.is_finite()) {
-            return 0;
-        }
-        let mut best: Option<(f32, usize, u32)> = None;
-        let mut index = 0;
-        while let Some(node) = self.nodes.get(index) {
-            // Do not prune at the current best f32 distance: the triangle
-            // intersection rounds differently from the f64 slab calculation.
-            if !ray_intersects_bounds(node, origin, direction) {
-                index = node.escape as usize;
-                continue;
-            }
-            if node.count != 0 {
-                for triangle in
-                    &self.triangles[node.first as usize..(node.first + node.count) as usize]
-                {
-                    if let Some(distance) = triangle.distance(origin, direction)
-                        && best.is_none_or(|(previous, ordinal, _)| {
-                            distance
-                                .total_cmp(&previous)
-                                .then(triangle.ordinal.cmp(&ordinal))
-                                .is_lt()
-                        })
-                    {
-                        best = Some((distance, triangle.ordinal, triangle.group));
-                    }
-                }
-            }
-            index += 1;
-        }
-        best.map_or(0, |(_, _, group)| group)
+    /// Await the query result without blocking the browser.
+    ///
+    /// # Errors
+    /// Reports failed or disconnected mappings.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::future_not_send,
+            reason = "WebGPU buffer mappings are confined to the JavaScript thread"
+        )
+    )]
+    pub fn read(self) -> impl Future<Output = std::io::Result<u32>> {
+        self.0.read(decode_group)
     }
-}
-
-fn ray_intersects_bounds(node: &Node, origin: Vec3, direction: Vec3) -> bool {
-    let mut near = 0.0_f64;
-    let mut far = 4.0_f64;
-    for axis in 0..3 {
-        // Expand by a small floating-point roundoff allowance in normalized
-        // render space. This only broadens traversal; triangle tests still
-        // decide the actual intersection.
-        let min = f64::from(node.min[axis].next_down());
-        let max = f64::from(node.max[axis].next_up());
-        let start = f64::from(origin[axis]);
-        let delta = f64::from(direction[axis]);
-        if delta == 0.0 {
-            if start < min || start > max {
-                return false;
-            }
-        } else {
-            let first = (min - start) / delta;
-            let second = (max - start) / delta;
-            near = near.max(first.min(second));
-            far = far.min(first.max(second));
-            if near > far {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 /// Retained CPU mirror of the GPU selection buffer. Track membership changes
@@ -367,12 +314,13 @@ impl SelectionFlags {
 /// GPU-resident geometry. Group identities remain independent of the camera.
 #[derive(Debug)]
 pub struct InspectionMesh {
-    picking: Picking,
     buffer: wgpu::Buffer,
     uniform: wgpu::Buffer,
+    pick_uniform: wgpu::Buffer,
     selection: wgpu::Buffer,
     groups: SelectionFlags,
     bind: wgpu::BindGroup,
+    pick_bind: wgpu::BindGroup,
     vertex_count: u32,
 }
 
@@ -388,29 +336,119 @@ impl InspectionMesh {
             );
         }
     }
+}
 
-    /// Pick the frontmost group in normalized viewport coordinates (x right, y up).
-    /// Returns zero when the ray misses. Uses the same projection as the shader.
-    #[must_use = "The picked group is the result of the ray query."]
-    pub fn pick(&self, camera: Camera, aspect: f32, point: [f32; 2]) -> u32 {
-        let Some((origin, direction)) = camera.ray(aspect, point) else {
-            return 0;
-        };
-        self.picking.pick(origin, direction)
-    }
+#[derive(Clone, Copy)]
+enum InspectionPass {
+    Color,
+    Temporal,
+    Pick,
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    config: SceneConfig,
+    pass: InspectionPass,
+) -> wgpu::RenderPipeline {
+    let (vertex_entry, fragment_entry) = match pass {
+        InspectionPass::Color => ("vs", "fs"),
+        InspectionPass::Temporal => ("vs", "fs_temporal"),
+        InspectionPass::Pick => ("vs_pick", "fs_pick"),
+    };
+    let target = |format| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    };
+    let targets = [
+        target(config.color),
+        target(wgpu::TextureFormat::Rgba32Float),
+    ];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("inspection geometry"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some(vertex_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: (FLOATS_PER_VERTEX * size_of::<f32>()) as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(fragment_entry),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets[..if matches!(pass, InspectionPass::Temporal) {
+                2
+            } else {
+                1
+            }],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: config.depth,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: config.samples,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Per-panel current/previous orthographic cameras and scene jitter.
+#[derive(Clone, Copy, Debug)]
+pub struct InspectionFrame {
+    /// Current unjittered camera.
+    pub camera: Camera,
+    /// Last submitted unjittered camera, or none for invalid history.
+    pub previous: Option<Camera>,
+    /// Current panel aspect ratio, before rounding internal resolution.
+    pub aspect: f32,
+    /// Camera projection jitter in NDC.
+    pub jitter_ndc: [f32; 2],
+    /// Panel palette.
+    pub color: [f32; 3],
+    /// Show triangle edges.
+    pub wireframe: bool,
 }
 
 /// Shared solid/wireframe inspection pipeline for native or browser surfaces.
 #[derive(Debug)]
 pub struct InspectionRenderer {
     pipeline: wgpu::RenderPipeline,
+    config: SceneConfig,
+    pipeline_layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
     layout: wgpu::BindGroupLayout,
+    pick_pipeline: wgpu::RenderPipeline,
+    pick_texture: wgpu::Texture,
+    pick_view: wgpu::TextureView,
+    pick_attachments: SceneAttachments,
 }
 
 impl InspectionRenderer {
     /// Create a renderer matching the supplied scene attachments.
-    #[must_use = "The renderer owns the shared GPU pipeline."]
-    pub fn new(device: &wgpu::Device, config: SceneConfig) -> Self {
+    ///
+    /// # Errors
+    /// Invalid pick attachment configuration.
+    pub fn new(device: &wgpu::Device, config: SceneConfig, temporal: bool) -> Result<Self> {
+        ensure!(
+            !temporal || config.samples == 1,
+            "temporal reconstruction requires single sampling"
+        );
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -434,6 +472,11 @@ impl InspectionRenderer {
                     wgpu::ShaderStages::FRAGMENT,
                     wgpu::BufferBindingType::Storage { read_only: true },
                 ),
+                entry(
+                    2,
+                    wgpu::ShaderStages::VERTEX,
+                    wgpu::BufferBindingType::Storage { read_only: true },
+                ),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -445,38 +488,83 @@ impl InspectionRenderer {
             label: Some("inspection shading"),
             source: wgpu::ShaderSource::Wgsl(include_str!("inspection.wgsl").into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("inspection geometry"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32],
-                })],
+        let pipeline = create_pipeline(
+            device,
+            &pipeline_layout,
+            &shader,
+            config,
+            if temporal {
+                InspectionPass::Temporal
+            } else {
+                InspectionPass::Color
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.color, blend: None, write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: config.depth, depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(), bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState { count: config.samples, ..Default::default() },
-            multiview_mask: None,
-            cache: None,
+        );
+        let pick_config = SceneConfig {
+            color: wgpu::TextureFormat::R32Uint,
+            samples: 1,
+            clear_color: wgpu::Color::TRANSPARENT,
+            retain_depth: false,
+            ..config
+        };
+        let pick_pipeline = create_pipeline(
+            device,
+            &pipeline_layout,
+            &shader,
+            pick_config,
+            InspectionPass::Pick,
+        );
+        let extent = wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        };
+        let pick_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("inspection pick ID"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: pick_config.color,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
         });
-        Self { pipeline, layout }
+        let pick_view = pick_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let pick_attachments = SceneAttachments::new(device, [1, 1], pick_config)?;
+        Ok(Self {
+            pipeline,
+            config,
+            pipeline_layout,
+            shader,
+            layout,
+            pick_pipeline,
+            pick_texture,
+            pick_view,
+            pick_attachments,
+        })
+    }
+
+    /// Reconfigure color sampling and temporal output without recreating mesh bindings.
+    ///
+    /// # Errors
+    /// Rejects multisampling when temporal metadata is requested.
+    pub fn configure(&mut self, device: &wgpu::Device, samples: u32, temporal: bool) -> Result<()> {
+        ensure!(
+            matches!(samples, 1 | 2 | 4 | 8 | 16) && (!temporal || samples == 1),
+            "invalid inspection sampling"
+        );
+        self.config.samples = samples;
+        self.pipeline = create_pipeline(
+            device,
+            &self.pipeline_layout,
+            &self.shader,
+            self.config,
+            if temporal {
+                InspectionPass::Temporal
+            } else {
+                InspectionPass::Color
+            },
+        );
+        Ok(())
     }
 
     /// Upload positions/normals (six floats per vertex) with one nonzero group per triangle.
@@ -491,7 +579,8 @@ impl InspectionRenderer {
         group_count: u32,
     ) -> Result<InspectionMesh> {
         ensure!(
-            stream.len().is_multiple_of(18) && stream.len() / 18 == ids.len(),
+            stream.len().is_multiple_of(FLOATS_PER_TRIANGLE)
+                && stream.len() / FLOATS_PER_TRIANGLE == ids.len(),
             "invalid triangle stream"
         );
         ensure!(!ids.is_empty(), "empty geometry");
@@ -500,86 +589,160 @@ impl InspectionRenderer {
             "invalid selection group"
         );
         ensure!(stream.iter().all(|x| x.is_finite()), "nonfinite vertex");
-        let count = u32::try_from(stream.len() / 6)?;
-        let bytes = u64::from(count) * size_of::<Vertex>() as u64;
+        let count = u32::try_from(stream.len() / FLOATS_PER_VERTEX)?;
+        let bytes = u64::from(count) * (FLOATS_PER_VERTEX * size_of::<f32>()) as u64;
+        let group_bytes = u64::try_from(ids.len())? * size_of::<u32>() as u64;
         let flags = (u64::from(group_count) / 32 + 1) * 4;
         let limits = device.limits();
         ensure!(
             bytes <= limits.max_buffer_size
                 && flags <= limits.max_buffer_size
-                && flags <= limits.max_storage_buffer_binding_size,
+                && flags <= limits.max_storage_buffer_binding_size
+                && group_bytes <= limits.max_buffer_size
+                && group_bytes <= limits.max_storage_buffer_binding_size,
             "geometry exceeds device limits"
         );
-        let vertices: Vec<Vertex> = stream
-            .as_chunks::<6>()
-            .0
-            .iter()
-            .zip(ids.iter().flat_map(|&id| [id; 3]))
-            .map(|(v, group)| Vertex {
-                position: [v[0], v[1], v[2]],
-                normal: [v[3], v[4], v[5]],
-                group,
-            })
-            .collect();
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection vertices"),
-            contents: bytemuck::cast_slice(&vertices),
+            contents: bytemuck::cast_slice(stream),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let picking = Picking::new(&vertices)?;
-        drop(vertices);
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("inspection camera"),
-            size: size_of::<ViewUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let triangle_groups = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("inspection triangle groups"),
+            contents: bytemuck::cast_slice(ids),
+            usage: wgpu::BufferUsages::STORAGE,
         });
+        let uniform_buffer = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size_of::<ViewUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let uniform = uniform_buffer("inspection camera");
+        let pick_uniform = uniform_buffer("inspection pick camera");
         let groups = SelectionFlags::new(group_count);
         let selection = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection group selection"),
             contents: bytemuck::cast_slice(&groups.flags),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("inspection draw bind"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: selection.as_entire_binding(),
-                },
-            ],
-        });
+        let make_bind = |uniform: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("inspection draw bind"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: selection.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: triangle_groups.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bind = make_bind(&uniform);
+        let pick_bind = make_bind(&pick_uniform);
         Ok(InspectionMesh {
-            picking,
             buffer,
             uniform,
+            pick_uniform,
             selection,
             groups,
             bind,
+            pick_bind,
             vertex_count: count,
         })
     }
 
-    /// Write only view state before recording the draw.
+    /// Submit a single-sample, one-pixel ID pass against the resident mesh.
+    /// The normal render projection and depth comparison are preserved. No
+    /// extra CPU geometry or full-frame ID attachment is needed.
+    ///
+    /// # Errors
+    /// Invalid camera or pick window, or failed staging map setup.
+    pub fn request_pick(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mesh: &InspectionMesh,
+        camera: Camera,
+        query: PickQuery,
+    ) -> Result<PendingPick> {
+        let uniform = camera.pick_uniform(query)?;
+        queue.write_buffer(&mesh.pick_uniform, 0, bytemuck::bytes_of(&uniform));
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("inspection ID readback"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("inspection pick pass"),
+        });
+        {
+            let mut pass = self
+                .pick_attachments
+                .begin(&mut encoder, &self.pick_view, None);
+            pass.set_pipeline(&self.pick_pipeline);
+            pass.set_bind_group(0, &mesh.pick_bind, &[]);
+            pass.set_vertex_buffer(0, mesh.buffer.slice(..));
+            pass.draw(0..mesh.vertex_count, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            self.pick_texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: None,
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        Ok(PendingPick(PendingMap::begin(&staging, 0..4)?))
+    }
+
+    /// Write current and previous camera state before recording the draw.
     ///
     /// # Errors
     /// Rejects invalid camera state or aspect ratio.
     pub fn prepare(
         queue: &wgpu::Queue,
         mesh: &InspectionMesh,
-        camera: Camera,
-        aspect: f32,
-        color: [f32; 3],
-        wireframe: bool,
+        frame: InspectionFrame,
     ) -> Result<()> {
-        let uniform = camera
-            .uniform(aspect, color, wireframe)
+        let mut uniform = frame
+            .camera
+            .uniform(frame.aspect, frame.color, frame.wireframe)
             .ok_or_else(|| anyhow::anyhow!("invalid inspection camera"))?;
+        if let Some(previous) = frame.previous {
+            let previous = previous
+                .uniform(frame.aspect, frame.color, frame.wireframe)
+                .ok_or_else(|| anyhow::anyhow!("invalid previous inspection camera"))?;
+            uniform.previous_x = previous.x;
+            uniform.previous_y = previous.y;
+            uniform.previous_z = previous.z;
+            uniform.jitter[2] = 1.;
+        }
+        ensure!(
+            frame.jitter_ndc.iter().all(|v| v.is_finite()),
+            "nonfinite inspection jitter"
+        );
+        uniform.jitter[..2].copy_from_slice(&frame.jitter_ndc);
         queue.write_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&uniform));
         Ok(())
     }
@@ -597,6 +760,7 @@ impl InspectionRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::Context;
     #[test]
     fn selection_flags_only_report_changed_word_ranges() {
         let mut flags = SelectionFlags::new(100_000);
@@ -648,26 +812,61 @@ mod tests {
         .unwrap();
     }
     #[test]
-    fn camera_ray_matches_projection() {
+    fn pixel_pick_uses_actual_panel_and_sample_center() -> Result<()> {
+        let viewport = Viewport::horizontal_panel([11, 5], 3, 1)?;
+        assert_eq!(viewport.rect(), [3.0, 0.0, 4.0, 5.0]);
+        for point in [[3.01, 0.01], [3.99, 0.99]] {
+            let query = PickQuery::at_pixel(viewport, point).context("valid pixel")?;
+            assert_eq!(query.extent, [4.0, 5.0]);
+            assert_eq!(query.ndc, [-0.75, 0.8]);
+        }
+        for point in [[2.99, 0.0], [7.0, 0.0], [3.0, 5.0], [f64::NAN, 1.0]] {
+            assert!(PickQuery::at_pixel(viewport, point).is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pick_window_preserves_camera_projection() -> Result<()> {
         let camera = Camera {
             pan: [0.2, -0.1],
             ..Camera::default()
         };
-        for aspect in [0.5, 1., 2.] {
-            let uniform = camera.uniform(aspect, [1.; 3], false).unwrap();
-            let point = [0.15, -0.3];
-            let (origin, dir) = camera.ray(aspect, point).unwrap();
-            let p = std::array::from_fn(|i| dir[i].mul_add(2., origin[i]));
-            assert!(
-                (dot(p, uniform.x[..3].try_into().unwrap()) + uniform.x[3] - point[0]).abs() < 1e-6
-            );
-            assert!(
-                (dot(p, uniform.y[..3].try_into().unwrap()) + uniform.y[3] - point[1]).abs() < 1e-6
-            );
+        for extent in [[320., 640.], [640., 640.], [1280., 640.]] {
+            let original = camera
+                .uniform(extent[0] / extent[1], [0.; 3], false)
+                .context("valid camera")?;
+            let query = PickQuery {
+                extent,
+                ndc: [0.15, -0.3],
+            };
+            let picked = camera.pick_uniform(query)?;
+            assert_eq!(picked.x, original.x);
+            assert_eq!(picked.y, original.y);
+            assert_eq!(picked.z, original.z);
+            assert_eq!(picked.pick_window, [0.15, -0.3, extent[0], extent[1]]);
         }
+        for query in [
+            PickQuery {
+                extent: [0., 10.],
+                ndc: [0.; 2],
+            },
+            PickQuery {
+                extent: [10., 10.],
+                ndc: [2., 0.],
+            },
+            PickQuery {
+                extent: [10., 10.],
+                ndc: [f32::NAN, 0.],
+            },
+        ] {
+            assert!(camera.pick_uniform(query).is_err());
+        }
+        Ok(())
     }
+
     #[test]
-    fn oriented_model_projection_and_ray_share_the_same_inverse() -> Result<()> {
+    fn oriented_model_projection_shares_the_same_inverse() -> Result<()> {
         let orientation = Orientation::from_rows([[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]])?;
         let reference = Camera::default();
         let oriented = Camera {
@@ -687,18 +886,6 @@ mod tests {
             let actual = dot(local, b[..3].try_into()?) + b[3];
             assert!((actual - expected).abs() <= 2. * f32::EPSILON);
         }
-        let point = [
-            dot(world, uniform.x[..3].try_into()?) + uniform.x[3],
-            dot(world, uniform.y[..3].try_into()?) + uniform.y[3],
-        ];
-        let (origin, dir) = oriented.ray(1., point).unwrap();
-        let distance = dot(sub(local, origin), dir);
-        let hit: Vec3 = std::array::from_fn(|i| dir[i].mul_add(distance, origin[i]));
-        assert!(
-            hit.iter()
-                .zip(local)
-                .all(|(a, b)| (a - b).abs() <= 8. * f32::EPSILON)
-        );
         assert!(Orientation::from_rows([[2., 0., 0.], [0., 1., 0.], [0., 0., 1.]]).is_err());
         assert!(Orientation::from_rows([[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]).is_err());
         assert!(Orientation::from_rows([[f32::NAN, 0., 0.], [0., 1., 0.], [0., 0., 1.]]).is_err());
@@ -706,54 +893,11 @@ mod tests {
     }
 
     #[test]
-    fn spatial_picking_matches_original_triangle_order() -> Result<()> {
-        let mut vertices = Vec::new();
-        for row in 0..16_u16 {
-            for column in 0..16_u16 {
-                let x = f32::from(column) * 0.25;
-                let y = f32::from(row) * 0.25;
-                for layer in [0.5, 0.0, 0.0] {
-                    let group = u32::try_from(vertices.len() / 3 + 1)?;
-                    for position in [[x, y, layer], [x + 0.2, y, layer], [x, y + 0.2, layer]] {
-                        vertices.push(Vertex {
-                            position,
-                            normal: [0., 0., 1.],
-                            group,
-                        });
-                    }
-                }
-            }
+    fn group_readback_decodes_exact_u32() -> Result<()> {
+        for group in [0, 31, 32, u32::MAX] {
+            assert_eq!(decode_group(&group.to_le_bytes())?, group);
         }
-        let picking = Picking::new(&vertices)?;
-        assert!(picking.nodes.len() > 1);
-        for row in 0..33_u16 {
-            for column in 0..33_u16 {
-                let origin = [f32::from(column) * 0.125, f32::from(row) * 0.125, -2.];
-                let direction = [0., 0., 1.];
-                let expected = vertices
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .filter_map(|triangle| {
-                        let [first, second, third] = triangle.map(|vertex| vertex.position);
-                        intersection(origin, direction, first, second, third)
-                            .map(|distance| (distance, triangle[0].group))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map_or(0, |(_, group)| group);
-                assert_eq!(picking.pick(origin, direction), expected, "{origin:?}");
-            }
-        }
+        assert!(decode_group(&[0; 3]).is_err());
         Ok(())
-    }
-
-    #[test]
-    fn ray_hits_only_visible_depth_range() {
-        let a = [-1., -1., 0.];
-        let b = [1., -1., 0.];
-        let c = [0., 1., 0.];
-        assert_eq!(intersection([0., 0., -2.], [0., 0., 1.], a, b, c), Some(2.));
-        assert_eq!(intersection([3., 0., -2.], [0., 0., 1.], a, b, c), None);
-        assert_eq!(intersection([0., 0., 1.], [0., 0., 1.], a, b, c), None);
     }
 }

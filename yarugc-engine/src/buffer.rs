@@ -8,6 +8,9 @@ use std::ops::Range;
 mod lease;
 pub use lease::{HostWriteLease, LeasePlacement, PublishedLease, WriteRing};
 
+mod init;
+pub use init::init_from_chunks;
+
 /// Minimal aligned upload span for an existing logical buffer.
 ///
 /// A shorter buffer does not require clearing stale trailing storage.

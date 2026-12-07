@@ -62,9 +62,14 @@ pub(super) fn readback(gpu: GpuContext<'_>, ring: &GpuTraceRing) -> Result<Vec<G
     gpu.queue.submit([encoder.finish()]);
     Ok(
         PendingMap::begin(&output, 0..size)?.wait(gpu.device, |bytes| {
-            bytes
-                .chunks_exact(size_of::<GpuInterval>())
-                .map(bytemuck::pod_read_unaligned)
+            let (records, remainder) = bytes.as_chunks::<{ size_of::<GpuInterval>() }>();
+            assert!(
+                remainder.is_empty(),
+                "readback contains only complete GPU intervals"
+            );
+            records
+                .iter()
+                .map(|record| bytemuck::pod_read_unaligned(record))
                 .collect()
         })?,
     )
@@ -90,7 +95,38 @@ fn exercise(gpu: GpuContext<'_>) -> Result<()> {
         [3, 4],
         "bounded modulo history"
     );
-    let records = readback(gpu, &ring)?;
+    verify_resolved_frames(gpu, &ring, encoder_timestamps, count)?;
+    // Empty frames advance retention but do not expose stale slot data.
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let empty = ring.begin_frame(5)?.resolve(gpu.queue, &mut encoder)?;
+    gpu.queue.submit([encoder.finish()]);
+    empty.publish_after_submit();
+    assert_eq!(
+        ring.frames()
+            .next_back()
+            .ok_or("missing empty frame")?
+            .records,
+        0,
+        "empty frame cannot expose old ticks"
+    );
+    ring.expire_before(6);
+    assert_eq!(
+        ring.frames().len(),
+        0,
+        "CPU retention can expire GPU directory"
+    );
+    Ok(())
+}
+
+fn verify_resolved_frames(
+    gpu: GpuContext<'_>,
+    ring: &GpuTraceRing,
+    encoder_timestamps: bool,
+    count: u32,
+) -> Result<()> {
+    let records = readback(gpu, ring)?;
     let mut nested_id = None;
     let mut outer_id = None;
     let _ = TraceRecorder::visit_scopes_since(0, |site| {
@@ -169,27 +205,6 @@ fn exercise(gpu: GpuContext<'_>) -> Result<()> {
             );
         }
     }
-    // Empty frames advance retention but do not expose stale slot data.
-    let mut encoder = gpu
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let empty = ring.begin_frame(5)?.resolve(gpu.queue, &mut encoder)?;
-    gpu.queue.submit([encoder.finish()]);
-    empty.publish_after_submit();
-    assert_eq!(
-        ring.frames()
-            .next_back()
-            .ok_or("missing empty frame")?
-            .records,
-        0,
-        "empty frame cannot expose old ticks"
-    );
-    ring.expire_before(6);
-    assert_eq!(
-        ring.frames().len(),
-        0,
-        "CPU retention can expire GPU directory"
-    );
     Ok(())
 }
 

@@ -1,0 +1,245 @@
+// Copyright 2024 the Xilem Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! This example uses variable fonts in a touch sensitive digital clock.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use time::error::IndeterminateOffset;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
+use yarugc_app::core::fork;
+use yarugc_app::style::Style as _;
+use yarugc_app::view::{
+    FlexExt, FlexSpacer, MainAxisAlignment, flex_col, flex_row, inline_prose, label, portal, prose,
+    task, text_button, variable_label,
+};
+use yarugc_app::{Blob, EventLoopBuilder, FontWeight, WidgetView, WindowOptions, Xilem, palette};
+use yarugc_widgets::layout::{AsUnit, Dim};
+
+/// The state of the application, owned by Xilem and updated by the callbacks below.
+struct Clocks {
+    /// The font [weight](FontWeight) used for the values.
+    weight: f32,
+    /// The current UTC offset on this machine.
+    local_offset: Result<UtcOffset, IndeterminateOffset>,
+    /// The current time.
+    now_utc: OffsetDateTime,
+}
+
+/// A possible timezone, with an offset from UTC.
+struct TimeZone {
+    /// An approximate region which this offset applies to.
+    region: &'static str,
+    /// The offset from UTC
+    offset: UtcOffset,
+}
+
+fn app_logic(data: &Clocks, runtime: &tokio::runtime::Handle) -> impl WidgetView<Clocks> + use<> {
+    let view = flex_col((
+        // HACK: We add a spacer at the top for Android. See https://github.com/rust-windowing/winit/issues/2308
+        FlexSpacer::Fixed(40.px()),
+        local_time(data),
+        controls(),
+        portal(
+            flex_col(
+                // TODO: When we get responsive layouts, move this into a two-column view on desktop.
+                TIMEZONES
+                    .iter()
+                    .filter_map(|&(region, hours)| {
+                        let offset = UtcOffset::from_hms(hours, 0, 0)
+                            .map_err(|err| tracing::warn!(%err, region, "Invalid fixed offset"))
+                            .ok()?;
+                        Some(TimeZone { region, offset }.view(data))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .width(Dim::Stretch),
+        )
+        .flex(1.),
+    ))
+    .padding(10.px());
+    fork(
+        view,
+        task(
+            runtime,
+            |proxy, _| async move {
+                // TODO: Synchronise with the actual "second" interval. This is expected to show the wrong second
+                // ~50% of the time.
+                let mut interval = tokio::time::interval(Duration::from_secs(1));
+                loop {
+                    interval.tick().await;
+                    let Ok(()) = proxy.message(()) else {
+                        break;
+                    };
+                }
+            },
+            |data: &mut Clocks, ()| data.now_utc = OffsetDateTime::now_utc(),
+        ),
+    )
+}
+
+/// Shows the current system time on a best-effort basis.
+// TODO: Maybe make this have a larger font size?
+fn local_time(data: &Clocks) -> impl WidgetView<Clocks> + use<> {
+    let (error_view, offset) = data.local_offset.map_or_else(
+        |_| {
+            (
+                Some(
+                    prose("Could not determine local UTC offset, using UTC")
+                        .text_color(palette::css::ORANGE_RED),
+                ),
+                UtcOffset::UTC,
+            )
+        },
+        |offset| (None, offset),
+    );
+
+    flex_col((
+        TimeZone {
+            region: "Here",
+            offset,
+        }
+        .view(data),
+        error_view,
+    ))
+}
+
+/// Controls for the variable font weight.
+fn controls() -> impl WidgetView<Clocks> {
+    flex_row((
+        text_button("Increase", |data: &mut Clocks| {
+            data.weight = (data.weight + 100.).clamp(1., 1000.);
+        }),
+        text_button("Decrease", |data: &mut Clocks| {
+            data.weight = (data.weight - 100.).clamp(1., 1000.);
+        }),
+        text_button("Minimum", |data: &mut Clocks| {
+            data.weight = 1.;
+        }),
+        text_button("Maximum", |data: &mut Clocks| {
+            data.weight = 1000.;
+        }),
+    ))
+    .main_axis_alignment(MainAxisAlignment::Center)
+}
+
+impl TimeZone {
+    /// Display this timezone as a row, designed to be shown in a list of time zones.
+    fn view(&self, data: &Clocks) -> impl WidgetView<Clocks> + use<> {
+        let date_time_in_self = data.now_utc.to_offset(self.offset);
+        flex_col((
+            flex_row((
+                inline_prose(self.region),
+                FlexSpacer::Flex(1.),
+                label(format!("UTC{}", self.offset)).color(
+                    if data.local_offset.is_ok_and(|it| it == self.offset) {
+                        // TODO: Consider accessibility here.
+                        palette::css::ORANGE
+                    } else {
+                        yarugc_widgets::theme::TEXT_COLOR
+                    },
+                ),
+            )),
+            flex_row((
+                variable_label(
+                    date_time_in_self
+                        .format(format_description!("[hour repr:24]:[minute]:[second]"))
+                        .unwrap_or_else(|err| {
+                            tracing::warn!(%err, "Could not format time");
+                            "--:--:--".to_owned()
+                        }),
+                )
+                .text_size(48.)
+                // Use the roboto flex we have just loaded.
+                .font("Roboto Flex")
+                .target_weight(data.weight, 400.),
+                FlexSpacer::Flex(1.0),
+                (data.local_now().date() != date_time_in_self.date()).then(|| {
+                    label(
+                        date_time_in_self
+                            .format(format_description!("([day] [month repr:short])"))
+                            .unwrap_or_else(|err| {
+                                tracing::warn!(%err, "Could not format date");
+                                String::new()
+                            }),
+                    )
+                }),
+            ))
+            .height(30.px()),
+        ))
+        .dims((Dim::Stretch, 80.px()))
+    }
+}
+
+impl Clocks {
+    fn local_now(&self) -> OffsetDateTime {
+        self.local_offset
+            .map_or(self.now_utc, |offset| self.now_utc.to_offset(offset))
+    }
+}
+
+/// A subset of [Roboto Flex](https://fonts.google.com/specimen/Roboto+Flex), used under the OFL.
+/// This is a variable font, and so can have its axes be animated.
+/// The version in the repository supports the numbers 0-9 and `:`, to this examples use of
+/// it for clocks.
+/// Full details can be found in `yarugc_app/resources/fonts/roboto_flex/README` from
+/// the workspace root.
+const ROBOTO_FLEX: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/resources/fonts/roboto_flex/",
+    // The full font file is *not* included in this repository, due to size constraints.
+    // If you download the full font, you can use it by moving it into the roboto_flex folder,
+    // then swapping which of the following two lines is commented out:
+    // "RobotoFlex-VariableFont_GRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght.ttf",
+    "RobotoFlex-Subset.ttf"
+));
+
+pub(super) fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let handle = runtime.handle().clone();
+    let data = Clocks {
+        weight: FontWeight::BLACK.value(),
+        // TODO: We can't get this on Android, because
+        local_offset: UtcOffset::current_local_offset(),
+        now_utc: OffsetDateTime::now_utc(),
+    };
+
+    // Load Roboto Flex so that it can be used at runtime.
+    let app = Xilem::new_simple(
+        data,
+        move |data| app_logic(data, &handle),
+        WindowOptions::new("Clocks"),
+    )
+    .with_font(Blob::new(Arc::new(ROBOTO_FLEX)));
+
+    app.run_in(event_loop)?;
+    Ok(())
+}
+
+/// A static list of timezones to display. All regions selected do not observe daylight savings time.
+///
+/// The timezones were determined on 2024-08-14.
+const TIMEZONES: &[(&str, i8)] = &[
+    ("Hawaii", -10),
+    ("Pitcairn Islands", -8),
+    ("Arizona", -7),
+    ("Saskatchewan", -6),
+    ("Peru", -5),
+    ("Barbados", -4),
+    ("Martinique", -4),
+    ("Uruguay", -3),
+    ("Iceland", 0),
+    ("Tunisia", 1),
+    ("Mozambique", 2),
+    ("Qatar", 3),
+    ("Azerbaijan", 4),
+    ("Pakistan", 5),
+    ("Bangladesh", 6),
+    ("Thailand", 7),
+    ("Singapore", 8),
+    ("Japan", 9),
+    ("Queensland", 10),
+    ("Tonga", 13),
+];

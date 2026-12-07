@@ -76,7 +76,7 @@
 //! |Descendant | O(Depth)     | O(Depth) |
 //! |From root  | O(Depth)     | O(1)     |
 //!
-//! [Masonry]: https://crates.io/crates/masonry
+//! [Masonry]: https://crates.io/crates/yarugc_widgets
 
 // LINEBENDER LINT SET - lib.rs - v3
 // See https://linebender.org/wiki/canonical-lints/

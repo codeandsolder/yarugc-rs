@@ -334,12 +334,8 @@ mod tests {
         clippy::cast_precision_loss,
         reason = "Reproduce the shader's f32 timestamp projection."
     )]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "Reproduce the shader's split u64 words."
-    )]
-    #[expect(clippy::cast_sign_loss, reason = "Projected pixels are nonnegative.")]
-    fn conservative_pick_window_keeps_every_projected_interval() {
+    fn conservative_pick_window_keeps_every_projected_interval() -> Result<()> {
+        use num_traits::ToPrimitive;
         for duration in [10_u64, 10_000, 1 << 32, 1 << 52, u64::MAX] {
             for width in [1_u32, 17, 980, 8192, 65535] {
                 let origin = 1 << 50;
@@ -358,15 +354,18 @@ mod tests {
                         u64::try_from(u128::from(actual) * u128::from(index) / 257).unwrap();
                     let end = start.saturating_add(actual / 13).min(actual);
                     let project = |delta: u64| {
-                        32.0 + ((delta >> 32) as f32 * 4294967296.0 + (delta as u32) as f32) * scale
+                        // The shader reconstructs the high word at an exact power of two.
+                        let [low, high] = words(delta);
+                        let ticks = (high as f32).mul_add(4_294_967_296.0, low as f32);
+                        ticks.mul_add(scale, 32.0)
                     };
                     let first = project(start);
                     let last = project(end).max(first + 1.0).min((width + 32) as f32);
-                    for x in [
-                        first.floor() as u32,
-                        ((first + last) * 0.5).floor() as u32,
-                        last.floor() as u32,
-                    ] {
+                    for position in [first, first.midpoint(last), last] {
+                        let x = position
+                            .floor()
+                            .to_u32()
+                            .context("projected pixel outside integer domain")?;
                         let point = x as f32 + 0.5;
                         if point >= first && point < last {
                             let [lo, hi] = cpu_time_window(view, x);
@@ -379,5 +378,6 @@ mod tests {
                 }
             }
         }
+        Ok(())
     }
 }

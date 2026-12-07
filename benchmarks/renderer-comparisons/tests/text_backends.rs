@@ -11,28 +11,35 @@ mod compute;
 mod opaque;
 
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
-use masonry_core::kurbo::Affine;
 use peniko::{Blob, Color, Fill, FontData};
 use wgpu::{CommandEncoder, Device, Queue, RenderPass};
 use yarugc::{AlphaMode, Compositor, Surface};
+use yarugc_ui_core::kurbo::Affine;
 
 const WIDTH: u32 = 2048;
 const HEIGHT: u32 = 512;
-const COUNT: usize = 256;
-const CELL_WIDTH: u32 = 128;
-const CELL_HEIGHT: u32 = 32;
+const GRID_SIDE: u16 = 16;
+const COUNT: usize = GRID_SIDE as usize * GRID_SIDE as usize;
+const CELL_WIDTH: u16 = 128;
+const CELL_HEIGHT: u16 = 32;
 const SIZE: f32 = 18.0;
 const SAMPLES: u32 = 48;
 const FONT: &[u8] =
-    include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+    include_bytes!("../../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ALPHABET: &str = "0123456789.-+− kmµ/s°";
 
-fn origin(i: usize) -> [f32; 2] {
-    [
-        (i % 16) as f32 * CELL_WIDTH as f32 + 4.0,
-        (i / 16) as f32 * CELL_HEIGHT as f32 + 4.0,
-    ]
+type BenchResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+// Use the actual fixed cell grid, not a potentially unbounded integer index
+// narrowed to float and later rounded back to pixel bounds.
+fn cell_origins() -> impl Iterator<Item = [u16; 2]> {
+    (0..GRID_SIDE)
+        .flat_map(|row| (0..GRID_SIDE).map(move |column| [column * CELL_WIDTH, row * CELL_HEIGHT]))
+}
+
+fn text_origin([x, y]: [u16; 2]) -> [f32; 2] {
+    [f32::from(x) + 4.0, f32::from(y) + 4.0]
 }
 
 fn strings(i: usize) -> [String; 2] {
@@ -81,19 +88,22 @@ fn clear_pass<'a>(encoder: &'a mut CommandEncoder, surface: &Surface) -> RenderP
     })
 }
 
-fn read_buffer(device: &Device, buffer: &wgpu::Buffer) -> Vec<u8> {
+fn read_buffer(device: &Device, buffer: &wgpu::Buffer) -> BenchResult<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     buffer
         .slice(..)
-        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    rx.recv().unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+        .map_async(wgpu::MapMode::Read, move |result| {
+            // The receiver may have returned early if polling failed.
+            let _ = tx.send(result);
+        });
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    rx.recv()??;
+    let bytes = buffer.slice(..).get_mapped_range()?.to_vec();
     buffer.unmap();
-    bytes
+    Ok(bytes)
 }
 
-fn pixels(device: &Device, queue: &Queue, target: &Surface) -> Vec<u8> {
+fn pixels(device: &Device, queue: &Queue, target: &Surface) -> BenchResult<Vec<u8>> {
     let [w, h] = target.size();
     assert_eq!(w * 4 % 256, 0, "readback rows must be aligned");
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -102,7 +112,7 @@ fn pixels(device: &Device, queue: &Queue, target: &Surface) -> Vec<u8> {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.copy_texture_to_buffer(
         target.texture().as_image_copy(),
         wgpu::TexelCopyBufferInfo {
@@ -119,16 +129,18 @@ fn pixels(device: &Device, queue: &Queue, target: &Surface) -> Vec<u8> {
     read_buffer(device, &buffer)
 }
 
-fn verify_ink(device: &Device, queue: &Queue, target: &Surface) {
-    let p = pixels(device, queue, target);
-    for i in 0..COUNT {
-        let x = (i % 16) * CELL_WIDTH as usize;
-        let y = (i / 16) * CELL_HEIGHT as usize;
+fn verify_ink(device: &Device, queue: &Queue, target: &Surface) -> BenchResult<()> {
+    let p = pixels(device, queue, target)?;
+    for (i, [x, y]) in cell_origins().enumerate() {
+        let x = usize::from(x);
+        let y = usize::from(y);
         let ink = (y..y + CELL_HEIGHT as usize)
             .map(|r| {
                 let start = (r * WIDTH as usize + x) * 4;
                 p[start..start + CELL_WIDTH as usize * 4]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .filter(|c| c[3] > 16)
                     .count()
             })
@@ -138,6 +150,7 @@ fn verify_ink(device: &Device, queue: &Queue, target: &Surface) {
             "slot {i} has unexpected coverage {ink}"
         );
     }
+    Ok(())
 }
 
 struct Timings {
@@ -169,8 +182,8 @@ impl Timings {
         }
     }
 
-    fn finish(&self, device: &Device, queue: &Queue) -> Vec<f64> {
-        let mut encoder = device.create_command_encoder(&Default::default());
+    fn finish(&self, device: &Device, queue: &Queue) -> BenchResult<Vec<f64>> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.resolve_query_set(&self.query, 0..SAMPLES * 2, &self.resolve, 0);
         encoder.copy_buffer_to_buffer(
             &self.resolve,
@@ -180,11 +193,21 @@ impl Timings {
             Some(u64::from(SAMPLES * 2) * 8),
         );
         queue.submit(Some(encoder.finish()));
-        let bytes = read_buffer(device, &self.read);
-        bytemuck::cast_slice::<u8, u64>(&bytes)
-            .chunks_exact(2)
-            .map(|s| (s[1] - s[0]) as f64 * f64::from(queue.get_timestamp_period()) / 1000.0)
-            .collect()
+        let bytes = read_buffer(device, &self.read)?;
+        let (words, remainder) = bytes.as_chunks::<8>();
+        let (pairs, unpaired) = words.as_chunks::<2>();
+        if !remainder.is_empty() || !unpaired.is_empty() || pairs.len() != SAMPLES as usize {
+            return Err("timestamp readback has an invalid length".into());
+        }
+        let period = f64::from(queue.get_timestamp_period());
+        pairs.iter().map(|[begin, end]| {
+            let ticks = u64::from_ne_bytes(*end)
+                .checked_sub(u64::from_ne_bytes(*begin))
+                .ok_or("GPU timestamp reversed")?;
+            #[expect(clippy::cast_precision_loss, reason = "Convert the full unsigned timestamp delta to the reported floating-point duration")]
+            let micros = ticks as f64 * period / 1000.0;
+            Ok(micros)
+        }).collect()
     }
 }
 
@@ -201,8 +224,8 @@ trait Backend {
         encoder: &mut CommandEncoder,
         frame: u32,
         changed: usize,
-    );
-    fn draw(&mut self, pass: &mut RenderPass<'_>);
+    ) -> BenchResult<()>;
+    fn draw(&mut self, pass: &mut RenderPass<'_>) -> BenchResult<()>;
 }
 
 fn bench(
@@ -211,46 +234,47 @@ fn bench(
     queue: &Queue,
     target: &Surface,
     renderer: &mut impl Backend,
-) {
+) -> BenchResult<()> {
     // Warm glyph caches and both content states. No other test runs concurrently.
     let cold = Instant::now();
-    let mut encoder = device.create_command_encoder(&Default::default());
-    renderer.prepare(device, queue, &mut encoder, 0, COUNT);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.prepare(device, queue, &mut encoder, 0, COUNT)?;
     let cold_prepare = cold.elapsed().as_secs_f64() * 1e6;
-    renderer.draw(&mut clear_pass(&mut encoder, target));
+    renderer.draw(&mut clear_pass(&mut encoder, target))?;
     queue.submit(Some(encoder.finish()));
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    device.poll(wgpu::PollType::wait_indefinitely())?;
     eprintln!("COLD,{name},prepare_us,{cold_prepare:.2}");
     for f in 0..16 {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.prepare(device, queue, &mut encoder, f, COUNT);
-        renderer.draw(&mut clear_pass(&mut encoder, target));
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.prepare(device, queue, &mut encoder, f, COUNT)?;
+        renderer.draw(&mut clear_pass(&mut encoder, target))?;
         queue.submit(Some(encoder.finish()));
     }
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    verify_ink(device, queue, target);
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    verify_ink(device, queue, target)?;
     for changed in [1, 8, 64, COUNT] {
         let timer = Timings::new(device);
         let mut cpu = Vec::new();
         let mut encode = Vec::new();
         for f in 0..SAMPLES {
-            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             let t = Instant::now();
-            renderer.prepare(device, queue, &mut encoder, f, changed);
+            renderer.prepare(device, queue, &mut encoder, f, changed)?;
             cpu.push(t.elapsed().as_secs_f64() * 1e6);
             let t = Instant::now();
             encoder.write_timestamp(&timer.query, f * 2);
-            renderer.draw(&mut clear_pass(&mut encoder, target));
+            renderer.draw(&mut clear_pass(&mut encoder, target))?;
             encoder.write_timestamp(&timer.query, f * 2 + 1);
             queue.submit(Some(encoder.finish()));
             encode.push(t.elapsed().as_secs_f64() * 1e6);
         }
         let (c, c95) = stats(cpu);
         let (e, e95) = stats(encode);
-        let (g, g95) = stats(timer.finish(device, queue));
+        let (g, g95) = stats(timer.finish(device, queue)?);
         eprintln!("TEXT,{name},{changed},{c:.2},{c95:.2},{e:.2},{e95:.2},{g:.2},{g95:.2}");
     }
-    verify_ink(device, queue, target);
+    verify_ink(device, queue, target)
 }
 
 struct Glyphon {
@@ -270,7 +294,8 @@ impl Glyphon {
             .collect();
         let cache = glyphon::Cache::new(device);
         let mut atlas = glyphon::TextAtlas::new(device, queue, &cache, FORMAT);
-        let renderer = glyphon::TextRenderer::new(&mut atlas, device, Default::default(), None);
+        let renderer =
+            glyphon::TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
         let mut viewport = glyphon::Viewport::new(device, &cache);
         viewport.update(
             queue,
@@ -297,40 +322,39 @@ impl Backend for Glyphon {
         _: &mut CommandEncoder,
         frame: u32,
         changed: usize,
-    ) {
-        let areas = (0..COUNT).map(|i| {
-            let [left, top] = origin(i);
+    ) -> BenchResult<()> {
+        let areas = cell_origins().enumerate().map(|(i, cell)| {
+            let [left, top] = text_origin(cell);
+            let [x, y] = cell.map(i32::from);
             glyphon::TextArea {
                 buffer: &self.buffers[selected(frame, changed, i)],
                 left,
                 top,
                 scale: 1.0,
                 bounds: glyphon::TextBounds {
-                    left: left as i32 - 4,
-                    top: top as i32 - 4,
-                    right: left as i32 + 124,
-                    bottom: top as i32 + 28,
+                    left: x,
+                    top: y,
+                    right: x + i32::from(CELL_WIDTH),
+                    bottom: y + i32::from(CELL_HEIGHT),
                 },
                 default_color: glyphon::Color::rgb(255, 255, 255),
                 custom_glyphs: &[],
             }
         });
-        self.renderer
-            .prepare(
-                device,
-                queue,
-                &mut self.fs,
-                &mut self.atlas,
-                &self.viewport,
-                areas,
-                &mut self.swash,
-            )
-            .unwrap();
+        self.renderer.prepare(
+            device,
+            queue,
+            &mut self.fs,
+            &mut self.atlas,
+            &self.viewport,
+            areas,
+            &mut self.swash,
+        )?;
+        Ok(())
     }
-    fn draw(&mut self, pass: &mut RenderPass<'_>) {
-        self.renderer
-            .render(&self.atlas, &self.viewport, pass)
-            .unwrap();
+    fn draw(&mut self, pass: &mut RenderPass<'_>) -> BenchResult<()> {
+        self.renderer.render(&self.atlas, &self.viewport, pass)?;
+        Ok(())
     }
 }
 
@@ -350,8 +374,12 @@ impl Slug {
             .collect();
         let cache = sluggrs_skylines::Cache::new(device);
         let mut atlas = sluggrs_skylines::TextAtlas::new(device, queue, &cache, FORMAT);
-        let renderer =
-            sluggrs_skylines::TextRenderer::new(&mut atlas, device, Default::default(), None);
+        let renderer = sluggrs_skylines::TextRenderer::new(
+            &mut atlas,
+            device,
+            wgpu::MultisampleState::default(),
+            None,
+        );
         let mut viewport = sluggrs_skylines::Viewport::new(device, &cache);
         viewport.update(
             queue,
@@ -377,19 +405,20 @@ impl Backend for Slug {
         encoder: &mut CommandEncoder,
         frame: u32,
         changed: usize,
-    ) {
-        let areas = (0..COUNT).map(|i| {
-            let [left, top] = origin(i);
+    ) -> BenchResult<()> {
+        let areas = cell_origins().enumerate().map(|(i, cell)| {
+            let [left, top] = text_origin(cell);
+            let [x, y] = cell.map(i32::from);
             sluggrs_skylines::types::TextArea {
                 buffer: &self.buffers[selected(frame, changed, i)],
                 left,
                 top,
                 scale: 1.0,
                 bounds: sluggrs_skylines::types::TextBounds {
-                    left: left as i32 - 4,
-                    top: top as i32 - 4,
-                    right: left as i32 + 124,
-                    bottom: top as i32 + 28,
+                    left: x,
+                    top: y,
+                    right: x + i32::from(CELL_WIDTH),
+                    bottom: y + i32::from(CELL_HEIGHT),
                 },
                 default_color: glyphon::Color::rgb(255, 255, 255),
                 decorations: &[],
@@ -397,22 +426,20 @@ impl Backend for Slug {
                 rotation_origin: [0.0, 0.0],
             }
         });
-        self.renderer
-            .prepare(
-                device,
-                queue,
-                encoder,
-                &mut self.fs,
-                &mut self.atlas,
-                &self.viewport,
-                areas,
-            )
-            .unwrap();
+        self.renderer.prepare(
+            device,
+            queue,
+            encoder,
+            &mut self.fs,
+            &mut self.atlas,
+            &self.viewport,
+            areas,
+        )?;
+        Ok(())
     }
-    fn draw(&mut self, pass: &mut RenderPass<'_>) {
-        self.renderer
-            .render(&self.atlas, &self.viewport, pass)
-            .unwrap();
+    fn draw(&mut self, pass: &mut RenderPass<'_>) -> BenchResult<()> {
+        self.renderer.render(&self.atlas, &self.viewport, pass)?;
+        Ok(())
     }
 }
 
@@ -422,29 +449,30 @@ struct WgpuFont {
     renderer: wgpu_font_renderer::TextRenderer,
 }
 impl WgpuFont {
-    fn new(device: &Device, queue: &Queue, mode: wgpu_font_renderer::RenderMode) -> Self {
+    fn new(
+        device: &Device,
+        queue: &Queue,
+        mode: wgpu_font_renderer::RenderMode,
+    ) -> BenchResult<Self> {
         let mut fonts = wgpu_font_renderer::FontStore::new(device);
-        let key = fonts
-            .load_from_bytes(device, queue, FONT, ALPHABET)
-            .unwrap();
+        let key = fonts.load_from_bytes(device, queue, FONT, ALPHABET)?;
         let mut writer = wgpu_font_renderer::TypeWriter::new();
         let mut paragraphs = Vec::new();
-        for i in 0..COUNT {
+        for (i, cell) in cell_origins().enumerate() {
             for s in strings(i) {
-                let mut p = writer
-                    .shape_text(&fonts, key, origin(i), SIZE, [1.0; 4], &s)
-                    .unwrap();
+                let mut p =
+                    writer.shape_text(&fonts, key, text_origin(cell), SIZE, [1.0; 4], &s)?;
                 p.set_render_mode(mode);
                 paragraphs.push(p);
             }
         }
         let mut renderer = wgpu_font_renderer::TextRenderer::new(device, FORMAT, &fonts);
         renderer.resize(queue, [WIDTH, HEIGHT]);
-        Self {
+        Ok(Self {
             fonts,
             paragraphs,
             renderer,
-        }
+        })
     }
 }
 impl Backend for WgpuFont {
@@ -455,41 +483,43 @@ impl Backend for WgpuFont {
         _: &mut CommandEncoder,
         frame: u32,
         changed: usize,
-    ) {
+    ) -> BenchResult<()> {
         self.renderer.prepare(
             device,
             queue,
             (0..COUNT).map(|i| &self.paragraphs[selected(frame, changed, i)]),
             &self.fonts,
         );
+        Ok(())
     }
-    fn draw(&mut self, pass: &mut RenderPass<'_>) {
+    fn draw(&mut self, pass: &mut RenderPass<'_>) -> BenchResult<()> {
         self.renderer.render(pass);
+        Ok(())
     }
 }
 
-fn bench_vello(device: &Device, queue: &Queue, target: &Surface) {
+fn bench_vello(device: &Device, queue: &Queue, target: &Surface) -> BenchResult<()> {
     let mut fs = font_system();
     let font = FontData::new(Blob::new(Arc::new(FONT.to_vec())), 0);
     let mut runs = Vec::new();
-    for i in 0..COUNT {
+    for (i, cell) in cell_origins().enumerate() {
         for s in strings(i) {
             let b = shape(&mut fs, &s);
-            let [x, y] = origin(i);
+            let [x, y] = text_origin(cell);
             let mut glyphs = Vec::new();
             for run in b.layout_runs() {
                 for g in run.glyphs {
                     glyphs.push(vello::Glyph {
                         id: u32::from(g.glyph_id),
-                        x: x + g.x + g.font_size * g.x_offset,
-                        y: y + run.line_y + g.y - g.font_size * g.y_offset,
+                        x: g.font_size.mul_add(g.x_offset, x + g.x),
+                        y: (-g.font_size).mul_add(g.y_offset, y + run.line_y + g.y),
                     });
                 }
             }
             runs.push(glyphs);
         }
     }
-    let mut renderer = vello::Renderer::new(device, Default::default()).unwrap();
+    let mut renderer = vello::Renderer::new(device, vello::RendererOptions::default())?;
     let params = vello::RenderParams {
         base_color: Color::TRANSPARENT,
         width: WIDTH,
@@ -513,21 +543,17 @@ fn bench_vello(device: &Device, queue: &Queue, target: &Surface) {
     };
     let cold = Instant::now();
     prepare(&mut scene, 0, COUNT);
-    renderer
-        .render_to_texture(device, queue, &scene, target.view(), &params)
-        .unwrap();
+    renderer.render_to_texture(device, queue, &scene, target.view(), &params)?;
     eprintln!(
         "COLD,vello,prepare_and_submit_us,{:.2}",
         cold.elapsed().as_secs_f64() * 1e6
     );
     for f in 0..12 {
         prepare(&mut scene, f, COUNT);
-        renderer
-            .render_to_texture(device, queue, &scene, target.view(), &params)
-            .unwrap();
+        renderer.render_to_texture(device, queue, &scene, target.view(), &params)?;
     }
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    verify_ink(device, queue, target);
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    verify_ink(device, queue, target)?;
     for changed in [1, 8, 64, COUNT] {
         let timer = Timings::new(device);
         let mut cpu = Vec::new();
@@ -536,118 +562,136 @@ fn bench_vello(device: &Device, queue: &Queue, target: &Surface) {
             let t = Instant::now();
             prepare(&mut scene, f, changed);
             cpu.push(t.elapsed().as_secs_f64() * 1e6);
-            let mut e = device.create_command_encoder(&Default::default());
+            let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             e.write_timestamp(&timer.query, f * 2);
             queue.submit(Some(e.finish()));
             let t = Instant::now();
-            renderer
-                .render_to_texture(device, queue, &scene, target.view(), &params)
-                .unwrap();
+            renderer.render_to_texture(device, queue, &scene, target.view(), &params)?;
             submit.push(t.elapsed().as_secs_f64() * 1e6);
-            let mut e = device.create_command_encoder(&Default::default());
+            let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             e.write_timestamp(&timer.query, f * 2 + 1);
             queue.submit(Some(e.finish()));
         }
         let (c, c95) = stats(cpu);
         let (e, e95) = stats(submit);
-        let (g, g95) = stats(timer.finish(device, queue));
+        let (g, g95) = stats(timer.finish(device, queue)?);
         eprintln!("TEXT,vello_bracketed,{changed},{c:.2},{c95:.2},{e:.2},{e95:.2},{g:.2},{g95:.2}");
     }
-    verify_ink(device, queue, target);
+    verify_ink(device, queue, target)
 }
 
 static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn benchmark_device() -> (Device, Queue) {
+fn benchmark_device() -> BenchResult<(Device, Queue)> {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let features =
         wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: features,
         ..Default::default()
-    }))
-    .unwrap();
+    }))?;
     eprintln!("ADAPTER,{:?}", adapter.get_info());
     eprintln!(
         "TEXT,backend,changed,prepare_med_us,prepare_p95_us,encode_submit_med_us,encode_submit_p95_us,gpu_med_us,gpu_p95_us"
     );
-    (device, queue)
+    Ok((device, queue))
 }
 
 #[test]
 #[ignore = "requires timestamp-capable GPU; use release mode"]
-fn text_backends() {
+fn text_backends() -> BenchResult<()> {
     let _guard = GPU_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (device, queue) = benchmark_device();
+        .map_err(|_| "GPU benchmark mutex is poisoned")?;
+    let (device, queue) = benchmark_device()?;
     let compositor = Compositor::new(&device, FORMAT);
     let target = compositor
         .create_surface([WIDTH, HEIGHT], AlphaMode::Premultiplied)
-        .unwrap();
+        .ok_or("benchmark surface extent is unsupported")?;
     bench(
         "glyphon",
         &device,
         &queue,
         &target,
         &mut Glyphon::new(&device, &queue),
-    );
+    )?;
     bench(
         "sluggrs",
         &device,
         &queue,
         &target,
         &mut Slug::new(&device, &queue),
-    );
+    )?;
     bench(
         "wgpu_font_analytic",
         &device,
         &queue,
         &target,
-        &mut WgpuFont::new(&device, &queue, wgpu_font_renderer::RenderMode::Analytic),
-    );
-    bench_vello(&device, &queue, &target);
+        &mut WgpuFont::new(&device, &queue, wgpu_font_renderer::RenderMode::Analytic)?,
+    )?;
+    bench_vello(&device, &queue, &target)
 }
 
 #[test]
 #[ignore = "requires timestamp-capable GPU; use release mode"]
-fn cached_vector_text() {
+fn cached_vector_text() -> BenchResult<()> {
     let _guard = GPU_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (device, queue) = benchmark_device();
+        .map_err(|_| "GPU benchmark mutex is poisoned")?;
+    let (device, queue) = benchmark_device()?;
     let compositor = Compositor::new(&device, FORMAT);
     let target = compositor
         .create_surface([WIDTH, HEIGHT], AlphaMode::Premultiplied)
-        .unwrap();
+        .ok_or("benchmark surface extent is unsupported")?;
     bench(
         "wgpu_font_cached",
         &device,
         &queue,
         &target,
-        &mut WgpuFont::new(&device, &queue, wgpu_font_renderer::RenderMode::Cached),
+        &mut WgpuFont::new(&device, &queue, wgpu_font_renderer::RenderMode::Cached)?,
+    )
+}
+
+#[test]
+#[ignore = "requires timestamp-capable GPU; use release mode"]
+fn opaque_glyph_cells() -> BenchResult<()> {
+    let _guard = GPU_LOCK
+        .lock()
+        .map_err(|_| "GPU benchmark mutex is poisoned")?;
+    let (device, queue) = benchmark_device()?;
+    let compositor = Compositor::new(&device, FORMAT);
+    opaque::run(&device, &queue, &compositor)
+}
+
+#[test]
+#[ignore = "requires timestamp-capable GPU; use release mode"]
+fn compute_glyph_cells() -> BenchResult<()> {
+    let _guard = GPU_LOCK
+        .lock()
+        .map_err(|_| "GPU benchmark mutex is poisoned")?;
+    let (device, queue) = benchmark_device()?;
+    let compositor = Compositor::new(&device, FORMAT);
+    compute::run(&device, &queue, &compositor)
+}
+
+#[test]
+fn fixed_grid_covers_surface_without_overlapping_cells() {
+    let cells: Vec<_> = cell_origins().collect();
+    assert_eq!(cells.len(), COUNT);
+    assert_eq!(cells[0], [0, 0]);
+    assert_eq!(cells[usize::from(GRID_SIDE)], [0, CELL_HEIGHT]);
+    assert_eq!(
+        cells[COUNT - 1].map(u32::from),
+        [
+            WIDTH - u32::from(CELL_WIDTH),
+            HEIGHT - u32::from(CELL_HEIGHT),
+        ]
     );
-}
-
-#[test]
-#[ignore = "requires timestamp-capable GPU; use release mode"]
-fn opaque_glyph_cells() {
-    let _guard = GPU_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (device, queue) = benchmark_device();
-    let compositor = Compositor::new(&device, FORMAT);
-    opaque::run(&device, &queue, &compositor);
-}
-
-#[test]
-#[ignore = "requires timestamp-capable GPU; use release mode"]
-fn compute_glyph_cells() {
-    let _guard = GPU_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (device, queue) = benchmark_device();
-    let compositor = Compositor::new(&device, FORMAT);
-    compute::run(&device, &queue, &compositor);
+    for (index, cell) in cells.into_iter().enumerate() {
+        let [x, y] = cell.map(usize::from);
+        assert_eq!(x / usize::from(CELL_WIDTH), index % usize::from(GRID_SIDE));
+        assert_eq!(y / usize::from(CELL_HEIGHT), index / usize::from(GRID_SIDE));
+    }
 }

@@ -1,171 +1,33 @@
 # YARUGC — Yet Another Rust GUI Crate
 
-A Masonry fork for engine-owned, retained GPU interfaces. The host owns the device, render loop and presentation; windows retain their rasterized content and independently updated GPU layers. See [the YARUGC crate](yarugc/) for the implementation and integration contract.
+A retained GPU UI and shared GPU-first simulation runtime. The host owns the
+device, render loop and presentation; windows retain rasterized content and
+independently updated GPU layers.
 
-The original Xilem/Masonry documentation and license follow.
+## Workspace
 
-<div align="center">
+- [yarugc](yarugc): host-owned window composition, settings and readouts.
+- [yarugc-engine](yarugc-engine): shared simulation, terrain and rendering runtime.
+- [yarugc-profiler](yarugc-profiler): GPU and CPU trace capture and presentation.
+- [yarugc-engine-tools](yarugc-engine-tools) and [yarugc-inspection-web](yarugc-inspection-web):
+  native and browser inspection.
+- [yarugc_ui_core](yarugc_ui_core), [yarugc_widgets](yarugc_widgets),
+  [yarugc_imaging](yarugc_imaging): retained UI primitives, widgets and GPU adapters.
+- [yarugc_view_core](yarugc_view_core), [yarugc_views](yarugc_views),
+  [yarugc_app](yarugc_app), [yarugc_dom](yarugc_dom): reactive views and native/DOM adapters.
+- [yarugc_winit](yarugc_winit), [yarugc_diagnostics](yarugc_diagnostics),
+  [yarugc_ui_testing](yarugc_ui_testing): optional host integration and test support.
 
-# Xilem
+The engine and retained UI are independently usable. Applications should depend
+on the owning high-level API, not on independent Git revisions of its implementation crates.
 
-**An experimental Rust architecture for reactive UI**
+## Development
 
-[![Linebender Zulip chat.](https://img.shields.io/badge/Xi%20Zulip-%23xilem-blue?logo=Zulip)](https://xi.zulipchat.com/#narrow/stream/354396-xilem)
-[![GitHub Actions CI status.](https://img.shields.io/github/actions/workflow/status/linebender/xilem/ci.yml?logo=github&label=CI)](https://github.com/linebender/xilem/actions)
-[![Dependency staleness status.](https://deps.rs/repo/github/linebender/xilem/status.svg)](https://deps.rs/repo/github/linebender/xilem)
-[![Apache 2.0 license.](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](#license)
-[![Documentation build status.](https://img.shields.io/docsrs/xilem.svg)](https://docs.rs/xilem)
+Use the repository-pinned Rust toolchain and shared CI. See
+[architecture](ARCHITECTURE.md) and each crate's documentation.
 
-</div>
+## Provenance and license
 
-Xilem and Masonry provide an experimental high-level architecture for writing GUI apps in Rust.
-
-**Masonry** is a foundational crate for building natively compiled GUIs in Rust.
-It provides a retained widget tree and runs event handling and update passes on it.
-
-**Xilem** is a high-level reactive framework inspired by React, SwiftUI and Elm.
-It lets users create a lightweight view tree, and changes the rendered app based on changes to the tree.
-It has a web backend and a Masonry backend.
-
-[`masonry/`](masonry/) and [`xilem/`](xilem/) are the respective entry points of these projects for new users. 
-See `ARCHITECTURE.md` for details about the repository structure.
-
-Xilem and Masonry are built on top of:
-
-- **winit** for window creation.
-- **Vello and wgpu** for 2D graphics.
-- **Parley and Fontique** for [the text stack](https://github.com/linebender/parley#the-Parley-text-stack).
-- **AccessKit** for plugging into accessibility APIs.
-
-**Note for new users:** If you're not sure what to use between Xilem and Masonry, you probably want Xilem. In general, if you're trying to make an app with minimum hassle, you probably want Xilem. Xilem is a UI framework, whereas Masonry is a toolkit for building UI frameworks (including Xilem).
-
-
-## Screenshots
-
-<figure align="center">
-
-<img style="height: auto;" width="1488" height="1011" src="docs/screenshot_chess_app.png">
-
-<figcaption>
-
-*From https://github.com/StefanSalewski/xilem-chess/*
-
-</figcaption>
-</figure>
-
-<figure align="center">
-
-<img style="height: auto;" width="677" height="759" src="docs/screenshot_calc_masonry.png">
-
-<figcaption>
-
-*The `calc_masonry` example.*
-
-</figcaption>
-</figure>
-
-<figure align="center">
-
-<img style="height: auto;" width="1175" height="862" src="docs/screenshot_to_do_mvc.png">
-
-<figcaption>
-
-*The `to_do_mvc` example.*
-
-</figcaption>
-</figure>
-
-
-## Getting started
-
-After cloning this repository, you can try running the examples, such as the `to_do_mvc` example shown above:
-
-```sh
-cargo run --example to_do_mvc
-```
-
-To add Xilem as a dependency to your project, run
-
-```sh
-cargo add xilem
-```
-
-
-## Prerequisites
-
-### Linux and BSD
-
-You need to have installed `pkg-config`, `clang`, and the development packages of `wayland`, `libxkbcommon`, `libxcb`, and `vulkan-loader`.
-Most distributions have `pkg-config` installed by default.
-
-To install the remaining packages on Fedora, run:
-
-```sh
-sudo dnf install clang wayland-devel libxkbcommon-x11-devel libxcb-devel vulkan-loader-devel
-```
-
-To install the remaining packages on Debian or Ubuntu, run:
-
-```sh
-sudo apt-get install clang libwayland-dev libxkbcommon-x11-dev libvulkan-dev
-```
-
-There's a Nix flake in `docs/` which may be used for developing on NixOS:
-
-> [!NOTE]
-> 
-> This flake is provided as a starting point, and we do not routinely validate its correctness.
-> We do not require contributors to ensure that this accurately reflects the build requirements, as we expect most contributors (and indeed many maintainers) will not be using NixOS.
-> If it is out of date, please let us know by opening an issue or PR.
-
-```sh
-# For all crates within this repo
-nix develop ./docs
-# For a specific crate
-nix develop ./docs#xilem
-nix develop ./docs#masonry
-nix develop ./docs#xilem_web
-```
-
-## Recommended Cargo Config
-
-The Xilem repository includes a lot of projects and examples, most of them pulling a lot of dependencies.
-
-If you contribute to Xilem on Linux or macOS, we recommend using [`split-debuginfo`](https://doc.rust-lang.org/cargo/reference/profiles.html#split-debuginfo) in your [`.cargo/config.toml`](https://doc.rust-lang.org/cargo/reference/config.html#hierarchical-structure) file to reduce the size of the `target/` folder:
-
-```toml
-[profile.dev]
-# One debuginfo file per dependency, to reduce file size of tests/examples.
-# Note that this value is not supported on Windows.
-# See https://doc.rust-lang.org/cargo/reference/profiles.html#split-debuginfo
-split-debuginfo="unpacked"
-```
-
-## Minimum supported Rust Version (MSRV)
-
-This version of Xilem has been verified to compile with **Rust 1.96** and later.
-
-Future versions of Xilem might increase the Rust version requirement.
-It will not be treated as a breaking change and as such can even happen with small patch releases.
-
-## Community
-
-Discussion of Xilem development happens in the [Linebender Zulip](https://xi.zulipchat.com/), specifically the [#xilem channel](https://xi.zulipchat.com/#narrow/stream/354396-xilem).
-All public content can be read without logging in.
-
-Contributions are welcome by pull request.
-The [Rust code of conduct] applies.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache 2.0 license, shall be licensed as noted in the [License](#license) section, without any additional terms or conditions.
-
-## License
-
-Licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE) or <http://www.apache.org/licenses/LICENSE-2.0>)
-
-Some files used for examples are under different licenses:
-
-- The font file (`RobotoFlex-Subset.ttf`) in `xilem/resources/fonts/roboto_flex/` is licensed solely as documented in that folder (and is not licensed under the Apache License, Version 2.0).
-- The data file (`status.csv`) in `xilem/resources/data/http_cats_status/` is licensed solely as documented in that folder (and is not licensed under the Apache License, Version 2.0).
-- The data file (`emoji.csv`) in `xilem/resources/data/emoji_names/` is licensed solely as documented in that folder (and is not licensed under the Apache License, Version 2.0).
-
-[Rust code of conduct]: https://www.rust-lang.org/policies/code-of-conduct
+YARUGC incorporates and modifies [Linebender Xilem and Masonry](https://github.com/linebender/xilem).
+Original copyright notices, contributor history and the [Apache-2.0 license](LICENSE)
+are retained. The inherited implementation is maintained here, not fetched as upstream crates.

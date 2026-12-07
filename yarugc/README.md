@@ -94,3 +94,44 @@ also measures dynamic-layer rasterization and two-layer host composition over
 ### Experimental renderer comparisons
 
 The alternate renderer and glyph-cell experiments live in [renderer-comparisons](../benchmarks/renderer-comparisons/README.md), independent of the compositor's normal dependency and test graph.
+
+## Settings and scene reconstruction
+
+Enable the `settings` feature for a native, retained `SettingsWindow` using
+the same cached-window compositor and input router as other engine windows.
+The host supplies the initial/default settings, stable action IDs, supported
+graphics capabilities, font context and theme. Settings-specific typography,
+spacing and colors can be changed without replacing the editor. The host's
+Masonry default properties style the interactive widgets.
+
+- Use the window's cached surface in the usual composition. Dispatch events
+  through the existing input router and call `sync_actions` afterwards.
+  Give focused keyboard events to `capture_text` first; dispatch only
+  unhandled events. Clear the host's held gameplay keys when opening a modal
+  settings menu.
+- Call `apply_pending` at a frame boundary. Its callback should prepare all
+  new render targets/pipelines and input mappings before committing them.
+  Persist the accepted settings in the host's configuration, keyed by stable
+  action ID (physical key code and modifiers). A failed callback keeps the
+  previous applied settings and retains the user's draft.
+- The standalone `graphics` module provides `FrameReconstruction` with
+  native, area-weighted SSAA, TAA and temporal upscaling. Render at
+  `scene_extent()` into linear RGBA16F color, resolving multisampling first.
+  Resolve to output resolution, tone map, then composite the native UI at
+  output resolution. Recreate reconstruction and matching scene attachments
+  on extent or graphics-mode changes.
+- Temporal paths require the scene's motion/depth metadata attachment.
+  See the `FrameReconstruction` API contract for its coordinate convention,
+  jitter, history rejection and camera-cut invalidation. Do not advertise
+  temporal modes in the menu before the host produces this attachment.
+  This is a portable temporal reconstruction algorithm, not AMD FSR3 or
+  frame generation.
+- Use `GraphicsCapabilities::from_adapter` with the actual device, scene
+  depth format, surface capabilities and motion-metadata availability.
+  The editor enforces valid mode, scale, MSAA and VSync combinations.
+  The host must still validate size and allocation before applying changes.
+
+Regression tests: `cargo test -p yarugc --locked --features settings --lib`,
+`cargo test -p yarugc --locked --features settings --test settings`, and
+`cargo test -p yarugc --locked --test reconstruction_gpu -- --ignored`
+(the last requires a working GPU adapter).

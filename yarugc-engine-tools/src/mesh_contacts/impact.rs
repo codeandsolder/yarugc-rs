@@ -61,9 +61,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let bodies = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("authoritative test rigid bodies"),
         contents: bytemuck::cast_slice(&states),
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
     });
     let instances = (0..8_u32)
         .map(|i| BodyMeshInstance {

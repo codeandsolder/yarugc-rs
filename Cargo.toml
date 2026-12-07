@@ -7,59 +7,42 @@ members = [
     "yarugc-engine-tools",
     "yarugc-profiler",
     "benchmarks/renderer-comparisons",
-    "xilem",
-    "xilem_core",
-    "xilem_masonry",
-    "masonry",
-    "masonry_core",
-    "masonry_diagnostics",
-    "masonry_imaging",
-    "masonry_testing",
-    "masonry_winit",
+    "yarugc_app",
+    "yarugc_view_core",
+    "yarugc_views",
+    "yarugc_widgets",
+    "yarugc_ui_core",
+    "yarugc_diagnostics",
+    "yarugc_imaging",
+    "yarugc_ui_testing",
+    "yarugc_winit",
 
-    "xilem_web",
-    "xilem_web/web_examples/counter",
-    "xilem_web/web_examples/counter_custom_element",
-    "xilem_web/web_examples/elm",
-    "xilem_web/web_examples/fetch",
-    "xilem_web/web_examples/todomvc",
-    "xilem_web/web_examples/mathml_svg",
-    "xilem_web/web_examples/raw_dom_access",
-    "xilem_web/web_examples/spawn_tasks",
-    "xilem_web/web_examples/svgtoy",
-    "xilem_web/web_examples/svgdraw",
-    "xilem_web/web_examples/open_and_save_file",
+    "yarugc_dom",
     "tree_arena",
-    "placehero",
     "demo_support",
     "include_doc_path",
 ]
 
 [workspace.package]
-# Xilem version, also used by other packages which want to mimic Xilem's version.
-# Right now those packages include: xilem_core, xilem_masonry, xilem_web, masonry, masonry_core, masonry_imaging, masonry_testing, masonry_winit.
-#
-# NOTE: When bumping this, remember to also bump the aforementioned other packages'
-#       version in the dependencies section of this file.
+# Shared YARUGC workspace release version.
 version = "0.4.0"
 
 edition = "2024"
 # Keep in sync with RUST_MIN_VER in .github/workflows/ci.yml, with the relevant README.md files.
 rust-version = "1.96"
 license = "Apache-2.0"
-repository = "https://github.com/linebender/xilem"
+repository = "https://github.com/codeandsolder/yarugc-rs"
 
 [workspace.dependencies]
 
-masonry = { version = "0.4.0", path = "masonry", default-features = false }
-masonry_core = { version = "0.4.0", path = "masonry_core", default-features = false }
-masonry_diagnostics = { version = "0.4.0", path = "masonry_diagnostics", default-features = false }
-masonry_imaging = { version = "0.4.0", path = "masonry_imaging", default-features = false }
-masonry_testing = { version = "0.4.0", path = "masonry_testing", default-features = false }
-masonry_winit = { version = "0.4.0", path = "masonry_winit", default-features = false }
-xilem_core = { version = "0.4.0", path = "xilem_core" }
-xilem_masonry = { version = "0.4.0", path = "xilem_masonry" }
-xilem = { version = "0.4.0", path = "xilem", default-features = false }
+yarugc_widgets = { version = "0.4.0", path = "yarugc_widgets", default-features = false }
+yarugc_ui_core = { version = "0.4.0", path = "yarugc_ui_core", default-features = false }
+yarugc_diagnostics = { version = "0.4.0", path = "yarugc_diagnostics", default-features = false }
+yarugc_imaging = { version = "0.4.0", path = "yarugc_imaging", default-features = false }
+yarugc_ui_testing = { version = "0.4.0", path = "yarugc_ui_testing", default-features = false }
+yarugc_winit = { version = "0.4.0", path = "yarugc_winit", default-features = false }
+yarugc_view_core = { version = "0.4.0", path = "yarugc_view_core" }
+yarugc_views = { version = "0.4.0", path = "yarugc_views" }
 tree_arena = { version = "0.2.0", path = "tree_arena" }
 include_doc_path = { version = "0.1.0", path = "include_doc_path", package = "linebender_include_doc_path" }
 
@@ -77,7 +60,7 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 kurbo = "0.13.1"
 parley = { version = "0.13.0", default-features = false, features = ["std"] }
 skrifa = "0.50.0"
-# TODO: Use no_std correctly in Xilem Web.
+# TODO: Use no_std correctly in the DOM adapter.
 peniko = "0.6.1"
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 tracing = { version = "0.1.44", default-features = false }
@@ -89,6 +72,7 @@ ui-events-winit = { version = "0.3.0", default-features = false }
 smallvec = "1.15.1"
 hashbrown = { version = "0.17.0", default-features = false, features = ["default-hasher"] }
 dpi = "0.1.2"
+num-traits = { version = "0.2.19", default-features = false }
 image = { version = "0.25.10", default-features = false }
 resvg = { version = "0.50.0", default-features = false, features = [
     "svgz",
@@ -112,7 +96,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 divan = "0.1.21"
 
 [workspace.lints]
-# unsafe code is not allowed in Xilem or Masonry
+# Unsafe code is not allowed in the UI workspace
 # We would like to set this to `forbid`, but we have to use `deny` because `android_activity`
 # requires us to use the `#[unsafe(no_mangle)]` attribute
 # (And cargo doesn't let us have platform specific lints here)

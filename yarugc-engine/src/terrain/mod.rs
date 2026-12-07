@@ -9,10 +9,12 @@
 use i_love_proland::terrain::TERRAIN_TICKS_PER_METRE as TICKS_PER_METRE;
 use i_love_proland::terrain::{REFINEMENT_AMPLITUDES, Region, RegionChart};
 use std::io;
+mod lattice;
 mod points;
 mod projection;
 use crate::kernel::Kernel;
 use crate::readback::{PendingReadback, RecordedReadback};
+pub use lattice::TerrainGridBounds;
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 /// GPU patch buffers, shared index patterns and immutable cut forks.
@@ -122,6 +124,16 @@ fn storage(device: &wgpu::Device, label: &str, contents: &[u8]) -> io::Result<wg
             usage: wgpu::BufferUsages::STORAGE,
         }),
     )
+}
+
+// Concatenate existing producer slices directly into one mapped allocation.
+fn storage_chunks<'a>(
+    device: &wgpu::Device,
+    label: &str,
+    chunks: impl Iterator<Item = &'a [u8]> + Clone,
+) -> io::Result<wgpu::Buffer> {
+    crate::buffer::init_from_chunks(device, label, wgpu::BufferUsages::STORAGE, chunks)
+        .map_err(io::Error::other)
 }
 
 fn compact_index(buckets: &[Vec<usize>]) -> io::Result<Vec<u32>> {
@@ -234,20 +246,13 @@ impl TerrainGpu {
             return Err(invalid("invalid GPU terrain pool dimensions"));
         }
         let chart = region.chart();
-        let ticks = chart.extent() * TICKS_PER_METRE;
-        if !(1.0..=4_000_000.0).contains(&ticks) {
-            return Err(invalid("invalid GPU terrain chart extent"));
-        }
+        let extent_ticks = lattice::chart_extent_ticks(chart)?;
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "validated chart extent and finite regional spacing"
-        )]
-        #[expect(
-            clippy::cast_sign_loss,
-            reason = "validated nonnegative lattice extent"
+            reason = "validated finite regional spacing and shader relief amplitudes"
         )]
         let config = Config {
-            extent_ticks: ticks.floor() as u32,
+            extent_ticks,
             control_side: u32::from(chart.cells) + 1,
             bin_side: u32::try_from(region.channel_bins().0).map_err(io::Error::other)?,
             grid_side: u32::from(side),
@@ -365,17 +370,7 @@ impl TerrainGpu {
 
     fn valid_request(&self, request: TerrainRequest) -> bool {
         (request.slot as usize) < self.resident.len()
-            && request.spacing_ticks > 0
-            && request
-                .spacing_ticks
-                .checked_mul(self.side() - 1)
-                .is_some_and(|span| {
-                    request.origin_ticks.iter().all(|&origin| {
-                        origin
-                            .checked_add(span)
-                            .is_some_and(|end| end <= self.config.extent_ticks)
-                    })
-                })
+            && lattice::request_fits(request, self.side(), self.config.extent_ticks)
     }
 
     fn grid_request(&self, slot: u32) -> Option<TerrainRequest> {

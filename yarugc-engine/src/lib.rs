@@ -38,3 +38,8 @@ pub mod trace;
 
 /// Resident regional terrain, mesh contacts and physical simulation.
 pub mod terrain;
+
+// Use the runtime-owned versions wherever terrain and vegetation types cross
+// the engine boundary; consumers do not need independent Git pins.
+pub use i_love_proland;
+pub use planetmap;

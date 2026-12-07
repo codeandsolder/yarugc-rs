@@ -515,6 +515,9 @@ name = "bitflags"
 version = "2.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "843867be96c8daad0d758b57df9392b6d8d271134fce549de6ce169ff98a92af"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "block-buffer"
@@ -555,12 +558,6 @@ dependencies = [
  "futures-lite",
  "piper",
 ]
-
-[[package]]
-name = "blurhash"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e79769241dcd44edf79a732545e8b5cec84c247ac060f5252cd51885d093a8fc"
 
 [[package]]
 name = "bumpalo"
@@ -782,17 +779,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "console_log"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86919cef3e37b9356ccf54d4421208c17ecfda01beae61393e7ffd72916c0ef1"
-dependencies = [
- "log",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -898,24 +884,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "counter"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "web-sys",
- "xilem_web",
-]
-
-[[package]]
-name = "counter_custom_element"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "web-sys",
- "xilem_web",
-]
-
-[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1004,9 +972,6 @@ name = "deranged"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c"
-dependencies = [
- "serde_core",
-]
 
 [[package]]
 name = "derive_more"
@@ -1128,16 +1093,6 @@ name = "either"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
-
-[[package]]
-name = "elm"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "console_log",
- "log",
- "xilem_web",
-]
 
 [[package]]
 name = "ena"
@@ -1272,20 +1227,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
-]
-
-[[package]]
-name = "fetch"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "console_log",
- "gloo-net",
- "log",
- "serde",
- "wasm-bindgen",
- "web-sys",
- "xilem_web",
 ]
 
 [[package]]
@@ -1676,71 +1617,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
 
 [[package]]
-name = "gloo-events"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d378d6dc490f9f6ea823f9eced8d2eb2bc410ce75e56f63e13f5ac9cc70b091"
-dependencies = [
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "gloo-file"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "959eb0fd8614faead200f1abcacced6bdf89795a4e13f17eb9dc53a801c8150f"
-dependencies = [
- "futures-channel",
- "gloo-events",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
-name = "gloo-net"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca0d014b3eb3645bf8e44000afb0ed0faf33b42bec5f463fa9d233b7da45feac"
-dependencies = [
- "gloo-utils",
- "http",
- "js-sys",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "gloo-timers"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4460540da666acdb5722b2a62ac47d18f627fcfc0c728d04dc7226b3f6d40a7"
-dependencies = [
- "futures-channel",
- "futures-core",
- "js-sys",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "gloo-utils"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b49e445aecd7ad851e4a3704f370f53ae7b267ace62d17be3ec4fac5024eec0e"
-dependencies = [
- "js-sys",
- "serde",
- "serde_json",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "glow"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1889,12 +1765,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23148960ea4f4f2d93970cbc865dc8adfd7e065de68b6a3bdda776d900541a09"
 
 [[package]]
-name = "html5gum"
-version = "0.9.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ab2ccf7fd3df0a813616f38ff8f557cdae34f06664ceb81a67241cc54bc2626"
-
-[[package]]
 name = "http"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1996,9 +1866,10 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=2ffc59dfd31f43f432e81ca9e71a7d40bf1a73b9#2ffc59dfd31f43f432e81ca9e71a7d40bf1a73b9"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=657c116ec960d7f8a614e6860c0f723dc6a78d91#657c116ec960d7f8a614e6860c0f723dc6a78d91"
 dependencies = [
- "lorax-rs",
+ "bytemuck",
+ "wgpu",
 ]
 
 [[package]]
@@ -2720,117 +2591,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorax-rs"
-version = "0.1.0"
-source = "git+https://github.com/codeandsolder/lorax-rs?rev=15a9484d8ceadad2726ffd66cab2129752b19757#15a9484d8ceadad2726ffd66cab2129752b19757"
-
-[[package]]
 name = "lru"
 version = "0.16.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
-
-[[package]]
-name = "masonry"
-version = "0.4.0"
-dependencies = [
- "accesskit",
- "accesskit_consumer",
- "divan",
- "image",
- "insta",
- "linebender_include_doc_path",
- "masonry_core",
- "masonry_testing",
- "masonry_winit",
- "resvg",
- "smallvec",
- "tracing",
- "understory_virtual_list",
-]
-
-[[package]]
-name = "masonry_core"
-version = "0.4.0"
-dependencies = [
- "accesskit",
- "anymap3",
- "anymore",
- "cursor-icon",
- "dpi",
- "imaging",
- "kurbo",
- "parley",
- "peniko",
- "skrifa 0.50.0",
- "smallvec",
- "tracing",
- "tree_arena",
- "ui-events",
- "web-time",
-]
-
-[[package]]
-name = "masonry_diagnostics"
-version = "0.4.0"
-dependencies = [
- "console_error_panic_hook",
- "time",
- "tracing",
- "tracing-core",
- "tracing-subscriber",
- "tracing-tracy",
- "tracing-wasm",
- "tracing_android_trace",
-]
-
-[[package]]
-name = "masonry_imaging"
-version = "0.4.0"
-dependencies = [
- "imaging_skia",
- "imaging_vello",
- "imaging_vello_hybrid",
- "imaging_wgpu",
- "masonry_core",
- "thiserror 2.0.21",
- "wgpu",
-]
-
-[[package]]
-name = "masonry_testing"
-version = "0.4.0"
-dependencies = [
- "accesskit_consumer",
- "image",
- "imaging_vello_cpu",
- "masonry_core",
- "masonry_diagnostics",
- "oxipng",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "masonry_winit"
-version = "0.4.0"
-dependencies = [
- "accesskit_winit",
- "copypasta",
- "masonry",
- "masonry_core",
- "masonry_diagnostics",
- "masonry_imaging",
- "parley",
- "pollster",
- "smithay-clipboard",
- "tracing",
- "tracing-tracy",
- "ui-events-winit",
- "wgpu",
- "winit",
-]
 
 [[package]]
 name = "matchers"
@@ -2839,15 +2603,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
 dependencies = [
  "regex-automata",
-]
-
-[[package]]
-name = "mathml_svg"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "web-sys",
- "xilem_web",
 ]
 
 [[package]]
@@ -3430,18 +3185,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "open_and_save_file"
-version = "0.1.0"
-dependencies = [
- "console_error_panic_hook",
- "console_log",
- "gloo-file",
- "log",
- "web-sys",
- "xilem_web",
-]
-
-[[package]]
 name = "openssl-probe"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3712,23 +3455,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7edddbd0b52d732b21ad9a5fab5c704c14cd949e5e9a1ec5929a24fded1b904c"
 
 [[package]]
-name = "placehero"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "blurhash",
- "demo_support",
- "html5gum",
- "reqwest",
- "serde",
- "serde_json",
- "time",
- "tokio",
- "tracing",
- "xilem",
-]
-
-[[package]]
 name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3737,7 +3463,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "planetmap"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/planetmap?rev=ada027999f7474efed7d82e4771953e601c53b5f#ada027999f7474efed7d82e4771953e601c53b5f"
+source = "git+https://github.com/codeandsolder/planetmap?rev=326dd6c609655a4348fad16337dad30923aa0482#326dd6c609655a4348fad16337dad30923aa0482"
 dependencies = [
  "hashbrown 0.17.2",
  "nalgebra",
@@ -3935,16 +3661,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "raw_dom_access"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "console_log",
- "log",
- "xilem_web",
-]
-
-[[package]]
 name = "rawpointer"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4107,7 +3823,6 @@ version = "0.4.0"
 dependencies = [
  "bytemuck",
  "glyphon",
- "masonry_core",
  "peniko",
  "pollster",
  "sluggrs_skylines",
@@ -4115,6 +3830,7 @@ dependencies = [
  "wgpu",
  "wgpu-font-renderer",
  "yarugc",
+ "yarugc_ui_core",
 ]
 
 [[package]]
@@ -4744,18 +4460,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spawn_tasks"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "console_log",
- "futures-util",
- "gloo-timers",
- "log",
- "xilem_web",
-]
-
-[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4808,24 +4512,6 @@ name = "svg_fmt"
 version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0193cc4331cfd2f3d2011ef287590868599a2f33c3e69bc22c1a3d3acf9e02fb"
-
-[[package]]
-name = "svgdraw"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "web-sys",
- "xilem_web",
-]
-
-[[package]]
-name = "svgtoy"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "web-sys",
- "xilem_web",
-]
 
 [[package]]
 name = "svgtypes"
@@ -5094,19 +4780,6 @@ name = "tinyvec_macros"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
-
-[[package]]
-name = "todomvc"
-version = "0.0.0"
-dependencies = [
- "console_error_panic_hook",
- "serde",
- "serde_json",
- "tracing",
- "tracing-wasm",
- "web-sys",
- "xilem_web",
-]
 
 [[package]]
 name = "tokio"
@@ -6778,56 +6451,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bec9e4a500ca8864c5b47b8b482a73d62e4237670e5b5f1d6b9e3cae50f28f2b"
 
 [[package]]
-name = "xilem"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "demo_support",
- "masonry",
- "masonry_winit",
- "time",
- "tokio",
- "tracing",
- "winit",
- "xilem_core",
- "xilem_masonry",
-]
-
-[[package]]
-name = "xilem_core"
-version = "0.4.0"
-dependencies = [
- "anymore",
- "hashbrown 0.17.2",
- "kurbo",
- "tracing",
-]
-
-[[package]]
-name = "xilem_masonry"
-version = "0.4.0"
-dependencies = [
- "masonry",
- "smallvec",
- "tokio",
- "tracing",
- "xilem_core",
-]
-
-[[package]]
-name = "xilem_web"
-version = "0.4.0"
-dependencies = [
- "futures-channel",
- "futures-util",
- "peniko",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "xilem_core",
-]
-
-[[package]]
 name = "xkbcommon-dl"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6865,16 +6488,21 @@ dependencies = [
  "bytemuck",
  "console_error_panic_hook",
  "futures-channel",
- "masonry",
- "masonry_core",
- "masonry_imaging",
+ "keyboard-types",
+ "num-traits",
  "peniko",
  "pollster",
+ "serde",
  "skrifa 0.50.0",
+ "thiserror 2.0.21",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "yarugc_imaging",
+ "yarugc_ui_core",
+ "yarugc_views",
+ "yarugc_widgets",
 ]
 
 [[package]]
@@ -6883,9 +6511,11 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "futures-channel",
  "i-love-proland",
  "naga",
  "nalgebra",
+ "num-traits",
  "planetmap",
  "rayon",
  "tokio",
@@ -6898,8 +6528,6 @@ name = "yarugc-engine-tools"
 version = "0.4.0"
 dependencies = [
  "bytemuck",
- "i-love-proland",
- "planetmap",
  "pollster",
  "wgpu",
  "yarugc-engine",
@@ -6910,11 +6538,15 @@ name = "yarugc-inspection-web"
 version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "yarugc",
  "yarugc-engine",
+ "yarugc_imaging",
+ "yarugc_ui_core",
 ]
 
 [[package]]
@@ -6923,12 +6555,167 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "num-traits",
  "peniko",
  "pollster",
  "wgpu",
  "winit",
  "yarugc",
  "yarugc-engine",
+]
+
+[[package]]
+name = "yarugc_app"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "demo_support",
+ "num-traits",
+ "time",
+ "tokio",
+ "tracing",
+ "winit",
+ "yarugc_view_core",
+ "yarugc_views",
+ "yarugc_widgets",
+ "yarugc_winit",
+]
+
+[[package]]
+name = "yarugc_diagnostics"
+version = "0.4.0"
+dependencies = [
+ "console_error_panic_hook",
+ "time",
+ "tracing",
+ "tracing-core",
+ "tracing-subscriber",
+ "tracing-tracy",
+ "tracing-wasm",
+ "tracing_android_trace",
+]
+
+[[package]]
+name = "yarugc_dom"
+version = "0.4.0"
+dependencies = [
+ "futures-channel",
+ "futures-util",
+ "peniko",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "yarugc_view_core",
+]
+
+[[package]]
+name = "yarugc_imaging"
+version = "0.4.0"
+dependencies = [
+ "imaging_skia",
+ "imaging_vello",
+ "imaging_vello_hybrid",
+ "imaging_wgpu",
+ "thiserror 2.0.21",
+ "wgpu",
+ "yarugc_ui_core",
+]
+
+[[package]]
+name = "yarugc_ui_core"
+version = "0.4.0"
+dependencies = [
+ "accesskit",
+ "anymap3",
+ "anymore",
+ "cursor-icon",
+ "dpi",
+ "imaging",
+ "kurbo",
+ "parley",
+ "peniko",
+ "skrifa 0.50.0",
+ "smallvec",
+ "tracing",
+ "tree_arena",
+ "ui-events",
+ "web-time",
+]
+
+[[package]]
+name = "yarugc_ui_testing"
+version = "0.4.0"
+dependencies = [
+ "accesskit_consumer",
+ "image",
+ "imaging_vello_cpu",
+ "oxipng",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "yarugc_diagnostics",
+ "yarugc_ui_core",
+]
+
+[[package]]
+name = "yarugc_view_core"
+version = "0.4.0"
+dependencies = [
+ "anymore",
+ "hashbrown 0.17.2",
+ "kurbo",
+ "tracing",
+]
+
+[[package]]
+name = "yarugc_views"
+version = "0.4.0"
+dependencies = [
+ "smallvec",
+ "tokio",
+ "tracing",
+ "yarugc_view_core",
+ "yarugc_widgets",
+]
+
+[[package]]
+name = "yarugc_widgets"
+version = "0.4.0"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "divan",
+ "image",
+ "insta",
+ "linebender_include_doc_path",
+ "num-traits",
+ "resvg",
+ "smallvec",
+ "tracing",
+ "understory_virtual_list",
+ "yarugc_ui_core",
+ "yarugc_ui_testing",
+ "yarugc_winit",
+]
+
+[[package]]
+name = "yarugc_winit"
+version = "0.4.0"
+dependencies = [
+ "accesskit_winit",
+ "copypasta",
+ "parley",
+ "pollster",
+ "smithay-clipboard",
+ "tracing",
+ "tracing-tracy",
+ "ui-events-winit",
+ "wgpu",
+ "winit",
+ "yarugc_diagnostics",
+ "yarugc_imaging",
+ "yarugc_ui_core",
+ "yarugc_widgets",
 ]
 
 [[package]]
