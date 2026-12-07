@@ -474,6 +474,7 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
         clear_color: wgpu::Color::RED,
         clear_depth: 1.0,
         retain_depth: false,
+        postprocess_color: false,
     };
     let output = [4, 2];
     let graphics = GraphicsSettings {
@@ -535,6 +536,7 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
         },
         SceneConfig {
             retain_depth: true,
+            postprocess_color: false,
             ..config
         },
         TemporalTuning::default(),
@@ -550,5 +552,132 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     let bytes = readback(&device, &queue, recording, resolved, 4)?;
     assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
     temporal.invalidate_history();
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn host_postprocess_reads_original_color_and_depth_samples() -> TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    for samples in [1, 4] {
+        let config = SceneConfig {
+            color: wgpu::TextureFormat::Rgba8Unorm,
+            depth: wgpu::TextureFormat::Depth32Float,
+            samples,
+            clear_color: wgpu::Color::RED,
+            clear_depth: 0.25,
+            retain_depth: true,
+            postprocess_color: true,
+        };
+        let mut scene = SceneTarget::<()>::new(
+            &device,
+            [4, 2],
+            GraphicsSettings {
+                samples,
+                ..Default::default()
+            },
+            config,
+            TemporalTuning::default(),
+        )?;
+        let source = scene
+            .attachments()
+            .postprocess_color()
+            .ok_or("missing retained color")?;
+        let depth = scene
+            .attachments()
+            .readable_depth()
+            .ok_or("missing retained depth")?;
+        let declarations = if samples == 1 {
+            "@group(0) @binding(0) var color: texture_2d<f32>; @group(0) @binding(1) var depth: texture_depth_2d;"
+        } else {
+            "@group(0) @binding(0) var color: texture_multisampled_2d<f32>; @group(0) @binding(1) var depth: texture_depth_multisampled_2d;"
+        };
+        let fragment = if samples == 1 {
+            "return vec4f(textureLoad(color, p, 0).r, textureLoad(depth, p, 0) * 2.0, 0.0, 1.0);"
+        } else {
+            "var sum = vec2f(0.0); for (var i = 0u; i < textureNumSamples(color); i++) { sum += vec2f(textureLoad(color, p, i).r, textureLoad(depth, p, i)); } return vec4f(sum / f32(textureNumSamples(color)) * vec2f(1.0, 2.0), 0.0, 1.0);"
+        };
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("retained samples fixture"),
+            source: wgpu::ShaderSource::Wgsl(format!("{declarations} @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0); }} @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {{ let p = vec2i(pos.xy); {fragment} }}").into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("read retained scene samples"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.color,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("original samples"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+            ],
+        });
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        drop(scene.begin(recording.encoder(), None));
+        {
+            let mut pass = recording
+                .encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("host postprocess"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: scene.reconstruction().scene_color(),
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        scene.encode(&device, &mut recording, ())?;
+        let output = scene.reconstruction().output_texture(Some(&recording))?;
+        let bytes = readback(&device, &queue, recording, output, 4)?;
+        assert!(
+            bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[0] == 255
+                && pixel[1].abs_diff(128) <= 1
+                && pixel[2] == 0
+                && pixel[3] == 255),
+            "postprocess lost retained samples for {samples}x: {bytes:?}"
+        );
+    }
     Ok(())
 }
