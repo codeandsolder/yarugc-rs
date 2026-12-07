@@ -288,6 +288,7 @@ fn create_scene(
         clear_color: BACKGROUND,
         clear_depth: 1.,
         retain_depth: false,
+        postprocess_color: false,
     };
     let mut scene = Scene {
         renderer: InspectionRenderer::new(

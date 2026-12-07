@@ -34,6 +34,7 @@ impl<'a> Probe<'a> {
             clear_color: wgpu::Color::TRANSPARENT,
             clear_depth: 1.,
             retain_depth: false,
+            postprocess_color: false,
         };
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("inspection color contract"),
