@@ -5,7 +5,7 @@
 //!
 //! The caller owns the topology and projection; the field only returns
 //! canonical samples in the requested order.
-use super::{Kernel, Resident, TerrainGpu, TerrainRequest, WGSL, invalid, storage};
+use super::{Kernel, Resident, TerrainGpu, WGSL, invalid, storage_chunks};
 use std::io;
 
 /// A slot populated with caller-supplied chart lattice coordinates.
@@ -55,29 +55,22 @@ impl TerrainGpu {
         {
             return Err(invalid("invalid explicit terrain point batch"));
         }
-        // The common job ABI retains origin/spacing for normal grids;
-        // explicit-point dispatch reads only the slot identifier.
-        let jobs: Vec<_> = requests
-            .iter()
-            .map(|request| TerrainRequest {
-                origin_ticks: [0; 2],
-                spacing_ticks: 0,
-                slot: request.slot,
-            })
-            .collect();
-        let points: Vec<_> = requests
-            .iter()
-            .flat_map(|request| request.addresses.iter().copied())
-            .collect();
-        let job_buffer = storage(
+        // A separate compact slot array keeps point addresses naturally
+        // vec2-aligned in the shader. Both allocations are initialized from
+        // the borrowed requests without constructing flattened host arrays.
+        let job_buffer = storage_chunks(
             device,
-            "explicit terrain point jobs",
-            bytemuck::cast_slice(&jobs),
+            "explicit terrain slots",
+            requests
+                .iter()
+                .map(|request| bytemuck::bytes_of(&request.slot)),
         )?;
-        let point_buffer = storage(
+        let point_buffer = storage_chunks(
             device,
             "canonical terrain point addresses",
-            bytemuck::cast_slice(&points),
+            requests
+                .iter()
+                .map(|request| bytemuck::cast_slice(request.addresses)),
         )?;
         let groups = [self.samples_per_slot().div_ceil(64), count, 1];
         let pipeline = self.points_pipeline.get_or_insert_with(|| {
@@ -88,21 +81,20 @@ impl TerrainGpu {
                 "generate_points",
             )
         });
-        pipeline.encode(
+        let bind = pipeline.bind_numbered(
             device,
-            encoder,
-            "generate explicit terrain points",
+            "explicit terrain point resources",
             &[
-                &self.source.config,
-                &self.source.controls,
-                &self.source.reaches,
-                &self.source.bins,
-                &job_buffer,
-                &self.samples,
-                &point_buffer,
+                (0, &self.source.config),
+                (1, &self.source.controls),
+                (2, &self.source.reaches),
+                (3, &self.source.bins),
+                (5, &self.samples),
+                (6, &point_buffer),
+                (7, &job_buffer),
             ],
-            groups,
-        )?;
+        );
+        pipeline.dispatch(encoder, "generate explicit terrain points", &bind, groups);
         for request in requests {
             self.resident[request.slot as usize] = Some(Resident::Points);
         }

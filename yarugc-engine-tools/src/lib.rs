@@ -452,6 +452,189 @@ mod tests {
             device: &device,
             queue: &queue,
         };
+        let region = regional_fixture()?;
+        for cells in [2_u16, 16] {
+            verify_regional_grid(gpu, &region, cells)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn regional_compact_topology_preserves_mixed_lod_boundaries() -> Result<()> {
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let grid = PatchGrid::new(8).ok_or_else(|| io::Error::other("fixture grid"))?;
+        let mut chunks = Face::iter()
+            .filter(|face| *face != Face::Px)
+            .map(Chunk::root)
+            .collect::<Vec<_>>();
+        chunks.extend(
+            Chunk::root(Face::Px)
+                .children()
+                .ok_or_else(|| io::Error::other("fixture children"))?,
+        );
+        let capacity = u32::try_from(chunks.len())?;
+        let config = RegionalConfig {
+            grid,
+            capacity,
+            scratch_slots: 1,
+            sea_level: 7.,
+            dry_depth: 1.25,
+        };
+        let cut = chunks
+            .into_iter()
+            .zip((0..capacity).rev())
+            .map(|(chunk, slot)| RenderableChunk {
+                chunk,
+                slot,
+                neighborhood: Neighborhood::default(),
+            })
+            .collect::<Vec<_>>();
+        let topology = cut::build(grid, &cut)?;
+        let sources = cut
+            .iter()
+            .map(|tile| regional_source(config, 160 + tile.slot * 32))
+            .collect::<Result<Vec<_>>>()?;
+        let tiles = cut
+            .iter()
+            .zip(&sources)
+            .zip(&topology)
+            .map(|((tile, source), topology)| RegionalTile {
+                slot: tile.slot,
+                chunk: tile.chunk,
+                source,
+                topology,
+                anchor: PatchAnchor::zeroed(),
+            })
+            .collect::<Vec<_>>();
+        let layout = PatchLayout::new(8, 2, size_of::<SurfaceVertex>())?;
+        let anchor_layout = PatchArena::<Chunk, PatchAnchor>::anchor_layout(&device);
+        let mut arena = PatchArena::new(&device, &anchor_layout, layout, capacity)?;
+        let mut surface = RegionalSurface::new(&device, &regional_fixture()?, config)?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let stats = surface.encode(gpu, &mut encoder, &mut arena, &tiles)?;
+        assert_eq!(
+            stats.topology_upload_bytes,
+            u64::from(capacity) * 32 * 32,
+            "compact mixed-cut descriptors"
+        );
+        queue.submit([encoder.finish()]);
+        let mesh = read_words::<SurfaceVertex>(
+            gpu,
+            arena.vertices(),
+            0,
+            grid.points() * 2 * usize::try_from(capacity)?,
+        )?;
+        verify_mixed_boundaries(grid, &tiles, &mesh)
+    }
+
+    fn verify_mixed_boundaries(
+        grid: PatchGrid,
+        tiles: &[RegionalTile<'_>],
+        mesh: &[SurfaceVertex],
+    ) -> Result<()> {
+        let points = grid.points();
+        let vertex = |address: u32, layer: usize| -> Result<SurfaceVertex> {
+            let index = usize::try_from(address)?;
+            mesh.get(index / points * points * 2 + layer * points + index % points)
+                .copied()
+                .ok_or_else(|| io::Error::other("fixture vertex outside mesh").into())
+        };
+        let mut interpolated = 0;
+        for tile in tiles {
+            let base = usize::try_from(tile.slot)? * points;
+            for (local, seam) in tile.topology.boundary_stitches() {
+                let address = u32::try_from(base + local)?;
+                if seam.a == address && seam.b == address {
+                    continue;
+                }
+                if seam.weight > 0. && seam.weight < 1. {
+                    interpolated += 1;
+                }
+                for layer in 0..2 {
+                    let a = vertex(seam.a, layer)?.position;
+                    let b = vertex(seam.b, layer)?.position;
+                    let actual = vertex(address, layer)?.position;
+                    for axis in 0..3 {
+                        let expected = (1. - seam.weight).mul_add(a[axis], seam.weight * b[axis]);
+                        assert!(
+                            (actual[axis] - expected).abs() < 0.001,
+                            "mixed LOD seam position at {address}:{axis}"
+                        );
+                    }
+                }
+            }
+            for (local, group) in tile.topology.boundary_normals() {
+                let normal = vertex(u32::try_from(base + local)?, 0)?.normal;
+                for source in group
+                    .sources
+                    .into_iter()
+                    .filter(|source| *source != u32::MAX)
+                {
+                    let other = vertex(source, 0)?.normal;
+                    assert!(
+                        normal
+                            .iter()
+                            .zip(other)
+                            .all(|(a, b)| (a - b).abs() < 0.0001),
+                        "coincident boundary normals agree at slot {} vertex {local}",
+                        tile.slot
+                    );
+                }
+            }
+        }
+        assert!(
+            interpolated > 0,
+            "fixture exercises fractional seam interpolation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn mapped_chunk_initialization_preserves_order_and_padding() -> Result<()> {
+        use yarugc_engine::buffer::init_from_chunks;
+        let (device, queue) = vulkan_device()?;
+        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+        let chunks: [&[u8]; 4] = [&[1, 2, 3], &[], &[4], &[5, 6, 7]];
+        let buffer = init_from_chunks(
+            &device,
+            "chunk initialization regression",
+            usage,
+            chunks.into_iter(),
+        )?;
+        assert_eq!(buffer.size(), 8, "copy-word-aligned extent");
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        assert_eq!(
+            read_words::<u8>(gpu, &buffer, 0, 8)?,
+            [1, 2, 3, 4, 5, 6, 7, 0],
+            "direct mapped concatenation and zero padding"
+        );
+        assert!(
+            init_from_chunks(&device, "empty", usage, std::iter::empty()).is_err(),
+            "empty storage rejected"
+        );
+        assert!(
+            init_from_chunks(
+                &device,
+                "illegal mapping",
+                usage | wgpu::BufferUsages::MAP_READ,
+                chunks.into_iter()
+            )
+            .is_err(),
+            "mapped usage rejected before allocation"
+        );
+        Ok(())
+    }
+
+    fn regional_fixture() -> Result<Region> {
         let chart = RegionChart {
             radius_m: 600_000.,
             latitude_rad: 0.,
@@ -470,11 +653,29 @@ mod tests {
                 })
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let region = Region::new(chart, cells, Vec::new())?;
-        for cells in [2_u16, 16] {
-            verify_regional_grid(gpu, &region, cells)?;
-        }
-        Ok(())
+        Ok(Region::new(chart, cells, Vec::new())?)
+    }
+
+    fn verify_compact_allocation(
+        surface: &RegionalSurface,
+        stats: yarugc_engine::terrain::regional::RegionalUpdate,
+        cells: u16,
+    ) {
+        let boundary = 4 * u64::from(cells);
+        assert_eq!(
+            surface.normal_scratch_bytes(),
+            2 * boundary * 16,
+            "compact normal allocation"
+        );
+        assert_eq!(
+            stats.topology_upload_bytes,
+            boundary * 32,
+            "only boundary topology uploaded"
+        );
+        assert_eq!(
+            stats.welded_vertices, boundary,
+            "interior normals need no welding"
+        );
     }
 
     fn verify_regional_grid(gpu: GpuContext<'_>, region: &Region, cells: u16) -> Result<()> {
@@ -513,6 +714,7 @@ mod tests {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
+        verify_compact_allocation(&surface, stats, cells);
         queue.submit([encoder.finish()]);
         let snapshot = arena.sources().capture([slot])?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -522,6 +724,10 @@ mod tests {
             "same source is already resident"
         );
         assert_eq!(stats.welded_slots, 0, "unchanged cut has no derived work");
+        assert_eq!(
+            stats.topology_upload_bytes, 0,
+            "unchanged cut uploads no topology"
+        );
         queue.submit([encoder.finish()]);
         let old_bytes = read_words::<u32>(
             gpu,
