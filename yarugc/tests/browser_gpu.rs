@@ -49,6 +49,7 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
             .request_device(&wgpu::DeviceDescriptor::default())
             .await?;
         host_contract::exercise(&adapter, &device, &queue).await?;
+        host_contract::exercise_sparse_composition(&device, &queue).await?;
         #[cfg(feature = "readouts")]
         {
             host_contract::exercise_readouts(&adapter, &device, &queue).await?;
