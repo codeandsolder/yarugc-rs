@@ -58,7 +58,7 @@ impl TerrainGpu {
             return Err(invalid("invalid explicit terrain point batch"));
         }
         for request in requests {
-            self.resident[request.slot as usize].available(Some(submission))?;
+            self.resident[request.slot as usize].prepare_write(submission)?;
         }
         // A separate compact slot array keeps point addresses naturally
         // vec2-aligned in the shader. Both allocations are initialized from
@@ -101,7 +101,9 @@ impl TerrainGpu {
         );
         pipeline.dispatch(encoder, "generate explicit terrain points", &bind, groups);
         for request in requests {
-            self.resident[request.slot as usize].record(submission, Some(Resident::Points));
+            self.resident[request.slot as usize]
+                .contents
+                .record(submission, Some(Resident::Points));
         }
         Ok(())
     }

@@ -9,7 +9,7 @@
 use anyhow::Result;
 use std::{
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU8, Ordering},
     },
     time::Duration,
@@ -202,6 +202,42 @@ impl<T: Copy> RecordedValue<T> {
     pub(crate) fn record(&mut self, submission: &Submission, value: T) {
         self.baseline = self.submitted();
         self.pending = Some((submission.stamp(), value));
+    }
+}
+
+/// Pending readers of a GPU allocation or independently addressable region.
+///
+/// Readers share the resource, but a different recording cannot overwrite it
+/// until every reader has entered the queue or has been discarded. No GPU
+/// completion wait is needed because commands execute in queue order.
+#[derive(Debug, Default)]
+pub(crate) struct ReadReservations(Mutex<Vec<SubmissionStamp>>);
+
+impl ReadReservations {
+    pub(crate) fn reserve(&self, submission: &Submission) -> std::io::Result<()> {
+        let mut readers = self
+            .0
+            .lock()
+            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
+        readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
+        if !readers.iter().any(|stamp| stamp.available_in(submission)) {
+            readers.push(submission.stamp());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_write(&mut self, submission: &Submission) -> std::io::Result<()> {
+        let readers = self
+            .0
+            .get_mut()
+            .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
+        readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
+        if readers.iter().any(|stamp| !stamp.available_in(submission)) {
+            return Err(std::io::Error::other(
+                "resource has readers in another recording",
+            ));
+        }
+        Ok(())
     }
 }
 

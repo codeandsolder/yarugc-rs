@@ -776,6 +776,75 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn raw_terrain_reads_reserve_slots_until_submission_or_discard() -> Result<()> {
+        use yarugc_engine::terrain::{TerrainGpu, TerrainRequest};
+        let (device, queue) = vulkan_device()?;
+        let mut terrain = TerrainGpu::new(&device, &regional_fixture()?, 9, 1)?;
+        let grid = TerrainRequest {
+            origin_ticks: [160, 320],
+            spacing_ticks: 16,
+            slot: 0,
+        };
+        let replacement = TerrainRequest {
+            origin_ticks: [3200, 3200],
+            ..grid
+        };
+        let mut commands =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let initial = Submission::default();
+        terrain.encode(&device, &mut commands, &initial, &[grid])?;
+        let _ = initial.submit(&queue, commands);
+
+        let mut first = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let first_reader = Submission::default();
+        let snapshot = terrain.snapshot(&device, &mut first, &first_reader, 0)?;
+        let mut second = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let second_reader = Submission::default();
+        let discarded = terrain.snapshot(&device, &mut second, &second_reader, 0)?;
+        let mut writer = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let write = Submission::default();
+        assert!(
+            terrain
+                .encode(&device, &mut writer, &write, &[replacement])
+                .is_err(),
+            "Cannot reorder writes across recorded readers"
+        );
+        let _ = first_reader.submit(&queue, first);
+        assert!(
+            terrain
+                .encode(&device, &mut writer, &write, &[replacement])
+                .is_err(),
+            "Submitting one reader must not release another"
+        );
+        drop(second);
+        drop(discarded);
+        drop(second_reader);
+        terrain.encode(&device, &mut writer, &write, &[replacement])?;
+        let updated = terrain.snapshot(&device, &mut writer, &write, 0)?;
+        let _ = write.submit(&queue, writer);
+        let mut old = snapshot.begin();
+        let mut new = updated.begin();
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let old = old
+            .try_take()?
+            .ok_or_else(|| io::Error::other("missing initial read"))?;
+        let new = new
+            .try_take()?
+            .ok_or_else(|| io::Error::other("missing replacement read"))?;
+        assert_eq!(
+            old.request, grid,
+            "Reader retains the original grid address"
+        );
+        assert_eq!(new.request, replacement, "Replacement publishes a new grid");
+        assert_ne!(
+            old.samples, new.samples,
+            "Queued original read is independent of later replacement"
+        );
+        Ok(())
+    }
+
     fn discard_raw_terrain_writes(
         gpu: GpuContext<'_>,
         terrain: &mut yarugc_engine::terrain::TerrainGpu,

@@ -14,7 +14,7 @@ mod points;
 mod projection;
 use crate::readback::{PendingReadback, RecordedReadback};
 use crate::{
-    gpu_work::{RecordedValue, Submission},
+    gpu_work::{ReadReservations, RecordedValue, Submission},
     kernel::Kernel,
 };
 pub use lattice::TerrainGridBounds;
@@ -209,13 +209,34 @@ enum Resident {
     Points,
 }
 
+#[derive(Debug)]
+struct RawSlot {
+    contents: RecordedValue<Option<Resident>>,
+    readers: ReadReservations,
+}
+
+impl RawSlot {
+    fn new() -> Self {
+        Self {
+            contents: RecordedValue::new(None),
+            readers: ReadReservations::default(),
+        }
+    }
+
+    fn prepare_write(&mut self, submission: &Submission) -> io::Result<()> {
+        self.contents.available(Some(submission))?;
+        self.readers.prepare_write(submission)
+    }
+}
+
 /// Fixed-size resident sample pool; both draw and scatter may consume it
 /// without any copy to the CPU.
 ///
 /// The caller owns slot lifetime and scheduling. Pending writes are visible
 /// only in their producing recording. Discarding an encoder restores the
 /// previous submitted slot metadata because generation writes are GPU-only.
-/// Submit consumers before replacing their slots in unrelated recordings.
+/// Snapshots and contact-grid reads reserve their slots until submission or
+/// abandonment. Direct raw buffer consumers must preserve queue ordering.
 #[derive(Debug)]
 pub struct TerrainGpu {
     source: Source,
@@ -223,7 +244,7 @@ pub struct TerrainGpu {
     points_pipeline: Option<Kernel>,
     samples: wgpu::Buffer,
     config: Config,
-    resident: Vec<RecordedValue<Option<Resident>>>,
+    resident: Vec<RawSlot>,
     chart: RegionChart,
     elevation_bound: f64,
 }
@@ -298,7 +319,7 @@ impl TerrainGpu {
             points_pipeline: None,
             samples,
             config,
-            resident: (0..slots).map(|_| RecordedValue::new(None)).collect(),
+            resident: (0..slots).map(|_| RawSlot::new()).collect(),
             chart,
             elevation_bound: region.max_elevation().max(region.min_elevation().abs()),
         })
@@ -356,7 +377,7 @@ impl TerrainGpu {
             return Err(invalid("invalid GPU terrain request batch"));
         }
         for request in requests {
-            self.resident[request.slot as usize].available(Some(submission))?;
+            self.resident[request.slot as usize].prepare_write(submission)?;
         }
         let jobs = storage(
             device,
@@ -379,7 +400,9 @@ impl TerrainGpu {
             [self.samples_per_slot().div_ceil(64), count, 1],
         )?;
         for request in requests {
-            self.resident[request.slot as usize].record(submission, Some(Resident::Grid(*request)));
+            self.resident[request.slot as usize]
+                .contents
+                .record(submission, Some(Resident::Grid(*request)));
         }
         Ok(())
     }
@@ -396,7 +419,19 @@ impl TerrainGpu {
     ) -> io::Result<Option<Resident>> {
         self.resident
             .get(slot as usize)
-            .map_or(Ok(None), |entry| entry.available(submission))
+            .map_or(Ok(None), |entry| entry.contents.available(submission))
+    }
+
+    fn read_slot(&self, slot: u32, submission: &Submission) -> io::Result<()> {
+        let entry = self
+            .resident
+            .get(slot as usize)
+            .ok_or_else(|| invalid("terrain slot out of range"))?;
+        entry
+            .contents
+            .available(Some(submission))?
+            .ok_or_else(|| invalid("terrain slot not initialized"))?;
+        entry.readers.reserve(submission)
     }
 
     fn grid_request(
@@ -405,7 +440,12 @@ impl TerrainGpu {
         submission: Option<&Submission>,
     ) -> io::Result<Option<TerrainRequest>> {
         Ok(match self.resident_in(slot, submission)? {
-            Some(Resident::Grid(request)) => Some(request),
+            Some(Resident::Grid(request)) => {
+                if let Some(submission) = submission {
+                    self.read_slot(slot, submission)?;
+                }
+                Some(request)
+            }
             _ => None,
         })
     }
@@ -422,9 +462,10 @@ impl TerrainGpu {
         slot: u32,
         index: u32,
     ) -> io::Result<RecordedReadback<TerrainSample>> {
-        if index >= self.samples_per_slot() || self.resident_in(slot, Some(submission))?.is_none() {
-            return Err(invalid("terrain sample not initialized"));
+        if index >= self.samples_per_slot() {
+            return Err(invalid("terrain sample index out of range"));
         }
+        self.read_slot(slot, submission)?;
         let offset = (u64::from(slot) * u64::from(self.samples_per_slot()) + u64::from(index)) * 16;
         Ok(RecordedReadback::copy(
             device,
@@ -446,8 +487,7 @@ impl TerrainGpu {
         submission: &Submission,
         slot: u32,
     ) -> io::Result<RecordedReadback<TerrainSample>> {
-        self.resident_in(slot, Some(submission))?
-            .ok_or_else(|| invalid("terrain slot not initialized"))?;
+        self.read_slot(slot, submission)?;
         let bytes = u64::from(self.samples_per_slot()) * 16;
         Ok(RecordedReadback::copy(
             device,

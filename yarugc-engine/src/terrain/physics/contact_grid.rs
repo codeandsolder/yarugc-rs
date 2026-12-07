@@ -21,7 +21,8 @@ pub trait ContactGrid {
     fn samples(&self) -> &wgpu::Buffer;
     /// Chart-space request occupying the specified slot, if present.
     /// A missing recording selects only submitted contents; a still-recording
-    /// writer must be resolved first.
+    /// writer must be resolved first. Passing a recording reserves a regular
+    /// grid against unrelated pending writes until submission or abandonment.
     ///
     /// # Errors
     /// Rejects a slot being written by an unrelated pending recording.
