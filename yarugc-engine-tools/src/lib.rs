@@ -167,7 +167,7 @@ mod tests {
                 rows_per_image: Some(3),
             };
             let mut padded = vec![255; 97];
-            for (index, row) in pixels.chunks_exact(12).enumerate() {
+            for (index, row) in pixels.as_chunks::<12>().0.iter().enumerate() {
                 let start = 5 + (index / 2 * 3 + index % 2) * 20;
                 padded[start..start + 12].copy_from_slice(row);
             }
