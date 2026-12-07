@@ -73,7 +73,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
         }
         let boundary = if epoch % 2 == 0 {
             let (_, boundary) =
-                capture.submit_frame(encoder, yarugc_engine::gpu_work::Submission::default())?;
+                capture.submit_frame(yarugc_engine::gpu_work::Recording::new(encoder))?;
             boundary
         } else {
             queue.submit([encoder.finish()]);
@@ -156,7 +156,7 @@ fn verify_pause_resume(
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encode_pass(&mut encoder, viewer, "paused pass");
         let (_, boundary) =
-            capture.submit_frame(encoder, yarugc_engine::gpu_work::Submission::default())?;
+            capture.submit_frame(yarugc_engine::gpu_work::Recording::new(encoder))?;
         assert!(
             boundary.is_none() && capture.finish_frame()?.is_none(),
             "paused host boundaries are no-ops"

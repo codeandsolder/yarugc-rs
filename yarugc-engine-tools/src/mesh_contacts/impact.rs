@@ -125,8 +125,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let (output, impacts) = yarugc_engine_tools::read_pair(
         device,
         queue,
-        encoder,
-        yarugc_engine::gpu_work::Submission::default(),
+        yarugc_engine::gpu_work::Recording::new(encoder),
         output,
         impacts,
     )?;

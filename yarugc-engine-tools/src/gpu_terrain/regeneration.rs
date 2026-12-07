@@ -5,7 +5,7 @@
 //! canonical coordinates, not by a stored height/triangle snapshot.
 use super::{Result, encoder};
 use std::{io, path::Path, time::Instant};
-use yarugc_engine::gpu_work::Submission;
+use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::i_love_proland::terrain::Region;
 use yarugc_engine::terrain::{
     CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
@@ -51,14 +51,14 @@ fn capture(
     gpu: &mut TerrainGpu,
     requests: &[TerrainRequest],
 ) -> Result<Vec<CollisionGrid>> {
-    let mut commands = encoder(device);
-    let submission = Submission::default();
-    gpu.encode(device, &mut commands, &submission, requests)?;
+    let mut recording = Recording::new(encoder(device));
+    let (commands, submission) = recording.parts();
+    gpu.encode(device, commands, submission, requests)?;
     let snapshots = requests
         .iter()
-        .map(|request| gpu.snapshot(device, &mut commands, &submission, request.slot))
+        .map(|request| gpu.snapshot(device, commands, submission, request.slot))
         .collect::<io::Result<Vec<_>>>()?;
-    let _ = submission.submit(queue, commands);
+    let _ = recording.submit(queue);
     let pending = snapshots
         .into_iter()
         .map(yarugc_engine::terrain::TerrainSnapshot::begin)
@@ -211,19 +211,19 @@ fn explicit(
                 ]
             })
             .collect::<Vec<_>>();
-        let mut commands = encoder(device);
-        let submission = Submission::default();
+        let mut recording = Recording::new(encoder(device));
+        let (commands, submission) = recording.parts();
         gpu.encode_points(
             device,
-            &mut commands,
-            &submission,
+            commands,
+            submission,
             &[TerrainPointRequest {
                 slot: 0,
                 addresses: &addresses,
             }],
         )?;
-        let snapshot = gpu.snapshot_samples(device, &mut commands, &submission, 0)?;
-        let _ = submission.submit(queue, commands);
+        let snapshot = gpu.snapshot_samples(device, commands, submission, 0)?;
+        let _ = recording.submit(queue);
         let mut pending = snapshot.begin();
         device.poll(wgpu::PollType::wait_indefinitely())?;
         let mut samples = pending

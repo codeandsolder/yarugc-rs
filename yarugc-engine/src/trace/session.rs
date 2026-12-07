@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     buffer::LeasePlacement,
-    gpu_work::{GpuContext, Submission},
+    gpu_work::{GpuContext, Recording},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -471,18 +471,17 @@ impl TraceCapture {
     /// A frame is inconsistent or an encoder region is left open.
     pub fn submit_frame(
         &self,
-        encoder: wgpu::CommandEncoder,
-        publication: Submission,
+        recording: Recording,
     ) -> Result<(wgpu::SubmissionIndex, Option<FrameBoundary>)> {
         let mut state = self.0.state.borrow_mut();
         if !state.needs_boundary() {
-            return Ok((publication.submit(&self.0.queue, encoder), None));
+            return Ok((recording.submit(&self.0.queue), None));
         }
         let gpu = GpuContext {
             device: &self.0.device,
             queue: &self.0.queue,
         };
-        let (submission, boundary) = state.submit_frame(gpu, encoder, publication)?;
+        let (submission, boundary) = state.submit_frame(gpu, recording)?;
         // Drive asynchronous ownership return, never wait for completion.
         gpu.device.poll(wgpu::PollType::Poll)?;
         Ok((submission, Some(boundary)))
@@ -504,7 +503,7 @@ impl TraceCapture {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("direct trace frame boundary"),
             });
-        let (_, boundary) = self.submit_frame(encoder, Submission::default())?;
+        let (_, boundary) = self.submit_frame(Recording::new(encoder))?;
         Ok(boundary)
     }
 }
@@ -517,8 +516,7 @@ impl State {
     fn submit_frame(
         &mut self,
         gpu: GpuContext<'_>,
-        mut encoder: wgpu::CommandEncoder,
-        publication: Submission,
+        mut recording: Recording,
     ) -> Result<(wgpu::SubmissionIndex, FrameBoundary)> {
         let boundary = self.recorder.finish_frame(&mut self.chunks);
         ensure!(
@@ -526,14 +524,14 @@ impl State {
             "CPU trace frame epoch mismatch"
         );
         self.history
-            .ingest(gpu.device, &mut encoder, boundary, &mut self.chunks)?;
+            .ingest(gpu.device, recording.encoder(), boundary, &mut self.chunks)?;
         let resolved = self
             .gpu
             .as_mut()
             .and_then(GpuTraceRing::resume_frame)
-            .map(|frame| frame.resolve(gpu.queue, &mut encoder))
+            .map(|frame| frame.resolve(gpu.queue, recording.encoder()))
             .transpose()?;
-        let submission = publication.submit(gpu.queue, encoder);
+        let submission = recording.submit(gpu.queue);
         self.history.retire_after_submit();
         if let Some(resolved) = resolved {
             resolved.publish_after_submit();

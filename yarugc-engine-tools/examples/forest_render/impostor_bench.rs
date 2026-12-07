@@ -3,7 +3,7 @@
 
 //! Matched-geometry A/B for atlas padding, with interleaved GPU queries.
 use super::{
-    ForestPass, ForestQueries, HEIGHT, Submission, WIDTH, background_pipeline, capture,
+    ForestPass, ForestQueries, HEIGHT, Recording, WIDTH, background_pipeline, capture,
     create_device, generate_forest, make_frame_targets, pitched_view, reference_pipelines,
     render_frame, render_frame_with_queries, sample_tree, write_ppm,
 };
@@ -200,11 +200,13 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
             depth: &targets.depth_view,
             background: &background,
         };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let submission = Submission::default();
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let (encoder, submission) = recording.parts();
         if frame >= 8 + FRAMES {
-            render_frame(&mut encoder, &mut scene, &submission)?;
-            let pixels = capture(&device, &queue, encoder, submission, &targets.color)?;
+            render_frame(encoder, &mut scene, submission)?;
+            let pixels = capture(&device, &queue, recording, &targets.color)?;
             let name = ["padded", "tight"][mode];
             write_ppm(&format!("{prefix}-{name}.ppm"), WIDTH, HEIGHT, &pixels)?;
         } else {
@@ -214,8 +216,8 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
                     timestamps: Some((&timestamps, 2 * i)),
                     fragments: Some((&fragments, i)),
                 });
-            render_frame_with_queries(&mut encoder, &mut scene, &submission, query)?;
-            let _ = submission.submit(&queue, encoder);
+            render_frame_with_queries(encoder, &mut scene, submission, query)?;
+            let _ = recording.submit(&queue);
         }
     }
     summarize(

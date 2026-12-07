@@ -103,47 +103,76 @@ impl SubmissionStamp {
     }
 }
 
-/// Single owner of a command recording's publication state.
+/// Borrowed publication identity of an owned command recording.
 ///
-/// Keep this owner with its encoder across fallible frame preparation.
-/// Mark it only after the actual queue submission. Early returns and dropped
-/// encoders automatically invalidate their recorded-only derived resources.
+/// Constructed only by the recording owner; resource producers retain
+/// stamps but cannot publish them separately from queue submission.
 #[derive(Debug)]
-#[must_use = "Retain the publication owner until submission or abandonment"]
 pub struct Submission {
     stamp: SubmissionStamp,
 }
 
-impl Default for Submission {
-    fn default() -> Self {
+impl Submission {
+    fn new() -> Self {
         Self {
             stamp: SubmissionStamp(Arc::new(AtomicU8::new(RECORDING))),
         }
     }
-}
 
-impl Submission {
     /// A shared identity to retain alongside recorded GPU resource state.
     #[must_use = "Track the producing command recording"]
     pub fn stamp(&self) -> SubmissionStamp {
         self.stamp.clone()
     }
 
-    /// Submit the associated encoder and publish its recording identity.
-    #[must_use = "Use the submission index for an explicit wait, or discard it for ordered asynchronous work"]
-    pub fn submit(
-        self,
-        queue: &wgpu::Queue,
-        encoder: wgpu::CommandEncoder,
-    ) -> wgpu::SubmissionIndex {
-        let index = queue.submit([encoder.finish()]);
-        self.submitted();
-        index
+    fn publish(self) {
+        self.stamp.0.store(SUBMITTED, Ordering::Release);
+    }
+}
+
+/// A command encoder and its unique publication owner.
+///
+/// No independently owned token or command buffer can escape. On early
+/// return, dropping the recording abandons its pending resource writes.
+/// Existing GPU kernels can borrow both parts for immediate encoding.
+#[derive(Debug)]
+#[must_use = "Submit the recording or explicitly abandon it"]
+pub struct Recording {
+    encoder: wgpu::CommandEncoder,
+    submission: Submission,
+}
+
+impl Recording {
+    /// Adopt an encoder before recording tracked resource accesses.
+    pub fn new(encoder: wgpu::CommandEncoder) -> Self {
+        Self {
+            encoder,
+            submission: Submission::new(),
+        }
     }
 
-    /// Publish this recording after submitting its associated encoder.
-    pub fn submitted(self) {
-        self.stamp.0.store(SUBMITTED, Ordering::Release);
+    /// Borrow the associated encoder and publication identity together.
+    pub const fn parts(&mut self) -> (&mut wgpu::CommandEncoder, &Submission) {
+        (&mut self.encoder, &self.submission)
+    }
+
+    /// Borrow the encoder for operations not requiring publication tracking.
+    pub const fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+        &mut self.encoder
+    }
+
+    /// Inspect the recording identity without changing encoded commands.
+    #[must_use]
+    pub const fn submission(&self) -> &Submission {
+        &self.submission
+    }
+
+    /// Submit this recording's own commands and publish their identity.
+    #[must_use = "Use the submission index for an explicit wait, or discard it for ordered asynchronous work"]
+    pub fn submit(self, queue: &wgpu::Queue) -> wgpu::SubmissionIndex {
+        let index = queue.submit([self.encoder.finish()]);
+        self.submission.publish();
+        index
     }
 }
 
@@ -414,14 +443,14 @@ impl GpuWorkLane {
         if !self.allows(budget, started) {
             return Ok(None);
         }
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        let mut recording = Recording::new(gpu.device.create_command_encoder(
+            &wgpu::CommandEncoderDescriptor {
                 label: Some("bounded optional GPU work"),
-            });
-        let submission = Submission::default();
-        let value = encode(&mut encoder, &submission)?;
-        let _ = submission.submit(gpu.queue, encoder);
+            },
+        ));
+        let (encoder, submission) = recording.parts();
+        let value = encode(encoder, submission)?;
+        let _ = recording.submit(gpu.queue);
         let receipt = GpuReceipt::after(gpu.queue, started, keep);
         self.optional = Some(Flight {
             class: budget.class,
@@ -436,12 +465,12 @@ mod tests {
     use super::*;
     #[test]
     fn recording_publication_distinguishes_submission_and_abandonment() {
-        let first = Submission::default();
+        let first = Submission::new();
         let pending = first.stamp();
         assert_eq!(pending.state(), SubmissionState::Recording);
-        let second = Submission::default();
+        let second = Submission::new();
         let published = second.stamp();
-        second.submitted();
+        second.publish();
         assert_eq!(published.state(), SubmissionState::Submitted);
         drop(first);
         assert_eq!(pending.state(), SubmissionState::Abandoned);
@@ -451,24 +480,24 @@ mod tests {
     #[test]
     fn recorded_value_rolls_back_only_discarded_writes() -> std::io::Result<()> {
         let mut value = RecordedValue::new(0);
-        let first = Submission::default();
+        let first = Submission::new();
         value.record(&first, 1);
         assert_eq!(value.available(Some(&first))?, 1);
         assert_eq!(value.submitted(), 0);
-        let other = Submission::default();
+        let other = Submission::new();
         assert!(value.available(Some(&other)).is_err());
         value.record(&first, 2);
-        first.submitted();
+        first.publish();
         assert_eq!(value.submitted(), 2);
         assert_eq!(value.available(Some(&other))?, 2);
         value.record(&other, 3);
         value.record(&other, 4);
         drop(other);
-        let retry = Submission::default();
+        let retry = Submission::new();
         assert_eq!(value.submitted(), 2);
         assert_eq!(value.available(Some(&retry))?, 2);
         value.record(&retry, 5);
-        retry.submitted();
+        retry.publish();
         assert_eq!(value.submitted(), 5);
         Ok(())
     }
