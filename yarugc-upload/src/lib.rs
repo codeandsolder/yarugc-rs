@@ -10,6 +10,9 @@
 use std::{collections::BTreeMap, panic::Location, sync::Mutex};
 use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 
+/// Checked format-derived upload and readback layouts.
+pub mod texture;
+
 mod init;
 pub use init::init_from_chunks;
 mod lease;
@@ -289,6 +292,8 @@ pub trait QueueUploadExt {
 
     /// Queue a texture payload and count its supplied bytes, including any
     /// host row padding. This is not a measurement of bus traffic.
+    /// # Errors
+    /// Rejects invalid region, format, usage or source extent.
     #[track_caller]
     fn upload_texture(
         &self,
@@ -296,7 +301,7 @@ pub trait QueueUploadExt {
         data: &[u8],
         layout: wgpu::TexelCopyBufferLayout,
         size: wgpu::Extent3d,
-    );
+    ) -> std::io::Result<()>;
 }
 
 impl QueueUploadExt for wgpu::Queue {
@@ -317,13 +322,8 @@ impl QueueUploadExt for wgpu::Queue {
         data: &[u8],
         layout: wgpu::TexelCopyBufferLayout,
         size: wgpu::Extent3d,
-    ) {
-        self.write_texture(texture, data, layout, size);
-        record(
-            UploadSource::at(Location::caller(), UploadKind::QueueTexture),
-            data.len() as u64,
-            None,
-        );
+    ) -> std::io::Result<()> {
+        texture::TextureRegion::new(texture, size)?.write(self, data, layout)
     }
 }
 

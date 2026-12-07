@@ -159,16 +159,25 @@ mod tests {
         );
         for seed in [0_u8, 48] {
             let pixels = (seed..seed + 48).collect::<Vec<_>>();
-            queue.upload_texture(
-                source,
-                &pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(12),
-                    rows_per_image: Some(2),
-                },
-                extent,
+            // Four rows split across two images, nonzero offset, padded
+            // rows and an extra row between images. No final padding.
+            let layout = wgpu::TexelCopyBufferLayout {
+                offset: 5,
+                bytes_per_row: Some(20),
+                rows_per_image: Some(3),
+            };
+            let mut padded = vec![255; 97];
+            for (index, row) in pixels.as_chunks::<12>().0.iter().enumerate() {
+                let start = 5 + (index / 2 * 3 + index % 2) * 20;
+                padded[start..start + 12].copy_from_slice(row);
+            }
+            assert!(
+                queue
+                    .upload_texture(source, &padded[..96], layout, extent)
+                    .is_err(),
+                "last byte of final layer must exist"
             );
+            queue.upload_texture(source, &padded, layout, extent)?;
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             readback.record(&mut encoder);

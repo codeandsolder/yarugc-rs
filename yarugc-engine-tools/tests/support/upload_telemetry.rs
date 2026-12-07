@@ -30,7 +30,7 @@ fn every_host_upload_path_is_counted_once() -> Result<()> {
         [b"abc".as_slice(), b"defgh".as_slice()].into_iter(),
     )?;
     queue.upload_buffer(&buffer, 0, bytemuck::bytes_of(&99_u32));
-    upload_textures(&device, &queue);
+    upload_textures(&device, &queue)?;
     let tracked = TrackedStorage::from_data(
         &device,
         &wgpu::util::BufferInitDescriptor {
@@ -80,7 +80,7 @@ fn every_host_upload_path_is_counted_once() -> Result<()> {
     Ok(())
 }
 
-fn upload_textures(device: &wgpu::Device, queue: &wgpu::Queue) {
+fn upload_textures(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let descriptor = wgpu::TextureDescriptor {
         label: Some("texture upload"),
         size: wgpu::Extent3d {
@@ -96,6 +96,21 @@ fn upload_textures(device: &wgpu::Device, queue: &wgpu::Queue) {
         view_formats: &[],
     };
     let texture = device.create_texture(&descriptor);
+    assert!(
+        queue
+            .upload_texture(
+                texture.as_image_copy(),
+                &[255; 15],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(8),
+                    rows_per_image: Some(2),
+                },
+                texture.size(),
+            )
+            .is_err(),
+        "a truncated texture payload is rejected before upload accounting"
+    );
     queue.upload_texture(
         texture.as_image_copy(),
         &[255; 16],
@@ -105,13 +120,14 @@ fn upload_textures(device: &wgpu::Device, queue: &wgpu::Queue) {
             rows_per_image: Some(2),
         },
         texture.size(),
-    );
+    )?;
     let _initialized = device.init_texture(
         queue,
         &descriptor,
         wgpu::util::TextureDataOrder::LayerMajor,
         &[128; 16],
     );
+    Ok(())
 }
 
 fn verify_counts(delta: &upload::UploadSnapshot) {

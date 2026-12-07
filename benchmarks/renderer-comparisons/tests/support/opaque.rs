@@ -119,7 +119,7 @@ pub(super) fn glyph_atlas(
             rows_per_image: Some(u32::from(TILE_H) * 2),
         },
         opaque.texture().size(),
-    );
+    )?;
     Ok((alpha, opaque))
 }
 
