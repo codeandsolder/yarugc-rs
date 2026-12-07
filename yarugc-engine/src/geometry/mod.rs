@@ -11,6 +11,8 @@
 pub mod lod;
 /// Precise floating-origin positions and projected material phases.
 pub mod position;
+/// Stable dense GPU instance slots with transactional cut planning.
+pub mod residency;
 use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
