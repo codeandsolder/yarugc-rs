@@ -220,7 +220,19 @@ fn gpu_parity(
             "GPU candidate storage must preserve every submitted byte"
         );
     }
-    let args_bytes = readback(device, &args)?;
+    let draws = verify_compacted_bins(device, compactor, candidates, expected, &args, &outputs)?;
+    Ok((draws, gpu_ms))
+}
+
+fn verify_compacted_bins(
+    device: &wgpu::Device,
+    compactor: &GpuCompactor,
+    candidates: &[PackedInstance],
+    expected: &Expected,
+    args: &wgpu::Buffer,
+    outputs: &[wgpu::Buffer],
+) -> Result<Vec<IndexedDraw>, Box<dyn Error>> {
+    let args_bytes = readback(device, args)?;
     let draws = args_bytes
         .as_chunks::<20>()
         .0
@@ -229,11 +241,11 @@ fn gpu_parity(
         .collect::<Vec<_>>();
     assert_eq!(
         draws.len(),
-        bins,
+        outputs.len(),
         "Indirect arguments must match the configured bin count"
     );
     let mut unique = BTreeSet::new();
-    for (index, (draw, output)) in draws.iter().zip(&outputs).enumerate() {
+    for (index, (draw, output)) in draws.iter().zip(outputs).enumerate() {
         assert_eq!(
             draw.index_count,
             compactor.bin(index).ok_or("missing bin")?.index_count,
@@ -270,7 +282,7 @@ fn gpu_parity(
             "GPU LOD bin {index} differs from CPU reference"
         );
     }
-    Ok((draws, gpu_ms))
+    Ok(draws)
 }
 
 fn benchmark(
