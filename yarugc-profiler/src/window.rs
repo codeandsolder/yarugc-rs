@@ -202,12 +202,14 @@ impl ProfilerWindow {
             return None;
         }
         let upload = self.panel.upload_deadline();
-        if !self.configure
-            && self.displayed == Some(self.snapshot())
-            && !self.panel.inspection_pending()
-            && upload.is_none_or(|deadline| deadline > now)
-        {
-            return upload;
+        if !self.configure && !self.panel.inspection_pending() {
+            if let Some(deadline) = upload {
+                if deadline > now {
+                    return Some(deadline);
+                }
+            } else if self.displayed == Some(self.snapshot()) {
+                return None;
+            }
         }
         if let Some(deadline) = self.cadence.next.filter(|&deadline| deadline > now) {
             return Some(deadline);
@@ -428,15 +430,13 @@ impl ProfilerWindow {
         }
         let now = Instant::now();
         let snapshot = self.snapshot();
+        let unchanged = self.panel.upload_deadline().map_or_else(
+            || self.displayed == Some(snapshot),
+            |deadline| deadline > now,
+        );
         if mode == OverlayMode::Frame
             && (!self.cadence.due(now)
-                || (!self.configure
-                    && self.displayed == Some(snapshot)
-                    && !self.panel.inspection_pending()
-                    && self
-                        .panel
-                        .upload_deadline()
-                        .is_none_or(|deadline| deadline > now)))
+                || (!self.configure && unchanged && !self.panel.inspection_pending()))
         {
             return Ok(false);
         }

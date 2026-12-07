@@ -405,26 +405,44 @@ fn verify_inspection(
 ) -> Result<()> {
     let retained = capture.history().frames().len();
     let revision = capture.revision();
-    let mut encoder = gpu
-        .device
-        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    panel.encode(
-        gpu,
-        &mut encoder,
-        target,
-        wgpu::LoadOp::Load,
-        OverlayMode::Inspection,
-    )?;
-    let submission = gpu.queue.submit([encoder.finish()]);
-    panel.after_submit()?;
-    gpu.device.poll(wgpu::PollType::Wait {
-        submission_index: Some(submission),
-        timeout: Some(Duration::from_secs(10)),
-    })?;
-    anyhow::ensure!(
-        capture.revision() == revision && capture.history().frames().len() == retained,
-        "inspection must not manufacture a host frame"
-    );
+    let timeline = panel.view().clone();
+    for uploads in [false, true, false] {
+        if panel.uploads_open() != uploads {
+            panel.click([panel.view().extent[0] - 1, 0]);
+        }
+        anyhow::ensure!(
+            panel.uploads_open() == uploads,
+            "header control must switch profiler views"
+        );
+        anyhow::ensure!(
+            panel.upload_deadline().is_some() == uploads,
+            "sampling is scheduled only in the upload view"
+        );
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        panel.encode(
+            gpu,
+            &mut encoder,
+            target,
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            OverlayMode::Inspection,
+        )?;
+        let submission = gpu.queue.submit([encoder.finish()]);
+        panel.after_submit()?;
+        gpu.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(10)),
+        })?;
+        anyhow::ensure!(
+            capture.revision() == revision && capture.history().frames().len() == retained,
+            "inspection must not manufacture a host frame"
+        );
+        anyhow::ensure!(
+            panel.view() == &timeline,
+            "upload inspection must preserve the timing viewport"
+        );
+    }
     Ok(())
 }
 

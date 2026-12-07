@@ -23,6 +23,7 @@ pub(crate) struct UploadView {
     sampled_at: Option<Instant>,
     elapsed: Duration,
     first: usize,
+    prepared: Option<([u32; 2], u32, usize, Option<Instant>)>,
 }
 
 impl UploadView {
@@ -34,7 +35,10 @@ impl UploadView {
         if self.sampled_at.is_some_and(|at| now < at + PERIOD) {
             return;
         }
-        let current = upload::snapshot();
+        self.update(now, upload::snapshot());
+    }
+
+    fn update(&mut self, now: Instant, current: UploadSnapshot) {
         let interval = self
             .sampled_at
             .map_or_else(UploadSnapshot::default, |_| current.since(&self.baseline));
@@ -65,7 +69,11 @@ impl UploadView {
         self.sampled_at = Some(now);
     }
 
-    pub(crate) fn scroll(&mut self, rows: i32) {
+    pub(crate) const fn invalidate(&mut self) {
+        self.prepared = None;
+    }
+
+    pub(crate) const fn scroll(&mut self, rows: i32) {
         self.first = self.first.saturating_add_signed(rows as isize);
     }
 
@@ -75,6 +83,9 @@ impl UploadView {
         extent: [u32; 2],
         height: u32,
     ) -> Result<()> {
+        if extent.contains(&0) {
+            return Ok(());
+        }
         self.sample(Instant::now());
         let [w, h] = extent;
         let visible = h
@@ -83,6 +94,10 @@ impl UploadView {
         self.first = self
             .first
             .min(self.rows.len().saturating_sub(visible.max(1)));
+        let key = (extent, height, self.first, self.sampled_at);
+        if self.prepared == Some(key) {
+            return Ok(());
+        }
         text.begin(extent);
         let bounds = |row: u32, left: u32, right: u32| {
             ScreenRect::pixels([
@@ -94,6 +109,7 @@ impl UploadView {
             .shader_bounds()
         };
         let split = w.saturating_sub(150);
+        let cut = w.saturating_mul(3) / 5;
         text.text(
             bounds(0, 8, split),
             "GPU UPLOADS | host payload bytes",
@@ -113,7 +129,12 @@ impl UploadView {
             WHITE,
         )?;
         text.cached_text(bounds(2, 8, w), "Wheel: scroll | U: timeline | Includes profiler traffic; excludes GPU copies and opaque dependencies", WHITE)?;
-        text.cached_text(bounds(3, 8, w), "SOURCE / PATH                                      RECENT BYTES / CALLS      LIFETIME BYTES", ACCENT)?;
+        text.cached_text(bounds(3, 8, cut), "SOURCE / PATH", ACCENT)?;
+        text.cached_text(
+            bounds(3, cut, w),
+            "RECENT BYTES / CALLS | LIFETIME BYTES",
+            ACCENT,
+        )?;
         for (i, &(source, recent, total)) in
             self.rows.iter().skip(self.first).take(visible).enumerate()
         {
@@ -123,7 +144,6 @@ impl UploadView {
                 .rmatch_indices('/')
                 .nth(3)
                 .map_or(source.file, |(at, _)| &source.file[at + 1..]);
-            let cut = w.saturating_mul(3) / 5;
             text.text(
                 bounds(row, 8, cut),
                 &format!(
@@ -141,6 +161,67 @@ impl UploadView {
             )?;
         }
         text.prepare()?;
+        self.prepared = Some(key);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yarugc_engine::upload::UploadKind;
+
+    #[test]
+    fn upload_samples_keep_inactive_sources_and_rank_recent_payload() {
+        let terrain = UploadSource {
+            file: "terrain.rs",
+            line: 42,
+            column: 1,
+            kind: UploadKind::QueueBuffer,
+        };
+        let camera = UploadSource {
+            file: "camera.rs",
+            line: 8,
+            column: 1,
+            kind: UploadKind::RecordedBuffer,
+        };
+        let count = |bytes, calls| UploadCount { bytes, calls };
+        let start = Instant::now();
+        let mut view = UploadView::default();
+        view.update(
+            start,
+            UploadSnapshot {
+                sources: [(terrain, count(2048, 2))].into(),
+            },
+        );
+        view.update(
+            start + PERIOD,
+            UploadSnapshot {
+                sources: [(terrain, count(2048, 2)), (camera, count(128, 1))].into(),
+            },
+        );
+        assert_eq!(
+            view.rows,
+            [
+                (camera, count(128, 1), count(128, 1)),
+                (terrain, count(0, 0), count(2048, 2))
+            ],
+            "recent activity is ranked before inactive historical traffic"
+        );
+        assert_eq!(
+            view.total,
+            count(2176, 3),
+            "initialization and both sources contribute to lifetime totals"
+        );
+        assert_eq!(
+            view.recent,
+            count(128, 1),
+            "only new bytes contribute to interval totals"
+        );
+        assert_eq!(
+            view.deadline(),
+            start + PERIOD + PERIOD,
+            "idle refresh preserves one-second cadence"
+        );
     }
 }

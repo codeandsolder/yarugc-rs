@@ -814,6 +814,7 @@ impl ProfilerPanel {
     /// Switch between timing history and upload traffic in the same viewport.
     pub fn toggle_uploads(&mut self) {
         self.uploads_open = !self.uploads_open;
+        self.uploads.invalidate();
         self.invalidate_inspection();
         self.text_key = TextKey::default();
     }
