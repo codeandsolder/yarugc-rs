@@ -5,6 +5,7 @@
 
 use super::{PendingMap, invalid};
 use std::io;
+use yarugc_upload::texture::{TextureLayout, TextureRegion};
 
 #[derive(Debug, Clone, Copy)]
 struct RowLayout {
@@ -21,28 +22,15 @@ impl RowLayout {
         aspect: wgpu::TextureAspect,
         extent: wgpu::Extent3d,
     ) -> io::Result<Self> {
-        let (bw, bh) = format.block_dimensions();
-        let block = format
-            .block_copy_size(Some(aspect))
-            .filter(|_| format.aspect_specific_format(aspect).is_some())
-            .ok_or_else(|| invalid("texture aspect is not copyable"))?;
-        if extent.width == 0
-            || extent.height == 0
-            || extent.depth_or_array_layers == 0
-            || !extent.width.is_multiple_of(bw)
-            || !extent.height.is_multiple_of(bh)
-        {
-            return Err(invalid(
-                "texture copy must contain complete nonempty blocks",
-            ));
+        let dense = TextureLayout::new(format, aspect, extent)?;
+        if dense.extent() != extent {
+            return Err(invalid("texture copy must contain complete blocks"));
         }
-        let bytes = (extent.width / bw)
-            .checked_mul(block)
-            .ok_or_else(|| invalid("texture row size overflow"))?;
+        let bytes = dense.row_bytes();
         let stride = bytes
             .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             .ok_or_else(|| invalid("texture row stride overflow"))?;
-        let rows_per_image = extent.height / bh;
+        let rows_per_image = dense.block_rows();
         let size = u64::from(stride)
             .checked_mul(u64::from(rows_per_image))
             .and_then(|n| n.checked_mul(u64::from(extent.depth_or_array_layers)))
@@ -83,7 +71,6 @@ impl TextureRows<'_> {
 }
 
 /// A reusable texture-to-host staging allocation for one source subresource region.
-///
 /// The caller controls submission ordering, and must finish or drop any map before
 /// recording another copy into this allocation.
 #[derive(Debug)]
@@ -109,47 +96,8 @@ impl TextureReadback {
     ) -> io::Result<Self> {
         let texture = source.texture;
         let format = texture.format();
-        if texture.sample_count() != 1
-            || !texture.usage().contains(wgpu::TextureUsages::COPY_SRC)
-            || source.mip_level >= texture.mip_level_count()
-        {
-            return Err(invalid(
-                "texture readback needs a copyable single-sample mip",
-            ));
-        }
-        let bounds = texture
-            .size()
-            .mip_level_size(source.mip_level, texture.dimension())
-            .physical_size(format);
-        let (bw, bh) = format.block_dimensions();
+        TextureRegion::new(source, extent)?.require_usage(wgpu::TextureUsages::COPY_SRC)?;
         let origin = source.origin;
-        let in_bounds = |start: u32, length: u32, limit: u32| {
-            start.checked_add(length).is_some_and(|end| end <= limit)
-        };
-        if !origin.x.is_multiple_of(bw)
-            || !origin.y.is_multiple_of(bh)
-            || !in_bounds(origin.x, extent.width, bounds.width)
-            || !in_bounds(origin.y, extent.height, bounds.height)
-            || !in_bounds(
-                origin.z,
-                extent.depth_or_array_layers,
-                bounds.depth_or_array_layers,
-            )
-        {
-            return Err(invalid(
-                "texture readback region exceeds mip bounds or is misaligned",
-            ));
-        }
-        if format.is_depth_stencil_format()
-            && (origin.x != 0
-                || origin.y != 0
-                || extent.width != bounds.width
-                || extent.height != bounds.height)
-        {
-            return Err(invalid(
-                "depth and stencil readbacks require complete mip planes",
-            ));
-        }
         let layout = RowLayout::new(format, source.aspect, extent)?;
         if layout.size > device.limits().max_buffer_size {
             return Err(invalid("texture staging exceeds device buffer limit"));

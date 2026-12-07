@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a working wgpu adapter"]
-    fn surface_alpha_conversion_gpu() {
+    fn surface_alpha_conversion_gpu() -> std::io::Result<()> {
         use AlphaMode::{Premultiplied, Straight};
         let instance = Instance::default();
         let adapter =
@@ -664,7 +664,7 @@ mod tests {
                     rows_per_image: None,
                 },
                 size,
-            );
+            )?;
             let blitter = SurfaceBlitter::new(
                 &device,
                 TextureFormat::Rgba8Unorm,
@@ -706,6 +706,7 @@ mod tests {
             drop(mapped);
             buffer.unmap();
         }
+        Ok(())
     }
 
     #[test]
