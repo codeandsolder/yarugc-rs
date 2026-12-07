@@ -481,7 +481,9 @@ impl ProfilerWindow {
         )?;
         drop(timing);
         if mode == OverlayMode::Frame {
-            self.panel.capture().submit_frame(encoder)?;
+            self.panel
+                .capture()
+                .submit_frame(encoder, yarugc_engine::gpu_work::Submission::default())?;
         } else {
             self.queue.submit([encoder.finish()]);
         }
