@@ -1,0 +1,1523 @@
+{
+  "repo": "yarugc-rs",
+  "host": "acer",
+  "clones": [
+    "/home/jan/projects/yarugc-rs"
+  ],
+  "worktrees": [
+    {
+      "path": "/home/jan/projects/yarugc-rs",
+      "sha": "8e17cfe1116f42f106fe88c31fc135da2a4e9dd8",
+      "branch": "main",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": true,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "main",
+      "coverage": "origin/main",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/epoch11-downstream-20261201/yarugc-rs",
+      "sha": "f750e5e8a3775bd4d41a59a347d23bf0525b178d",
+      "branch": "",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "main",
+      "coverage": "origin/main",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/epoch17-downstream-20261202/trees/yarugc-rs",
+      "sha": "5a981f287cf376b2968d901900ac1f297f952f9d",
+      "branch": "",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "main",
+      "coverage": "origin/main",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/yarugc-compact-terrain-20261205",
+      "sha": "e481de767932b3c224b7adacd8561b61ab7ff5d6",
+      "branch": "perf/compact-terrain-transfers-20261205",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "152",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/yarugc-direct-pages-20261205",
+      "sha": "03b823f4781dbb0defe25b522f81c3f7ab3faf41",
+      "branch": "perf/direct-terrain-page-output-20261205",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [
+        "M yarugc-engine/src/kernel.rs",
+        " M yarugc-engine/src/terrain/field.wgsl",
+        " M yarugc-engine/src/terrain/mod.rs",
+        "?? yarugc-engine/src/terrain/pages.rs"
+      ],
+      "ignored": [],
+      "active": [],
+      "status": "archive",
+      "coverage": "",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false,
+      "checkpoint": "62faa1243b1ab740dc4874cdc14ef9365186d28e",
+      "generated_discard": []
+    },
+    {
+      "path": "/home/jan/build/yarugc-engine-20261129/texture-transfer",
+      "sha": "1473440023881bb0ef349b4f333b980e6d1d612c",
+      "branch": "refactor/texture-transfer-20261202",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "remote",
+      "coverage": "origin/refactor/texture-transfer-20261202",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/yarugc-engine-20261129/visual-support",
+      "sha": "0fc7b12b90fe7eca8e1b8305adf2b73e9122cfbe",
+      "branch": "refactor/shared-cluster-commands-20261202",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "remote",
+      "coverage": "origin/perf/direct-trace-hotpath-20261202,origin/refactor/shared-cluster-commands-20261202,origin/refactor/texture-transfer-20261202",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/yarugc-inspection-viewport-20261201",
+      "sha": "604811e21e4f90cb4edd2a25e54bf534e834632b",
+      "branch": "perf/inspection-gpu-pick-20261202",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "109",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/build/yarugc-presentation-bench-20261205",
+      "sha": "ff8b390f0e4b7ffcac1b672e4d00dcd5918d2012",
+      "branch": "perf/presentation-capture-benchmark-20261205",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "153",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/projects/strict-rollout-fleet-20261201/yarugc-rs",
+      "sha": "b8f58d5c5ccfe7b18f841f34c486b224791b9743",
+      "branch": "",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "archive",
+      "coverage": "",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/projects/yarugc-native-settings-20261202",
+      "sha": "a58747d83a9e4a325364b5e75925fb75ef34d6f3",
+      "branch": "feat/native-settings",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "111",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/projects/yarugc-profiler-upload-20261207",
+      "sha": "b836d0680b56223c7fe34dd1a1cce10d680f729f",
+      "branch": "feat/profiler-upload-view-20261207",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [
+        "target/"
+      ],
+      "active": [],
+      "status": "remote",
+      "coverage": "origin/feat/profiler-upload-view-20261207",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/worktrees/yarugc-coverage-compositor-20261128",
+      "sha": "a79ab1970c03829fd333cf535e5c0cd05ffd645e",
+      "branch": "feat/coverage-aware-compositor-20261128",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "remote",
+      "coverage": "origin/feat/coverage-aware-compositor-20261128",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/worktrees/yarugc-shared-glyph-atlas-20261128",
+      "sha": "0e2d484f921ddcaadb92f2bf4b23e6eb299c8651",
+      "branch": "feat/shared-glyph-atlas-20261128",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "54",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/worktrees/yarugc-trace-pick-benchmark-20261202",
+      "sha": "5153abb58ff9393561acc6547bc16accf9a1460d",
+      "branch": "perf/trace-pick-benchmark-20261202",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "remote",
+      "coverage": "origin/perf/trace-pick-benchmark-20261202",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/worktrees/yarugc-trace-unified-batch-layout-20261202",
+      "sha": "5153abb58ff9393561acc6547bc16accf9a1460d",
+      "branch": "perf/trace-inspection-reconcile-20261202",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [
+        "M  .github/workflows/ci.yml",
+        "M  benchmarks/renderer-comparisons/tests/support/compute.rs",
+        "M  benchmarks/renderer-comparisons/tests/support/opaque.rs",
+        "M  benchmarks/renderer-comparisons/tests/text_backends.rs",
+        "M  docs/build_perf_script.sh",
+        "M  include_doc_path/src/logic.rs",
+        "M  include_doc_path/src/parsing.rs",
+        "M  masonry/benches/widget_list.rs",
+        "M  masonry/examples/custom_widget.rs",
+        "M  masonry/examples/gallery/demo.rs",
+        "M  masonry/examples/gallery/horizontal_color_picker.rs",
+        "M  masonry/examples/gallery/main.rs",
+        "M  masonry/src/doc/color_rectangle.rs",
+        "M  masonry/src/doc/implementing_container_widget.md",
+        "M  masonry/src/doc/implementing_widget.md",
+        "M  masonry/src/doc/vertical_stack.rs",
+        "M  masonry/src/layers/mod.rs",
+        "M  masonry/src/layers/selector_menu.rs",
+        "M  masonry/src/layers/tooltip.rs",
+        "M  masonry/src/lib.rs",
+        "M  masonry/src/properties/animation.rs",
+        "M  masonry/src/properties/checkmark.rs",
+        "M  masonry/src/properties/selection.rs",
+        "M  masonry/src/tests/action.rs",
+        "M  masonry/src/tests/compose.rs",
+        "M  masonry/src/tests/event.rs",
+        "M  masonry/src/tests/layout.rs",
+        "M  masonry/src/tests/paint.rs",
+        "M  masonry/src/tests/update.rs",
+        "M  masonry/src/widgets/canvas.rs",
+        "M  masonry/src/widgets/checkbox.rs",
+        "M  masonry/src/widgets/divider.rs",
+        "M  masonry/src/widgets/flex.rs",
+        "M  masonry/src/widgets/image.rs",
+        "M  masonry/src/widgets/indexed_stack.rs",
+        "M  masonry/src/widgets/label.rs",
+        "M  masonry/src/widgets/pagination.rs",
+        "M  masonry/src/widgets/portal.rs",
+        "M  masonry/src/widgets/progress_bar.rs",
+        "M  masonry/src/widgets/prose.rs",
+        "M  masonry/src/widgets/selector.rs",
+        "M  masonry/src/widgets/spinner.rs",
+        "M  masonry/src/widgets/step_input.rs",
+        "M  masonry/src/widgets/svg.rs",
+        "M  masonry/src/widgets/text_area.rs",
+        "M  masonry/src/widgets/text_input.rs",
+        "M  masonry/src/widgets/virtual_scroll.rs",
+        "M  masonry/src/widgets/virtual_scroll/extent_cache.rs",
+        "M  masonry/src/widgets/window_chrome.rs",
+        "M  masonry/tests/text_accessibility.rs",
+        "M  masonry_core/src/core/contexts.rs",
+        "M  masonry_core/src/core/events.rs",
+        "M  masonry_core/src/lib.rs",
+        "M  masonry_core/src/properties/background.rs",
+        "M  masonry_core/src/properties/border_color.rs",
+        "M  masonry_core/src/properties/corner_radius.rs",
+        "M  masonry_core/src/util.rs",
+        "M  masonry_testing/src/lib.rs",
+        "M  masonry_testing/src/modular_widget.rs",
+        "M  masonry_testing/src/recorder_widget.rs",
+        "M  masonry_testing/src/wrapper_widget.rs",
+        "M  masonry_winit/src/app_driver.rs",
+        "M  masonry_winit/src/clipboard.rs",
+        "M  masonry_winit/src/event_loop_runner/lifecycle_tests.rs",
+        "M  masonry_winit/src/lib.rs",
+        "M  masonry_winit/src/vello_util.rs",
+        "M  placehero/src/lib.rs",
+        "M  tree_arena/tests/basic_tests.rs",
+        "M  xilem/Cargo.toml",
+        "M  xilem/examples/android/README.md",
+        "M  xilem/examples/android/calc_android.rs",
+        "M  xilem/examples/android/emoji_picker_android.rs",
+        "A  xilem/examples/android/entry.rs",
+        "M  xilem/examples/android/http_cats_android.rs",
+        "M  xilem/examples/android/mason_android.rs",
+        "M  xilem/examples/android/stopwatch_android.rs",
+        "M  xilem/examples/android/to_do_mvc_android.rs",
+        "M  xilem/examples/android/variable_clock_android.rs",
+        "M  xilem/examples/calc.rs",
+        "M  xilem/examples/emoji_picker.rs",
+        "M  xilem/examples/http_cats.rs",
+        "M  xilem/examples/mason.rs",
+        "A  xilem/examples/shared/calc.rs",
+        "A  xilem/examples/shared/emoji_picker.rs",
+        "A  xilem/examples/shared/http_cats.rs",
+        "A  xilem/examples/shared/mason.rs",
+        "A  xilem/examples/shared/stopwatch.rs",
+        "A  xilem/examples/shared/to_do_mvc.rs",
+        "A  xilem/examples/shared/variable_clock.rs",
+        "M  xilem/examples/stopwatch.rs",
+        "M  xilem/examples/to_do_mvc.rs",
+        "M  xilem/examples/variable_clock.rs",
+        "M  xilem/src/app.rs",
+        "M  xilem/src/driver.rs",
+        "M  xilem/src/lib.rs",
+        "M  xilem/src/window_options.rs",
+        "M  xilem/src/window_view.rs",
+        "M  xilem_core/src/environment.rs",
+        "M  xilem_core/src/message.rs",
+        "M  xilem_core/src/message_context.rs",
+        "M  xilem_core/src/views/one_of.rs",
+        "M  xilem_core/tests/arc.rs",
+        "M  xilem_core/tests/array_sequence.rs",
+        "M  xilem_core/tests/base_sequence.rs",
+        "M  xilem_core/tests/common/mod.rs",
+        "M  xilem_core/tests/nested_seq.rs",
+        "M  xilem_core/tests/one_of.rs",
+        "M  xilem_core/tests/orphan.rs",
+        "M  xilem_core/tests/tuple_sequence.rs",
+        "M  xilem_core/tests/vec_sequence.rs",
+        "M  xilem_masonry/src/lib.rs",
+        "M  xilem_masonry/src/view/canvas.rs",
+        "M  xilem_masonry/src/view/flex.rs",
+        "M  xilem_masonry/src/view/grid.rs",
+        "M  xilem_masonry/src/view/indexed_stack.rs",
+        "M  xilem_masonry/src/view/mod.rs",
+        "M  xilem_masonry/src/view/optional_child.rs",
+        "M  xilem_masonry/src/view/radio_button.rs",
+        "M  xilem_masonry/src/view/slider.rs",
+        "M  xilem_masonry/src/view/text_input.rs",
+        "M  xilem_masonry/src/view/variable_label.rs",
+        "M  xilem_masonry/src/view/virtual_scroll.rs",
+        "M  xilem_masonry/src/view/worker.rs",
+        "M  xilem_web/src/diff.rs",
+        "M  xilem_web/src/elements.rs",
+        "M  xilem_web/src/events.rs",
+        "M  xilem_web/src/lib.rs",
+        "M  xilem_web/src/modifiers/attribute.rs",
+        "M  xilem_web/src/modifiers/form_value.rs",
+        "M  xilem_web/src/modifiers/overwrite.rs",
+        "M  xilem_web/src/modifiers/style.rs",
+        "M  xilem_web/src/pointer.rs",
+        "M  xilem_web/src/svg/common_attrs.rs",
+        "M  xilem_web/src/vec_splice.rs",
+        "M  xilem_web/src/vecmap.rs",
+        "M  xilem_web/web_examples/todomvc/src/main.rs",
+        "M  yarugc-engine-tools/src/gpu_terrain.rs",
+        "M  yarugc-engine-tools/src/lib.rs",
+        "M  yarugc-engine-tools/src/mesh_contacts.rs",
+        "M  yarugc-engine-tools/tests/host_gpu.rs",
+        "M  yarugc-engine-tools/tests/support/direct_trace.rs",
+        "M  yarugc-engine-tools/tests/support/gpu_trace.rs",
+        "M  yarugc-engine-tools/tests/support/trace_geometry.rs",
+        "M  yarugc-engine-tools/tests/support/trace_session.rs",
+        "M  yarugc-engine-tools/tests/support_candidates.rs",
+        "M  yarugc-engine/src/bvh.rs",
+        "M  yarugc-engine/src/kernel.rs",
+        "M  yarugc-engine/src/trace/geometry/pick.rs",
+        "M  yarugc-profiler/examples/support/adapter.rs",
+        "M  yarugc-profiler/examples/support/mod.rs",
+        "M  yarugc-profiler/src/chrome.rs",
+        "M  yarugc-profiler/src/view.rs",
+        "M  yarugc/src/geometry.rs",
+        "M  yarugc/src/readout/damage.rs",
+        "M  yarugc/tests/browser_gpu.rs",
+        "M  yarugc/tests/host_gpu.rs",
+        "M  yarugc/tests/support/host_contract.rs"
+      ],
+      "ignored": [],
+      "active": [],
+      "status": "remote",
+      "coverage": "origin/perf/trace-pick-benchmark-20261202",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false,
+      "checkpoint": "17e575d868a318eb48840f5dddb76b0fde87e8f7",
+      "generated_discard": []
+    },
+    {
+      "path": "/home/jan/worktrees/yarugc-window-chrome-20261128",
+      "sha": "2141bcc75cf0355af187f722ad929eb84faf6a41",
+      "branch": "feat/window-chrome-20261128",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "41",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    },
+    {
+      "path": "/home/jan/worktrees/yarugc-window-input-20261129",
+      "sha": "796031ae4c4e5fafe90a6296202233f82098e9bb",
+      "branch": "feat/shared-window-input-20261129",
+      "locked": false,
+      "prunable": false,
+      "clone": "/home/jan/projects/yarugc-rs",
+      "primary": false,
+      "dirty": [],
+      "ignored": [],
+      "active": [],
+      "status": "merged-pr",
+      "coverage": "61",
+      "extra": [],
+      "unknown_ignored": [],
+      "skip": false
+    }
+  ],
+  "sources": [
+    {
+      "sha": "205cf7bbb794e0e402552a689a53eab6a3d2cfac",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "audit/dependency-remediation-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "27",
+      "subject": "Remediate locked dependency advisories and unused declarations"
+    },
+    {
+      "sha": "58649578794f765fb8fc0d89323f032cc5fd5a0e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "audit/native-virtualization-20261128"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Retire virtual children on logical deletion and reconcile actual registered identity"
+    },
+    {
+      "sha": "302aa6b31d5f78d8e38c2faba0eb74e1fa0b1ae7",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "audit/native-widget-invariants-20261127"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "25",
+      "subject": "Fix portal viewport equality branch lint"
+    },
+    {
+      "sha": "0eca5c9f9db7b3392a6b6715061bf5216637125e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "ci/runtime-packages-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "43",
+      "subject": "Declare native GUI build and headless test packages"
+    },
+    {
+      "sha": "d86e13d2e11d9fbe8ee2d4c67781b38513830c55",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "ci/shared-native-packages-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "46",
+      "subject": "Use shared native package preparation in hosted GUI jobs"
+    },
+    {
+      "sha": "a79ab1970c03829fd333cf535e5c0cd05ffd645e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/coverage-aware-compositor-20261128"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/coverage-aware-compositor-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/coverage-aware-compositor-20261128",
+      "subject": "Compare bounded and full composition on identical GPU frames"
+    },
+    {
+      "sha": "18cbbab8fc83c07521b4dac9249e2e4dbbd1aca8",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/direct-profiler-recording"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "114",
+      "subject": "Tighten trace metadata lock lifetimes and strict lint compliance"
+    },
+    {
+      "sha": "d0b772be2a0292fbc364d22fa42e8ee89225f83d",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/direct-profiler-session"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "119",
+      "subject": "Keep example helpers crate-visible under conflicting strict lints"
+    },
+    {
+      "sha": "0ffabc3dd33f53bfe73f25f0ba2a4f2f57972514",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-owned-generation-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "83",
+      "subject": "Merge remote-tracking branch 'origin/main' into feat/engine-owned-generation-20261201"
+    },
+    {
+      "sha": "7e512dc635d863d3f4c7286381cf4ea286f947b1",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-patch-arena-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "91",
+      "subject": "Use fixed triangle chunks in winding regression"
+    },
+    {
+      "sha": "236ee14a04041a4c0b9c9ccd00eb1a708a95777b",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-planet-residency-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "86",
+      "subject": "Exercise last outstanding reservation failure via independent collection"
+    },
+    {
+      "sha": "d3848bdc38c1f5c6299b0f99d2275c1300382695",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-precise-origins-20261201"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/engine-precise-origins-20261201,origin/refactor/terrain-cached-caps-20261201",
+      "subject": "Verify shared origin shader ABI against Rust record extents and offsets"
+    },
+    {
+      "sha": "cf9c6409cbd078fe8b74367fdd85c518e86e642e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-regional-surface-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "95",
+      "subject": "Use imported diagnostic fixture types"
+    },
+    {
+      "sha": "b5090b789824ca7f9ceef7350f02ceefdd5ac9be",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-slot-upload-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "90",
+      "subject": "Merge remote-tracking branch 'origin/main' into feat/engine-slot-upload-20261201"
+    },
+    {
+      "sha": "e2f36345d0601e8b049914aeba28248fa83347b4",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-terrain-cut-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "87",
+      "subject": "Pin merged exact grid and clean topology documentation and tests"
+    },
+    {
+      "sha": "94cf5a0dede3fc08e5a8936d37e7625df8357b6c",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-terrain-ownership-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "88",
+      "subject": "Use prelude size query and const geometry accessor"
+    },
+    {
+      "sha": "2e81f359ca22f75465b6de17303b152cda6403b9",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/engine-timestamp-ring-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "80",
+      "subject": "Keep timestamp and numerical reference tests strict-lint clean"
+    },
+    {
+      "sha": "154421890a2867aafe7476d9b408cae5ac60cf45",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/gpu-generated-trace-labels"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "118",
+      "subject": "Merge remote-tracking branch 'origin/main' into feat/gpu-generated-trace-labels"
+    },
+    {
+      "sha": "8da047e49ef0bae7082e2e7ba62c17b609ee2543",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/host-owned-async-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/host-owned-async-20261128",
+      "subject": "Document runtime feature ownership without requiring Tokio time in library docs"
+    },
+    {
+      "sha": "0f2a1d3438097e8bcd6e825c33ec8ed788752099",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/host-owned-diagnostics-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/host-owned-diagnostics-20261128",
+      "subject": "Format explicit dependency feature lists"
+    },
+    {
+      "sha": "b1f695064e9b50189067a0c967a23d89b4431b2e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/inspection-orientation-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "99",
+      "subject": "Select browser GPU backend explicitly for canvas integration tests"
+    },
+    {
+      "sha": "4f833a6ecc409cf56c9a3fbade09e93b10caa914",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/inspection-viewport-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "92",
+      "subject": "Resolve conflicting visibility lints for crate-internal BVH"
+    },
+    {
+      "sha": "f834ce150feaa5e8d368ae8a64081da94a5d1228",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/leased-gpu-memory"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "113",
+      "subject": "Preserve copyright header before crate attributes"
+    },
+    {
+      "sha": "0da6cb66cdb10ea4fb76ab7f5b54ce7c7130c8e8",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/native-display-clipboard-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/native-display-clipboard-20261128",
+      "subject": "Pin the published display family and test the X11 clipboard round trip"
+    },
+    {
+      "sha": "234fcb5c352b51bdecfe3e2c463c3ff174e77bd8",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/native-profiler"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "103",
+      "subject": "Merge remote-tracking branch 'origin/main' into feat/native-profiler"
+    },
+    {
+      "sha": "a58747d83a9e4a325364b5e75925fb75ef34d6f3",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/native-settings"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/native-settings"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "111",
+      "subject": "Exercise native settings composition, physical input and focus restoration"
+    },
+    {
+      "sha": "85f0fbeec42a3c1eb0ccf8687b98f8e7027310ee",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/portable-regional-terrain-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "97",
+      "subject": "Keep regional fork regression phases separate"
+    },
+    {
+      "sha": "b836d0680b56223c7fe34dd1a1cce10d680f729f",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/profiler-upload-view-20261207"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/profiler-upload-view-20261207"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/profiler-upload-view-20261207",
+      "subject": "Represent profiler view mode explicitly and satisfy strict lints"
+    },
+    {
+      "sha": "ab63d615e61d49f22bcd7c4ff634a40105332481",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/resident-geometry-buffer-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "94",
+      "subject": "Satisfy strict shared lint policy on buffer updates and tests"
+    },
+    {
+      "sha": "a0ea12234bf1b8c6887ca253304ede0a4e2ae7a0",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/resident-gpu-timestamps"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "116",
+      "subject": "Correct timestamp API documentation markup"
+    },
+    {
+      "sha": "eb1c82cde4354b7d770bd502ddd314b701df7a5e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/resumable-generation-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "84",
+      "subject": "Borrow cancellation when driving a generation slice"
+    },
+    {
+      "sha": "0e2d484f921ddcaadb92f2bf4b23e6eb299c8651",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/shared-glyph-atlas-20261128"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/shared-glyph-atlas-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "54",
+      "subject": "Reconcile merged host ownership and fix GPU test qualification"
+    },
+    {
+      "sha": "796031ae4c4e5fafe90a6296202233f82098e9bb",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/shared-window-input-20261129"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/shared-window-input-20261129"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "61",
+      "subject": "Keep pointer identity in the render root and map owned events in place"
+    },
+    {
+      "sha": "5591f2132cee4aa5ac2f05f06b972d650fdbb707",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/terrain-support-candidate-index-20261201"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/feat/terrain-support-candidate-index-20261201,origin/refactor/terrain-cached-caps-20261201",
+      "subject": "Run support candidate benchmark as an explicit integration test"
+    },
+    {
+      "sha": "a260cf881f8429c7ab8175ba23bf93caedd39a0f",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/trace-retained-inspection-20261202"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Drain final paused lanes and expose a full retained timeline view"
+    },
+    {
+      "sha": "2141bcc75cf0355af187f722ad929eb84faf6a41",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/window-chrome-20261128"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "feat/window-chrome-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "41",
+      "subject": "Format immutable example view signatures"
+    },
+    {
+      "sha": "98a00c66d8db3e6184aee96e0ee298a6a11fb4df",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "fix/engine-diagnostic-lints-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "82",
+      "subject": "Merge remote-tracking branch 'origin/main' into fix/engine-diagnostic-lints-20261201"
+    },
+    {
+      "sha": "e2bd9289c515a3ac77f62f1e4f81a79858fb0522",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "fix/gloo-file-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "49",
+      "subject": "Own browser file across the asynchronous read"
+    },
+    {
+      "sha": "fb783ac7bd5fc41a6bd13848649486aae1d3b7ab",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "fix/inspection-audit-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "105",
+      "subject": "Use reverse iterator for selection regression bounds"
+    },
+    {
+      "sha": "8e17cfe1116f42f106fe88c31fc135da2a4e9dd8",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "main"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "main"
+        }
+      ],
+      "status": "main",
+      "coverage": "origin/main",
+      "subject": "Update codeandsolder/ci-workflows digest to ca4a6db (#183)"
+    },
+    {
+      "sha": "e481de767932b3c224b7adacd8561b61ab7ff5d6",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/compact-terrain-transfers-20261205"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/compact-terrain-transfers-20261205"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "152",
+      "subject": "Keep regional regression assertions in focused helpers"
+    },
+    {
+      "sha": "03b823f4781dbb0defe25b522f81c3f7ab3faf41",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/direct-terrain-page-output-20261205"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/direct-terrain-page-output-20261205"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Keep upload alignment assertion at module scope"
+    },
+    {
+      "sha": "d8114761b475b8228077fb089ac1553646c053c5",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/direct-trace-hotpath-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/perf/direct-trace-hotpath-20261202",
+      "subject": "Merge remote-tracking branch 'origin/feat/direct-profiler-session' into perf/direct-trace-hotpath-20261202"
+    },
+    {
+      "sha": "cdfc1629f86639cd4e8457f457dd5f89a227ede8",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/inspection-direct-upload-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/perf/inspection-direct-upload-20261202",
+      "subject": "Verify selection shading across packed group word boundaries"
+    },
+    {
+      "sha": "604811e21e4f90cb4edd2a25e54bf534e834632b",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/inspection-gpu-pick-20261202"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/inspection-gpu-pick-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "109",
+      "subject": "Pick inspection geometry on demand with asynchronous GPU ID readback"
+    },
+    {
+      "sha": "ff8b390f0e4b7ffcac1b672e4d00dcd5918d2012",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/presentation-capture-benchmark-20261205"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/presentation-capture-benchmark-20261205"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "153",
+      "subject": "Format benchmark body-count literals"
+    },
+    {
+      "sha": "ac1c6f51fd96583cccaca069af44596446221537",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-combined-geometry-20261202"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Merge remote-tracking branch 'origin/feat/direct-profiler-session' into perf/trace-combined-geometry-20261202"
+    },
+    {
+      "sha": "8f5d50114ce88778598fa01cd68fbdc6da400db0",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-dense-pick-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/perf/trace-pick-benchmark-20261202,origin/perf/trace-unified-batch-layout-20261202",
+      "subject": "Resolve dense inspection directly from the prepared GPU winner tree"
+    },
+    {
+      "sha": "5153abb58ff9393561acc6547bc16accf9a1460d",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-inspection-reconcile-20261202"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-pick-benchmark-20261202"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-pick-benchmark-20261202"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-inspection-reconcile-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/perf/trace-pick-benchmark-20261202",
+      "subject": "Assign dense winners to exact integer lane rows"
+    },
+    {
+      "sha": "90dc40aaf5a84129379cd8e907a9a0fffa407416",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "perf/trace-unified-batch-layout-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/perf/trace-unified-batch-layout-20261202",
+      "subject": "Cull unrelated inspection lanes and expose physical-pixel mismatch diagnostics"
+    },
+    {
+      "sha": "6ca43ff901ea569449abe926d923d49b893613ef",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/checked-coordinate-quantization-20261205"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "148",
+      "subject": "Use checked integer quantization at coordinate and raster boundaries"
+    },
+    {
+      "sha": "9b5bcbfb6b55336acb0adb75ef73694fb3237e46",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/chrome-style-state-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "133",
+      "subject": "Preserve maximized restore state when dragging collapsed title bars"
+    },
+    {
+      "sha": "c664a603dd68bf5af865e4b9b2100fdec1fbcd44",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/lint-cleanup-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "115",
+      "subject": "Separate GPU timestamp decoding from sampling and finish strict diagnostics"
+    },
+    {
+      "sha": "c56ef122a07cbb8b5924518fee38bcd9375f876d",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/masonry-narrowing-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "130",
+      "subject": "Sample inside the tutorial rectangle in the repaint test"
+    },
+    {
+      "sha": "dd153a8bed14fa556d2ab8f019e81ee5403bca6e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/numeric-lint-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "127",
+      "subject": "Preserve full viewport extent across signed tick bounds"
+    },
+    {
+      "sha": "9cbf33719b48dae57e80affdb5cc7d0fdd0367f1",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/quantization-reporting-20261205"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "149",
+      "subject": "Preserve color quantization and propagate reporting errors"
+    },
+    {
+      "sha": "259844e87f1299ddaa87d6e4863d052f8620778d",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/remaining-structural-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "132",
+      "subject": "Format JSON crate name in login model documentation"
+    },
+    {
+      "sha": "dbb4cacc6ce2a93bf80cf441bd84179c9346edf4",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/terrain-lattice-boundaries-20261203"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "134",
+      "subject": "Merge remote-tracking branch 'origin/main' into quality/terrain-lattice-boundaries-20261203"
+    },
+    {
+      "sha": "0bbdb4b971204ed8450d4c1e66a223d12e5c6263",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/view-diagnostics-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "128",
+      "subject": "Share generic view diagnostics and complete public state documentation"
+    },
+    {
+      "sha": "e0b94a573ea4146bcb400268e6c1e8cdd17534ee",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/web-api-docs-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "131",
+      "subject": "Restrict private vector collections to crate visibility"
+    },
+    {
+      "sha": "78898b97f1ca9ee2172519149715876afd3b86ed",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "quality/web-lint-20261202"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "129",
+      "subject": "Use strict lint compliant modifier regression assertions"
+    },
+    {
+      "sha": "e6a12232a38b18f32bf5bf758dc42842fcf350c2",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/accesskit-generation-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/refactor/accesskit-generation-20261128",
+      "subject": "Retire accessible text node IDs when their selection mapping changes"
+    },
+    {
+      "sha": "cd4a2ed03c0e78d0ebe785abae6b59cc6c646e38",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/demo-http-support-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/refactor/demo-http-support-20261128",
+      "subject": "Share bounded pooled HTTP and image decoding across native demos"
+    },
+    {
+      "sha": "34925288e3fecd055b2e79013d1cc13522b7d6d9",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/engine-cluster-culling-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "77",
+      "subject": "Merge remote-tracking branch 'origin/main' into refactor/engine-cluster-culling-20261201"
+    },
+    {
+      "sha": "672839615bc2e25d75dbae0af5a91710c3acff97",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/engine-readback-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "75",
+      "subject": "Keep the retired terrain readback removed after squash merge"
+    },
+    {
+      "sha": "ad196a1e3217057d05e010bd2bf6c43a0055d45e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/engine-runtime-20261129"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "63",
+      "subject": "Merge remote-tracking branch 'origin/main' into refactor/engine-runtime-20261129"
+    },
+    {
+      "sha": "7f52a3d4ae75b2491db1729bcba6d0b899c1adc7",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/engine-scene-targets-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "73",
+      "subject": "Satisfy strict numeric literal lint"
+    },
+    {
+      "sha": "173e7f0b612cade982f9fe05013b5452a5f938c1",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/engine-terrain-20261201"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "74",
+      "subject": "Merge remote-tracking branch 'origin/main' into refactor/engine-terrain-20261201"
+    },
+    {
+      "sha": "99619f867e86d3dea23db9d100cfc5b1920d6a75",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/host-rendering-boundaries-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "28",
+      "subject": "Use imported renderer backend in lifecycle tests"
+    },
+    {
+      "sha": "077a9aefe8a146972cbde1139f36ea0f5c7e6501",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/native-platform-deps-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/refactor/native-platform-deps-20261128",
+      "subject": "Consolidate native window dependencies through reviewed shared patches"
+    },
+    {
+      "sha": "b4c260805646c2819d30d29fbd2d3d169bbec087",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/placehero-api-20261128"
+        }
+      ],
+      "status": "merged-pr",
+      "coverage": "32",
+      "subject": "Pass pooled HTTP client through avatar requests instead of capturing worker state"
+    },
+    {
+      "sha": "0fc7b12b90fe7eca8e1b8305adf2b73e9122cfbe",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/shared-cluster-commands-20261202"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/shared-cluster-commands-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/perf/direct-trace-hotpath-20261202,origin/refactor/shared-cluster-commands-20261202,origin/refactor/texture-transfer-20261202",
+      "subject": "Express browser-local device request future contract"
+    },
+    {
+      "sha": "0ea3e607368e57db6584ea02bed5f1121dd50578",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/svg-font-20261128"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/refactor/svg-font-20261128",
+      "subject": "Give Masonry sole ownership of SVG parsing and upgrade to HarfRust-based resvg"
+    },
+    {
+      "sha": "4eb2747032d5b84267ef266c7c1c425e1d940779",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/terrain-cached-caps-20261201"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/refactor/terrain-cached-caps-20261201",
+      "subject": "Merge remote-tracking branch 'origin/main' into refactor/terrain-cached-caps-20261201"
+    },
+    {
+      "sha": "1473440023881bb0ef349b4f333b980e6d1d612c",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/texture-transfer-20261202"
+        },
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "refactor/texture-transfer-20261202"
+        }
+      ],
+      "status": "remote",
+      "coverage": "origin/refactor/texture-transfer-20261202",
+      "subject": "Unify format-derived texture upload and readback layouts"
+    },
+    {
+      "sha": "f750e5e8a3775bd4d41a59a347d23bf0525b178d",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "detached /home/jan/build/epoch11-downstream-20261201/yarugc-rs"
+        }
+      ],
+      "status": "main",
+      "coverage": "origin/main",
+      "subject": "Retained WebGPU geometry inspection viewport (#92)"
+    },
+    {
+      "sha": "5a981f287cf376b2968d901900ac1f297f952f9d",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "detached /home/jan/build/epoch17-downstream-20261202/trees/yarugc-rs"
+        }
+      ],
+      "status": "main",
+      "coverage": "origin/main",
+      "subject": "Drain final paused lanes and expose a full retained timeline view (#124)"
+    },
+    {
+      "sha": "62faa1243b1ab740dc4874cdc14ef9365186d28e",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "local changes at /home/jan/build/yarugc-direct-pages-20261205"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Checkpoint local source changes: yarugc-direct-pages-20261205"
+    },
+    {
+      "sha": "b8f58d5c5ccfe7b18f841f34c486b224791b9743",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "detached /home/jan/projects/strict-rollout-fleet-20261201/yarugc-rs"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Make tree traversal fixtures fallible and resolve strict web tests"
+    },
+    {
+      "sha": "17e575d868a318eb48840f5dddb76b0fde87e8f7",
+      "names": [
+        {
+          "clone": "/home/jan/projects/yarugc-rs",
+          "name": "local changes at /home/jan/worktrees/yarugc-trace-unified-batch-layout-20261202"
+        }
+      ],
+      "status": "archive",
+      "coverage": "",
+      "subject": "Checkpoint staged source changes: yarugc-trace-unified-batch-layout-20261202"
+    }
+  ],
+  "blocked": []
+}
