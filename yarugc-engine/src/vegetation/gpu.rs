@@ -13,6 +13,7 @@ use i_love_proland::Instance;
 use std::num::NonZeroU64;
 use wgpu::util::DeviceExt;
 
+/// Complete WGSL source for instance classification and compaction.
 pub const WGSL_COMPACTION: &str = concat!(
     include_str!("gpu_instance.wgsl"),
     include_str!("compact.wgsl")
@@ -22,7 +23,7 @@ mod patch;
 pub use patch::CandidatePatch;
 use patch::{PatchPipeline, PatchStorage};
 
-const INSTANCE_BYTES: u64 = core::mem::size_of::<PackedInstance>() as u64;
+const INSTANCE_BYTES: u64 = size_of::<PackedInstance>() as u64;
 const INDEX_BYTES: u64 = 4;
 const WORKGROUP_SIZE: u32 = 64;
 
@@ -37,13 +38,16 @@ const WORKGROUP_SIZE: u32 = 64;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PackedInstance {
+    /// Camera-relative sphere center XYZ and enclosing radius.
     pub position_radius: [f32; 4],
     /// Unit quaternion in XYZW order, supporting terrain alignment/tilt.
     pub rotation: [f32; 4],
     /// Per-axis physical radii for a source normalized within a unit sphere;
     /// fourth component is deterministic appearance variation.
     pub axis_radii: [f32; 4],
+    /// Canonical 128-bit object identity, least significant word first.
     pub object_id: [u32; 4],
+    /// Canonical variant and layer identifiers, two words each.
     pub metadata: [u32; 4],
     /// Dense render-local module bank selection. Canonical `variant_id` and layer
     /// stay intact in metadata; this index may be remapped without re-seeding
@@ -63,8 +67,11 @@ pub struct PackedInstance {
 /// axis radii are the corresponding physical XYZ scale factors in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderPose {
+    /// Local terrain-relative visual position in metres.
     pub local_position: [f32; 3],
+    /// Unit orientation quaternion in XYZW order.
     pub rotation_xyzw: [f32; 4],
+    /// Source-normalized physical scale along each axis, in metres.
     pub axis_radii_m: [f32; 3],
 }
 
@@ -207,6 +214,7 @@ impl PackedInstance {
         self
     }
 
+    /// Reconstruct the persistent object identifier.
     #[must_use = "Use the canonical identity to associate edits and candidates"]
     pub const fn stable_id(self) -> u128 {
         (self.object_id[0] as u128)
@@ -215,6 +223,7 @@ impl PackedInstance {
             | ((self.object_id[3] as u128) << 96)
     }
 
+    /// Reconstruct the canonical source variant identifier.
     #[must_use = "Use the source variant identity to select its material and geometry"]
     pub fn variant_id(self) -> u64 {
         u64::from(self.metadata[0]) | (u64::from(self.metadata[1]) << 32)
@@ -491,10 +500,15 @@ struct GpuUniform {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct IndexedDraw {
+    /// Number of indices in the indexed mesh.
     pub index_count: u32,
+    /// Number of visible instances in the draw.
     pub instance_count: u32,
+    /// Starting index in the bound index buffer.
     pub first_index: u32,
+    /// Signed vertex offset applied to each index.
     pub base_vertex: i32,
+    /// Starting instance index.
     pub first_instance: u32,
 }
 
@@ -502,7 +516,9 @@ pub struct IndexedDraw {
 /// object's placement anchor. The first tier always starts at zero.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshLod {
+    /// Start distance from the physical placement anchor in metres.
     pub start_m: f32,
+    /// Number of indices in this mesh tier.
     pub index_count: u32,
     /// A cheap authored representation (e.g. source billboard cards)
     /// should not be replaced by the more expensive generated impostor.
@@ -574,16 +590,19 @@ impl MeshLods {
         Ok(self)
     }
 
+    /// Optional near-to-far projected diameter thresholds in pixels.
     #[must_use = "Use this metadata to distinguish projected and distance-tier selection"]
     pub fn projected_diameters(&self) -> Option<&[f32]> {
         self.projected_minimum_px.as_deref()
     }
 
+    /// Ordered near-to-far mesh tiers.
     #[must_use = "Use the authored tiers when selecting a visual mesh"]
     pub fn tiers(&self) -> &[MeshLod] {
         &self.tiers
     }
 
+    /// Index of the dedicated impostor bin.
     #[must_use = "Use the impostor bin index when drawing compacted instances"]
     pub const fn impostor_bin(&self) -> usize {
         self.tiers.len()
@@ -608,9 +627,13 @@ impl MeshLods {
 /// Placement identity is independent of this visual classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VisualLod {
+    /// An authored mesh tier.
     Mesh(usize),
+    /// The generated impostor representation.
     Impostor,
+    /// Representation handed off to the terrain canopy.
     TerrainCanopy,
+    /// Culled outside the view frustum.
     OutsideFrustum,
 }
 
@@ -718,11 +741,17 @@ pub fn classify_cpu(object: &PackedInstance, view: GpuView, mesh_lods: &MeshLods
 /// All bins share immutable submitted candidates. Each bin is an aligned
 /// slice of u32 candidate slots, written at most once per dispatch. Slot
 /// indices are frame-local; stable identities remain in the source records.
+#[derive(Debug)]
 pub struct CompactedBin<'a> {
+    /// Shared canonical candidate storage binding.
     pub candidates: wgpu::BufferBinding<'a>,
+    /// Compacted candidate-slot index binding for this bin.
     pub indices: wgpu::BufferBinding<'a>,
+    /// Indirect draw argument buffer.
     pub indirect: &'a wgpu::Buffer,
+    /// Byte offset of this bin in the indirect buffer.
     pub indirect_offset: u64,
+    /// Number of indices per drawn instance.
     pub index_count: u32,
 }
 
@@ -730,6 +759,7 @@ pub struct CompactedBin<'a> {
 ///
 /// Canonical IDs and attributes survive unchanged; output order within each
 /// bin is intentionally unspecified.
+#[derive(Debug)]
 pub struct GpuCompactor {
     capacity: u32,
     count: u32,
@@ -766,7 +796,7 @@ fn aligned_bin_stride(capacity: u32, alignment: u64) -> Option<u64> {
 
 /// Device-scoped immutable classification pipeline shared by any number
 /// of independently sized compactors and material families.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CompactionPipeline {
     device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
@@ -775,6 +805,7 @@ pub struct CompactionPipeline {
 }
 
 impl CompactionPipeline {
+    /// Create reusable device-scoped classification pipelines.
     #[must_use = "Retain the compactor to dispatch visibility and LOD computation"]
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -798,6 +829,7 @@ impl CompactionPipeline {
         }
     }
 
+    /// Device owning all classification resources.
     #[must_use = "Use the owning device to allocate compatible GPU resources"]
     pub const fn device(&self) -> &wgpu::Device {
         &self.device
@@ -951,7 +983,7 @@ impl GpuCompactor {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("i-love-proland GPU view parameters"),
-            size: core::mem::size_of::<GpuUniform>() as u64,
+            size: size_of::<GpuUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1026,16 +1058,19 @@ impl GpuCompactor {
         &self.indirect
     }
 
+    /// Allocated candidate capacity.
     #[must_use = "Use the capacity when sizing or validating candidate uploads"]
     pub const fn capacity(&self) -> u32 {
         self.capacity
     }
 
+    /// Current mesh tier policy.
     #[must_use = "Use the compactor LOD configuration when dispatching and drawing"]
     pub const fn mesh_lods(&self) -> &MeshLods {
         &self.mesh_lods
     }
 
+    /// Number of mesh and impostor bins.
     #[must_use = "Use the number of bins to enumerate compacted draws"]
     pub const fn bin_count(&self) -> usize {
         self.templates.len()
@@ -1059,7 +1094,7 @@ impl GpuCompactor {
                 size: NonZeroU64::new(u64::from(self.capacity) * INDEX_BYTES),
             },
             indirect: &self.indirect,
-            indirect_offset: index * core::mem::size_of::<IndexedDraw>() as u64,
+            indirect_offset: index * size_of::<IndexedDraw>() as u64,
             index_count: template.index_count,
         })
     }
@@ -1290,9 +1325,9 @@ mod tests {
 
     #[test]
     fn gpu_layout_and_identity_roundtrip() {
-        assert_eq!(core::mem::size_of::<PackedInstance>(), 128);
-        assert_eq!(core::mem::size_of::<GpuUniform>(), 192);
-        assert_eq!(core::mem::size_of::<IndexedDraw>(), 20);
+        assert_eq!(size_of::<PackedInstance>(), 128);
+        assert_eq!(size_of::<GpuUniform>(), 192);
+        assert_eq!(size_of::<IndexedDraw>(), 20);
         let g = Generator::new(
             Domain::Planar { cell_size_m: 10.0 },
             GeneratorConfig::default(),
@@ -1367,7 +1402,7 @@ mod tests {
         assert_eq!(packed.position_radius, [-14.0, 20.0, 88.0, 7.0]);
         assert_eq!(packed.stable_id(), original.candidate.id);
         assert_eq!(packed.variant_id(), original.variant_id);
-        assert_eq!(core::mem::size_of::<PackedInstance>(), 128);
+        assert_eq!(size_of::<PackedInstance>(), 128);
         let mut invalid = pose;
         invalid.rotation_xyzw[3] = 2.0;
         assert!(PackedInstance::from_instance(&original, invalid).is_err());

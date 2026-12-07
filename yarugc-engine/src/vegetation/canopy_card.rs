@@ -115,12 +115,13 @@ fn leaf_cluster() -> Vec<[f32; 2]> {
 
 /// The immutable CPU representation used for both source baking and upload.
 /// RGB is straight linear-light modulation encoded as sRGB; alpha is coverage.
+#[derive(Debug)]
 pub struct CanopyCard {
     pub(super) image: SourceImage,
 }
 
 /// GPU texture containing the same card and coverage-preserving mip chain.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CanopyTexture {
     pub(super) view: wgpu::TextureView,
 }

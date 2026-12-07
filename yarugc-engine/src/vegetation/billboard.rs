@@ -28,11 +28,13 @@ impl Billboard {
         Ok(Self { center, radius })
     }
 
+    /// Center of the source billboard.
     #[must_use = "Use the center to place the billboard relative to its source geometry"]
     pub const fn center(self) -> [f32; 3] {
         self.center
     }
 
+    /// Conservative source billboard radius.
     #[must_use = "Use the radius to bound and scale the billboard"]
     pub const fn radius(self) -> f32 {
         self.radius

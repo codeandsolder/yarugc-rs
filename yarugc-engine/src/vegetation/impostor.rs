@@ -18,7 +18,9 @@ use crate::vegetation::{
 };
 use wgpu::util::DeviceExt;
 
+/// Number of evenly spaced azimuth views.
 pub const AZIMUTH_VIEWS: u32 = 8;
+/// Number of elevation views.
 pub const ELEVATION_VIEWS: u32 = 4;
 
 const SHADER: &str = concat!(
@@ -31,15 +33,18 @@ const SHADER: &str = concat!(
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TreeVertex {
+    /// Normalized source-space vertex position.
     pub position: [f32; 4],
     /// Unit source-space surface normal (w is padding).
     pub normal: [f32; 4],
+    /// Vertex color and alpha in linear space.
     pub color: [f32; 4],
     /// Source UVs are normalized texture coordinates (may repeat outside 0..1).
     pub uv: [f32; 2],
 }
 
 impl TreeVertex {
+    /// Check that a normal is finite and approximately unit length.
     #[must_use = "Reject invalid normals before baking or uploading geometry"]
     pub fn valid_normal(normal: [f32; 4]) -> bool {
         let length_squared: f32 = normal[..3].iter().map(|x| x * x).sum();
@@ -58,7 +63,7 @@ impl TreeVertex {
 }
 
 /// Cloning shares the immutable GPU vertex and index buffers.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct TreeMesh {
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
@@ -105,6 +110,7 @@ impl TreeMesh {
         })
     }
 
+    /// Number of indices in the mesh.
     #[must_use = "Use the index count when issuing indexed draws"]
     pub const fn index_count(&self) -> u32 {
         self.index_count
@@ -124,9 +130,13 @@ impl TreeMesh {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuModule {
+    /// Branch start and radius, or canopy center and half-width.
     pub origin_radius: [f32; 4],
+    /// Branch end and radius, or canopy half-height and half-depth.
     pub extent_radius: [f32; 4],
+    /// Linear color and alpha of the procedural module.
     pub color: [f32; 4],
+    /// Module kind, source component ID, card count and reserved word.
     pub metadata: [u32; 4],
 }
 
@@ -135,7 +145,7 @@ pub struct GpuModule {
 /// Multiple visual seed variants may share the same persistent source variant
 /// ID. The selected dense slot in `PackedInstance::render_model` must map
 /// back to its source ID; the object's original ID and placement never change.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct TreeModules {
     buffer: wgpu::Buffer,
     index: wgpu::Buffer,
@@ -168,7 +178,7 @@ impl TreeModules {
             .checked_mul(12)
             .ok_or(Error::IndexOverflow)?;
         let bytes = size
-            .checked_mul(core::mem::size_of::<GpuModule>() as u64)
+            .checked_mul(size_of::<GpuModule>() as u64)
             .ok_or(Error::IndexOverflow)?;
         let limits = device.limits();
         if variants == 0
@@ -235,18 +245,22 @@ impl TreeModules {
         })
     }
 
+    /// Number of dense visual variants in the bank.
     #[must_use = "Use the module bank variant count to validate resident instances"]
     pub const fn variant_count(&self) -> u32 {
         self.variant_count
     }
+    /// Canonical variant IDs in dense bank order.
     #[must_use = "Match every GPU render slot to its canonical source variant"]
     pub fn variant_ids(&self) -> &[u64] {
         &self.variant_ids
     }
+    /// Number of indices used to draw a module variant.
     #[must_use = "Use module count when preparing compatible indexed LOD draws"]
     pub const fn index_count(&self) -> u32 {
         self.index_count
     }
+    /// Padded module count per variant.
     #[must_use = "Use compact descriptors for GPU storage accounting"]
     pub const fn modules_per_variant(&self) -> u32 {
         self.modules_per_variant
@@ -255,13 +269,16 @@ impl TreeModules {
 
 /// One physical material has either authored triangles or a compact procedural
 /// module bank. Both use the same canonical candidate list and LOD compactor.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub enum TreeGeometry {
+    /// Authored indexed geometry.
     Mesh(TreeMesh),
+    /// GPU-expanded procedural geometry.
     Modules(TreeModules),
 }
 
 impl TreeGeometry {
+    /// Number of indices for this geometry representation.
     #[must_use = "Use the selected geometry's indexed draw count"]
     pub const fn index_count(&self) -> u32 {
         match self {
@@ -285,8 +302,11 @@ pub struct AtlasImage {
 /// normalization frame. The anchor remains shared across every visual tier.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelAtlas {
+    /// Persistent source variant identifier.
     pub variant_id: u64,
+    /// Baked angular color and normal atlas.
     pub image: AtlasImage,
+    /// Physical radius relative to the common normalization frame.
     pub radius_scale: f32,
 }
 
@@ -325,26 +345,31 @@ impl AtlasImage {
         })
     }
 
+    /// Atlas width in texels.
     #[must_use = "Use the atlas width for texture allocation and addressing"]
     pub const fn width(&self) -> u32 {
         self.tile_size * AZIMUTH_VIEWS
     }
 
+    /// Atlas height in texels.
     #[must_use = "Use the atlas height for texture allocation and addressing"]
     pub const fn height(&self) -> u32 {
         self.tile_size * ELEVATION_VIEWS
     }
 
+    /// Size of one square atlas tile in texels.
     #[must_use = "Use the tile size when addressing a view in the atlas"]
     pub const fn tile_size(&self) -> u32 {
         self.tile_size
     }
 
+    /// Width of the padded tile gutter in texels.
     #[must_use = "Use the gutter when sampling the padded atlas tile"]
     pub const fn gutter(&self) -> u32 {
         self.gutter
     }
 
+    /// Packed RGBA color texels.
     #[must_use = "Use the returned texels when uploading the atlas"]
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
@@ -573,6 +598,7 @@ fn append_area_mip(
 }
 
 /// Owns the texture used by a live GPU renderer.
+#[derive(Debug)]
 pub struct AtlasTexture {
     _color: wgpu::Texture,
     view: wgpu::TextureView,
@@ -697,10 +723,13 @@ struct DrawUniform {
 /// Render targets and material alpha-cutoff semantics.
 #[derive(Clone, Copy, Debug)]
 pub struct TreeRenderConfig {
+    /// Color attachment format.
     pub color_format: wgpu::TextureFormat,
+    /// Depth attachment format.
     pub depth_format: wgpu::TextureFormat,
     /// Match the caller-owned camera projection and depth clear value.
     pub depth_compare: wgpu::CompareFunction,
+    /// Render target multisample count.
     pub sample_count: u32,
     /// Mark visible tree fragments with stencil reference 1 for temporal history rejection.
     pub reactive_stencil: bool,
@@ -716,15 +745,19 @@ enum PassKind {
 }
 
 /// Optional texture-driven wind on a single authored material.
+#[derive(Debug)]
 pub struct MeshWind<'a> {
+    /// Material-specific wind deformation settings.
     pub parameters: WindParameters,
+    /// Texture containing the wind displacement field.
     pub map: &'a wgpu::TextureView,
     /// Unnormalized source-space bounds centre Y and radius.
     pub source_center_y: f32,
+    /// Radius of the unnormalized source bounds.
     pub source_radius: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct MaterialWind {
     parameters: WindParameters,
     source_center_y: f32,
@@ -748,14 +781,21 @@ impl MeshWind<'_> {
 
 /// One source material can be authored triangles or GPU-expanded modules.
 /// Both use the same canonical candidate list and GPU compactor.
+#[derive(Debug)]
 pub struct TreeMaterial<'a> {
+    /// Indexed or procedural source geometry.
     pub geometry: TreeGeometry,
+    /// GPU view of the source material texture.
     pub source_view: &'a wgpu::TextureView,
+    /// Minimum alpha accepted by the material.
     pub alpha_cutoff: f32,
+    /// Optional per-material wind deformation.
     pub wind: Option<MeshWind<'a>>,
+    /// Optional source billboard orientation.
     pub billboard: Option<Billboard>,
 }
 
+#[derive(Debug)]
 struct MeshDraw {
     geometry: TreeGeometry,
     module_bind: Option<wgpu::BindGroup>,
@@ -771,6 +811,7 @@ struct MeshDraw {
 
 /// Every authored mesh tier shares one GPU-visible instance list across its
 /// material draws, and the family emits one composite impostor draw.
+#[derive(Debug)]
 pub struct TreeRenderer {
     pipelines: TreePipelines,
     mesh_draws: Vec<MeshDraw>,
@@ -1140,7 +1181,7 @@ fn make_source_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 fn new_uniform(device: &wgpu::Device) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("i-love-proland material camera uniforms"),
-        size: core::mem::size_of::<DrawUniform>() as u64,
+        size: size_of::<DrawUniform>() as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -1226,7 +1267,7 @@ fn build_mesh_draw(
 /// Clones share the
 /// actual GPU pipelines, layouts, samplers and billboard index buffer.
 /// Each physical family retains its own material and instance bindings.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct TreePipelines {
     compaction: CompactionPipeline,
     config: TreeRenderConfig,
@@ -1242,7 +1283,7 @@ pub struct TreePipelines {
     quad_indices: wgpu::Buffer,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct DrawPipelines {
     mesh: wgpu::RenderPipeline,
     modules: wgpu::RenderPipeline,
@@ -1308,7 +1349,7 @@ fn compile_draw_pipelines(
         immediate_size: 0,
     });
     let vertex_layout = [Some(wgpu::VertexBufferLayout {
-        array_stride: core::mem::size_of::<TreeVertex>() as u64,
+        array_stride: size_of::<TreeVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2],
     })];
@@ -1463,6 +1504,7 @@ impl TreePipelines {
         Ok(next)
     }
 
+    /// Device owning the rendering pipelines.
     #[must_use = "Use the owning device to create compatible render resources"]
     pub const fn device(&self) -> &wgpu::Device {
         self.compaction.device()
@@ -1856,6 +1898,7 @@ impl TreeRenderer {
         pass.draw_indexed_indirect(self.compactor.indirect(), self.impostor_indirect_offset);
     }
 
+    /// Number of authored material draws.
     #[must_use = "Use the count to enumerate the available material draws"]
     pub const fn material_count(&self) -> usize {
         self.mesh_draws.len()
@@ -1885,11 +1928,11 @@ mod tests {
             "enable primitive_index;\n{SHADER}\n{}",
             include_str!("triangle_ids.wgsl.inc")
         );
-        let module = wgpu::naga::front::wgsl::parse_str(&source)
-            .expect("primitive-ID shader WGSL must parse");
-        wgpu::naga::valid::Validator::new(
-            wgpu::naga::valid::ValidationFlags::all(),
-            wgpu::naga::valid::Capabilities::all(),
+        let module =
+            naga::front::wgsl::parse_str(&source).expect("primitive-ID shader WGSL must parse");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
         )
         .validate(&module)
         .expect("production and primitive-ID shader entries must validate");

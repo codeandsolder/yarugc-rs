@@ -11,10 +11,15 @@ use crate::vegetation::{Error, Result};
 /// Texture-driven displacement parameters in original source mesh units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindParameters {
+    /// Spatial frequency of the displacement texture.
     pub spatial_scale: f32,
+    /// Source-space height above which deformation begins.
     pub height_start: f32,
+    /// Exponent controlling growth of displacement with height.
     pub height_exponent: f32,
+    /// Texture field animation speed.
     pub speed: f32,
+    /// Displacement amplitude multiplier.
     pub intensity: f32,
 }
 

@@ -20,9 +20,13 @@ use i_love_proland::foliage::{Bounds, Error as FoliageError, Plant, ScreenLod, S
 /// generated stems may extend outside the authored normalization sphere.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProceduralMesh {
+    /// Vertices in the common normalized source frame.
     pub vertices: Vec<TreeVertex>,
+    /// Triangle-list vertex indices.
     pub indices: Vec<u32>,
+    /// Physical bounds of the source geometry.
     pub source_bounds: Bounds,
+    /// Common normalization frame shared by source variants.
     pub source_frame: SourceFrame,
     /// Conservative model-space radius for generated geometry. This is not
     /// the normalization radius used for instance transforms.
@@ -219,10 +223,13 @@ mod tests {
 /// and crown size are not accidentally normalized into identical silhouettes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompiledModuleBank {
+    /// Padded GPU module records in dense variant order.
     pub data: Vec<crate::vegetation::impostor::GpuModule>,
+    /// Common source normalization frame.
     pub source_frame: SourceFrame,
     /// Source variant IDs in dense GPU module-slot order, never rehashed.
     pub variant_ids: Vec<u64>,
+    /// Number of module records per padded variant.
     pub modules_per_variant: u32,
     /// Conservative local physical culling radii, indexed by the same dense
     /// visual form slot as `variant_ids`. Bounds are measured about the

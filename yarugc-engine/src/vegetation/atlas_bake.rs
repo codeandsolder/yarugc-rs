@@ -34,12 +34,17 @@ struct RasterMaterial<'a> {
 /// All surfaces must be expressed in the same normalized local coordinate
 /// system. Depth is resolved across surfaces, including transparency cutouts:
 /// separate leaf/trunk atlases cannot correctly represent those overlaps.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct BakeSurface<'a> {
+    /// Source mesh vertices in the common normalization frame.
     pub vertices: &'a [TreeVertex],
+    /// Triangle-list vertex indices.
     pub indices: &'a [u32],
+    /// Source material sampled by the baker.
     pub source: &'a SourceImage,
+    /// Minimum accepted source alpha.
     pub alpha_cutoff: f32,
+    /// Optional source billboard orientation.
     pub billboard: Option<Billboard>,
 }
 

@@ -13,6 +13,7 @@ pub struct CandidatePatch {
     candidate: PackedInstance,
 }
 impl CandidatePatch {
+    /// Construct a replacement record for a candidate slot.
     #[must_use = "Submit the returned patch to update the intended candidate slot"]
     pub const fn new(slot: u32, candidate: PackedInstance) -> Self {
         Self {
@@ -20,17 +21,19 @@ impl CandidatePatch {
             candidate,
         }
     }
+    /// Destination candidate slot.
     #[must_use = "Use the destination slot to address the candidate buffer"]
     pub const fn slot(&self) -> u32 {
         self.slot[0]
     }
+    /// Replacement candidate data.
     #[must_use = "Use the replacement candidate data when applying the patch"]
     pub const fn candidate(&self) -> &PackedInstance {
         &self.candidate
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct PatchPipeline {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
@@ -60,6 +63,7 @@ impl PatchPipeline {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct PatchStorage {
     data: wgpu::Buffer,
     count: wgpu::Buffer,
@@ -74,7 +78,7 @@ impl PatchStorage {
         required: u32,
     ) -> Result<Self> {
         let limits = device.limits();
-        let stride = core::mem::size_of::<CandidatePatch>() as u64;
+        let stride = size_of::<CandidatePatch>() as u64;
         let max = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size)
@@ -221,7 +225,7 @@ mod tests {
 
     #[test]
     fn validates_sparse_dense_count_and_shader_layout() {
-        assert_eq!(core::mem::size_of::<CandidatePatch>(), 144);
+        assert_eq!(size_of::<CandidatePatch>(), 144);
         assert_eq!(core::mem::offset_of!(CandidatePatch, candidate), 16);
         let patch = |slot| CandidatePatch::new(slot, PackedInstance::zeroed());
         assert_eq!(

@@ -12,6 +12,7 @@
 use crate::vegetation::{Error, Result};
 use wgpu::util::DeviceExt;
 
+/// CPU-side source material image with RGBA texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceImage {
     width: u16,
@@ -44,6 +45,7 @@ impl SourceImage {
         })
     }
 
+    /// Construct an opaque white single-texel material.
     #[must_use = "Use the returned fallback texture when constructing a material"]
     pub fn white() -> Self {
         Self {
@@ -53,14 +55,17 @@ impl SourceImage {
         }
     }
 
+    /// Source image width in texels.
     #[must_use = "Use the texture width when allocating or uploading its texels"]
     pub fn width(&self) -> u32 {
         u32::from(self.width)
     }
+    /// Source image height in texels.
     #[must_use = "Use the texture height when allocating or uploading its texels"]
     pub fn height(&self) -> u32 {
         u32::from(self.height)
     }
+    /// Packed source RGBA bytes.
     #[must_use = "Use the returned texels when uploading the material texture"]
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
@@ -177,6 +182,7 @@ pub(super) fn linear_to_srgb(value: f32) -> f32 {
 }
 
 /// GPU source material storage; kept alive through the host renderer.
+#[derive(Debug)]
 pub struct SourceTexture {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
