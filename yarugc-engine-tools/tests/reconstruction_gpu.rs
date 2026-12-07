@@ -52,8 +52,8 @@ fn frame(
         });
     }
     let mut recording = Recording::new(encoder);
-    let (encoder, submission) = recording.parts();
-    reconstruction.encode(queue, encoder, submission)?;
+    let encoder = &mut recording;
+    reconstruction.encode(queue, encoder)?;
     let output = reconstruction.output_texture();
     let bytes = readback(device, queue, recording, output, 8)?;
     let (pixels, remainder) = bytes.as_chunks::<8>();
@@ -253,14 +253,14 @@ fn discarded_temporal_recording_resets_history_and_jitter() -> TestResult {
     );
     let mut publication_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
-    let (encoder, publication) = publication_recording.parts();
-    temporal.encode(&queue, encoder, publication)?;
+    let encoder = &mut publication_recording;
+    temporal.encode(&queue, encoder)?;
     assert!(
         !temporal.history_available(),
         "Pending output cannot seed another recording"
     );
     assert!(
-        temporal.encode(&queue, encoder, publication).is_err(),
+        temporal.encode(&queue, encoder).is_err(),
         "Reject overlapping resolves"
     );
     drop(publication_recording);
@@ -487,8 +487,8 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     drop(scene.begin_with_motion(&mut encoder, None)?);
     let mut recording = Recording::new(encoder);
-    let (encoder, submission) = recording.parts();
-    scene.encode(&queue, encoder, submission)?;
+    let encoder = &mut recording;
+    scene.encode(&queue, encoder)?;
     let bytes = readback(
         &device,
         &queue,
@@ -516,8 +516,8 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     drop(temporal.begin_with_motion(&mut encoder, None)?);
     let mut recording = Recording::new(encoder);
-    let (encoder, submission) = recording.parts();
-    temporal.encode(&queue, encoder, submission)?;
+    let encoder = &mut recording;
+    temporal.encode(&queue, encoder)?;
     let bytes = readback(
         &device,
         &queue,

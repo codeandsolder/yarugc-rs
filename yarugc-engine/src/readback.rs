@@ -9,7 +9,7 @@
 mod texture;
 pub use texture::{PendingTextureReadback, TextureReadback, TextureRows};
 
-use crate::gpu_work::{Submission, SubmissionStamp, SubmissionState};
+use crate::gpu_work::{Recording, SubmissionStamp, SubmissionState};
 use futures_channel::oneshot;
 use std::{io, marker::PhantomData, ops::Range};
 
@@ -177,8 +177,7 @@ pub struct RecordedReadback<T> {
 impl<T: bytemuck::Pod> RecordedReadback<T> {
     pub(crate) fn copy(
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         source: &wgpu::Buffer,
         offset: u64,
         size: u64,
@@ -189,9 +188,11 @@ impl<T: bytemuck::Pod> RecordedReadback<T> {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
+        encoder
+            .encoder()
+            .copy_buffer_to_buffer(source, offset, &staging, 0, size);
         Self {
-            submission: submission.stamp(),
+            submission: encoder.submission().stamp(),
             staging,
             marker: PhantomData,
         }

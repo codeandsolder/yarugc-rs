@@ -405,11 +405,10 @@ mod tests {
         // Deliberately unsorted cut order; only the second word of slot 1
         // changes and a new fourth slot is appended.
         let mut recording = Recording::new(encoder);
-        let (encoder, submission) = recording.parts();
+        let encoder = &mut recording;
         let (next, stats) = old.fork_packed(
             gpu,
             encoder,
-            submission,
             &anchor_layout,
             [
                 payload(3, [4; 4]),
@@ -522,8 +521,8 @@ mod tests {
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
-        let stats = surface.encode(gpu, encoder, submission, &mut arena, &tiles)?;
+        let encoder = &mut recording;
+        let stats = surface.encode(gpu, encoder, &mut arena, &tiles)?;
         assert_eq!(
             stats.topology_upload_bytes,
             u64::from(capacity) * 32 * 32,
@@ -679,13 +678,13 @@ mod tests {
         let mut initial_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (commands, initial) = initial_recording.parts();
-        terrain.encode(&device, commands, initial, &[grid])?;
+        let commands = &mut initial_recording;
+        terrain.encode(&device, commands, &[grid])?;
         assert!(
             terrain.grid_request(0, None).is_err(),
             "Unsubmitted grid cannot initialize a physics island"
         );
-        let before = terrain.snapshot(&device, commands, initial, 0)?;
+        let before = terrain.snapshot(&device, commands, 0)?;
         let _ = initial_recording.submit(&queue);
 
         let addresses = [[3200, 3200]; 81];
@@ -717,24 +716,21 @@ mod tests {
         let mut retry_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (commands, retry) = retry_recording.parts();
-        let recovered = terrain.snapshot(&device, commands, retry, 0)?;
+        let commands = &mut retry_recording;
+        let recovered = terrain.snapshot(&device, commands, 0)?;
         assert!(
-            terrain
-                .snapshot_samples(&device, commands, retry, 1)
-                .is_err(),
+            terrain.snapshot_samples(&device, commands, 1).is_err(),
             "Abandoned new slot remains uninitialized"
         );
         terrain.encode_points(
             &device,
             commands,
-            retry,
             &[TerrainPointRequest {
                 slot: 0,
                 addresses: &addresses,
             }],
         )?;
-        let explicit = terrain.snapshot_samples(&device, commands, retry, 0)?;
+        let explicit = terrain.snapshot_samples(&device, commands, 0)?;
         let _ = retry_recording.submit(&queue);
         assert_eq!(
             terrain.grid_request(0, None)?,
@@ -809,52 +805,46 @@ mod tests {
         let mut initial_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (commands, initial) = initial_recording.parts();
-        terrain.encode(&device, commands, initial, &[grid])?;
+        let commands = &mut initial_recording;
+        terrain.encode(&device, commands, &[grid])?;
         let _ = initial_recording.submit(&queue);
 
         let mut first_reader_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (first, first_reader) = first_reader_recording.parts();
-        let snapshot = terrain.snapshot(&device, first, first_reader, 0)?;
+        let first = &mut first_reader_recording;
+        let snapshot = terrain.snapshot(&device, first, 0)?;
         let mut second_reader_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (second, second_reader) = second_reader_recording.parts();
+        let second = &mut second_reader_recording;
         let mut physics = raw_terrain_physics(&device, &terrain)?;
         let batch = StepBatch {
             start_tick: 0,
             steps: 1,
             hz: 240,
         };
-        physics.encode(&device, second, second_reader, &terrain, batch)?;
+        physics.encode(&device, second, &terrain, batch)?;
         let mut write_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (writer, write) = write_recording.parts();
+        let writer = &mut write_recording;
         assert!(
-            terrain
-                .encode(&device, writer, write, &[replacement])
-                .is_err(),
+            terrain.encode(&device, writer, &[replacement]).is_err(),
             "Cannot reorder writes across recorded readers"
         );
         let _ = first_reader_recording.submit(&queue);
         assert!(
-            terrain
-                .encode(&device, writer, write, &[replacement])
-                .is_err(),
+            terrain.encode(&device, writer, &[replacement]).is_err(),
             "Submitting one reader must not release another"
         );
         drop(second_reader_recording);
-        terrain.encode(&device, writer, write, &[replacement])?;
+        terrain.encode(&device, writer, &[replacement])?;
         assert!(
-            physics
-                .encode(&device, writer, write, &terrain, batch)
-                .is_err(),
+            physics.encode(&device, writer, &terrain, batch).is_err(),
             "Physics cannot use its stale physical grid after replacement"
         );
-        let updated = terrain.snapshot(&device, writer, write, 0)?;
+        let updated = terrain.snapshot(&device, writer, 0)?;
         let _ = write_recording.submit(&queue);
         let mut old = snapshot.begin()?;
         let mut new = updated.begin()?;
@@ -921,21 +911,15 @@ mod tests {
         let mut pending_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (abandoned, pending) = pending_recording.parts();
+        let abandoned = &mut pending_recording;
         terrain.encode_points(
             device,
             abandoned,
-            pending,
             &[TerrainPointRequest { slot: 0, addresses }],
         )?;
-        terrain.encode(
-            device,
-            abandoned,
-            pending,
-            &[TerrainRequest { slot: 1, ..grid }],
-        )?;
+        terrain.encode(device, abandoned, &[TerrainRequest { slot: 1, ..grid }])?;
         assert_eq!(
-            terrain.grid_request(0, Some(pending))?,
+            terrain.grid_request(0, Some(abandoned.submission()))?,
             None,
             "Current recording sees its point replacement"
         );
@@ -946,31 +930,19 @@ mod tests {
         let mut independent_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (commands, independent) = independent_recording.parts();
+        let commands = &mut independent_recording;
         assert!(
-            terrain
-                .snapshot_samples(device, commands, independent, 0)
-                .is_err(),
+            terrain.snapshot_samples(device, commands, 0).is_err(),
             "Pending slot is not readable from another encoder"
         );
         assert!(
             terrain
-                .encode(
-                    device,
-                    commands,
-                    independent,
-                    &[TerrainRequest { slot: 1, ..grid }]
-                )
+                .encode(device, commands, &[TerrainRequest { slot: 1, ..grid }])
                 .is_err(),
             "Pending slot cannot be overwritten by another encoder"
         );
-        terrain.encode(
-            device,
-            commands,
-            independent,
-            &[TerrainRequest { slot: 2, ..grid }],
-        )?;
-        let independent_snapshot = terrain.snapshot(device, commands, independent, 2)?;
+        terrain.encode(device, commands, &[TerrainRequest { slot: 2, ..grid }])?;
+        let independent_snapshot = terrain.snapshot(device, commands, 2)?;
         let _ = independent_recording.submit(queue);
         drop(pending_recording);
 
@@ -1039,15 +1011,8 @@ mod tests {
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
-        let (next, stats) = surface.fork(
-            gpu,
-            encoder,
-            submission,
-            &anchor_layout,
-            &arena,
-            &[tile(&b)],
-        )?;
+        let encoder = &mut recording;
+        let (next, stats) = surface.fork(gpu, encoder, &anchor_layout, &arena, &[tile(&b)])?;
         assert_eq!(
             stats.uploads.vertex_bytes,
             layout.slot_bytes(),
@@ -1066,8 +1031,7 @@ mod tests {
             "old arena cannot reclaim evaluator ownership"
         );
         assert!(
-            next.fork_packed(gpu, encoder, submission, &anchor_layout, [])
-                .is_err(),
+            next.fork_packed(gpu, encoder, &anchor_layout, []).is_err(),
             "raw surface cannot be reused as packed geometry"
         );
         let _ = recording.submit(queue);
@@ -1096,16 +1060,16 @@ mod tests {
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
-        let stats = surface.encode(gpu, encoder, submission, arena, &[tile])?;
+        let encoder = &mut recording;
+        let stats = surface.encode(gpu, encoder, arena, &[tile])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         verify_compact_allocation(surface, stats, cells);
         let _ = recording.submit(queue);
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
-        let stats = surface.encode(gpu, encoder, submission, arena, &[tile])?;
+        let encoder = &mut recording;
+        let stats = surface.encode(gpu, encoder, arena, &[tile])?;
         assert_eq!(
             stats.uploads.vertex_bytes, 0,
             "same source is already resident"
@@ -1159,20 +1123,14 @@ mod tests {
         let mut publication_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, publication) = publication_recording.parts();
-        surface.encode(
-            gpu,
-            encoder,
-            publication,
-            &mut arena,
-            std::slice::from_ref(&tile),
-        )?;
+        let encoder = &mut publication_recording;
+        surface.encode(gpu, encoder, &mut arena, std::slice::from_ref(&tile))?;
         assert!(
             !arena.sources().is_submitted(),
             "Recorded cut must not masquerade as submitted"
         );
         assert!(
-            arena.sources().available_in(publication),
+            arena.sources().available_in(encoder.submission()),
             "Same encoder may consume its geometry"
         );
         assert!(
@@ -1232,8 +1190,8 @@ mod tests {
             gpu.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, publication) = publication_recording.parts();
-        let stats = surface.encode(gpu, encoder, publication, arena, &[tile])?;
+        let encoder = &mut publication_recording;
+        let stats = surface.encode(gpu, encoder, arena, &[tile])?;
         let _ = publication_recording.submit(gpu.queue);
         Ok(stats)
     }
@@ -1258,8 +1216,8 @@ mod tests {
         let mut publication_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, publication) = publication_recording.parts();
-        surface.encode(gpu, encoder, publication, arena, &[changed])?;
+        let encoder = &mut publication_recording;
+        surface.encode(gpu, encoder, arena, &[changed])?;
         drop(publication_recording);
         assert!(
             !snapshot.matches(arena.sources()),
@@ -1286,9 +1244,8 @@ mod tests {
         let mut publication_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, publication) = publication_recording.parts();
-        let (fork, _) =
-            surface.fork(gpu, encoder, publication, &anchor_layout, arena, &[changed])?;
+        let encoder = &mut publication_recording;
+        let (fork, _) = surface.fork(gpu, encoder, &anchor_layout, arena, &[changed])?;
         drop(publication_recording);
         assert!(
             fork.sources().is_abandoned(),
@@ -1341,9 +1298,9 @@ mod tests {
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
+        let encoder = &mut recording;
         let (relocated_arena, stats) =
-            surface.fork(gpu, encoder, submission, anchor_layout, arena, &[relocated])?;
+            surface.fork(gpu, encoder, anchor_layout, arena, &[relocated])?;
         assert_eq!(
             stats.stitched_slots, 1,
             "anchor change restitches the full slot"
@@ -1459,13 +1416,12 @@ mod tests {
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
+        let encoder = &mut recording;
         assert!(
             surface
                 .regenerate(
                     device,
                     encoder,
-                    submission,
                     Regeneration {
                         origins: &[[160, 160], [u32::MAX, 0]],
                         spacing_ticks: 16,
@@ -1479,7 +1435,6 @@ mod tests {
         surface.regenerate(
             device,
             encoder,
-            submission,
             Regeneration {
                 origins: &[[160, 160], [320, 160], [1600, 160]],
                 spacing_ticks: 16,

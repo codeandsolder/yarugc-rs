@@ -9,7 +9,7 @@
 //! impostor selection. GPU atomic append order has no persistence semantics.
 
 use crate::{
-    gpu_work::{Submission, SubmissionStamp, SubmissionState},
+    gpu_work::{Recording, SubmissionStamp, SubmissionState},
     vegetation::{Error, Result},
 };
 use i_love_proland::Instance;
@@ -1153,14 +1153,13 @@ impl GpuCompactor {
     pub fn encode(
         &mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         view: GpuView,
     ) -> Result<()> {
         if self
             .pending_sparse
             .as_ref()
-            .is_some_and(|stamp| !stamp.available_in(submission))
+            .is_some_and(|stamp| !stamp.available_in(encoder.submission()))
         {
             return Err(Error::InvalidConfiguration(
                 "candidate contents belong to an unavailable recording",
@@ -1209,14 +1208,16 @@ impl GpuCompactor {
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniform));
         queue.write_buffer(&self.indirect, 0, bytemuck::cast_slice(&self.templates));
-        self.classification = Some(submission.stamp());
+        self.classification = Some(encoder.submission().stamp());
         if count == 0 {
             return Ok(());
         }
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("i-love-proland compact and classify visible instances"),
-            timestamp_writes: None,
-        });
+        let mut pass = encoder
+            .encoder()
+            .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("i-love-proland compact and classify visible instances"),
+                timestamp_writes: None,
+            });
         pass.set_pipeline(&self.pipeline.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.dispatch_workgroups(count.div_ceil(WORKGROUP_SIZE), 1, 1);

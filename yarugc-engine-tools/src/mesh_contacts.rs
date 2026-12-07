@@ -55,9 +55,9 @@ fn sample<T: bytemuck::Pod>(
 ) -> Result<Vec<T>> {
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
-    let (encoder, submission) = recording.parts();
-    queries.encode(encoder);
-    let snapshot = queries.snapshot(device, encoder, submission);
+    let encoder = &mut recording;
+    queries.encode(encoder.encoder());
+    let snapshot = queries.snapshot(device, encoder);
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;

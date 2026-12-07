@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::{FrameReconstruction, GraphicsSettings, TemporalTuning};
 use crate::{
-    gpu_work::Submission,
+    gpu_work::Recording,
     scene::{SceneAttachments, SceneConfig},
 };
 
@@ -105,10 +105,9 @@ impl SceneTarget {
     pub fn encode<'a>(
         &'a mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> Result<&'a wgpu::TextureView> {
-        Ok(self.reconstruction.encode(queue, encoder, submission)?)
+        Ok(self.reconstruction.encode(queue, encoder)?)
     }
 
     /// Discard temporal history and reset the jitter sequence.

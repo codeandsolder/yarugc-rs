@@ -87,11 +87,15 @@ fn simulate(
     clock.advance(Duration::from_millis(100), 60_000_000)?;
     let start = Instant::now();
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
-    while let Some(batch) = clock.plan(physics.recording_tick(submission)?, batch_size, 1440)? {
-        physics.encode(device, commands, submission, terrain, batch)?;
+    let commands = &mut recording;
+    while let Some(batch) = clock.plan(
+        physics.recording_tick(commands.submission())?,
+        batch_size,
+        1440,
+    )? {
+        physics.encode(device, commands, terrain, batch)?;
     }
-    let snapshot = physics.snapshot(device, commands, submission)?;
+    let snapshot = physics.snapshot(device, commands)?;
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -142,22 +146,19 @@ fn check_presentation(
     )?;
     let mut history = PresentationHistory::new(device, PresentationSource::Physics(&physics))?;
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     let midpoint = PresentationTime {
         tick: epoch + 120,
         fraction: 0.5,
     };
     assert!(
-        history
-            .interpolate(device, commands, submission, midpoint)
-            .is_err(),
+        history.interpolate(device, commands, midpoint).is_err(),
         "Interpolation outside the available history must be rejected"
     );
-    history.capture(commands, submission, PresentationSource::Physics(&physics))?;
+    history.capture(commands, PresentationSource::Physics(&physics))?;
     physics.encode(
         device,
         commands,
-        submission,
         terrain,
         StepBatch {
             start_tick: epoch,
@@ -165,7 +166,7 @@ fn check_presentation(
             hz: CONFIG.hz,
         },
     )?;
-    history.capture(commands, submission, PresentationSource::Physics(&physics))?;
+    history.capture(commands, PresentationSource::Physics(&physics))?;
     let mut snapshots = Vec::new();
     for time in [
         PresentationTime {
@@ -178,10 +179,10 @@ fn check_presentation(
             fraction: 0.0,
         },
     ] {
-        history.interpolate(device, commands, submission, time)?;
-        snapshots.push(history.snapshot(device, commands, submission)?);
+        history.interpolate(device, commands, time)?;
+        snapshots.push(history.snapshot(device, commands)?);
     }
-    let final_state = physics.snapshot(device, commands, submission)?;
+    let final_state = physics.snapshot(device, commands)?;
     let _ = recording.submit(queue);
     let mut pending: Vec<_> = snapshots
         .into_iter()
@@ -251,11 +252,10 @@ fn check_prediction(
         sphere,
     )?;
     let mut recording = Recording::new(encoder(device));
-    let (prediction_commands, submission) = recording.parts();
+    let prediction_commands = &mut recording;
     predictor.encode(
         device,
         prediction_commands,
-        submission,
         terrain,
         StepBatch {
             start_tick: 0,
@@ -263,7 +263,7 @@ fn check_prediction(
             hz: CONFIG.hz,
         },
     )?;
-    let predicted = predictor.snapshot(device, prediction_commands, submission)?;
+    let predicted = predictor.snapshot(device, prediction_commands)?;
     let _ = recording.submit(queue);
     let mut pending = predicted.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -322,11 +322,10 @@ fn check_compliance(
         &sphere,
     )?;
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     physics.encode(
         device,
         commands,
-        submission,
         terrain,
         StepBatch {
             start_tick: 0,
@@ -337,7 +336,6 @@ fn check_compliance(
     let events = physics.encode_contacts(
         device,
         commands,
-        submission,
         terrain,
         StepBatch {
             start_tick: 1024,
@@ -345,7 +343,7 @@ fn check_compliance(
             hz: CONFIG.hz,
         },
     )?;
-    let state = physics.snapshot(device, commands, submission)?;
+    let state = physics.snapshot(device, commands)?;
     let (events, state) = yarugc_engine_tools::read_pair(device, queue, recording, events, state)?;
     assert_eq!(
         events.len(),
@@ -480,11 +478,10 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = slope_region(0.0)?;
     let mut terrain = TerrainGpu::new(device, &region, 65, 1)?;
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     terrain.encode(
         device,
         commands,
-        submission,
         &[TerrainRequest {
             origin_ticks: [0, 0],
             spacing_ticks: 16,
@@ -602,18 +599,17 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
     let region = slope_region(0.1)?;
     let mut sloped = TerrainGpu::new(device, &region, 65, 1)?;
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     sloped.encode(
         device,
         commands,
-        submission,
         &[TerrainRequest {
             origin_ticks: [0, 0],
             spacing_ticks: 16,
             slot: 0,
         }],
     )?;
-    let snapshot = sloped.snapshot(device, commands, submission, 0)?;
+    let snapshot = sloped.snapshot(device, commands, 0)?;
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;

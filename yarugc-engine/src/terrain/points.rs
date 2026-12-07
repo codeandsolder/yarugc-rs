@@ -6,7 +6,7 @@
 //! The caller owns the topology and projection; the field only returns
 //! canonical samples in the requested order.
 use super::{Kernel, Resident, TerrainGpu, WGSL, invalid, storage_chunks};
-use crate::gpu_work::Submission;
+use crate::gpu_work::Recording;
 use std::io;
 
 /// A slot populated with caller-supplied chart lattice coordinates.
@@ -35,8 +35,7 @@ impl TerrainGpu {
     pub fn encode_points(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         requests: &[TerrainPointRequest<'_>],
     ) -> io::Result<()> {
         if requests.is_empty() {
@@ -58,7 +57,7 @@ impl TerrainGpu {
             return Err(invalid("invalid explicit terrain point batch"));
         }
         for request in requests {
-            self.resident[request.slot as usize].prepare_write(submission)?;
+            self.resident[request.slot as usize].prepare_write(encoder.submission())?;
         }
         // A separate compact slot array keeps point addresses naturally
         // vec2-aligned in the shader. Both allocations are initialized from
@@ -99,11 +98,16 @@ impl TerrainGpu {
                 (7, &job_buffer),
             ],
         );
-        pipeline.dispatch(encoder, "generate explicit terrain points", &bind, groups);
+        pipeline.dispatch(
+            encoder.encoder(),
+            "generate explicit terrain points",
+            &bind,
+            groups,
+        );
         for request in requests {
             self.resident[request.slot as usize]
                 .contents
-                .record(submission, Some(Resident::Points));
+                .record(encoder.submission(), Some(Resident::Points));
         }
         Ok(())
     }

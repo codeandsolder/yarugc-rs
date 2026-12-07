@@ -5,7 +5,7 @@
 use super::{PhysicsGpu, RigidBody};
 use crate::terrain::{Kernel, invalid};
 use crate::{
-    gpu_work::{ReadReservations, RecordedValue, Submission},
+    gpu_work::{ReadReservations, RecordedValue, Recording, Submission},
     readback::RecordedReadback,
 };
 use std::io;
@@ -199,8 +199,7 @@ impl PresentationHistory {
     /// Rejects a different source, pending body writes or overlapping history access.
     pub fn capture(
         &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         source: PresentationSource<'_>,
     ) -> io::Result<()> {
         if source.buffer() != &self.source
@@ -210,19 +209,21 @@ impl PresentationHistory {
         }
         let current = self
             .history
-            .available(Some(submission))?
+            .available(Some(encoder.submission()))?
             .map(|pair| pair[1]);
         let index = current.map_or(0, |current| 1 - current);
-        self.state_readers[index].prepare_write(submission)?;
-        source.reserve(submission)?;
+        self.state_readers[index].prepare_write(encoder.submission())?;
+        source.reserve(encoder.submission())?;
         self.capture_pipeline.dispatch(
-            encoder,
+            encoder.encoder(),
             "capture compact presentation state",
             &self.capture_bindings[index],
             [self.count.div_ceil(64), 1, 1],
         );
-        self.history
-            .record(submission, Some([current.unwrap_or(index), index]));
+        self.history.record(
+            encoder.submission(),
+            Some([current.unwrap_or(index), index]),
+        );
         Ok(())
     }
 
@@ -237,8 +238,7 @@ impl PresentationHistory {
     pub fn interpolate(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         time: PresentationTime,
     ) -> io::Result<()> {
         if !(0.0..1.0).contains(&time.fraction) {
@@ -246,12 +246,12 @@ impl PresentationHistory {
         }
         let [previous, current] = self
             .history
-            .available(Some(submission))?
+            .available(Some(encoder.submission()))?
             .ok_or_else(|| invalid("no presentation history"))?;
-        self.pose_ready.available(Some(submission))?;
-        self.pose_readers.prepare_write(submission)?;
-        self.state_readers[previous].reserve(submission)?;
-        self.state_readers[current].reserve(submission)?;
+        self.pose_ready.available(Some(encoder.submission()))?;
+        self.pose_readers.prepare_write(encoder.submission())?;
+        self.state_readers[previous].reserve(encoder.submission())?;
+        self.state_readers[current].reserve(encoder.submission())?;
         let [lo0, lo1, lo2, lo3, hi0, hi1, hi2, hi3] = time.tick.to_le_bytes();
         let query = Query {
             time: [
@@ -268,7 +268,7 @@ impl PresentationHistory {
         });
         self.pipeline.encode(
             device,
-            encoder,
+            encoder.encoder(),
             "sample presentation time",
             &[
                 &self.states[previous],
@@ -278,7 +278,7 @@ impl PresentationHistory {
             ],
             [self.count.div_ceil(64), 1, 1],
         )?;
-        self.pose_ready.record(submission, true);
+        self.pose_ready.record(encoder.submission(), true);
         Ok(())
     }
 
@@ -311,14 +311,12 @@ impl PresentationHistory {
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> io::Result<RecordedReadback<RenderPose>> {
-        self.reserve_poses(submission)?;
+        self.reserve_poses(encoder.submission())?;
         Ok(RecordedReadback::copy(
             device,
             encoder,
-            submission,
             &self.poses,
             0,
             self.poses.size(),

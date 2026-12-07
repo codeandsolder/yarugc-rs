@@ -4,7 +4,7 @@
 use wgpu::util::DeviceExt;
 
 use super::{GraphicsSettings, Reconstruction};
-use crate::gpu_work::{Submission, SubmissionStamp, SubmissionState};
+use crate::gpu_work::{Recording, SubmissionStamp, SubmissionState};
 
 /// Configurable temporal history rejection and accumulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -258,8 +258,7 @@ impl FrameReconstruction {
     pub fn encode<'a>(
         &'a mut self,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> Result<&'a wgpu::TextureView, ReconstructionError> {
         let jitter = self.jitter_pixels();
         let history_available = self.history_available();
@@ -301,11 +300,13 @@ impl FrameReconstruction {
             temporal.then(|| attachment(&resolve.depth[index].view)),
         ];
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene reconstruction"),
-                color_attachments: &attachments[..if temporal { 2 } else { 1 }],
-                ..Default::default()
-            });
+            let mut pass = encoder
+                .encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("scene reconstruction"),
+                    color_attachments: &attachments[..if temporal { 2 } else { 1 }],
+                    ..Default::default()
+                });
             pass.set_pipeline(&resolve.pipeline);
             pass.set_bind_group(0, &resolve.bindings[index], &[]);
             pass.draw(0..3, 0..1);
@@ -315,7 +316,7 @@ impl FrameReconstruction {
             resolve.frame = (if history_available { resolve.frame } else { 0 } + 1) % JITTER_PERIOD;
             resolve.next ^= 1;
         }
-        resolve.pending = Some(submission.stamp());
+        resolve.pending = Some(encoder.submission().stamp());
         Ok(color)
     }
 
