@@ -14,7 +14,7 @@ mod points;
 mod projection;
 use crate::readback::{PendingReadback, RecordedReadback};
 use crate::{
-    gpu_work::{ReadReservations, RecordedValue, Submission},
+    gpu_work::{ReadReservations, RecordedValue, Recording, Submission},
     kernel::Kernel,
 };
 pub use lattice::TerrainGridBounds;
@@ -362,8 +362,7 @@ impl TerrainGpu {
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         requests: &[TerrainRequest],
     ) -> io::Result<()> {
         if requests.is_empty() {
@@ -377,7 +376,7 @@ impl TerrainGpu {
             return Err(invalid("invalid GPU terrain request batch"));
         }
         for request in requests {
-            self.resident[request.slot as usize].prepare_write(submission)?;
+            self.resident[request.slot as usize].prepare_write(encoder.submission())?;
         }
         let jobs = storage(
             device,
@@ -394,7 +393,7 @@ impl TerrainGpu {
         ];
         self.pipeline.encode(
             device,
-            encoder,
+            encoder.encoder(),
             "generate terrain slots",
             &buffers,
             [self.samples_per_slot().div_ceil(64), count, 1],
@@ -402,7 +401,7 @@ impl TerrainGpu {
         for request in requests {
             self.resident[request.slot as usize]
                 .contents
-                .record(submission, Some(Resident::Grid(*request)));
+                .record(encoder.submission(), Some(Resident::Grid(*request)));
         }
         Ok(())
     }
@@ -452,20 +451,18 @@ impl TerrainGpu {
     pub fn snapshot_sample(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         slot: u32,
         index: u32,
     ) -> io::Result<RecordedReadback<TerrainSample>> {
         if index >= self.samples_per_slot() {
             return Err(invalid("terrain sample index out of range"));
         }
-        self.read_slot(slot, submission)?;
+        self.read_slot(slot, encoder.submission())?;
         let offset = (u64::from(slot) * u64::from(self.samples_per_slot()) + u64::from(index)) * 16;
         Ok(RecordedReadback::copy(
             device,
             encoder,
-            submission,
             &self.samples,
             offset,
             16,
@@ -479,16 +476,14 @@ impl TerrainGpu {
     pub fn snapshot_samples(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         slot: u32,
     ) -> io::Result<RecordedReadback<TerrainSample>> {
-        self.read_slot(slot, submission)?;
+        self.read_slot(slot, encoder.submission())?;
         let bytes = u64::from(self.samples_per_slot()) * 16;
         Ok(RecordedReadback::copy(
             device,
             encoder,
-            submission,
             &self.samples,
             u64::from(slot) * bytes,
             bytes,
@@ -505,14 +500,13 @@ impl TerrainGpu {
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         slot: u32,
     ) -> io::Result<TerrainSnapshot> {
         let request = self
-            .grid_request(slot, Some(submission))?
+            .grid_request(slot, Some(encoder.submission()))?
             .ok_or_else(|| invalid("collision snapshot requires a regular terrain grid"))?;
-        let data = self.snapshot_samples(device, encoder, submission, slot)?;
+        let data = self.snapshot_samples(device, encoder, slot)?;
         Ok(TerrainSnapshot {
             request,
             side: self.side(),

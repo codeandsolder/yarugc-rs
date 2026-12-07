@@ -134,7 +134,7 @@ impl Submission {
 ///
 /// No independently owned token or command buffer can escape. On early
 /// return, dropping the recording abandons its pending resource writes.
-/// Existing GPU kernels can borrow both parts for immediate encoding.
+/// Tracked GPU entrypoints borrow this owner, never a detached encoder and token.
 #[derive(Debug)]
 #[must_use = "Submit the recording or explicitly abandon it"]
 pub struct Recording {
@@ -149,11 +149,6 @@ impl Recording {
             encoder,
             submission: Submission::new(),
         }
-    }
-
-    /// Borrow the associated encoder and publication identity together.
-    pub const fn parts(&mut self) -> (&mut wgpu::CommandEncoder, &Submission) {
-        (&mut self.encoder, &self.submission)
     }
 
     /// Borrow the encoder for operations not requiring publication tracking.
@@ -437,7 +432,7 @@ impl GpuWorkLane {
         gpu: GpuContext<'_>,
         budget: WorkBudget,
         keep: impl Send + 'static,
-        encode: impl FnOnce(&mut wgpu::CommandEncoder, &Submission) -> Result<T>,
+        encode: impl FnOnce(&mut Recording) -> Result<T>,
     ) -> Result<Option<(T, GpuReceipt)>> {
         let started = Instant::now();
         if !self.allows(budget, started) {
@@ -448,8 +443,7 @@ impl GpuWorkLane {
                 label: Some("bounded optional GPU work"),
             },
         ));
-        let (encoder, submission) = recording.parts();
-        let value = encode(encoder, submission)?;
+        let value = encode(&mut recording)?;
         let _ = recording.submit(gpu.queue);
         let receipt = GpuReceipt::after(gpu.queue, started, keep);
         self.optional = Some(Flight {

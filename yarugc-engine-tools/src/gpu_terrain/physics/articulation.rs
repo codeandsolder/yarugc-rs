@@ -27,11 +27,10 @@ fn read_state(
     steps: u32,
 ) -> Result<Vec<RigidBody>> {
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     physics.encode(
         device,
         commands,
-        submission,
         terrain,
         StepBatch {
             start_tick: first,
@@ -39,7 +38,7 @@ fn read_state(
             hz: HZ,
         },
     )?;
-    let snapshot = physics.snapshot(device, commands, submission)?;
+    let snapshot = physics.snapshot(device, commands)?;
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -105,14 +104,14 @@ fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
     )?;
     let _ = read_state(device, queue, &mut physics, terrain, 0, 1024)?;
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     let batch = StepBatch {
         start_tick: 1024,
         steps: 416,
         hz: HZ,
     };
-    let contacts = physics.encode_contacts(device, commands, submission, terrain, batch)?;
-    let snapshot = physics.snapshot(device, commands, submission)?;
+    let contacts = physics.encode_contacts(device, commands, terrain, batch)?;
+    let snapshot = physics.snapshot(device, commands)?;
     let (states, events) =
         yarugc_engine_tools::read_pair(device, queue, recording, snapshot, contacts)?;
     let compression = 1.0 + states[1].position[2] - states[0].position[2];
@@ -268,11 +267,10 @@ fn reverse_hinge(
 ) -> Result<()> {
     let angle = |state: RigidBody| 2.0 * state.rotation[0].atan2(state.rotation[3]);
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     physics.encode_joint_drive(
         device,
         commands,
-        submission,
         0,
         JointDrive {
             target_velocity: -1.0,
@@ -282,7 +280,6 @@ fn reverse_hinge(
     physics.encode(
         device,
         commands,
-        submission,
         terrain,
         StepBatch {
             start_tick: 240,
@@ -290,7 +287,7 @@ fn reverse_hinge(
             hz: HZ,
         },
     )?;
-    let snapshot = physics.snapshot(device, commands, submission)?;
+    let snapshot = physics.snapshot(device, commands)?;
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;

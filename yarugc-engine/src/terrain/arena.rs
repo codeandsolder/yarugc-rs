@@ -7,7 +7,7 @@ use super::slots::{CopyStats, SlotCut, SlotPayload, SlotPlan, UploadMode, Upload
 use crate::{
     buffer::changed_upload_span,
     geometry::position::{SplitPosition, TexturePhase},
-    gpu_work::{GpuContext, Submission},
+    gpu_work::{GpuContext, Recording, Submission},
 };
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
@@ -486,17 +486,21 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
     pub fn fork_packed(
         &self,
         gpu: GpuContext<'_>,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         anchor_layout: &wgpu::BindGroupLayout,
         inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
     ) -> Result<(Self, UploadStats)> {
         let plan = self.sources.plan(inputs, UploadMode::Packed)?;
-        let (mut next, copies) =
-            self.fork_plan(gpu.device, encoder, anchor_layout, &plan, &HashSet::new())?;
+        let (mut next, copies) = self.fork_plan(
+            gpu.device,
+            encoder.encoder(),
+            anchor_layout,
+            &plan,
+            &HashSet::new(),
+        )?;
         let mut stats = next.upload_packed(gpu.queue, plan)?;
         stats.copies = copies;
-        next.record_sources(submission);
+        next.record_sources(encoder.submission());
         Ok((next, stats))
     }
 

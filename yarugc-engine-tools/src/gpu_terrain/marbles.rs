@@ -50,11 +50,10 @@ fn sample(
     steps: u32,
 ) -> Result<Vec<RigidBody>> {
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
+    let commands = &mut recording;
     physics.encode(
         device,
         commands,
-        submission,
         terrain,
         StepBatch {
             start_tick,
@@ -62,7 +61,7 @@ fn sample(
             hz: HZ,
         },
     )?;
-    let snapshot = physics.snapshot(device, commands, submission)?;
+    let snapshot = physics.snapshot(device, commands)?;
     let _ = recording.submit(queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;

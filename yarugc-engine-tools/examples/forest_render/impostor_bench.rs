@@ -203,9 +203,9 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
+        let encoder = &mut recording;
         if frame >= 8 + FRAMES {
-            render_frame(encoder, &mut scene, submission)?;
+            render_frame(encoder, &mut scene)?;
             let pixels = capture(&device, &queue, recording, &targets.color)?;
             let name = ["padded", "tight"][mode];
             write_ppm(&format!("{prefix}-{name}.ppm"), WIDTH, HEIGHT, &pixels)?;
@@ -216,7 +216,7 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
                     timestamps: Some((&timestamps, 2 * i)),
                     fragments: Some((&fragments, i)),
                 });
-            render_frame_with_queries(encoder, &mut scene, submission, query)?;
+            render_frame_with_queries(encoder, &mut scene, query)?;
             let _ = recording.submit(&queue);
         }
     }

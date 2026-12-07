@@ -8,7 +8,7 @@
 //! penetration axes. The existing articulated state buffer is authoritative.
 use super::{Kernel, MeshContact, invalid, output_buffer, storage};
 use crate::terrain::physics::RigidBody;
-use crate::{gpu_work::Submission, readback::RecordedReadback};
+use crate::{gpu_work::Recording, readback::RecordedReadback};
 use std::io;
 
 #[repr(C)]
@@ -279,17 +279,9 @@ impl MeshImpulses {
     pub fn snapshot_states(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> RecordedReadback<RigidBody> {
-        RecordedReadback::copy(
-            device,
-            encoder,
-            submission,
-            &self.states,
-            0,
-            self.states.size(),
-        )
+        RecordedReadback::copy(device, encoder, &self.states, 0, self.states.size())
     }
     #[must_use = "Consume actual impulses and unresolved contacts"]
     /// Resident impact telemetry for downstream GPU consumers.
@@ -301,17 +293,9 @@ impl MeshImpulses {
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> RecordedReadback<MeshImpact> {
-        RecordedReadback::copy(
-            device,
-            encoder,
-            submission,
-            &self.impacts,
-            0,
-            self.impacts.size(),
-        )
+        RecordedReadback::copy(device, encoder, &self.impacts, 0, self.impacts.size())
     }
 }
 

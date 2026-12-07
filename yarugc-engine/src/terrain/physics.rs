@@ -13,7 +13,7 @@ mod body_pairs;
 mod static_scene;
 use super::{GridProjection, Kernel, TerrainRequest, invalid, storage};
 use crate::{
-    gpu_work::{ReadReservations, RecordedValue, Submission},
+    gpu_work::{ReadReservations, RecordedValue, Recording, Submission},
     readback::RecordedReadback,
 };
 pub use articulation::{
@@ -465,17 +465,16 @@ impl PhysicsGpu {
     pub fn encode_joint_drive(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         index: usize,
         drive: JointDrive,
     ) -> io::Result<()> {
-        let tick = self.clock.available(Some(submission))?;
+        let tick = self.clock.available(Some(encoder.submission()))?;
         self.articulation
             .as_ref()
             .ok_or_else(|| invalid("independent physics has no joints"))?
-            .drive(device, encoder, index, drive)?;
-        self.clock.record(submission, tick);
+            .drive(device, encoder.encoder(), index, drive)?;
+        self.clock.record(encoder.submission(), tick);
         Ok(())
     }
 
@@ -581,12 +580,11 @@ impl PhysicsGpu {
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
     ) -> io::Result<()> {
-        self.encode_batch(device, encoder, submission, terrain, batch, None)
+        self.encode_batch(device, encoder, terrain, batch, None)
     }
 
     /// Number of collider entries per body per integrated tick in the
@@ -607,8 +605,7 @@ impl PhysicsGpu {
     pub fn encode_contacts(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
     ) -> io::Result<RecordedReadback<ContactEvent>> {
@@ -634,24 +631,21 @@ impl PhysicsGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        self.encode_batch(device, encoder, submission, terrain, batch, Some(&contacts))?;
-        Ok(RecordedReadback::copy(
-            device, encoder, submission, &contacts, 0, size,
-        ))
+        self.encode_batch(device, encoder, terrain, batch, Some(&contacts))?;
+        Ok(RecordedReadback::copy(device, encoder, &contacts, 0, size))
     }
 
     fn encode_batch(
         &mut self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
         contacts: Option<&wgpu::Buffer>,
     ) -> io::Result<()> {
         if terrain.samples() != &self.terrain
             || batch.hz != self.hz
-            || batch.start_tick != self.clock.available(Some(submission))?
+            || batch.start_tick != self.clock.available(Some(encoder.submission()))?
             || !(1..=1024).contains(&batch.steps)
         {
             return Err(invalid("invalid physics batch or stale terrain slot"));
@@ -660,8 +654,8 @@ impl PhysicsGpu {
             .start_tick
             .checked_add(u64::from(batch.steps))
             .ok_or_else(|| invalid("physics tick overflow"))?;
-        self.readers.prepare_write(submission)?;
-        terrain.reserve_grid(self.request, submission)?;
+        self.readers.prepare_write(encoder.submission())?;
+        terrain.reserve_grid(self.request, encoder.submission())?;
         let params = StepConfig {
             steps: if self.body_pairs.is_some() {
                 1
@@ -710,13 +704,23 @@ impl PhysicsGpu {
         };
         if let Some(pairs) = &self.body_pairs {
             for _ in 0..batch.steps {
-                kernel.dispatch(encoder, "advance one coupled physics tick", &bind, groups);
-                pairs.encode(encoder);
+                kernel.dispatch(
+                    encoder.encoder(),
+                    "advance one coupled physics tick",
+                    &bind,
+                    groups,
+                );
+                pairs.encode(encoder.encoder());
             }
         } else {
-            kernel.dispatch(encoder, "advance fixed physics ticks", &bind, groups);
+            kernel.dispatch(
+                encoder.encoder(),
+                "advance fixed physics ticks",
+                &bind,
+                groups,
+            );
         }
-        self.clock.record(submission, end);
+        self.clock.record(encoder.submission(), end);
         Ok(())
     }
 
@@ -727,14 +731,12 @@ impl PhysicsGpu {
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
+        encoder: &mut Recording,
     ) -> io::Result<RecordedReadback<RigidBody>> {
-        self.reserve_states(submission)?;
+        self.reserve_states(encoder.submission())?;
         Ok(RecordedReadback::copy(
             device,
             encoder,
-            submission,
             &self.bodies,
             0,
             self.bodies.size(),

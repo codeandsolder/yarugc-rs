@@ -9,7 +9,7 @@ use std::{
 };
 use yarugc_engine::{
     device::{AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance},
-    gpu_work::{Recording, Submission},
+    gpu_work::Recording,
     terrain::physics::{PresentationHistory, PresentationSource, RigidBody},
     timing::TimestampRing,
 };
@@ -51,21 +51,13 @@ impl Workload {
         })
     }
 
-    fn encode(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
-        compact: bool,
-    ) -> Result<()> {
+    fn encode(&mut self, encoder: &mut Recording, compact: bool) -> Result<()> {
         for _ in 0..REPEATS {
             if compact {
-                self.history.capture(
-                    encoder,
-                    submission,
-                    PresentationSource::External(&self.source),
-                )?;
+                self.history
+                    .capture(encoder, PresentationSource::External(&self.source))?;
             } else {
-                encoder.copy_buffer_to_buffer(
+                encoder.encoder().copy_buffer_to_buffer(
                     &self.source,
                     0,
                     &self.dense[self.next],
@@ -88,11 +80,11 @@ fn measure(
     let mut workload = Workload::new(device, bodies)?;
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
-    let (encoder, submission) = recording.parts();
+    let encoder = &mut recording;
     // Materialize the source and both destinations, including lazy GPU zero
     // initialization, outside the measured region.
-    workload.encode(encoder, submission, false)?;
-    workload.encode(encoder, submission, true)?;
+    workload.encode(encoder, false)?;
+    workload.encode(encoder, true)?;
     let _ = recording.submit(queue);
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let mut ring = TimestampRing::new(device, queue, 1, 2, "presentation capture benchmark")?;
@@ -104,14 +96,16 @@ fn measure(
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
+        let encoder = &mut recording;
         for index in [round % 2, 1 - round % 2] {
             let query = token.query_base() + u32::try_from(index)? * 2;
-            encoder.write_timestamp(ring.query_set(), query);
-            workload.encode(encoder, submission, index == 1)?;
-            encoder.write_timestamp(ring.query_set(), query + 1);
+            encoder.encoder().write_timestamp(ring.query_set(), query);
+            workload.encode(encoder, index == 1)?;
+            encoder
+                .encoder()
+                .write_timestamp(ring.query_set(), query + 1);
         }
-        ring.resolve(encoder, &mut token)?;
+        ring.resolve(encoder.encoder(), &mut token)?;
         let _ = recording.submit(queue);
         ring.submitted(token)?;
         ring.finish(device, |sample| {

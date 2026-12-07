@@ -421,6 +421,27 @@ impl TraceCapture {
         encoder: &mut wgpu::CommandEncoder,
         encode: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
     ) -> T {
+        Self::encode_region(capture, label, encoder, |encoder| encoder, encode)
+    }
+
+    /// Instrument a tracked recording while preserving its ownership identity.
+    /// The closure receives the same recording, not an independently paired token.
+    pub fn encode_recorded<T>(
+        capture: Option<&Self>,
+        label: &'static str,
+        recording: &mut Recording,
+        encode: impl FnOnce(&mut Recording) -> T,
+    ) -> T {
+        Self::encode_region(capture, label, recording, Recording::encoder, encode)
+    }
+
+    fn encode_region<E, T>(
+        capture: Option<&Self>,
+        label: &'static str,
+        recording: &mut E,
+        raw: impl for<'a> Fn(&'a mut E) -> &'a mut wgpu::CommandEncoder,
+        encode: impl FnOnce(&mut E) -> T,
+    ) -> T {
         let region = capture.and_then(|capture| {
             let mut state = capture.0.state.borrow_mut();
             if !state.recorder.recording() {
@@ -430,9 +451,9 @@ impl TraceCapture {
                 .gpu
                 .as_mut()?
                 .resume_frame()?
-                .begin_region(label, encoder)
+                .begin_region(label, raw(recording))
         });
-        let result = encode(encoder);
+        let result = encode(recording);
         if let Some((capture, region)) = capture.zip(region)
             && let Some(mut frame) = capture
                 .0
@@ -442,7 +463,7 @@ impl TraceCapture {
                 .as_mut()
                 .and_then(GpuTraceRing::resume_frame)
         {
-            frame.end_region(&region, encoder);
+            frame.end_region(&region, raw(recording));
         }
         result
     }

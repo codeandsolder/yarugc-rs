@@ -52,11 +52,11 @@ fn capture(
     requests: &[TerrainRequest],
 ) -> Result<Vec<CollisionGrid>> {
     let mut recording = Recording::new(encoder(device));
-    let (commands, submission) = recording.parts();
-    gpu.encode(device, commands, submission, requests)?;
+    let commands = &mut recording;
+    gpu.encode(device, commands, requests)?;
     let snapshots = requests
         .iter()
-        .map(|request| gpu.snapshot(device, commands, submission, request.slot))
+        .map(|request| gpu.snapshot(device, commands, request.slot))
         .collect::<io::Result<Vec<_>>>()?;
     let _ = recording.submit(queue);
     let pending = snapshots
@@ -212,17 +212,16 @@ fn explicit(
             })
             .collect::<Vec<_>>();
         let mut recording = Recording::new(encoder(device));
-        let (commands, submission) = recording.parts();
+        let commands = &mut recording;
         gpu.encode_points(
             device,
             commands,
-            submission,
             &[TerrainPointRequest {
                 slot: 0,
                 addresses: &addresses,
             }],
         )?;
-        let snapshot = gpu.snapshot_samples(device, commands, submission, 0)?;
+        let snapshot = gpu.snapshot_samples(device, commands, 0)?;
         let _ = recording.submit(queue);
         let mut pending = snapshot.begin()?;
         device.poll(wgpu::PollType::wait_indefinitely())?;

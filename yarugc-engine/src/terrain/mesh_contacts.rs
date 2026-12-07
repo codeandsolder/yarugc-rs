@@ -8,7 +8,7 @@
 //! resident affine transforms allow animated and articulated parts to move
 //! without rebuilding their collision acceleration.
 use super::{Kernel, invalid, storage};
-use crate::{gpu_work::Submission, readback::RecordedReadback};
+use crate::{gpu_work::Recording, readback::RecordedReadback};
 use std::{
     io,
     marker::PhantomData,
@@ -503,20 +503,8 @@ impl<T: bytemuck::Pod> MeshBatch<T> {
 
     /// Record a diagnostic readback without changing resident results.
     #[must_use = "Submit and poll the recorded snapshot"]
-    pub fn snapshot(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        submission: &Submission,
-    ) -> RecordedReadback<T> {
-        RecordedReadback::copy(
-            device,
-            encoder,
-            submission,
-            &self.output,
-            0,
-            self.output.size(),
-        )
+    pub fn snapshot(&self, device: &wgpu::Device, encoder: &mut Recording) -> RecordedReadback<T> {
+        RecordedReadback::copy(device, encoder, &self.output, 0, self.output.size())
     }
 }
 /// A resident batch of static mesh contact queries.

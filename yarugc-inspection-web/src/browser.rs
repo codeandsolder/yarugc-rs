@@ -19,7 +19,7 @@ use yarugc::ui::dpi::PhysicalPosition;
 use yarugc::ui::parley::fontique::{FallbackKey, Script};
 use yarugc::ui::peniko::Blob;
 use yarugc_engine::{
-    gpu_work::{Recording, Submission},
+    gpu_work::Recording,
     graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
     inspection::{
         Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation, PickQuery,
@@ -129,10 +129,9 @@ impl Scene {
         &mut self,
         queue: &wgpu::Queue,
         meshes: &[Option<InspectionMesh>],
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: &mut Recording,
         view: &wgpu::TextureView,
         frame: PanelFrame,
-        submission: &Submission,
     ) -> Result<(), JsValue> {
         for (i, panel) in self.panels.iter_mut().enumerate() {
             let index = frame.start + i;
@@ -158,32 +157,31 @@ impl Scene {
             {
                 let mut pass = panel
                     .scene
-                    .begin_with_motion(encoder, None)
+                    .begin_with_motion(encoder.encoder(), None)
                     .map_err(error)?;
                 if let Some(mesh) = mesh {
                     self.renderer.draw(&mut pass, mesh, viewport);
                 }
             }
-            panel
-                .scene
-                .encode(queue, encoder, submission)
-                .map_err(error)?;
+            panel.scene.encode(queue, encoder).map_err(error)?;
             panel.previous = Some(frame.camera);
         }
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("inspection comparison presentation"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
+            let mut pass = encoder
+                .encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("inspection comparison presentation"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(BACKGROUND),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
             for panel in &self.panels {
                 panel.viewport.apply(&mut pass);
                 if let Some(binding) = panel
@@ -779,7 +777,7 @@ impl InspectionViewport {
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let (encoder, submission) = recording.parts();
+        let encoder = &mut recording;
         self.scene.encode_panels(
             &self.queue,
             &self.meshes,
@@ -790,12 +788,17 @@ impl InspectionViewport {
                 wireframe,
                 start,
             },
-            submission,
         )?;
         if self.settings_open {
             self.settings.resize(output, scale);
             self.settings
-                .draw(&self.adapter, &self.device, &self.queue, encoder, &view)
+                .draw(
+                    &self.adapter,
+                    &self.device,
+                    &self.queue,
+                    encoder.encoder(),
+                    &view,
+                )
                 .map_err(error)?;
         }
         let _ = recording.submit(&self.queue);
