@@ -88,12 +88,16 @@ impl SubmissionStamp {
         self.state() == SubmissionState::Submitted
     }
 
+    fn same_recording(&self, submission: &Submission) -> bool {
+        Arc::ptr_eq(&self.0, &submission.stamp.0)
+    }
+
     /// Whether the resource is available in this particular recording.
     #[must_use = "Reject dependencies on unrelated or abandoned recordings"]
     pub fn available_in(&self, submission: &Submission) -> bool {
         match self.state() {
             SubmissionState::Submitted => true,
-            SubmissionState::Recording => Arc::ptr_eq(&self.0, &submission.stamp.0),
+            SubmissionState::Recording => self.same_recording(submission),
             SubmissionState::Abandoned => false,
         }
     }
@@ -187,7 +191,7 @@ impl<T: Copy> RecordedValue<T> {
         match stamp.state() {
             SubmissionState::Submitted => Ok(*value),
             SubmissionState::Recording
-                if submission.is_some_and(|owner| Arc::ptr_eq(&stamp.0, &owner.stamp.0)) =>
+                if submission.is_some_and(|owner| stamp.same_recording(owner)) =>
             {
                 Ok(*value)
             }
@@ -220,7 +224,7 @@ impl ReadReservations {
             .lock()
             .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
         readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
-        if !readers.iter().any(|stamp| stamp.available_in(submission)) {
+        if !readers.iter().any(|stamp| stamp.same_recording(submission)) {
             readers.push(submission.stamp());
         }
         Ok(())
@@ -232,7 +236,9 @@ impl ReadReservations {
             .get_mut()
             .map_err(|_| std::io::Error::other("poisoned GPU read reservations"))?;
         readers.retain(|stamp| stamp.state() == SubmissionState::Recording);
-        if readers.iter().any(|stamp| !stamp.available_in(submission)) {
+        if readers.iter().any(|stamp| {
+            stamp.state() == SubmissionState::Recording && !stamp.same_recording(submission)
+        }) {
             return Err(std::io::Error::other(
                 "resource has readers in another recording",
             ));

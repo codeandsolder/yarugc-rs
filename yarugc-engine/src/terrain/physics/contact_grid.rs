@@ -21,8 +21,8 @@ pub trait ContactGrid {
     fn samples(&self) -> &wgpu::Buffer;
     /// Chart-space request occupying the specified slot, if present.
     /// A missing recording selects only submitted contents; a still-recording
-    /// writer must be resolved first. Passing a recording reserves a regular
-    /// grid against unrelated pending writes until submission or abandonment.
+    /// writer must be resolved first. This is a metadata query; consumers
+    /// of sample contents must reserve the grid before encoding reads.
     ///
     /// # Errors
     /// Rejects a slot being written by an unrelated pending recording.
@@ -31,6 +31,12 @@ pub trait ContactGrid {
         slot: u32,
         submission: Option<&Submission>,
     ) -> io::Result<Option<TerrainRequest>>;
+    /// Reserve an exact physical grid for the consuming command recording.
+    ///
+    /// # Errors
+    /// Rejects stale grid addresses and unrelated pending writes.
+    fn reserve_grid(&self, request: TerrainRequest, submission: &Submission) -> io::Result<()>;
+
     /// Projection defining the slot's local spherical geometry.
     ///
     /// # Errors
@@ -55,6 +61,12 @@ impl ContactGrid for TerrainGpu {
         submission: Option<&Submission>,
     ) -> io::Result<Option<TerrainRequest>> {
         self.grid_request(slot, submission)
+    }
+    fn reserve_grid(&self, request: TerrainRequest, submission: &Submission) -> io::Result<()> {
+        if self.grid_request(request.slot, Some(submission))? != Some(request) {
+            return Err(invalid("stale physical terrain grid"));
+        }
+        self.read_slot(request.slot, submission)
     }
     fn grid_projection(
         &self,
@@ -142,6 +154,13 @@ impl ContactGrid for PinnedGrid {
         _submission: Option<&Submission>,
     ) -> io::Result<Option<TerrainRequest>> {
         Ok((slot == 0).then_some(self.request))
+    }
+    fn reserve_grid(&self, request: TerrainRequest, _submission: &Submission) -> io::Result<()> {
+        if request == self.request {
+            Ok(())
+        } else {
+            Err(invalid("stale pinned terrain grid"))
+        }
     }
     fn grid_projection(
         &self,

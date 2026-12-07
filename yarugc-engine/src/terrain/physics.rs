@@ -635,7 +635,6 @@ impl PhysicsGpu {
         contacts: Option<&wgpu::Buffer>,
     ) -> io::Result<()> {
         if terrain.samples() != &self.terrain
-            || terrain.grid_request(self.request.slot, Some(submission))? != Some(self.request)
             || batch.hz != self.hz
             || batch.start_tick != self.clock.available(Some(submission))?
             || !(1..=1024).contains(&batch.steps)
@@ -646,6 +645,7 @@ impl PhysicsGpu {
             .start_tick
             .checked_add(u64::from(batch.steps))
             .ok_or_else(|| invalid("physics tick overflow"))?;
+        terrain.reserve_grid(self.request, submission)?;
         let params = StepConfig {
             steps: if self.body_pairs.is_some() {
                 1

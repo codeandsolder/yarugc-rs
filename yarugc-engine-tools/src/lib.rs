@@ -779,7 +779,7 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan adapter"]
     fn raw_terrain_reads_reserve_slots_until_submission_or_discard() -> Result<()> {
-        use yarugc_engine::terrain::{TerrainGpu, TerrainRequest};
+        use yarugc_engine::terrain::{TerrainGpu, TerrainRequest, physics::StepBatch};
         let (device, queue) = vulkan_device()?;
         let mut terrain = TerrainGpu::new(&device, &regional_fixture()?, 9, 1)?;
         let grid = TerrainRequest {
@@ -802,7 +802,13 @@ mod tests {
         let snapshot = terrain.snapshot(&device, &mut first, &first_reader, 0)?;
         let mut second = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let second_reader = Submission::default();
-        let discarded = terrain.snapshot(&device, &mut second, &second_reader, 0)?;
+        let mut physics = raw_terrain_physics(&device, &terrain)?;
+        let batch = StepBatch {
+            start_tick: 0,
+            steps: 1,
+            hz: 240,
+        };
+        physics.encode(&device, &mut second, &second_reader, &terrain, batch)?;
         let mut writer = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let write = Submission::default();
         assert!(
@@ -819,9 +825,14 @@ mod tests {
             "Submitting one reader must not release another"
         );
         drop(second);
-        drop(discarded);
         drop(second_reader);
         terrain.encode(&device, &mut writer, &write, &[replacement])?;
+        assert!(
+            physics
+                .encode(&device, &mut writer, &write, &terrain, batch)
+                .is_err(),
+            "Physics cannot use its stale physical grid after replacement"
+        );
         let updated = terrain.snapshot(&device, &mut writer, &write, 0)?;
         let _ = write.submit(&queue, writer);
         let mut old = snapshot.begin();
@@ -843,6 +854,39 @@ mod tests {
             "Queued original read is independent of later replacement"
         );
         Ok(())
+    }
+
+    fn raw_terrain_physics(
+        device: &wgpu::Device,
+        terrain: &yarugc_engine::terrain::TerrainGpu,
+    ) -> Result<yarugc_engine::terrain::physics::PhysicsGpu> {
+        use yarugc_engine::terrain::physics::{
+            Collider, ContactMaterial, ContactMaterialField, PhysicsConfig, PhysicsGpu, RigidBody,
+        };
+        Ok(PhysicsGpu::new(
+            device,
+            terrain,
+            0,
+            PhysicsConfig {
+                initial_tick: 0,
+                hz: 240,
+                gravity_m_s2: 0.,
+                contact_slop_m: 0.001,
+                solver_iterations: 4,
+                material: ContactMaterialField::Uniform(ContactMaterial::RIGID),
+                stop_at_contact: false,
+            },
+            &[RigidBody {
+                position: [4., 4., 1000., 1.],
+                rotation: [0., 0., 0., 1.],
+                velocity: [0.; 4],
+                angular: [0.; 4],
+                inverse_inertia: [1., 1., 1., 0.],
+                metadata: [0, 1, 0, 0],
+                clock: [0; 4],
+            }],
+            &[Collider::sphere([0.; 3], 0.5)],
+        )?)
     }
 
     fn discard_raw_terrain_writes(

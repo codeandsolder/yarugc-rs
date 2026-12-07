@@ -440,12 +440,7 @@ impl TerrainGpu {
         submission: Option<&Submission>,
     ) -> io::Result<Option<TerrainRequest>> {
         Ok(match self.resident_in(slot, submission)? {
-            Some(Resident::Grid(request)) => {
-                if let Some(submission) = submission {
-                    self.read_slot(slot, submission)?;
-                }
-                Some(request)
-            }
+            Some(Resident::Grid(request)) => Some(request),
             _ => None,
         })
     }
