@@ -661,6 +661,170 @@ mod tests {
         Ok(Region::new(chart, cells, Vec::new())?)
     }
 
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn abandoned_raw_terrain_replacement_preserves_submitted_slots() -> Result<()> {
+        use yarugc_engine::terrain::{
+            TerrainGpu, TerrainPointRequest, TerrainRequest, physics::ContactGrid,
+        };
+        let (device, queue) = vulkan_device()?;
+        let mut terrain = TerrainGpu::new(&device, &regional_fixture()?, 9, 3)?;
+        let grid = TerrainRequest {
+            origin_ticks: [160, 320],
+            spacing_ticks: 16,
+            slot: 0,
+        };
+        let mut commands =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let initial = Submission::default();
+        terrain.encode(&device, &mut commands, &initial, &[grid])?;
+        assert!(
+            terrain.grid_request(0, None).is_err(),
+            "Unsubmitted grid cannot initialize a physics island"
+        );
+        let before = terrain.snapshot(&device, &mut commands, &initial, 0)?;
+        let _ = initial.submit(&queue, commands);
+
+        let mut abandoned =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let pending = Submission::default();
+        let addresses = [[3200, 3200]; 81];
+        terrain.encode_points(
+            &device,
+            &mut abandoned,
+            &pending,
+            &[TerrainPointRequest {
+                slot: 0,
+                addresses: &addresses,
+            }],
+        )?;
+        terrain.encode(
+            &device,
+            &mut abandoned,
+            &pending,
+            &[TerrainRequest { slot: 1, ..grid }],
+        )?;
+        assert_eq!(
+            terrain.grid_request(0, Some(&pending))?,
+            None,
+            "Current recording sees its point replacement"
+        );
+        assert!(
+            terrain.grid_request(0, None).is_err(),
+            "Cannot expose obsolete physical grid"
+        );
+        let mut commands =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let independent = Submission::default();
+        assert!(
+            terrain
+                .snapshot_samples(&device, &mut commands, &independent, 0)
+                .is_err(),
+            "Pending slot is not readable from another encoder"
+        );
+        assert!(
+            terrain
+                .encode(
+                    &device,
+                    &mut commands,
+                    &independent,
+                    &[TerrainRequest { slot: 1, ..grid }]
+                )
+                .is_err(),
+            "Pending slot cannot be overwritten by another encoder"
+        );
+        terrain.encode(
+            &device,
+            &mut commands,
+            &independent,
+            &[TerrainRequest { slot: 2, ..grid }],
+        )?;
+        let independent_snapshot = terrain.snapshot(&device, &mut commands, &independent, 2)?;
+        let _ = independent.submit(&queue, commands);
+        drop(abandoned);
+        drop(pending);
+
+        assert_eq!(
+            terrain.grid_request(0, None)?,
+            Some(grid),
+            "Discard restores old collision identity"
+        );
+        assert_eq!(
+            terrain.grid_request(1, None)?,
+            None,
+            "Discard cannot initialize an empty slot"
+        );
+        assert_eq!(
+            terrain.grid_request(2, None)?,
+            Some(TerrainRequest { slot: 2, ..grid }),
+            "Independent slot submission survives discard"
+        );
+        let retry = Submission::default();
+        let mut commands =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let recovered = terrain.snapshot(&device, &mut commands, &retry, 0)?;
+        assert!(
+            terrain
+                .snapshot_samples(&device, &mut commands, &retry, 1)
+                .is_err(),
+            "Abandoned new slot remains uninitialized"
+        );
+        terrain.encode_points(
+            &device,
+            &mut commands,
+            &retry,
+            &[TerrainPointRequest {
+                slot: 0,
+                addresses: &addresses,
+            }],
+        )?;
+        let explicit = terrain.snapshot_samples(&device, &mut commands, &retry, 0)?;
+        let _ = retry.submit(&queue, commands);
+        assert_eq!(
+            terrain.grid_request(0, None)?,
+            None,
+            "Submitted point replacement invalidates physical grid"
+        );
+        let mut before = before.begin();
+        let mut recovered = recovered.begin();
+        let mut independent = independent_snapshot.begin();
+        let mut explicit = explicit.begin();
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let before = before
+            .try_take()?
+            .ok_or_else(|| io::Error::other("missing initial grid"))?;
+        let recovered = recovered
+            .try_take()?
+            .ok_or_else(|| io::Error::other("missing recovered grid"))?;
+        let independent = independent
+            .try_take()?
+            .ok_or_else(|| io::Error::other("missing independent grid"))?;
+        let explicit = explicit
+            .try_take()?
+            .ok_or_else(|| io::Error::other("missing point samples"))?;
+        assert_eq!(
+            before.request, recovered.request,
+            "Recovered snapshot must retain its address"
+        );
+        assert_eq!(
+            before.samples, recovered.samples,
+            "Abandonment preserves all old sample bytes"
+        );
+        assert_eq!(
+            before.samples, independent.samples,
+            "Independent grid generation is deterministic"
+        );
+        assert!(
+            explicit.iter().all(|sample| *sample == explicit[0]),
+            "Repeated point addresses produce identical samples"
+        );
+        assert_ne!(
+            before.samples, explicit,
+            "Submitted replacement really changes GPU contents"
+        );
+        Ok(())
+    }
+
     fn verify_compact_allocation(surface: &RegionalSurface, stats: RegionalUpdate, cells: u16) {
         let boundary = 4 * u64::from(cells);
         assert_eq!(
