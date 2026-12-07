@@ -4,12 +4,15 @@
 use accesskit::{Node, Role};
 use tracing::{Span, trace_span};
 
+use crate::core::pointer::PointerButton;
 use crate::core::{
-    AccessCtx, ArcStr, ChildrenIds, LayoutCtx, MeasureCtx, MutateCtx, PaintCtx, PropertiesRef,
-    RegisterCtx, Widget, WidgetId, WidgetMut,
+    AccessCtx, ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, MutateCtx, PaintCtx,
+    PointerButtonEvent, PointerEvent, PointerScrollEvent, PointerUpdate, PropertiesMut,
+    PropertiesRef, RegisterCtx, Widget, WidgetId, WidgetMut,
 };
+use crate::dpi::{LogicalPosition, PhysicalPosition};
 use crate::imaging::{Painter, record::Scene};
-use crate::kurbo::{Axis, Size};
+use crate::kurbo::{Axis, Point, Size, Vec2};
 use crate::layout::{LenReq, Length};
 
 /// The preferred size of the square Canvas.
@@ -26,6 +29,9 @@ pub struct Canvas {
     /// The drawable area size after the first layout.
     size: Option<Size>,
     scene: Scene,
+    interactive: bool,
+    press: Option<Point>,
+    previous: Option<Point>,
 }
 
 impl std::fmt::Debug for Canvas {
@@ -56,6 +62,13 @@ impl Canvas {
 
 // --- MARK: METHODS
 impl Canvas {
+    /// Enables pointer gestures for this canvas.
+    #[must_use]
+    pub const fn interactive(mut self, enabled: bool) -> Self {
+        self.interactive = enabled;
+        self
+    }
+
     /// Returns the current content-box size, or zero before the first layout.
     #[must_use = "Use the returned value."]
     pub const fn size(&self) -> Size {
@@ -68,6 +81,15 @@ impl Canvas {
 
 // --- MARK: WIDGETMUT
 impl Canvas {
+    /// Changes whether the canvas consumes pointer gestures.
+    pub fn set_interactive(this: &mut WidgetMut<'_, Self>, enabled: bool) {
+        this.widget.interactive = enabled;
+        if !enabled {
+            this.widget.press = None;
+            this.widget.previous = None;
+        }
+    }
+
     /// Updates the canvas scene.
     pub fn update_scene(
         this: &mut WidgetMut<'_, Self>,
@@ -91,16 +113,106 @@ impl Canvas {
     }
 }
 
-/// The canvas has been laid out for the first time or its size has changed.
-#[derive(Debug)]
-pub struct CanvasSizeChanged {
-    /// The new size of the canvas
-    pub size: Size,
+/// An input gesture in the canvas's logical content-box coordinate space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CanvasInput {
+    /// A completed primary click (not a drag).
+    Click(Point),
+    /// Incremental primary drag displacement in logical pixels.
+    Drag(Vec2),
+    /// Wheel displacement in logical pixels, with its local anchor.
+    Scroll {
+        /// Pointer position.
+        position: Point,
+        /// Wheel delta (positive axes follow the platform scroll event).
+        delta: Vec2,
+    },
+}
+
+/// Notifications emitted by a canvas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CanvasAction {
+    /// First layout or a change in content-box size.
+    Resized(Size),
+    /// User interaction with an interactive canvas.
+    Input(CanvasInput),
 }
 
 // --- MARK: IMPL WIDGET
 impl Widget for Canvas {
-    type Action = CanvasSizeChanged;
+    type Action = CanvasAction;
+
+    fn on_pointer_event(
+        &mut self,
+        ctx: &mut EventCtx<'_>,
+        _: &mut PropertiesMut<'_>,
+        event: &PointerEvent,
+    ) {
+        if !self.interactive {
+            return;
+        }
+        let input = match event {
+            PointerEvent::Down(PointerButtonEvent {
+                button: Some(PointerButton::Primary) | None,
+                state,
+                ..
+            }) => {
+                self.press = Some(ctx.local_position(state.position));
+                self.previous = None;
+                ctx.capture_pointer();
+                ctx.set_handled();
+                return;
+            }
+            PointerEvent::Move(PointerUpdate { current, .. })
+                if ctx.is_pointer_capture_target() =>
+            {
+                let position = ctx.local_position(current.position);
+                let Some(start) = self.press else {
+                    return;
+                };
+                if self.previous.is_none() && start.distance(position) < 4.0 {
+                    return;
+                }
+                CanvasInput::Drag(position - self.previous.replace(position).unwrap_or(start))
+            }
+            PointerEvent::Up(PointerButtonEvent {
+                button: Some(PointerButton::Primary) | None,
+                state,
+                ..
+            }) if ctx.is_pointer_capture_target() => {
+                let position = ctx.local_position(state.position);
+                let Some(start) = self.press.take() else {
+                    return;
+                };
+                ctx.release_pointer();
+                match self.previous.take() {
+                    Some(previous) => CanvasInput::Drag(position - previous),
+                    None if start.distance(position) < 4.0 => CanvasInput::Click(position),
+                    None => CanvasInput::Drag(position - start),
+                }
+            }
+            PointerEvent::Cancel(..) => {
+                self.press = None;
+                self.previous = None;
+                return;
+            }
+            PointerEvent::Scroll(PointerScrollEvent { state, delta, .. }) => {
+                let scale = ctx.scale_factor();
+                let size = ctx.content_box().size();
+                let line = PhysicalPosition::new(120.0 * scale, 120.0 * scale);
+                let page = PhysicalPosition::new(size.width * scale, size.height * scale);
+                let LogicalPosition { x, y } =
+                    delta.to_pixel_delta(line, page).to_logical::<f64>(scale);
+                CanvasInput::Scroll {
+                    position: ctx.local_position(state.position),
+                    delta: Vec2::new(x, y),
+                }
+            }
+            _ => return,
+        };
+        ctx.submit_action::<Self::Action>(CanvasAction::Input(input));
+        ctx.set_handled();
+    }
 
     fn register_children(&mut self, _ctx: &mut RegisterCtx<'_>) {}
 
@@ -122,7 +234,7 @@ impl Widget for Canvas {
     fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, size: Size) {
         if self.size != Some(size) {
             self.size = Some(size);
-            ctx.submit_action::<Self::Action>(CanvasSizeChanged { size });
+            ctx.submit_action::<Self::Action>(CanvasAction::Resized(size));
         }
         // We clip the contents we draw.
         ctx.set_clip_path(size.to_rect());
@@ -189,17 +301,17 @@ mod tests {
             .with_props(Dimensions::fixed(0.px(), 0.px()));
         let mut harness =
             TestHarness::create_with_size(DefaultProperties::default(), canvas, (100, 100));
-        let (action, id) = harness.pop_action::<CanvasSizeChanged>().unwrap().unwrap();
+        let (action, id) = harness.pop_action::<CanvasAction>().unwrap().unwrap();
         assert_eq!(id, harness.root_id());
-        assert_eq!(action.size, Size::ZERO);
-        assert!(harness.pop_action::<CanvasSizeChanged>().unwrap().is_none());
+        assert_eq!(action, CanvasAction::Resized(Size::ZERO));
+        assert!(harness.pop_action::<CanvasAction>().unwrap().is_none());
 
         harness
             .edit_root_widget(|mut canvas| {
                 canvas.ctx.request_layout();
             })
             .unwrap();
-        assert!(harness.pop_action::<CanvasSizeChanged>().unwrap().is_none());
+        assert!(harness.pop_action::<CanvasAction>().unwrap().is_none());
 
         harness
             .edit_root_widget(|mut canvas| {
@@ -207,8 +319,43 @@ mod tests {
             })
             .unwrap();
         let (action, _) = harness.pop_action::<CanvasSizeChanged>().unwrap().unwrap();
-        assert_eq!(action.size, Size::new(30., 20.));
-        assert_eq!(harness.root_widget().unwrap().size(), action.size);
+        assert_eq!(action, CanvasAction::Resized(Size::new(30., 20.)));
+        assert_eq!(harness.root_widget().unwrap().size(), Size::new(30., 20.));
+    }
+
+    #[test]
+    fn interactive_canvas_distinguishes_click_drag_and_scroll() {
+        let mut harness = TestHarness::create_with_size(
+            DefaultProperties::default(),
+            Canvas::default().interactive(true).prepare(),
+            (200, 200),
+        );
+        let _ = harness.pop_action::<CanvasAction>().unwrap();
+        harness.mouse_move((25., 35.));
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_move((26., 36.));
+        harness.mouse_button_release(Some(PointerButton::Primary));
+        assert_eq!(
+            harness.pop_action::<CanvasAction>().unwrap().unwrap().0,
+            CanvasAction::Input(CanvasInput::Click(Point::new(26., 36.)))
+        );
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_move((46., 56.));
+        harness.mouse_button_release(Some(PointerButton::Primary));
+        assert_eq!(
+            harness.pop_action::<CanvasAction>().unwrap().unwrap().0,
+            CanvasAction::Input(CanvasInput::Drag(Vec2::new(20., 20.)))
+        );
+        // Release at the same position may emit a zero incremental delta.
+        while harness.pop_action::<CanvasAction>().unwrap().is_some() {}
+        harness.mouse_wheel(Vec2::new(0., 40.));
+        assert_eq!(
+            harness.pop_action::<CanvasAction>().unwrap().unwrap().0,
+            CanvasAction::Input(CanvasInput::Scroll {
+                position: Point::new(46., 56.),
+                delta: Vec2::new(0., 40.),
+            })
+        );
     }
 
     #[test]
