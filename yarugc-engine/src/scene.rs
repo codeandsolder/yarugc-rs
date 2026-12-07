@@ -21,8 +21,10 @@ pub struct SceneConfig {
     pub clear_color: wgpu::Color,
     /// Depth clear value (one for normal depth, zero for reverse depth).
     pub clear_depth: f32,
-    /// Keep a single-sample depth texture readable for postprocessing.
+    /// Retain the original depth samples for postprocessing.
     pub retain_depth: bool,
+    /// Retain original color samples for a host postprocess writing the resolve target.
+    pub postprocess_color: bool,
 }
 
 impl SceneConfig {
@@ -34,10 +36,6 @@ impl SceneConfig {
         ensure!(
             matches!(self.samples, 1 | 2 | 4 | 8 | 16),
             "invalid scene sample count"
-        );
-        ensure!(
-            !self.retain_depth || self.samples == 1,
-            "readable depth requires single sampling"
         );
         ensure!(
             !self.color.is_depth_stencil_format() && self.depth.has_depth_aspect(),
@@ -111,21 +109,37 @@ impl SceneAttachments {
             })
         };
         Ok(Self {
-            color: (config.samples > 1).then(|| {
-                attachment("scene multisample color", config.color, render)
+            color: (config.samples > 1 || config.postprocess_color).then(|| {
+                let usage = if config.postprocess_color {
+                    render | wgpu::TextureUsages::TEXTURE_BINDING
+                } else {
+                    render
+                };
+                attachment("scene input color", config.color, usage)
                     .create_view(&wgpu::TextureViewDescriptor::default())
             }),
             depth: depth.create_view(&wgpu::TextureViewDescriptor::default()),
             readable_depth: config
                 .retain_depth
                 .then(|| aspect_view(wgpu::TextureAspect::DepthOnly)),
-            readable_stencil: (config.retain_depth && config.depth.has_stencil_aspect())
-                .then(|| aspect_view(wgpu::TextureAspect::StencilOnly)),
+            readable_stencil: (config.retain_depth
+                && config.samples == 1
+                && config.depth.has_stencil_aspect())
+            .then(|| aspect_view(wgpu::TextureAspect::StencilOnly)),
             config,
         })
     }
 
-    /// Sampleable single-sample scene depth, if requested at allocation.
+    /// Original scene color samples, when host postprocessing is configured.
+    /// The host must write the final single-sample target before reconstruction.
+    #[must_use = "Use this view as input to the host postprocess."]
+    pub fn postprocess_color(&self) -> Option<&wgpu::TextureView> {
+        self.color
+            .as_ref()
+            .filter(|_| self.config.postprocess_color)
+    }
+
+    /// Sampleable original scene depth, if requested at allocation.
     #[must_use = "Use the retained depth for postprocessing."]
     pub const fn readable_depth(&self) -> Option<&wgpu::TextureView> {
         self.readable_depth.as_ref()
@@ -138,6 +152,8 @@ impl SceneAttachments {
     }
 
     /// Begin a clear-and-render pass, resolving multisampled color if enabled.
+    /// With host postprocessing, the original color is stored instead and the
+    /// host is responsible for writing the target before reconstruction.
     ///
     /// The target is a single-sampled render attachment of matching format and
     /// extent. The optional timestamp indices must be valid consecutive queries.
@@ -168,7 +184,7 @@ impl SceneAttachments {
         timestamps: Option<(&wgpu::QuerySet, u32)>,
     ) -> Result<wgpu::RenderPass<'a>> {
         ensure!(
-            self.color.is_none(),
+            self.config.samples == 1,
             "temporal reconstruction requires single-sample scene attachments"
         );
         Ok(self.begin_inner(encoder, target, Some(motion), timestamps))
@@ -181,15 +197,15 @@ impl SceneAttachments {
         motion: Option<&wgpu::TextureView>,
         timestamps: Option<(&wgpu::QuerySet, u32)>,
     ) -> wgpu::RenderPass<'a> {
-        let multisampled = self.color.is_some();
+        let resolve_color = self.config.samples > 1 && !self.config.postprocess_color;
         let attachments = [
             Some(wgpu::RenderPassColorAttachment {
                 view: self.color.as_ref().unwrap_or(target),
-                resolve_target: multisampled.then_some(target),
+                resolve_target: resolve_color.then_some(target),
                 depth_slice: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(self.config.clear_color),
-                    store: if multisampled {
+                    store: if resolve_color {
                         wgpu::StoreOp::Discard
                     } else {
                         wgpu::StoreOp::Store
@@ -225,7 +241,7 @@ impl SceneAttachments {
                     .has_stencil_aspect()
                     .then_some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0),
-                        store: if self.config.retain_depth {
+                        store: if self.readable_stencil.is_some() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -464,6 +480,7 @@ mod tests {
             clear_color: wgpu::Color::BLACK,
             clear_depth: 1.0,
             retain_depth: false,
+            postprocess_color: false,
         };
         assert!(config.validate([8, 8], 16).is_ok(), "valid scene rejected");
         assert!(

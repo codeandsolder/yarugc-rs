@@ -504,6 +504,7 @@ impl InspectionRenderer {
             samples: 1,
             clear_color: wgpu::Color::TRANSPARENT,
             retain_depth: false,
+            postprocess_color: false,
             ..config
         };
         let pick_pipeline = create_pipeline(
