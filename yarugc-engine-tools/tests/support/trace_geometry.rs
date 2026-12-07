@@ -488,6 +488,30 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     );
     let bytes = pixels(gpu, encoder, &output, &mut history)?;
     verify_dense_pixels(gpu, &mut geometry, &bytes, &records, &styles)?;
+    verify_dense_transitions(
+        gpu,
+        &mut geometry,
+        &mut history,
+        view,
+        &rows,
+        &styles,
+        &records,
+    )?;
+
+    history.clear_after_submit();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    Ok(())
+}
+
+fn verify_dense_transitions(
+    gpu: GpuContext<'_>,
+    geometry: &mut TraceGeometry,
+    history: &mut TraceHistory,
+    view: TraceViewport,
+    rows: &[TraceLaneRows],
+    styles: &[TraceScopeStyle],
+    records: &[Interval],
+) -> Result<()> {
     // A zoomed viewport naturally switches back to exact rectangle drawing.
     let mut encoder = gpu
         .device
@@ -495,27 +519,27 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     geometry.prepare(
         gpu,
         TraceScene {
-            history: &history,
+            history,
             view: TraceViewport { left: 32, ..view },
-            rows: &rows,
-            styles: &styles,
+            rows,
+            styles,
             gpu: None,
         },
     )?;
-    let output = render(gpu, &mut geometry, &mut encoder)?;
+    let output = render(gpu, geometry, &mut encoder)?;
     assert_eq!(
         geometry.instance_count(),
         512,
         "sparse geometry uses original ordered rectangles"
     );
-    let _bytes = pixels(gpu, encoder, &output, &mut history)?;
+    let _bytes = pixels(gpu, encoder, &output, history)?;
     let expected = records.iter().enumerate().rev().find(|(_, event)| {
         event.depth == 0
             && event.scope_id != 2
             && event.start_ns <= ORIGIN + 50
             && event.end_ns > ORIGIN + 50
     });
-    let hit = pick(gpu, &mut geometry, [46, 8])?;
+    let hit = pick(gpu, geometry, [46, 8])?;
     assert_eq!(
         hit.map(|hit| (hit.epoch, hit.timestamps, hit.scope_id)),
         expected.map(|(index, event)| (
@@ -532,22 +556,20 @@ fn dense_pixels(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<()> {
     geometry.prepare(
         gpu,
         TraceScene {
-            history: &history,
+            history,
             view,
             rows: &[],
-            styles: &styles,
+            styles,
             gpu: None,
         },
     )?;
     geometry.encode(gpu, &mut encoder, None)?;
     gpu.queue.submit([encoder.finish()]);
     assert!(
-        pick(gpu, &mut geometry, [250, 8])?.is_none(),
+        pick(gpu, geometry, [250, 8])?.is_none(),
         "empty view never selects stale history"
     );
 
-    history.clear_after_submit();
-    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
 }
 

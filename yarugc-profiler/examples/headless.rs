@@ -391,7 +391,7 @@ fn main() -> Result<()> {
     measurements.report(&options, &adapter_name, &mut stdout().lock())?;
     verify_inspection(gpu, &capture, &mut panel, &target)?;
     if options.pick_samples != 0 {
-        inspection::benchmark(gpu, &capture, options.pick_samples)?;
+        inspection::benchmark(gpu, &capture, options.pick_samples, &mut stdout().lock())?;
     }
     Ok(())
 }
@@ -452,6 +452,7 @@ mod tests {
             warmup: 0,
             adapter: None,
             history: false,
+            pick_samples: 0,
         };
         let measurements = || Measurements {
             cpu: vec![Duration::from_nanos(10)],

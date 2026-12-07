@@ -4,7 +4,10 @@
 //! Paired diagnostic measurements of exact CPU and GPU event inspection.
 
 use anyhow::{Context, Result, ensure};
-use std::time::{Duration, Instant};
+use std::{
+    io::Write,
+    time::{Duration, Instant},
+};
 use yarugc_engine::{
     gpu_work::GpuContext,
     readback::PendingMap,
@@ -14,7 +17,8 @@ use yarugc_engine::{
     },
 };
 
-use super::{support, tick_duration};
+use super::support;
+use yarugc_engine::timing::TimestampPeriod;
 
 const WIDTH: u32 = 1280;
 const LEFT: u32 = 300;
@@ -57,10 +61,10 @@ impl Queries {
     fn times(&self, gpu: GpuContext<'_>) -> Result<[Duration; 2]> {
         let ticks = PendingMap::begin(&self.staging, 0..32)?
             .wait(gpu.device, bytemuck::pod_read_unaligned::<[u64; 4]>)?;
-        let period = gpu.queue.get_timestamp_period();
+        let period = TimestampPeriod::new(gpu.queue.get_timestamp_period())?;
         Ok([
-            tick_duration(ticks[1].saturating_sub(ticks[0]), period)?,
-            tick_duration(ticks[3].saturating_sub(ticks[2]), period)?,
+            period.duration(ticks[1].saturating_sub(ticks[0]))?,
+            period.duration(ticks[3].saturating_sub(ticks[2]))?,
         ])
     }
 }
@@ -188,13 +192,15 @@ impl Samples {
         self.hits += u32::from(hit.is_some());
     }
 
-    #[expect(
-        clippy::print_stdout,
-        reason = "The executable reports actual device measurements."
-    )]
-    fn report(&mut self, domain: &str, candidates: u32, instances: u32) {
+    fn report(
+        &mut self,
+        domain: &str,
+        candidates: u32,
+        instances: u32,
+        output: &mut impl Write,
+    ) -> Result<()> {
         if self.cpu[0].is_empty() {
-            return;
+            return Ok(());
         }
         let count = self.cpu[0].len();
         let p50 = count.div_ceil(2) - 1;
@@ -202,7 +208,8 @@ impl Samples {
         for times in self.cpu.iter_mut().chain(&mut self.gpu) {
             times.sort_unstable();
         }
-        println!(
+        writeln!(
+            output,
             "INSPECTION_BENCH domain={domain} samples={count} hits={} candidates={candidates} instances={instances} SCAN_CPU_p50={:?} LOOKUP_CPU_p50={:?} SCAN_GPU_p50={:?} LOOKUP_GPU_p50={:?} SCAN_GPU_p95={:?} LOOKUP_GPU_p95={:?}",
             self.hits,
             self.cpu[0][p50],
@@ -211,15 +218,17 @@ impl Samples {
             self.gpu[1][p50],
             self.gpu[0][p95],
             self.gpu[1][p95]
-        );
+        )?;
+        Ok(())
     }
 }
 
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "Internal example helpers must remain crate-visible under unreachable_pub."
-)]
-pub(crate) fn benchmark(gpu: GpuContext<'_>, capture: &TraceCapture, count: u32) -> Result<()> {
+pub(super) fn benchmark(
+    gpu: GpuContext<'_>,
+    capture: &TraceCapture,
+    count: u32,
+    output: &mut impl Write,
+) -> Result<()> {
     ensure!(
         gpu.device
             .features()
@@ -268,7 +277,8 @@ pub(crate) fn benchmark(gpu: GpuContext<'_>, capture: &TraceCapture, count: u32)
             domain,
             pair.prepared.candidate_count(),
             pair.prepared.instance_count(),
-        );
+            output,
+        )?;
     }
     Ok(())
 }
