@@ -70,6 +70,17 @@ pub(super) struct PatchStorage {
     bind: wgpu::BindGroup,
     capacity: u32,
 }
+pub(super) fn max_patches(limits: &wgpu::Limits) -> u32 {
+    let storage = limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size)
+        / size_of::<CandidatePatch>() as u64;
+    let dispatch = limits
+        .max_compute_workgroups_per_dimension
+        .saturating_mul(WORKGROUP_SIZE);
+    u32::try_from(storage).unwrap_or(u32::MAX).min(dispatch)
+}
+
 impl PatchStorage {
     fn new(
         device: &wgpu::Device,
@@ -79,14 +90,8 @@ impl PatchStorage {
     ) -> Result<Self> {
         let limits = device.limits();
         let stride = size_of::<CandidatePatch>() as u64;
-        let max = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size)
-            / stride;
-        let maximum = u32::try_from(max).unwrap_or(u32::MAX);
-        if required > maximum
-            || required.div_ceil(WORKGROUP_SIZE) > limits.max_compute_workgroups_per_dimension
-        {
+        let maximum = max_patches(&limits);
+        if required > maximum {
             return Err(Error::InvalidConfiguration(
                 "GPU candidate patches exceed device limits",
             ));
@@ -153,52 +158,15 @@ impl PatchStorage {
     }
 }
 
-fn validate_patches(
-    old_count: u32,
-    count: u32,
-    capacity: u32,
-    patches: &[CandidatePatch],
-) -> Result<u32> {
-    if count > capacity
-        || patches.last().is_some_and(|p| p.slot() >= count)
-        || !patches
-            .windows(2)
-            .all(|pair| pair[0].slot() < pair[1].slot())
-    {
-        return Err(Error::InvalidConfiguration(
-            "GPU patch slots must be sorted, unique and within the new dense count",
-        ));
-    }
-    let n = u32::try_from(patches.len())
-        .map_err(|_| Error::InvalidConfiguration("too many GPU candidate patches"))?;
-    let appended = patches.len() - patches.partition_point(|p| p.slot() < old_count);
-    if count > old_count && u32::try_from(appended).ok() != Some(count - old_count) {
-        return Err(Error::InvalidConfiguration(
-            "GPU patch must initialize every newly exposed candidate slot",
-        ));
-    }
-    Ok(n)
-}
-
 impl GpuCompactor {
-    /// Apply sorted, unique replacements within the current capacity.
-    ///
-    /// Newly exposed slots must all be initialized. Shrinking may omit
-    /// patches, clearing the visible dense count without touching old bytes.
-    /// Submit this encoder before another candidate update; the patch pass
-    /// must precede classification and draw in the same submitted frame.
-    ///
-    /// # Errors
-    /// Rejects out-of-range or duplicate/unsorted slots, uninitialized
-    /// growth of the dense count, and patches beyond device limits.
-    pub fn patch_candidates(
+    // Called only after the complete dense transfer has been validated.
+    pub(super) fn dispatch_patches(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        count: u32,
         patches: &[CandidatePatch],
     ) -> Result<()> {
-        let n = validate_patches(self.count, count, self.capacity, patches)?;
+        let n = u32::try_from(patches.len()).map_err(|_| Error::IndexOverflow)?;
         if n != 0 {
             if self.patch_storage.as_ref().is_none_or(|p| p.capacity < n) {
                 self.patch_storage = Some(PatchStorage::new(
@@ -213,7 +181,6 @@ impl GpuCompactor {
                 .ok_or(Error::InvalidConfiguration("missing GPU patch storage"))?
                 .encode(&self.pipeline.patches, queue, encoder, patches, n);
         }
-        self.count = count;
         Ok(())
     }
 }
@@ -221,24 +188,10 @@ impl GpuCompactor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytemuck::Zeroable;
 
     #[test]
-    fn validates_sparse_dense_count_and_shader_layout() {
+    fn candidate_patch_shader_layout() {
         assert_eq!(size_of::<CandidatePatch>(), 144);
         assert_eq!(core::mem::offset_of!(CandidatePatch, candidate), 16);
-        let patch = |slot| CandidatePatch::new(slot, PackedInstance::zeroed());
-        assert_eq!(
-            validate_patches(4, 6, 8, &[patch(1), patch(4), patch(5)]).unwrap(),
-            3
-        );
-        assert!(validate_patches(4, 6, 8, &[patch(1), patch(5)]).is_err());
-        assert!(validate_patches(4, 6, 8, &[patch(4), patch(4), patch(5)]).is_err());
-        assert!(validate_patches(4, 6, 8, &[patch(5), patch(4)]).is_err());
-        assert!(validate_patches(4, 6, 8, &[patch(4), patch(5), patch(6)]).is_err());
-        assert!(validate_patches(4, 9, 8, &[]).is_err());
-        assert!(validate_patches(4, 0, 8, &[patch(0)]).is_err());
-        assert_eq!(validate_patches(4, 0, 8, &[]).unwrap(), 0);
-        assert_eq!(validate_patches(4, 2, 8, &[]).unwrap(), 0);
     }
 }

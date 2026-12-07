@@ -5,8 +5,8 @@
 //! Consumes compacted GPU buffers without reading back their contents.
 
 use crate::vegetation::gpu::{
-    CandidatePatch, CompactedBin, CompactionPipeline, GpuCompactor, GpuView, IndexedDraw, MeshLods,
-    PackedInstance,
+    CandidatePatch, CandidateUpdate, CompactedBin, CompactionPipeline, GpuCompactor, GpuView,
+    IndexedDraw, MeshLods, PackedInstance,
 };
 use crate::vegetation::{
     Error, Result,
@@ -16,6 +16,7 @@ use crate::vegetation::{
     material::{linear_to_srgb, srgb_to_linear},
     wind::{WindFrame, WindParameters},
 };
+use crate::{buffer::DenseTransfer, gpu_work::Submission};
 use wgpu::util::DeviceExt;
 
 /// Number of evenly spaced azimuth views.
@@ -1734,21 +1735,45 @@ impl TreeRenderer {
         }
     }
 
-    /// Patch changed dense resident slots without reallocating any render
-    /// binding. Submit this encoder before preparing another frame.
+    /// Update the resident population using the engine's transfer planner.
+    /// The complete population allows recovery after an abandoned recording.
+    /// Rebuild render bindings only if capacity changes.
     ///
     /// # Errors
-    /// Rejects invalid sparse updates or counts beyond current capacity.
-    pub fn patch_candidates(
+    /// Rejects invalid source records, patches, recording state or device limits.
+    pub fn update_candidates(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        count: u32,
-        patches: &[CandidatePatch],
-    ) -> Result<()> {
-        self.validate_render_models(patches.iter().map(CandidatePatch::candidate))?;
-        self.compactor
-            .patch_candidates(queue, encoder, count, patches)
+        submission: &Submission,
+        candidates: &[PackedInstance],
+        patches: Option<&[CandidatePatch]>,
+    ) -> Result<CandidateUpdate> {
+        let transfer = self.compactor.plan_upload(candidates, patches)?;
+        match &transfer {
+            DenseTransfer::Replace => self.validate_render_models(candidates.iter())?,
+            DenseTransfer::Span(range) => self.validate_render_models(
+                candidates[range.start as usize..range.end as usize].iter(),
+            )?,
+            DenseTransfer::Sparse => self.validate_render_models(
+                patches
+                    .unwrap_or_default()
+                    .iter()
+                    .map(CandidatePatch::candidate),
+            )?,
+            DenseTransfer::CountOnly => {}
+        }
+        let update = self
+            .compactor
+            .apply_upload(queue, encoder, submission, candidates, patches, transfer)?;
+        if update.buffer.reallocated {
+            self.instance_bindings = instance_bindings(
+                self.pipelines.device(),
+                &self.pipelines.instance_layout,
+                &self.compactor,
+            )?;
+        }
+        Ok(update)
     }
 
     /// Upload one camera matrix, keeping original alpha cutoffs per material.

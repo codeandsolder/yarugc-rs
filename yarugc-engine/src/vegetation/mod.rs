@@ -34,6 +34,9 @@ pub enum Error {
     /// An index or resource extent cannot be represented.
     #[error("vegetation index or extent overflow")]
     IndexOverflow,
+    /// Invalid dense record transfer plan.
+    #[error(transparent)]
+    DenseUpload(#[from] crate::buffer::DenseUploadError),
 }
 
 /// Result of a vegetation runtime operation.

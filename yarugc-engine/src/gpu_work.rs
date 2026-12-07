@@ -8,7 +8,10 @@
 //! another bounded submission fits the current presentation deadline.
 use anyhow::Result;
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU8, Ordering},
+    },
     time::Duration,
 };
 use web_time::Instant;
@@ -44,6 +47,83 @@ pub struct WorkBudget {
     pub class: GpuWorkClass,
     /// None when the application is idle and has no presentation deadline.
     pub deadline: Option<Instant>,
+}
+
+/// Whether commands that produce a cached GPU resource have been submitted.
+///
+/// Submission is sufficient for later work on the same ordered queue;
+/// actual asynchronous completion remains the responsibility of `GpuReceipt`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SubmissionState {
+    /// Commands are still being recorded.
+    Recording,
+    /// Commands were submitted to the queue.
+    Submitted,
+    /// The owner discarded the recording before submitting it.
+    Abandoned,
+}
+
+const RECORDING: u8 = 0;
+const SUBMITTED: u8 = 1;
+const ABANDONED: u8 = 2;
+
+/// Shared, allocation-specific identity of one command recording.
+#[derive(Clone, Debug)]
+pub struct SubmissionStamp(Arc<AtomicU8>);
+
+impl SubmissionStamp {
+    /// State of the recording that produces the tracked resource.
+    #[must_use = "Do not reuse derived contents from an abandoned recording"]
+    pub fn state(&self) -> SubmissionState {
+        match self.0.load(Ordering::Acquire) {
+            SUBMITTED => SubmissionState::Submitted,
+            ABANDONED => SubmissionState::Abandoned,
+            _ => SubmissionState::Recording,
+        }
+    }
+}
+
+/// Single owner of a command recording's publication state.
+///
+/// Keep this owner with its encoder across fallible frame preparation.
+/// Mark it only after the actual queue submission. Early returns and dropped
+/// encoders automatically invalidate their recorded-only derived resources.
+#[derive(Debug)]
+#[must_use = "Retain the publication owner until submission or abandonment"]
+pub struct Submission {
+    stamp: SubmissionStamp,
+}
+
+impl Default for Submission {
+    fn default() -> Self {
+        Self {
+            stamp: SubmissionStamp(Arc::new(AtomicU8::new(RECORDING))),
+        }
+    }
+}
+
+impl Submission {
+    /// A shared identity to retain alongside recorded GPU resource state.
+    #[must_use = "Track the producing command recording"]
+    pub fn stamp(&self) -> SubmissionStamp {
+        self.stamp.clone()
+    }
+
+    /// Publish this recording after submitting its associated encoder.
+    pub fn submitted(self) {
+        self.stamp.0.store(SUBMITTED, Ordering::Release);
+    }
+}
+
+impl Drop for Submission {
+    fn drop(&mut self) {
+        let _ = self.stamp.0.compare_exchange(
+            RECORDING,
+            ABANDONED,
+            Ordering::Release,
+            Ordering::Relaxed,
+        );
+    }
 }
 
 /// Completion of an ordered GPU submission, without a host-side wait.
@@ -231,6 +311,20 @@ impl GpuWorkLane {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn recording_publication_distinguishes_submission_and_abandonment() {
+        let first = Submission::default();
+        let pending = first.stamp();
+        assert_eq!(pending.state(), SubmissionState::Recording);
+        let second = Submission::default();
+        let published = second.stamp();
+        second.submitted();
+        assert_eq!(published.state(), SubmissionState::Submitted);
+        drop(first);
+        assert_eq!(pending.state(), SubmissionState::Abandoned);
+        assert_eq!(published.state(), SubmissionState::Submitted);
+    }
+
     #[test]
     fn stale_completion_outlier_does_not_permanently_block_optional_work() {
         let initial = Duration::from_millis(2);
