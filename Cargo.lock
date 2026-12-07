@@ -1866,11 +1866,7 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=657c116ec960d7f8a614e6860c0f723dc6a78d91#657c116ec960d7f8a614e6860c0f723dc6a78d91"
-dependencies = [
- "bytemuck",
- "wgpu",
-]
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=0570ae8d29783b76cf14888e54a0d59ac68ca47e#0570ae8d29783b76cf14888e54a0d59ac68ca47e"
 
 [[package]]
 name = "icu_collections"

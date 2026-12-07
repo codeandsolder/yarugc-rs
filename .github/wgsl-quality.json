@@ -149,6 +149,28 @@
         "yarugc-engine/src/trace/interval_single.wgsl",
         "yarugc-engine/src/trace/pick.wgsl"
       ]
+    },
+    {
+      "name": "vegetation visibility and LOD compaction",
+      "sources": [
+        "yarugc-engine/src/vegetation/gpu_instance.wgsl",
+        "yarugc-engine/src/vegetation/compact.wgsl"
+      ]
+    },
+    {
+      "name": "vegetation impostor rendering",
+      "sources": [
+        "yarugc-engine/src/vegetation/gpu_instance.wgsl",
+        "yarugc-engine/src/vegetation/impostor.wgsl",
+        "yarugc-engine/src/vegetation/module.wgsl"
+      ]
+    },
+    {
+      "name": "vegetation candidate patching",
+      "sources": [
+        "yarugc-engine/src/vegetation/gpu_instance.wgsl",
+        "yarugc-engine/src/vegetation/patch_candidates.wgsl"
+      ]
     }
   ],
   "negative_tests": []

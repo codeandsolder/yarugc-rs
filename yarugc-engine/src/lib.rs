@@ -45,3 +45,7 @@ pub mod terrain;
 // the engine boundary; consumers do not need independent Git pins.
 pub use i_love_proland;
 pub use planetmap;
+
+/// Shared GPU vegetation rendering and residency.
+#[cfg(feature = "vegetation-gpu")]
+pub mod vegetation;
