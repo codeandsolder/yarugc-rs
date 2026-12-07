@@ -39,7 +39,7 @@ fn read_state(
             hz: HZ,
         },
     )?;
-    let snapshot = physics.snapshot(device, &mut commands);
+    let snapshot = physics.snapshot(device, &mut commands, &submission)?;
     let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -112,7 +112,7 @@ fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
         hz: HZ,
     };
     let contacts = physics.encode_contacts(device, &mut commands, &submission, terrain, batch)?;
-    let snapshot = physics.snapshot(device, &mut commands);
+    let snapshot = physics.snapshot(device, &mut commands, &submission)?;
     let (states, events) =
         yarugc_engine_tools::read_pair(device, queue, commands, submission, snapshot, contacts)?;
     let compression = 1.0 + states[1].position[2] - states[0].position[2];
@@ -290,7 +290,7 @@ fn reverse_hinge(
             hz: HZ,
         },
     )?;
-    let snapshot = physics.snapshot(device, &mut commands);
+    let snapshot = physics.snapshot(device, &mut commands, &submission)?;
     let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;

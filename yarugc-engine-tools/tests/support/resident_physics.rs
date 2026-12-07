@@ -13,7 +13,8 @@ use yarugc_engine::{
         mesh_contacts::{BodyMeshInstance, MeshContact, MeshImpact, MeshImpactLink, MeshImpulses},
         physics::{
             Collider, ContactMaterial, ContactMaterialField, PhysicsConfig, PhysicsGpu, PinnedGrid,
-            PresentationHistory, PresentationTime, RenderPose, RigidBody, StepBatch,
+            PresentationHistory, PresentationSource, PresentationTime, RenderPose, RigidBody,
+            StepBatch,
         },
     },
 };
@@ -190,7 +191,7 @@ fn verify_impulses(initial: &[RigidBody], output: &[RigidBody], events: &[MeshIm
 }
 
 fn sample(
-    history: &PresentationHistory,
+    history: &mut PresentationHistory,
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     submission: &Submission,
@@ -203,7 +204,7 @@ fn sample(
         submission,
         PresentationTime { tick, fraction },
     )?;
-    Ok(history.snapshot(device, encoder))
+    Ok(history.snapshot(device, encoder, submission)?)
 }
 
 #[test]
@@ -225,19 +226,27 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
         wgpu::BufferUsages::COPY_DST,
     );
     let replacement = storage(&device, "later bodies", &next, wgpu::BufferUsages::COPY_SRC);
-    let mut history = PresentationHistory::from_states(&device, &bodies)?;
+    let mut history = PresentationHistory::new(&device, PresentationSource::External(&bodies))?;
     assert_eq!(history.history_bytes(), 2 * 2 * 48);
     let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let submission = Submission::default();
-    assert!(sample(&history, &device, &mut commands, &submission, epoch, 0.).is_err());
-    history.capture(&mut commands, &submission)?;
-    let first = sample(&history, &device, &mut commands, &submission, epoch, 0.)?;
+    assert!(sample(&mut history, &device, &mut commands, &submission, epoch, 0.).is_err());
+    history.capture(
+        &mut commands,
+        &submission,
+        PresentationSource::External(&bodies),
+    )?;
+    let first = sample(&mut history, &device, &mut commands, &submission, epoch, 0.)?;
     commands.copy_buffer_to_buffer(&replacement, 0, &bodies, 0, bodies.size());
-    history.capture(&mut commands, &submission)?;
+    history.capture(
+        &mut commands,
+        &submission,
+        PresentationSource::External(&bodies),
+    )?;
     // Mutate the live storage again; captured states must remain independent.
     commands.clear_buffer(&bodies, 0, None);
     let midpoint = sample(
-        &history,
+        &mut history,
         &device,
         &mut commands,
         &submission,
@@ -245,7 +254,7 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
         0.5,
     )?;
     let last = sample(
-        &history,
+        &mut history,
         &device,
         &mut commands,
         &submission,
@@ -334,22 +343,18 @@ fn advance_and_capture(
             hz: 4,
         },
     )?;
-    history.capture(commands, submission)?;
+    history.capture(commands, submission, PresentationSource::Physics(physics))?;
     Ok(())
 }
 
-#[test]
-#[ignore = "requires a working wgpu adapter"]
-fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> Result<()> {
-    let (_, device, queue) = device()?;
-    let terrain = flat_grid(&device)?;
+fn moving_body(device: &wgpu::Device, terrain: &PinnedGrid) -> Result<PhysicsGpu> {
     let mut initial = body();
     initial.position = [16., 16., 10., 1.];
     initial.velocity = [2., 0., 0., 0.];
     initial.clock = [0; 4];
-    let mut physics = PhysicsGpu::new(
-        &device,
-        &terrain,
+    Ok(PhysicsGpu::new(
+        device,
+        terrain,
         0,
         PhysicsConfig {
             initial_tick: 0,
@@ -362,11 +367,178 @@ fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> R
         },
         &[initial],
         &[Collider::sphere([0.; 3], 1.5)],
+    )?)
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
+    let (_, device, queue) = device()?;
+    let terrain = flat_grid(&device)?;
+    let mut physics = moving_body(&device, &terrain)?;
+    let mut history = PresentationHistory::new(&device, PresentationSource::Physics(&physics))?;
+    let mut reader = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let read = Submission::default();
+    let before = physics.snapshot(&device, &mut reader, &read)?;
+    let mut writer = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let write = Submission::default();
+    let batch = StepBatch {
+        start_tick: 0,
+        steps: 4,
+        hz: 4,
+    };
+    assert!(
+        physics
+            .encode(&device, &mut writer, &write, &terrain, batch)
+            .is_err(),
+        "A pending body snapshot must precede unrelated steps"
+    );
+    let mut capture = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let capture_stamp = Submission::default();
+    history.capture(
+        &mut capture,
+        &capture_stamp,
+        PresentationSource::Physics(&physics),
     )?;
-    let mut history = PresentationHistory::new(&device, &physics)?;
+    let _ = read.submit(&queue, reader);
+    assert!(
+        physics
+            .encode(&device, &mut writer, &write, &terrain, batch)
+            .is_err(),
+        "A presentation capture is also a body reader"
+    );
+    drop(capture);
+    drop(capture_stamp);
+    physics.encode(&device, &mut writer, &write, &terrain, batch)?;
+    let mut reader = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let read = Submission::default();
+    assert!(
+        physics.snapshot(&device, &mut reader, &read).is_err(),
+        "Cannot read an unrelated pending physics write"
+    );
+    assert!(
+        history
+            .capture(&mut reader, &read, PresentationSource::Physics(&physics))
+            .is_err(),
+        "Capture cannot bypass the pending body write"
+    );
+    let after = physics.snapshot(&device, &mut writer, &write)?;
+    let _ = write.submit(&queue, writer);
+    let [before, after] = [before.begin(), after.begin()];
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let (before, after) = (take(before)?, take(after)?);
+    assert_eq!(before[0].completed_tick(), 0);
+    assert_eq!(after[0].completed_tick(), 4);
+    assert!((before[0].position[0] - 16.).abs() < 1e-4);
+    assert!((after[0].position[0] - 18.).abs() < 1e-4);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
+    let (_, device, queue) = device()?;
+    let terrain = flat_grid(&device)?;
+    let mut physics = moving_body(&device, &terrain)?;
+    let mut history = PresentationHistory::new(&device, PresentationSource::Physics(&physics))?;
+    let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let initial = Submission::default();
+    assert!(
+        history.snapshot(&device, &mut commands, &initial).is_err(),
+        "No initialized pose"
+    );
+    history.capture(
+        &mut commands,
+        &initial,
+        PresentationSource::Physics(&physics),
+    )?;
+    advance_and_capture(
+        &device,
+        &mut commands,
+        &initial,
+        &terrain,
+        &mut physics,
+        &mut history,
+        0,
+    )?;
+    let before = sample(&mut history, &device, &mut commands, &initial, 2, 0.)?;
+    let _ = initial.submit(&queue, commands);
+
+    let mut reader = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let read = Submission::default();
+    let retained = history.snapshot(&device, &mut reader, &read)?;
+    let mut writer = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let write = Submission::default();
+    let time = PresentationTime {
+        tick: 4,
+        fraction: 0.,
+    };
+    assert!(
+        history
+            .interpolate(&device, &mut writer, &write, time)
+            .is_err(),
+        "Cannot replace a pose with a pending reader"
+    );
+    let _ = read.submit(&queue, reader);
+    history.interpolate(&device, &mut writer, &write, time)?;
+    let mut unrelated = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let other = Submission::default();
+    assert!(
+        history.snapshot(&device, &mut unrelated, &other).is_err(),
+        "Cannot read poses pending unrelated interpolation"
+    );
+    assert!(
+        history
+            .capture(
+                &mut unrelated,
+                &other,
+                PresentationSource::Physics(&physics)
+            )
+            .is_err(),
+        "Cannot overwrite history used by pending interpolation"
+    );
+    drop(writer);
+    drop(write);
+    let recovered = history.snapshot(&device, &mut unrelated, &other)?;
+    history.capture(
+        &mut unrelated,
+        &other,
+        PresentationSource::Physics(&physics),
+    )?;
+    let updated = sample(&mut history, &device, &mut unrelated, &other, 4, 0.)?;
+    let _ = other.submit(&queue, unrelated);
+    let pending = [
+        before.begin(),
+        retained.begin(),
+        recovered.begin(),
+        updated.begin(),
+    ];
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let [before, retained, recovered, updated] = pending.map(take);
+    let (before, retained, recovered, updated) = (before?, retained?, recovered?, updated?);
+    assert_eq!(
+        before, retained,
+        "Read recorded before replacement retains its pose"
+    );
+    assert_eq!(
+        before, recovered,
+        "Discarded interpolation preserves submitted output"
+    );
+    assert!((before[0].position[0] - 17.).abs() < 1e-4);
+    assert!((updated[0].position[0] - 18.).abs() < 1e-4);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> Result<()> {
+    let (_, device, queue) = device()?;
+    let terrain = flat_grid(&device)?;
+    let mut physics = moving_body(&device, &terrain)?;
+    let mut history = PresentationHistory::new(&device, PresentationSource::Physics(&physics))?;
     let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let first = Submission::default();
-    history.capture(&mut commands, &first)?;
+    history.capture(&mut commands, &first, PresentationSource::Physics(&physics))?;
     advance_and_capture(
         &device,
         &mut commands,
@@ -433,7 +605,7 @@ fn verify_discarded_physics(
     let prior = sample(history, device, &mut commands, &retry, 2, 0.)?;
     advance_and_capture(device, &mut commands, &retry, terrain, physics, history, 4)?;
     let pose = sample(history, device, &mut commands, &retry, 6, 0.)?;
-    let body = physics.snapshot(device, &mut commands);
+    let body = physics.snapshot(device, &mut commands, &retry)?;
     let _ = retry.submit(queue, commands);
     assert_eq!(physics.submitted_tick(), 8, "retry advances exactly once");
     let mut prior = prior.begin();
