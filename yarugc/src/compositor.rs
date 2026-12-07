@@ -402,9 +402,9 @@ impl Compositor {
 )]
 fn sample_transform(layer: &Layer<'_>) -> Option<[f32; 7]> {
     let inverse = layer.placement.transform().inverse();
-    let [a, b, c, d, e, f] = inverse.as_coeffs().map(|value| value as f32);
+    let [xx, yx, xy, yy, tx, ty] = inverse.as_coeffs().map(|value| value as f32);
     let straight = f32::from(u8::from(layer.surface.alpha_mode == AlphaMode::Straight));
-    let values = [a, c, e, b, d, f, straight];
+    let values = [xx, xy, tx, yx, yy, ty, straight];
     values
         .iter()
         .all(|value| value.is_finite())
