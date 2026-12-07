@@ -30,6 +30,9 @@ const MAX_GRID_ENTRIES: u64 = 1 << 20;
 impl Coverage {
     #[expect(
         clippy::cast_possible_truncation,
+        reason = "Finite physical bounds are rounded and clamped to the u32 texture extent."
+    )]
+    #[expect(
         clippy::cast_sign_loss,
         reason = "Finite physical bounds are rounded and clamped to the u32 texture extent."
     )]

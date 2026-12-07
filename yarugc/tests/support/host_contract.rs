@@ -233,17 +233,20 @@ pub(super) fn exercise_sparse_composition<'a>(
                 let actual =
                     read_composition(device, queue, &compositor, &prepare(&sparse)?, &target)
                         .await?;
-                assert!(
-                    expected.chunks_exact(4).any(|p| p[0] > 0),
-                    "fixture must show nontransparent content"
-                );
-                assert!(
-                    actual
-                        .iter()
-                        .zip(&expected)
-                        .all(|(a, b)| a.abs_diff(*b) <= 2),
-                    "coverage changed pixels for {alpha:?} {transform:?}"
-                );
+                if !expected.as_chunks::<4>().0.iter().any(|p| p[0] > 0) {
+                    return Err(format!(
+                        "coverage fixture has no nontransparent content for {alpha:?} {transform:?}"
+                    )
+                    .into());
+                }
+                if let Some((index, (a, b))) = actual
+                    .iter()
+                    .zip(&expected)
+                    .enumerate()
+                    .find(|(_, (a, b))| a.abs_diff(**b) > 2)
+                {
+                    return Err(format!("coverage changed pixel {} channel {} ({a} vs {b}) for {alpha:?} {transform:?}", index / 4, index % 4).into());
+                }
             }
         }
         Ok(())
