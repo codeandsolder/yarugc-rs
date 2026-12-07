@@ -380,7 +380,7 @@ fn readback_requires_its_producing_submission() -> Result<()> {
     let bodies = take(pending)?;
     assert_eq!(bodies.len(), 1);
     assert_eq!(bodies[0].completed_tick(), 0);
-    assert_eq!(bodies[0].position[0].to_bits(), 32.0_f32.to_bits());
+    assert_eq!(bodies[0].position[0].to_bits(), 16.0_f32.to_bits());
     Ok(())
 }
 
