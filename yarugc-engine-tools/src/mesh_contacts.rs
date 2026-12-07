@@ -334,9 +334,8 @@ fn check_resident_rotation(
         bytemuck::bytes_of(&IDENTITY),
     )?;
     println!(
-        "MESH_ROTATION cases={} hits={hits} resident_bytes={} exact_mode_agreement=true",
-        rotating.len(),
-        resident_bytes
+        "MESH_ROTATION cases={} hits={hits} resident_bytes={resident_bytes} exact_mode_agreement=true",
+        rotating.len()
     );
     Ok(())
 }
