@@ -14,7 +14,7 @@ use yarugc_app::view::{
     FlexExt, FlexSpacer, ZStackExt, flex_col, flex_row, image, inline_prose, portal, prose,
     sized_box, spinner, split, text_button, worker, zstack,
 };
-use yarugc_app::{EventLoopBuilder, TextAlign, WidgetView, WindowOptions, Xilem, palette};
+use yarugc_app::{EventLoopBuilder, NativeApp, TextAlign, WidgetView, WindowOptions, palette};
 use yarugc_widgets::layout::{AsUnit, Length, UnitPoint};
 use yarugc_widgets::properties::{LineBreaking, Padding};
 
@@ -215,12 +215,12 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
     let handle = runtime.handle().clone();
     let data = HttpCats {
         statuses: Status::parse_file(),
-        client: demo_support::client("Xilem HTTP cats")?,
+        client: demo_support::client("YARUGC HTTP cats")?,
         selected_code: None,
         download_sender: None,
     };
 
-    let app = Xilem::new_simple(
+    let app = NativeApp::new_simple(
         data,
         move |data| data.view(&handle),
         WindowOptions::new("HTTP cats").with_min_inner_size(LogicalSize::new(200., 200.)),

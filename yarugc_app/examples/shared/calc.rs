@@ -10,7 +10,7 @@ use yarugc_app::view::{
     FlexSequence, FlexSpacer, GridExt, GridParams, GridSequence, GridTrackSize, button, flex_row,
     grid, label, repeat_tracks, text_button,
 };
-use yarugc_app::{Color, EventLoopBuilder, WidgetView, WindowOptions, Xilem, palette};
+use yarugc_app::{Color, EventLoopBuilder, NativeApp, WidgetView, WindowOptions, palette};
 use yarugc_widgets::core::{PropertyStack, Selector};
 use yarugc_widgets::layout::{AsUnit, Length};
 use yarugc_widgets::properties::types::{CrossAxisAlignment, MainAxisAlignment};
@@ -323,7 +323,7 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> Result<(), RunError> {
     // See https://github.com/rust-windowing/winit/issues/2308 for more details
     #[cfg(not(target_os = "ios"))]
     let window_options = window_options.with_initial_inner_size(window_size);
-    let app = Xilem::new_simple(data, app_logic, window_options)
+    let app = NativeApp::new_simple(data, app_logic, window_options)
         .with_default_properties(default_properties);
     app.run_in(event_loop)?;
     Ok(())

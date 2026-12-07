@@ -72,7 +72,7 @@ where
 /// The view type for [`run_once`].
 ///
 /// This is a [`NoElement`] view.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct RunOnce<F> {
     once: F,
 }

@@ -14,7 +14,7 @@ use yarugc_app::view::{
     FlexSequence, FlexSpacer, flex_col, flex_row, label, svg, task, text_button,
 };
 use yarugc_app::yarugc_widgets::usvg::{self, Tree};
-use yarugc_app::{WidgetView, WindowOptions, Xilem};
+use yarugc_app::{NativeApp, WidgetView, WindowOptions};
 use yarugc_widgets::dpi::LogicalSize;
 use yarugc_widgets::layout::AsUnit;
 use yarugc_widgets::properties::types::{CrossAxisAlignment, MainAxisAlignment};
@@ -35,7 +35,7 @@ const STOPWATCH_SVG: &str = r#"
 
 /// The state of the entire application.
 ///
-/// This is owned by Xilem, used to construct the view tree, and updated by event handlers.
+/// This is owned by NativeApp, used to construct the view tree, and updated by event handlers.
 struct Stopwatch {
     active: bool,
     /// The duration to add to the duration since the last instant.
@@ -226,7 +226,7 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
     let window_options = WindowOptions::new("Stopwatch")
         .with_min_inner_size(LogicalSize::new(300., 200.))
         .with_initial_inner_size(LogicalSize::new(450., 300.));
-    let app = Xilem::new_simple(data, move |data| app_logic(data, &handle), window_options);
+    let app = NativeApp::new_simple(data, move |data| app_logic(data, &handle), window_options);
     app.run_in(event_loop)?;
     Ok(())
 }

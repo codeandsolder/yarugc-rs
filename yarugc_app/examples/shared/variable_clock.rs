@@ -15,7 +15,9 @@ use yarugc_app::view::{
     FlexExt, FlexSpacer, MainAxisAlignment, flex_col, flex_row, inline_prose, label, portal, prose,
     task, text_button, variable_label,
 };
-use yarugc_app::{Blob, EventLoopBuilder, FontWeight, WidgetView, WindowOptions, Xilem, palette};
+use yarugc_app::{
+    Blob, EventLoopBuilder, FontWeight, NativeApp, WidgetView, WindowOptions, palette,
+};
 use yarugc_widgets::layout::{AsUnit, Dim};
 
 /// The state of the application, owned by Xilem and updated by the callbacks below.
@@ -207,7 +209,7 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
     };
 
     // Load Roboto Flex so that it can be used at runtime.
-    let app = Xilem::new_simple(
+    let app = NativeApp::new_simple(
         data,
         move |data| app_logic(data, &handle),
         WindowOptions::new("Clocks"),

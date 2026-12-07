@@ -4,10 +4,12 @@
 //! Read back actual GPU reconstruction results on hosts with a wgpu adapter.
 #![cfg(not(target_arch = "wasm32"))]
 
-use yarugc::graphics::{
+use yarugc_engine::graphics::{
     DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, Reconstruction,
-    TemporalTuning,
+    SceneTarget, TemporalTuning,
 };
+
+use yarugc_engine::scene::SceneConfig;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -351,5 +353,104 @@ fn verify_depth_reprojection(
             "reprojection for stencil mark {mark}"
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn paired_scene_targets_validate_and_resolve() -> TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    let config = SceneConfig {
+        color: wgpu::TextureFormat::Rgba8Unorm,
+        depth: wgpu::TextureFormat::Depth32Float,
+        samples: 1,
+        clear_color: wgpu::Color::RED,
+        clear_depth: 1.0,
+        retain_depth: false,
+    };
+    let output = [4, 2];
+    let graphics = GraphicsSettings {
+        reconstruction: Reconstruction::Supersample,
+        scale_percent: 150,
+        ..Default::default()
+    };
+    assert!(
+        SceneTarget::new(
+            &device,
+            output,
+            graphics,
+            SceneConfig {
+                samples: 4,
+                ..config
+            },
+            TemporalTuning::default(),
+        )
+        .is_err()
+    );
+    assert!(
+        SceneTarget::new(
+            &device,
+            output,
+            graphics,
+            SceneConfig {
+                color: wgpu::TextureFormat::Depth32Float,
+                ..config
+            },
+            TemporalTuning::default(),
+        )
+        .is_err()
+    );
+    let mut scene = SceneTarget::new(&device, output, graphics, config, TemporalTuning::default())?;
+    assert_eq!(scene.reconstruction().scene_extent(), [6, 3]);
+    assert_eq!(scene.reconstruction().output_extent(), output);
+    assert_eq!(
+        scene.reconstruction().scene_texture().format(),
+        config.color
+    );
+    assert!(scene.reconstruction().motion().is_none());
+    assert!(scene.attachments().readable_depth().is_none());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    drop(scene.begin_with_motion(&mut encoder, None)?);
+    scene.encode(&queue, &mut encoder);
+    let bytes = readback(
+        &device,
+        &queue,
+        encoder,
+        scene.reconstruction().output_texture(),
+        4,
+    )?;
+    assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
+
+    let mut temporal = SceneTarget::new(
+        &device,
+        output,
+        GraphicsSettings {
+            reconstruction: Reconstruction::TemporalAa,
+            ..Default::default()
+        },
+        SceneConfig {
+            retain_depth: true,
+            ..config
+        },
+        TemporalTuning::default(),
+    )?;
+    assert!(temporal.reconstruction().motion().is_some());
+    assert!(temporal.attachments().readable_depth().is_some());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    drop(temporal.begin_with_motion(&mut encoder, None)?);
+    temporal.encode(&queue, &mut encoder);
+    let bytes = readback(
+        &device,
+        &queue,
+        encoder,
+        temporal.reconstruction().output_texture(),
+        4,
+    )?;
+    assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
+    temporal.invalidate_history();
     Ok(())
 }

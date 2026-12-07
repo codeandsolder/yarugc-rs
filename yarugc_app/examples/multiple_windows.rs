@@ -12,7 +12,7 @@ use std::fmt::Write;
 use yarugc_app::RunError;
 use yarugc_app::view::{flex_col, label, text_button, text_input};
 use yarugc_app::{
-    AppState, Color, EventLoop, EventLoopBuilder, WindowId, WindowView, Xilem, window,
+    AppState, Color, EventLoop, EventLoopBuilder, NativeApp, WindowId, WindowView, window,
 };
 
 struct State {
@@ -121,7 +121,7 @@ fn run(event_loop: EventLoopBuilder) -> Result<(), RunError> {
         running: true,
         main_window_id: WindowId::next(),
     };
-    let app = Xilem::new(data, app_logic).with_default_base_color(Color::from_rgb8(57, 71, 31));
+    let app = NativeApp::new(data, app_logic).with_default_base_color(Color::from_rgb8(57, 71, 31));
     app.run_in(event_loop)
 }
 

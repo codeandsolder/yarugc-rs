@@ -7,12 +7,12 @@ use yarugc_app::RunError;
 use yarugc_app::core::one_of::{OneOf, OneOf3};
 use yarugc_app::style::Style as _;
 use yarugc_app::view::{flex_col, label, prose, spinner, text_button};
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 use yarugc_widgets::layout::AsUnit;
 
 /// The state of the entire application.
 ///
-/// This is owned by Xilem, used to construct the view tree, and updated by event handlers.
+/// This is owned by NativeApp, used to construct the view tree, and updated by event handlers.
 struct StateMachine {
     state: IsEven,
     /// The history of which transitions were taken in this run.
@@ -79,7 +79,7 @@ fn main() -> Result<(), RunError> {
         state: IsEven::Initial,
         history: String::new(),
     };
-    let app = Xilem::new_simple(app_data, app_logic, WindowOptions::new("Centered Flex"));
+    let app = NativeApp::new_simple(app_data, app_logic, WindowOptions::new("Centered Flex"));
     app.run_in(EventLoop::with_user_event())?;
     Ok(())
 }

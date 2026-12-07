@@ -2,7 +2,7 @@
 
 The runtime is split by ownership, not by upstream project identity.
 
-- `yarugc-engine`: simulation, terrain, shared GPU resource residency and scene algorithms. It must remain usable without a UI or native event loop.
+- `yarugc-engine`: simulation, terrain, shared GPU resource residency, scene attachments and reconstruction. It must remain usable without a UI or native event loop.
 - `yarugc`: host-owned retained UI surfaces, input routing, composition, readouts and settings.
 - `yarugc-profiler`: CPU/GPU trace capture and presentation; capture is independent of the inspection frontend.
 - `yarugc-engine-tools` and `yarugc-inspection-web`: native and WebGPU inspection of the same runtime.
@@ -16,7 +16,9 @@ The runtime is split by ownership, not by upstream project identity.
 
 Applications use the high-level ownership APIs. For example, the retained UI
 exposes `yarugc::ui`, `yarugc::widgets` and `yarugc::imaging`. Consumers do
-not independently pin these implementation crates. Platform support, the DOM
+not independently pin these implementation crates. Settings consume the engine's
+graphics model; the engine does not depend on the UI. SceneTarget pairs scene
+attachments with their reconstruction resources. Platform support, the DOM
 adapter, and diagnostics remain opt-in. The tree arena is a small internal
 data-structure dependency.
 

@@ -14,7 +14,7 @@ pub const fn progress_bar(progress: Option<f64>) -> ProgressBar {
 }
 
 /// The [`View`] created by [`progress_bar`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 #[derive(Debug)]
 pub struct ProgressBar {
     progress: Option<f64>,

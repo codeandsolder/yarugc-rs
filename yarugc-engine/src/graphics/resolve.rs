@@ -167,10 +167,7 @@ impl FrameReconstruction {
             .scene_extent(output, limit)
             .filter(|_| output.iter().all(|&n| n <= limit))
             .ok_or(ReconstructionError::InvalidExtent)?;
-        let temporal = matches!(
-            settings.reconstruction,
-            Reconstruction::TemporalAa | Reconstruction::TemporalUpscale
-        );
+        let temporal = settings.reconstruction.is_temporal();
         if temporal
             && (settings.samples != 1
                 || !(0.0..=1.0).contains(&tuning.history_weight)

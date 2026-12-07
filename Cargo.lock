@@ -6499,6 +6499,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "yarugc-engine",
  "yarugc_imaging",
  "yarugc_ui_core",
  "yarugc_views",
@@ -6518,6 +6519,8 @@ dependencies = [
  "num-traits",
  "planetmap",
  "rayon",
+ "serde",
+ "thiserror 2.0.21",
  "tokio",
  "web-time",
  "wgpu",
@@ -6545,8 +6548,6 @@ dependencies = [
  "wgpu",
  "yarugc",
  "yarugc-engine",
- "yarugc_imaging",
- "yarugc_ui_core",
 ]
 
 [[package]]

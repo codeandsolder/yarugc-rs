@@ -3,6 +3,9 @@
 
 //! Shared scene resolution and GPU reconstruction, before native UI composition.
 
+mod target;
+pub use target::SceneTarget;
+
 mod depth_motion;
 pub use depth_motion::{DepthMotion, DepthMotionParams};
 mod present;
@@ -12,7 +15,10 @@ pub use resolve::{FrameReconstruction, ReconstructionError, TemporalTuning};
 
 /// Scene reconstruction, independent of the UI render extent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "settings", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "graphics-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Reconstruction {
     /// Render at the output resolution.
     #[default]
@@ -26,6 +32,12 @@ pub enum Reconstruction {
 }
 
 impl Reconstruction {
+    /// Whether this reconstruction requires per-frame motion/depth metadata.
+    #[must_use = "Provide temporal metadata only for modes that consume it."]
+    pub const fn is_temporal(self) -> bool {
+        matches!(self, Self::TemporalAa | Self::TemporalUpscale)
+    }
+
     /// Display name without implying a particular vendor implementation.
     #[must_use = "Display the reconstruction mode name."]
     pub const fn label(self) -> &'static str {
@@ -50,7 +62,10 @@ impl Reconstruction {
 
 /// Graphics settings to apply together at a frame boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "settings", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "graphics-serde",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct GraphicsSettings {
     /// Scene reconstruction.
     pub reconstruction: Reconstruction,
@@ -144,11 +159,7 @@ impl GraphicsCapabilities {
                 .contains(&graphics.scale_percent)
             && matches!(graphics.samples, 1 | 2 | 4 | 8 | 16)
             && self.samples.contains(&graphics.samples)
-            && (graphics.samples == 1
-                || matches!(
-                    graphics.reconstruction,
-                    Reconstruction::Native | Reconstruction::Supersample
-                ))
+            && (graphics.samples == 1 || !graphics.reconstruction.is_temporal())
             && (graphics.vsync || self.unsynchronized)
     }
 }

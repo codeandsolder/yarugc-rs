@@ -49,7 +49,7 @@ where
 /// The [`View`] created by [`radio_group`] from a bool value and a callback.
 ///
 /// See `radio_group` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct RadioGroup<V> {
     child: V,
 }
