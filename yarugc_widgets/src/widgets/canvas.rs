@@ -63,7 +63,7 @@ impl Canvas {
 // --- MARK: METHODS
 impl Canvas {
     /// Enables pointer gestures for this canvas.
-    #[must_use]
+    #[must_use = "Use the configured canvas."]
     pub const fn interactive(mut self, enabled: bool) -> Self {
         self.interactive = enabled;
         self
@@ -82,7 +82,7 @@ impl Canvas {
 // --- MARK: WIDGETMUT
 impl Canvas {
     /// Changes whether the canvas consumes pointer gestures.
-    pub fn set_interactive(this: &mut WidgetMut<'_, Self>, enabled: bool) {
+    pub const fn set_interactive(this: &mut WidgetMut<'_, Self>, enabled: bool) {
         this.widget.interactive = enabled;
         if !enabled {
             this.widget.press = None;
@@ -318,7 +318,7 @@ mod tests {
                 canvas.insert_prop(Dimensions::fixed(30.px(), 20.px()));
             })
             .unwrap();
-        let (action, _) = harness.pop_action::<CanvasSizeChanged>().unwrap().unwrap();
+        let (action, _) = harness.pop_action::<CanvasAction>().unwrap().unwrap();
         assert_eq!(action, CanvasAction::Resized(Size::new(30., 20.)));
         assert_eq!(harness.root_widget().unwrap().size(), Size::new(30., 20.));
     }

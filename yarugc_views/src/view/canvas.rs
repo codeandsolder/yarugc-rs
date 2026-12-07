@@ -47,10 +47,11 @@ where
 
 /// The [`View`] created by [`canvas`].
 #[must_use = "View values do nothing until mounted in a view tree."]
+type InputHandler<State> = Box<dyn Fn(&mut State, CanvasInput) + Send + Sync>;
 pub struct Canvas<State, F> {
     draw: F,
     alt_text: Option<ArcStr>,
-    on_input: Option<Box<dyn Fn(&mut State, CanvasInput) + Send + Sync>>,
+    on_input: Option<InputHandler<State>>,
     phantom: PhantomData<fn() -> State>,
 }
 
