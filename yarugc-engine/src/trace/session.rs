@@ -8,8 +8,8 @@ use super::{
     TraceChunk, TraceHistory, TraceRecorder,
 };
 use crate::{
-    buffer::LeasePlacement,
     gpu_work::{GpuContext, Recording},
+    upload::LeasePlacement,
 };
 use anyhow::{Context, Result, ensure};
 use std::{

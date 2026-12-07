@@ -7,7 +7,8 @@ use super::arena::PatchAnchor;
 use crate::{geometry::SurfaceVertex, gpu_work::GpuContext, kernel::Kernel};
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
-use wgpu::util::{DeviceExt, DrawIndexedIndirectArgs};
+use wgpu::util::DrawIndexedIndirectArgs;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 const WGSL: &str = include_str!("morph.wgsl");
 const WORKGROUP_SIZE: u32 = 64;
@@ -179,7 +180,7 @@ impl MorphedSurface {
         factor(morph)?;
         let device = gpu.device;
         let storage = |label, vertices: &[SurfaceVertex]| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents: bytemuck::cast_slice(vertices),
                 usage: wgpu::BufferUsages::STORAGE,
@@ -206,12 +207,12 @@ impl MorphedSurface {
             "terrain morph resources",
             &[&visual, &physical, &vertices, &params],
         )?;
-        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let indices = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain morph shared indices"),
             contents: bytemuck::cast_slice(input.indices),
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         });
-        let anchor = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let anchor = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain morph anchor"),
             contents: bytemuck::bytes_of(&input.anchor),
             usage: wgpu::BufferUsages::STORAGE,
@@ -253,7 +254,7 @@ impl MorphedSurface {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("update terrain surface morph"),
             });
-        gpu.queue.write_buffer(
+        gpu.queue.upload_buffer(
             &self.params,
             0,
             bytemuck::cast_slice(&[value, 0.0, 0.0, 0.0]),

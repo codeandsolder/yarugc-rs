@@ -4,6 +4,7 @@
 //! Sparse, validated replacement of dense resident candidate slots.
 use super::{GpuCompactor, PackedInstance, WORKGROUP_SIZE};
 use crate::vegetation::{Error, Result};
+use yarugc_upload::QueueUploadExt;
 
 /// One full replacement record and its unique target slot.
 #[repr(C)]
@@ -146,8 +147,8 @@ impl PatchStorage {
         patches: &[CandidatePatch],
         count: u32,
     ) {
-        queue.write_buffer(&self.data, 0, bytemuck::cast_slice(patches));
-        queue.write_buffer(&self.count, 0, bytemuck::bytes_of(&count));
+        queue.upload_buffer(&self.data, 0, bytemuck::cast_slice(patches));
+        queue.upload_buffer(&self.count, 0, bytemuck::bytes_of(&count));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("i-love-proland sparse candidate writes"),
             timestamp_writes: None,

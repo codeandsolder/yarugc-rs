@@ -9,6 +9,7 @@ pub use runs::TextRunBatch;
 
 use damage::DamageGrid;
 pub use damage::ReadoutRasterStats;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -19,7 +20,7 @@ use skrifa::{
     FontRef, MetadataProvider,
     instance::{LocationRef, NormalizedCoord, Size},
 };
-use wgpu::util::DeviceExt;
+
 use yarugc_imaging::{OutlineGlyphStyle, PreparedOutlineGlyphs, texture_render::Renderer};
 use yarugc_ui_core::kurbo::Rect;
 
@@ -317,7 +318,7 @@ impl ReadoutRenderer {
             .map_err(|error| ReadoutError::Atlas(error.to_string()))?;
         let (cell_size, table) = atlas_layout(&metrics, style, &atlas, &limits)?;
         let ink = ink_envelope(cell_size, &table);
-        let glyph_table = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let glyph_table = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("yarugc shared glyph metadata"),
             contents: bytemuck::cast_slice(&table),
             usage: wgpu::BufferUsages::STORAGE,
@@ -403,12 +404,11 @@ impl ReadoutRenderer {
             u32::try_from(vertices.len()).map_err(|_| ReadoutError::InvalidExtent)?;
         let damage = DamageGrid::new(extent, &vertices)?;
         let vertex_buffer = (!vertices.is_empty()).then(|| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("yarugc readout geometry"),
-                    contents: bytemuck::cast_slice(&vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
+            self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+                label: Some("yarugc readout geometry"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
         });
         if (count.max(1) as u64) * 4
             > limits
@@ -422,13 +422,11 @@ impl ReadoutRenderer {
             .try_reserve_exact(count.max(1))
             .map_err(|_| ReadoutError::InvalidExtent)?;
         values.resize(count.max(1), 0_u32);
-        let glyph_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("yarugc readout glyph values"),
-                contents: bytemuck::cast_slice(&values),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            });
+        let glyph_buffer = self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+            label: Some("yarugc readout glyph values"),
+            contents: bytemuck::cast_slice(&values),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
         let binding = self.create_batch_binding(&glyph_buffer)?;
         Ok(ReadoutBatch {
             surface: compositor
@@ -613,7 +611,7 @@ impl ReadoutBatch {
         if let Some(dirty) = self.dirty.take()
             && !dirty.is_empty()
         {
-            self.queue.write_buffer(
+            self.queue.upload_buffer(
                 &self.glyph_buffer,
                 (dirty.start as u64) * 4,
                 bytemuck::cast_slice(&self.values[dirty]),

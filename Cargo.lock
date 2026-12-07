@@ -6496,6 +6496,7 @@ dependencies = [
  "web-sys",
  "wgpu",
  "yarugc-engine",
+ "yarugc-upload",
  "yarugc_imaging",
  "yarugc_ui_core",
  "yarugc_views",
@@ -6520,6 +6521,7 @@ dependencies = [
  "tokio",
  "web-time",
  "wgpu",
+ "yarugc-upload",
 ]
 
 [[package]]
@@ -6559,6 +6561,16 @@ dependencies = [
  "winit",
  "yarugc",
  "yarugc-engine",
+]
+
+[[package]]
+name = "yarugc-upload"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "tracing",
+ "wgpu",
 ]
 
 [[package]]
@@ -6709,6 +6721,7 @@ dependencies = [
  "ui-events-winit",
  "wgpu",
  "winit",
+ "yarugc-upload",
  "yarugc_diagnostics",
  "yarugc_imaging",
  "yarugc_ui_core",

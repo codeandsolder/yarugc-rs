@@ -163,7 +163,7 @@ fn gpu_parity(
         },
     ));
     let encoder = &mut recording;
-    compactor.encode(queue, encoder, view)?;
+    compactor.encode(encoder, view)?;
     let args = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("indexed draw readback"),
         size: u64::try_from(bins)? * 20,
@@ -314,7 +314,7 @@ fn benchmark(
             },
         ));
         let encoder = &mut recording;
-        compactor.encode(queue, encoder, view)?;
+        compactor.encode(encoder, view)?;
         let _ = recording.submit(queue);
         device.poll(wgpu::PollType::wait_indefinitely())?;
     }
@@ -524,17 +524,17 @@ fn validate_abandoned_patch(
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let unrelated = &mut unrelated_recording;
     assert!(
-        compactor.encode(queue, unrelated, view).is_err(),
+        compactor.encode(unrelated, view).is_err(),
         "Unrelated encoder cannot consume a pending patch"
     );
-    compactor.encode(queue, encoder, view)?;
+    compactor.encode(encoder, view)?;
     drop(abandoned_recording);
 
     let mut retry_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let encoder = &mut retry_recording;
     assert!(
-        compactor.encode(queue, encoder, view).is_err(),
+        compactor.encode(encoder, view).is_err(),
         "Abandoned patch must not classify stale records"
     );
     // The CPU population has already adopted the new identities, so a dirty
@@ -572,7 +572,7 @@ fn validate_abandoned_classification(
     let mut abandoned_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let encoder = &mut abandoned_recording;
-    compactor.encode(queue, encoder, view)?;
+    compactor.encode(encoder, view)?;
     assert!(
         !compactor.classification_reusable(),
         "Pending classification must not seed a later frozen frame"

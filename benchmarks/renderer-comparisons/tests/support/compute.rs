@@ -4,7 +4,7 @@
 //! Fixed-cell direct writes: native-size inverse coverage, no blending.
 
 use super::*;
-use wgpu::util::DeviceExt;
+use yarugc::upload::{DeviceUploadExt, QueueUploadExt};
 
 const AW: u32 = 256;
 const AH: u32 = 32;
@@ -102,7 +102,7 @@ fn atlas_texture(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
+    queue.upload_texture(
         texture.as_image_copy(),
         data,
         wgpu::TexelCopyBufferLayout {
@@ -512,7 +512,7 @@ impl Experiment {
         let panel = compositor
             .create_surface([WIDTH, HEIGHT], AlphaMode::Premultiplied)
             .ok_or("unsupported benchmark surface extent")?;
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&vec![[0_u32; 4]; CELLS]),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -573,7 +573,7 @@ impl Experiment {
                 } else {
                     count as u64 * 512
                 };
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&all));
+                queue.upload_buffer(buffer, 0, bytemuck::cast_slice(&all));
                 let mut enc =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encode(&mut enc, &init, binding, all.len())?;
@@ -584,7 +584,7 @@ impl Experiment {
                 )?;
                 // Validate BOTH directions including ink erasure, and unchanged cells.
                 for (list, expected) in [(&begin, &alternate), (&end, initial)] {
-                    queue.write_buffer(buffer, 0, bytemuck::cast_slice(list));
+                    queue.upload_buffer(buffer, 0, bytemuck::cast_slice(list));
                     let mut enc =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                     encode(&mut enc, &pipeline, binding, list.len())?;
@@ -604,7 +604,7 @@ impl Experiment {
                         (&alternate, initial)
                     };
                     let list = jobs(old, new, &fixture.bounds, variant.damage.changed_only())?;
-                    queue.write_buffer(buffer, 0, bytemuck::cast_slice(&list));
+                    queue.upload_buffer(buffer, 0, bytemuck::cast_slice(&list));
                     cpu.push(start.elapsed().as_secs_f64() * 1e6);
                     let mut enc =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -649,7 +649,7 @@ impl Experiment {
                 } else {
                     count as u64 * 512
                 };
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&all));
+                queue.upload_buffer(buffer, 0, bytemuck::cast_slice(&all));
                 let mut enc =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encode(&mut enc, &init, binding, all.len())?;
@@ -673,7 +673,7 @@ impl Experiment {
                     Ok::<(), Box<dyn std::error::Error>>(())
                 };
                 for (list, expected) in [(&begin, &alternate), (&end, initial)] {
-                    queue.write_buffer(buffer, 0, bytemuck::cast_slice(list));
+                    queue.upload_buffer(buffer, 0, bytemuck::cast_slice(list));
                     let mut enc =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                     draw(&mut enc, list.len())?;
@@ -693,7 +693,7 @@ impl Experiment {
                         (&alternate, initial)
                     };
                     let list = jobs(old, new, &fixture.bounds, true)?;
-                    queue.write_buffer(buffer, 0, bytemuck::cast_slice(&list));
+                    queue.upload_buffer(buffer, 0, bytemuck::cast_slice(&list));
                     cpu.push(start.elapsed().as_secs_f64() * 1e6);
                     let mut enc =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

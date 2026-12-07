@@ -8,7 +8,7 @@ use crate::vegetation::{
     atlas_bake::to_byte,
     material::{SourceImage, linear_to_srgb},
 };
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 const SIDE: u16 = 128;
 
@@ -217,7 +217,7 @@ impl CanopyCard {
                 "canopy card exceeds GPU texture limit",
             ));
         }
-        let texture = device.create_texture_with_data(
+        let texture = device.init_texture(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("shared procedural leaf-clump card"),

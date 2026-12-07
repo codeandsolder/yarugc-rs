@@ -5,7 +5,8 @@
 
 use super::{ReadoutError, ReadoutRenderer, TextViewport};
 use std::{num::NonZeroU32, sync::Arc};
-use wgpu::util::DeviceExt;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
+
 use yarugc_imaging::PreparedOutlineGlyphs;
 
 /// One positioned glyph in the shared fixed-cell atlas. The producing
@@ -87,14 +88,14 @@ impl ReadoutRenderer {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let arguments = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let arguments = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("generated text indirect arguments"),
             contents: bytemuck::cast_slice(&[6_u32, 0, 0, 0]),
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_DST,
         });
-        let viewport = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let viewport = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("generated text viewport"),
             contents: bytemuck::cast_slice(&[0.0_f32; 4]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -156,7 +157,7 @@ impl GpuTextBatch {
         if self.extent != extent {
             let view = TextViewport::new(extent, self.cell_size)?;
             self.queue
-                .write_buffer(&self.viewport, 0, bytemuck::cast_slice(&view.scale_cell));
+                .upload_buffer(&self.viewport, 0, bytemuck::cast_slice(&view.scale_cell));
             self.extent = extent;
         }
         encoder.clear_buffer(

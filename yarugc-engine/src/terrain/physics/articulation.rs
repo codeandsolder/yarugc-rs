@@ -4,7 +4,7 @@
 //! Disjoint articulated rigid-body islands sharing the terrain contact solver.
 use super::{Kernel, RigidBody, invalid};
 use std::io;
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 /// Articulated-island constraint shader.
 pub const ARTICULATION_WGSL: &str = include_str!("articulation.wgsl");
@@ -288,7 +288,7 @@ impl Articulation {
         {
             return Err(invalid("articulation storage exceeds device limits"));
         }
-        let topology = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let topology = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("articulation islands and authored joints"),
             contents: bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -335,7 +335,7 @@ impl Articulation {
             return Err(invalid("invalid joint drive"));
         }
         let record = Record::joint(Joint { drive, ..*joint });
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("joint drive update"),
             contents: bytemuck::bytes_of(&record),
             usage: wgpu::BufferUsages::COPY_SRC,

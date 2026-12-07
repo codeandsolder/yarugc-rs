@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::Placement;
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
+
 use yarugc_ui_core::kurbo::Rect;
 
 use yarugc_imaging::AlphaMode;
@@ -286,12 +287,11 @@ impl Compositor {
             first = end;
         }
         let vertices = (!vertices.is_empty()).then(|| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("yarugc retained placement"),
-                    contents: bytemuck::cast_slice(&vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
+            self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+                label: Some("yarugc retained placement"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
         });
         Ok(Composition {
             device: self.device.clone(),

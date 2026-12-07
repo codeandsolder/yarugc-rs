@@ -11,6 +11,7 @@ use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroU32,
 };
+use yarugc_upload::QueueUploadExt;
 
 const LABEL: &str = "resident GPU trace";
 
@@ -436,8 +437,8 @@ impl<'a> GpuTraceFrame<'a> {
         };
         // Empty frames do not expose stale slot data, and need no dispatch.
         if count != 0 {
-            queue.write_buffer(&ring.metadata, 0, bytemuck::cast_slice(&ring.scopes));
-            queue.write_buffer(
+            queue.upload_buffer(&ring.metadata, 0, bytemuck::cast_slice(&ring.scopes));
+            queue.upload_buffer(
                 &ring.params,
                 0,
                 bytemuck::bytes_of(&ResolveParams {

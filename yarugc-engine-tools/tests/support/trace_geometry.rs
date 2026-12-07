@@ -9,7 +9,6 @@ use std::{
     time::Duration,
 };
 use yarugc_engine::{
-    buffer::{LeasePlacement, WriteRing},
     gpu_work::GpuContext,
     readback::PendingMap,
     trace::{
@@ -17,6 +16,7 @@ use yarugc_engine::{
         TraceGpuView, TraceHistory, TraceHit, TraceLaneRows, TracePick, TraceScene,
         TraceScopeStyle, TraceViewport,
     },
+    upload::{LeasePlacement, WriteRing},
 };
 
 const EXTENT: [u32; 2] = [256, 64];

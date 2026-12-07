@@ -5,7 +5,7 @@
 //! on the CPU; normal rendering never maps or decodes interval records.
 
 use super::{DepthCounts, FrameBoundary, Interval, RecorderConfig, TraceChunk};
-use crate::buffer::{LeasePlacement, PublishedLease};
+use crate::upload::{LeasePlacement, PublishedLease};
 use anyhow::{Context, Result, ensure};
 use std::{collections::VecDeque, num::NonZeroUsize, ops::Range, time::Duration};
 

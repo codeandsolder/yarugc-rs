@@ -14,7 +14,7 @@ use crate::{
 };
 use i_love_proland::Instance;
 use std::num::NonZeroU64;
-use wgpu::util::DeviceExt;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt, record_buffer};
 
 /// Complete WGSL source for instance classification and compaction.
 pub const WGSL_COMPACTION: &str = concat!(
@@ -778,6 +778,7 @@ pub struct GpuCompactor {
     bind_group: wgpu::BindGroup,
     pipeline: CompactionPipeline,
     templates: Vec<IndexedDraw>,
+    template_buffer: wgpu::Buffer,
     patch_storage: Option<PatchStorage>,
     pending_sparse: Option<SubmissionStamp>,
     classification: Option<SubmissionStamp>,
@@ -961,7 +962,12 @@ impl GpuCompactor {
                 first_instance: 0,
             })
             .collect::<Vec<_>>();
-        let indirect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let template_buffer = device.init_buffer(&wgpu::util::BufferInitDescriptor {
+            label: Some("immutable LOD draw templates"),
+            contents: bytemuck::cast_slice(&templates),
+            usage: wgpu::BufferUsages::COPY_SRC,
+        });
+        let indirect = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland LOD indirect arguments"),
             contents: bytemuck::cast_slice(&templates),
             usage: wgpu::BufferUsages::STORAGE
@@ -983,7 +989,7 @@ impl GpuCompactor {
                 ]
             })
             .collect::<Vec<_>>();
-        let thresholds = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let thresholds = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland selected LOD boundaries and mesh preferences"),
             contents: bytemuck::cast_slice(&boundaries),
             usage: wgpu::BufferUsages::STORAGE,
@@ -1016,6 +1022,7 @@ impl GpuCompactor {
             bind_group,
             pipeline: pipeline.clone(),
             templates,
+            template_buffer,
             patch_storage: None,
             pending_sparse: None,
             classification: None,
@@ -1123,7 +1130,7 @@ impl GpuCompactor {
             .map_err(|_| Error::InvalidConfiguration("too many GPU instances"))?;
         let grew = self.reserve(count)?;
         if count != 0 {
-            queue.write_buffer(&self.input, 0, bytemuck::cast_slice(candidates));
+            queue.upload_buffer(&self.input, 0, bytemuck::cast_slice(candidates));
         }
         self.count = count;
         self.pending_sparse = None;
@@ -1150,12 +1157,7 @@ impl GpuCompactor {
     ///
     /// # Errors
     /// Rejects a GPU LOD layout that cannot fit the shader uniform ABI.
-    pub fn encode(
-        &mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut Recording,
-        view: GpuView,
-    ) -> Result<()> {
+    pub fn encode(&mut self, encoder: &mut Recording, view: GpuView) -> Result<()> {
         if self
             .pending_sparse
             .as_ref()
@@ -1206,8 +1208,20 @@ impl GpuCompactor {
             eye: [view.eye[0], view.eye[1], view.eye[2], 0.0],
             handoff_range: [view.handoff_range[0], view.handoff_range[1], 0.0, 0.0],
         };
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniform));
-        queue.write_buffer(&self.indirect, 0, bytemuck::cast_slice(&self.templates));
+        record_buffer(
+            self.pipeline.device(),
+            encoder.encoder(),
+            &self.uniforms,
+            0,
+            bytemuck::bytes_of(&uniform),
+        );
+        encoder.encoder().copy_buffer_to_buffer(
+            &self.template_buffer,
+            0,
+            &self.indirect,
+            0,
+            self.template_buffer.size(),
+        );
         self.classification = Some(encoder.submission().stamp());
         if count == 0 {
             return Ok(());

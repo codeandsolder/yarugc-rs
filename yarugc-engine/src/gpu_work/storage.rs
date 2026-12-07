@@ -3,11 +3,12 @@
 
 //! Shared, queue-ordered storage ownership for independently bound GPU stages.
 use super::{ReaderSet, RecordedValue, Recording, Submission};
+use std::panic::Location;
 use std::{
     io,
     sync::{Arc, Mutex},
 };
-use wgpu::util::DeviceExt;
+use yarugc_upload::{UploadKind, UploadSource, initialize_at, record_buffer_at};
 
 #[derive(Debug)]
 struct State {
@@ -36,11 +37,19 @@ impl TrackedStorage {
 
     /// Allocate initialized storage from CPU data, with a unique hazard owner.
     #[must_use = "Keep the shared storage ownership handle"]
+    #[track_caller]
     pub fn from_data(
         device: &wgpu::Device,
         descriptor: &wgpu::util::BufferInitDescriptor<'_>,
     ) -> Self {
-        Self::new(device.create_buffer_init(descriptor), true)
+        Self::new(
+            initialize_at(
+                device,
+                descriptor,
+                UploadSource::at(Location::caller(), UploadKind::Initialize),
+            ),
+            true,
+        )
     }
 
     /// Allocate storage whose first complete GPU write has yet to be recorded.
@@ -209,6 +218,7 @@ impl Recording {
     ///
     /// # Errors
     /// Rejects invalid ranges, missing `COPY_DST` usage and conflicting accesses.
+    #[track_caller]
     pub fn upload_storage(
         &mut self,
         device: &wgpu::Device,
@@ -235,13 +245,9 @@ impl Recording {
         } else {
             StorageAccess::ReadWrite(destination)
         };
+        let producer = UploadSource::at(Location::caller(), UploadKind::RecordedBuffer);
         self.encode_storage(&[access], |encoder| {
-            let source = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("tracked storage upload"),
-                contents: bytes,
-                usage: wgpu::BufferUsages::COPY_SRC,
-            });
-            encoder.copy_buffer_to_buffer(&source, 0, buffer, offset, size);
+            record_buffer_at(device, encoder, buffer, offset, bytes, producer);
         })
     }
 }

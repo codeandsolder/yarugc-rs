@@ -20,6 +20,7 @@ const _: () = assert!(
 /// # Errors
 /// Rejects empty payloads, mapping usages, overflow and insufficient device
 /// limits. The cloned iterator must describe the same extent as the original.
+#[track_caller]
 pub fn init_from_chunks<'a>(
     device: &wgpu::Device,
     label: &str,
@@ -79,5 +80,13 @@ pub fn init_from_chunks<'a>(
     }
     drop(view);
     buffer.unmap();
+    crate::record(
+        crate::UploadSource::at(
+            std::panic::Location::caller(),
+            crate::UploadKind::Initialize,
+        ),
+        logical as u64,
+        Some(label),
+    );
     Ok(buffer)
 }

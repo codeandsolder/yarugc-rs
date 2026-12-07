@@ -5,7 +5,7 @@
 //! at the same fixed simulation ticks.
 use super::{Collider, Kernel, RigidBody, invalid};
 use std::io;
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 const SOURCE: &str = concat!(
     include_str!("body.wgsl"),
@@ -88,7 +88,7 @@ impl ParallelPairs {
                      output: &wgpu::Buffer,
                      restitution: u32|
          -> io::Result<Sweep> {
-            let config = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            let config = device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some("body pair sweep parameters"),
                 contents: bytemuck::cast_slice(&[restitution, 0, 0, 0]),
                 usage: wgpu::BufferUsages::UNIFORM,
@@ -152,13 +152,11 @@ impl BodyPairs {
                 if groups.len() != count as usize {
                     return Err(invalid("invalid collision group mapping"));
                 }
-                Some(
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("body collision groups"),
-                        contents: bytemuck::cast_slice(&groups),
-                        usage: wgpu::BufferUsages::STORAGE,
-                    }),
-                )
+                Some(device.init_buffer(&wgpu::util::BufferInitDescriptor {
+                    label: Some("body collision groups"),
+                    contents: bytemuck::cast_slice(&groups),
+                    usage: wgpu::BufferUsages::STORAGE,
+                }))
             };
             Ok(Self::Parallel(Box::new(ParallelPairs::new(
                 device,

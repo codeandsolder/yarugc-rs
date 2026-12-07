@@ -9,8 +9,8 @@ use std::{error::Error, num::NonZeroUsize};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 use yarugc_engine::{
-    buffer::{LeasePlacement, PublishedLease, WriteRing},
     readback::PendingMap,
+    upload::{LeasePlacement, PublishedLease, WriteRing},
 };
 
 const SLOT_BYTES: usize = 16;
@@ -165,6 +165,9 @@ fn device_with_trace_arrays(
     }))?;
     Ok((adapter, device, queue))
 }
+
+#[path = "support/upload_telemetry.rs"]
+mod upload_telemetry;
 
 #[path = "support/resident_physics.rs"]
 mod resident_physics;

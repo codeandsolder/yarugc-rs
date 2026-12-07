@@ -60,5 +60,8 @@ wgpu = { workspace = true, features = ["dx12", "vulkan", "gles"] }
 # Metal also integrates with CoreAnimation during macOS window resizing.
 wgpu = { workspace = true, features = ["metal"] }
 
+[dev-dependencies]
+yarugc-upload.workspace = true
+
 [lints]
 workspace = true

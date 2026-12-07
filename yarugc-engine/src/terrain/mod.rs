@@ -9,6 +9,7 @@
 use i_love_proland::terrain::TERRAIN_TICKS_PER_METRE as TICKS_PER_METRE;
 use i_love_proland::terrain::{REFINEMENT_AMPLITUDES, Region, RegionChart};
 use std::io;
+use yarugc_upload::DeviceUploadExt;
 mod lattice;
 mod points;
 mod projection;
@@ -41,7 +42,6 @@ pub mod residency;
 pub mod mesh_contacts;
 /// Fixed-step rigid-body integration and presentation snapshots.
 pub mod physics;
-use wgpu::util::DeviceExt;
 
 /// Shared GPU terrain sample ABI for downstream storage-buffer consumers.
 pub const SAMPLE_WGSL: &str = include_str!("sample.wgsl");
@@ -120,22 +120,21 @@ fn storage(device: &wgpu::Device, label: &str, contents: &[u8]) -> io::Result<wg
     {
         return Err(invalid("terrain storage exceeds device binding limits"));
     }
-    Ok(
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents,
-            usage: wgpu::BufferUsages::STORAGE,
-        }),
-    )
+    Ok(device.init_buffer(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents,
+        usage: wgpu::BufferUsages::STORAGE,
+    }))
 }
 
 // Concatenate existing producer slices directly into one mapped allocation.
+#[track_caller]
 fn storage_chunks<'a>(
     device: &wgpu::Device,
     label: &str,
     chunks: impl Iterator<Item = &'a [u8]> + Clone,
 ) -> io::Result<wgpu::Buffer> {
-    crate::buffer::init_from_chunks(device, label, wgpu::BufferUsages::STORAGE, chunks)
+    crate::upload::init_from_chunks(device, label, wgpu::BufferUsages::STORAGE, chunks)
         .map_err(io::Error::other)
 }
 
@@ -194,7 +193,7 @@ impl Source {
                 bytemuck::cast_slice(&reaches),
             )?,
             bins: storage(device, "terrain channel index", bytemuck::cast_slice(&bins))?,
-            config: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            config: device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some("terrain field configuration"),
                 contents: bytemuck::bytes_of(&config),
                 usage: wgpu::BufferUsages::UNIFORM,

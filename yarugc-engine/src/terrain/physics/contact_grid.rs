@@ -11,7 +11,7 @@ use crate::terrain::{GridProjection, TerrainSample, lattice};
 use crate::{gpu_work::Submission, terrain::TerrainGpu};
 use i_love_proland::terrain::RegionChart;
 use std::io;
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 /// A resident physical lattice with a stable slot identity and projection.
 ///
@@ -130,7 +130,7 @@ impl PinnedGrid {
             return Err(invalid("pinned terrain exceeds adapter storage limit"));
         }
         Ok(Self {
-            samples: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            samples: device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some("immutable authored contact grid"),
                 contents: bytes,
                 usage: wgpu::BufferUsages::STORAGE

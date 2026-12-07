@@ -1,0 +1,19 @@
+[package]
+name = "yarugc-upload"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Central GPU host uploads and per-source traffic accounting"
+keywords = ["gpu", "wgpu", "graphics", "telemetry"]
+categories = ["graphics", "rendering", "development-tools::profiling"]
+
+[dependencies]
+anyhow = "1"
+bytemuck = "1.25.0"
+wgpu.workspace = true
+tracing = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

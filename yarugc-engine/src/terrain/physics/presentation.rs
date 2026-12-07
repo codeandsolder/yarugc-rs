@@ -9,7 +9,7 @@ use crate::{
     readback::RecordedReadback,
 };
 use std::io;
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 /// Shared presentation-pose storage ABI for dependent render pipelines.
 pub const POSE_WGSL: &str = include_str!("pose.wgsl");
@@ -226,7 +226,7 @@ impl PresentationHistory {
             fraction: time.fraction,
             count: self.count,
         };
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("presentation timestamp"),
             contents: bytemuck::bytes_of(&query),
             usage: wgpu::BufferUsages::UNIFORM,

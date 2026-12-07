@@ -14,6 +14,7 @@ use std::{
     ops::Range,
     sync::Arc,
 };
+use yarugc_upload::QueueUploadExt;
 
 /// Immutable source geometry with its independent GPU anchor record.
 #[derive(Clone, Debug)]
@@ -137,7 +138,7 @@ impl<K, A: Pod> SlotPlan<K, A> {
         let mut stats = UploadStats::default();
         for entry in &self.uploads {
             if let Some(span) = &entry.vertices {
-                queue.write_buffer(
+                queue.upload_buffer(
                     vertices,
                     u64::from(entry.slot) * stride + u64::try_from(span.start)?,
                     &entry.payload.bytes[span.clone()],
@@ -145,7 +146,7 @@ impl<K, A: Pod> SlotPlan<K, A> {
                 stats.vertex_bytes += span.len();
             }
             if entry.anchor {
-                queue.write_buffer(
+                queue.upload_buffer(
                     anchors,
                     u64::from(entry.slot) * anchor_stride,
                     bytemuck::bytes_of(&entry.payload.anchor),

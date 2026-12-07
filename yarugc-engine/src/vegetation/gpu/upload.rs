@@ -9,6 +9,7 @@ use crate::{
     gpu_work::{Recording, SubmissionState},
     vegetation::{Error, Result},
 };
+use yarugc_upload::QueueUploadExt;
 
 /// Transfer metrics for an adopted candidate population.
 #[derive(Debug, PartialEq, Eq)]
@@ -105,7 +106,7 @@ impl GpuCompactor {
             }
             DenseTransfer::Span(range) => {
                 let records = &candidates[range.start as usize..range.end as usize];
-                queue.write_buffer(
+                queue.upload_buffer(
                     &self.input,
                     u64::from(range.start) * INSTANCE_BYTES,
                     bytemuck::cast_slice(records),

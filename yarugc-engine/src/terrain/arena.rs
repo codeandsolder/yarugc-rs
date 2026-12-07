@@ -12,10 +12,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 use std::{collections::HashSet, ops::Range};
-use wgpu::{
-    Buffer, BufferUsages,
-    util::{DeviceExt, DrawIndexedIndirectArgs},
-};
+use wgpu::{Buffer, BufferUsages, util::DrawIndexedIndirectArgs};
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 /// One uniform patch layout, including all its independent surface layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,7 +289,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
             }],
         });
         let indices = indices.unwrap_or_else(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some("shared patch winding patterns"),
                 contents: bytemuck::cast_slice(&layout.patterns()),
                 usage: BufferUsages::INDEX | BufferUsages::STORAGE,
@@ -451,7 +449,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         let bytes = bytemuck::cast_slice(&commands);
         let span = changed_upload_span(bytemuck::cast_slice(&self.commands), bytes)?;
         let written = if let Some(span) = span {
-            queue.write_buffer(
+            queue.upload_buffer(
                 &self.indirect,
                 u64::try_from(span.start)?,
                 &bytes[span.clone()],
