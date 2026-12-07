@@ -28,6 +28,7 @@ pub mod inspection;
 pub mod gpu_work;
 /// Scene resolution and GPU reconstruction, independent of UI extent.
 pub mod graphics;
+pub mod primitive;
 /// Queue-ordered readback and staging-buffer mapping.
 pub mod readback;
 /// Scene render attachments and presentation geometry.
