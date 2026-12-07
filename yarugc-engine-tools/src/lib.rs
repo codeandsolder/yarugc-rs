@@ -1317,11 +1317,13 @@ mod tests {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let submission = Submission::default();
         assert!(
             surface
                 .regenerate(
                     device,
                     &mut encoder,
+                    &submission,
                     &[[160, 160], [u32::MAX, 0]],
                     16,
                     &staging,
@@ -1333,12 +1335,13 @@ mod tests {
         surface.regenerate(
             device,
             &mut encoder,
+            &submission,
             &[[160, 160], [320, 160], [1600, 160]],
             16,
             &staging,
             0,
         )?;
-        queue.submit([encoder.finish()]);
+        let _ = submission.submit(queue, encoder);
         let after =
             read_words::<TerrainSample>(gpu, surface.terrain().samples(), bytes, point_count)?;
         assert_eq!(

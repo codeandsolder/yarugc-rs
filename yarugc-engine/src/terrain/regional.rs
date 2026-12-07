@@ -609,6 +609,7 @@ impl RegionalSurface {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         origins: &[[u32; 2]],
         spacing_ticks: u32,
         staging: &wgpu::Buffer,
@@ -650,7 +651,8 @@ impl RegionalSurface {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            self.terrain.encode(device, encoder, &requests)?;
+            self.terrain
+                .encode(device, encoder, submission, &requests)?;
             encoder.copy_buffer_to_buffer(
                 self.terrain.samples(),
                 u64::from(base) * stride,
