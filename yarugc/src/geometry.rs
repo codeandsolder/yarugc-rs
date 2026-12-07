@@ -110,7 +110,6 @@ impl Placement {
 
 // Reuse the clipped slot and working buffers for a series of glyph subrectangles.
 // Clip in slot-local space so the cell bounds and culling use the same coordinates.
-#[cfg(any(test, feature = "readouts"))]
 pub(crate) struct SubrectMesh {
     transform: Affine,
     extent: [f64; 2],
@@ -121,7 +120,6 @@ pub(crate) struct SubrectMesh {
     vertices: Vec<[f32; 4]>,
 }
 
-#[cfg(any(test, feature = "readouts"))]
 impl SubrectMesh {
     pub(crate) fn new(placement: &Placement, extent: [u32; 2]) -> Option<Self> {
         let extent = extent.map(f64::from);

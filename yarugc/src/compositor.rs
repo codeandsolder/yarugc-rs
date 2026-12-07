@@ -1,7 +1,10 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::Placement;
+mod coverage;
+
+use crate::{Placement, geometry::SubrectMesh};
+use coverage::Coverage;
 use yarugc_upload::DeviceUploadExt;
 
 use yarugc_ui_core::kurbo::Rect;
@@ -16,6 +19,7 @@ pub struct Surface {
     view: wgpu::TextureView,
     binding: wgpu::BindGroup,
     alpha_mode: AlphaMode,
+    coverage: Coverage,
 }
 
 impl Surface {
@@ -74,7 +78,7 @@ impl<'a> Layer<'a> {
 #[derive(Debug)]
 pub struct Composition {
     device: wgpu::Device,
-    vertices: Option<wgpu::Buffer>,
+    buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
     bindings: Vec<(std::ops::Range<u32>, wgpu::BindGroup)>,
 }
 
@@ -154,11 +158,18 @@ impl Compositor {
                 module: &shader,
                 entry_point: Some("vs"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 20,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32],
-                })],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 8,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 28,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Float32x3, 3 => Float32],
+                    }),
+                ],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -240,7 +251,27 @@ impl Compositor {
             view,
             binding,
             alpha_mode,
+            coverage: Coverage::Full,
         })
+    }
+
+    /// Allocate a surface with conservative immutable nontransparent bounds.
+    ///
+    /// Bounds use physical texture pixels. The producer must keep texels
+    /// outside them transparent (zero RGBA for premultiplied content).
+    /// The compositor includes the bilinear filter guard and unions overlap.
+    /// Dense or complex bounds can use the full-surface fallback.
+    /// Returns `None` for unsupported extents.
+    #[must_use = "Use the allocated surface or handle an unsupported extent."]
+    pub fn create_surface_with_content_bounds(
+        &self,
+        extent: [u32; 2],
+        alpha_mode: AlphaMode,
+        bounds: impl IntoIterator<Item = Rect>,
+    ) -> Option<Surface> {
+        let mut surface = self.create_surface(extent, alpha_mode)?;
+        surface.coverage = Coverage::from_bounds(extent, bounds);
+        Some(surface)
     }
 
     /// Prepare visible quads in painter order. Offscreen layers are omitted.
@@ -256,7 +287,8 @@ impl Compositor {
         extent: [u32; 2],
         layers: &[Layer<'_>],
     ) -> Result<Composition, CompositionError> {
-        let mut vertices = Vec::<[f32; 5]>::new();
+        let mut vertices = Vec::<[f32; 2]>::new();
+        let mut transforms = Vec::<[f32; 7]>::new();
         let mut bindings = Vec::new();
         let max_buffer_size = self.device.limits().max_buffer_size;
         let mut first = 0_u32;
@@ -264,38 +296,70 @@ impl Compositor {
             if !layer.surface.belongs_to(&self.device) {
                 return Err(CompositionError::DifferentDevice);
             }
-            let quad = layer.placement.vertices(extent);
-            if quad.is_empty() {
+            let Some(transform) = sample_transform(layer) else {
                 continue;
+            };
+            let mut append = |quad: &[[f32; 4]]| {
+                let end = vertices
+                    .len()
+                    .checked_add(quad.len())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or(CompositionError::InvalidExtent)?;
+                if u64::from(end) * 8 > max_buffer_size {
+                    return Err(CompositionError::InvalidExtent);
+                }
+                vertices
+                    .try_reserve(quad.len())
+                    .map_err(|_| CompositionError::InvalidExtent)?;
+                vertices.extend(quad.iter().map(|&[x, y, _, _]| [x, y]));
+                Ok(())
+            };
+            match &layer.surface.coverage {
+                Coverage::Full => append(&layer.placement.vertices(extent))?,
+                Coverage::Rects(rects) => {
+                    if let Some(mut mesh) = SubrectMesh::new(&layer.placement, extent) {
+                        let unit = Rect::new(0.0, 0.0, 1.0, 1.0);
+                        for &rect in rects {
+                            append(mesh.vertices(rect, unit))?;
+                        }
+                    }
+                }
             }
-            let count = u32::try_from(quad.len()).map_err(|_| CompositionError::InvalidExtent)?;
-            let end = first
-                .checked_add(count)
-                .ok_or(CompositionError::InvalidExtent)?;
-            if u64::from(end) * 20 > max_buffer_size {
-                return Err(CompositionError::InvalidExtent);
+            let end = u32::try_from(vertices.len()).map_err(|_| CompositionError::InvalidExtent)?;
+            if first != end {
+                bindings
+                    .try_reserve(1)
+                    .map_err(|_| CompositionError::InvalidExtent)?;
+                if (transforms.len() as u64 + 1) * 28 > max_buffer_size {
+                    return Err(CompositionError::InvalidExtent);
+                }
+                transforms
+                    .try_reserve(1)
+                    .map_err(|_| CompositionError::InvalidExtent)?;
+                transforms.push(transform);
+                bindings.push((first..end, layer.surface.binding.clone()));
+                first = end;
             }
-            vertices
-                .try_reserve(quad.len())
-                .map_err(|_| CompositionError::InvalidExtent)?;
-            bindings
-                .try_reserve(1)
-                .map_err(|_| CompositionError::InvalidExtent)?;
-            let straight = f32::from(u8::from(layer.surface.alpha_mode == AlphaMode::Straight));
-            vertices.extend(quad.into_iter().map(|[x, y, u, v]| [x, y, u, v, straight]));
-            bindings.push((first..end, layer.surface.binding.clone()));
-            first = end;
         }
-        let vertices = (!vertices.is_empty()).then(|| {
-            self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
-                label: Some("yarugc retained placement"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
+        let buffers = (!vertices.is_empty()).then(|| {
+            let buffer = |label, contents| {
+                self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents,
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            };
+            (
+                buffer("yarugc coverage vertices", bytemuck::cast_slice(&vertices)),
+                buffer(
+                    "yarugc layer sampling transforms",
+                    bytemuck::cast_slice(&transforms),
+                ),
+            )
         });
         Ok(Composition {
             device: self.device.clone(),
-            vertices,
+            buffers,
             bindings,
         })
     }
@@ -315,15 +379,34 @@ impl Compositor {
         if self.device != composition.device {
             return Err(CompositionError::DifferentDevice);
         }
-        let Some(vertices) = &composition.vertices else {
+        let Some((vertices, transforms)) = &composition.buffers else {
             return Ok(());
         };
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, vertices.slice(..));
-        for (range, binding) in &composition.bindings {
+        pass.set_vertex_buffer(1, transforms.slice(..));
+        for (instance, (range, binding)) in (0_u32..).zip(&composition.bindings) {
             pass.set_bind_group(0, binding, &[]);
-            pass.draw(range.clone(), 0..1);
+            pass.draw(range.clone(), instance..instance + 1);
         }
         Ok(())
     }
+}
+
+// Evaluate sampling coordinates from the original layer transform rather than
+// interpolating UVs across rasterizer-quantized coverage triangles. Different
+// triangulations of the same surface must sample the same physical pixel.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "The GPU evaluates the inverse affine transform in f32."
+)]
+fn sample_transform(layer: &Layer<'_>) -> Option<[f32; 7]> {
+    let inverse = layer.placement.transform().inverse();
+    let [xx, yx, xy, yy, tx, ty] = inverse.as_coeffs().map(|value| value as f32);
+    let straight = f32::from(u8::from(layer.surface.alpha_mode == AlphaMode::Straight));
+    let values = [xx, xy, tx, yx, yy, ty, straight];
+    values
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(values)
 }

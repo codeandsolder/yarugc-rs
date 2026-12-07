@@ -36,6 +36,17 @@ fn cached_window_and_dynamic_layer_on_host_device() -> host_contract::TestResult
     pollster::block_on(host_contract::exercise(&adapter, &device, &queue))
 }
 
+#[test]
+#[ignore = "requires a working wgpu adapter"]
+fn sparse_composition_matches_full_sampling_and_blending() -> host_contract::TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    pollster::block_on(host_contract::exercise_sparse_composition(&device, &queue))
+}
+
 #[cfg(feature = "readouts")]
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]

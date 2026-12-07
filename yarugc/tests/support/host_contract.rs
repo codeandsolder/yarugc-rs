@@ -141,6 +141,118 @@ pub(super) fn draw_over_host_scene(
     Ok(())
 }
 
+fn coverage_pixels(
+    alpha: AlphaMode,
+    extent: [u32; 2],
+    bounds: &[yarugc_ui_core::kurbo::Rect],
+) -> TestResult<Vec<u8>> {
+    let mut pixels = Vec::new();
+    for y in 0..extent[1] {
+        for x in 0..extent[0] {
+            let covered = bounds
+                .iter()
+                .any(|r| r.contains((f64::from(x) + 0.5, f64::from(y) + 0.5)));
+            let pixel = if covered {
+                let opacity = u8::try_from(80 + (x + y) % 128)?;
+                if alpha == AlphaMode::Straight {
+                    [255, 0, 120, opacity]
+                } else {
+                    [opacity, 0, opacity / 2, opacity]
+                }
+            } else if alpha == AlphaMode::Straight {
+                // Transparent straight RGB is intentionally nonzero.
+                [0, 255, 0, 0]
+            } else {
+                [0; 4]
+            };
+            pixels.extend(pixel);
+        }
+    }
+    Ok(pixels)
+}
+
+pub(super) fn exercise_sparse_composition<'a>(
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+) -> LocalFuture<'a> {
+    use yarugc::Placement;
+    use yarugc_ui_core::kurbo::{Affine, Rect};
+    Box::pin(async move {
+        let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+        let extent = [128, 64];
+        let texture_extent = [64, 32];
+        let target = compositor
+            .create_surface(extent, AlphaMode::Premultiplied)
+            .ok_or("coverage test target")?;
+        let bounds = [
+            Rect::new(4.0, 3.0, 15.0, 12.0),
+            Rect::new(11.0, 8.0, 23.0, 17.0),
+            Rect::new(51.0, 25.0, 64.0, 32.0),
+        ];
+        for alpha in [AlphaMode::Straight, AlphaMode::Premultiplied] {
+            let full = compositor
+                .create_surface(texture_extent, alpha)
+                .ok_or("full coverage")?;
+            let sparse = compositor
+                .create_surface_with_content_bounds(texture_extent, alpha, bounds)
+                .ok_or("sparse coverage")?;
+            let pixels = coverage_pixels(alpha, texture_extent, &bounds)?;
+            for surface in [&full, &sparse] {
+                queue.upload_texture(
+                    surface.texture().as_image_copy(),
+                    &pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(texture_extent[0] * 4),
+                        rows_per_image: Some(texture_extent[1]),
+                    },
+                    surface.texture().size(),
+                )?;
+            }
+            for transform in [
+                Affine::new([64.0, 0.0, 0.0, 32.0, 10.25, 5.75]),
+                Affine::new([90.0, 9.0, 16.0, 37.0, 8.25, 4.5]),
+                Affine::translate((85.25, 4.75))
+                    * Affine::rotate(0.35)
+                    * Affine::scale_non_uniform(-80.0, 50.0),
+                Affine::new([35.0, 0.0, 0.0, 19.0, -5.0, -4.0]),
+            ] {
+                let placement =
+                    Placement::from_transform(transform).clipped(Rect::new(4.0, 2.0, 119.0, 60.0));
+                let prepare = |surface| {
+                    compositor.prepare(
+                        extent,
+                        &[Layer {
+                            surface,
+                            placement: placement.clone(),
+                        }],
+                    )
+                };
+                let expected =
+                    read_composition(device, queue, &compositor, &prepare(&full)?, &target).await?;
+                let actual =
+                    read_composition(device, queue, &compositor, &prepare(&sparse)?, &target)
+                        .await?;
+                if !expected.as_chunks::<4>().0.iter().any(|p| p[0] > 0) {
+                    return Err(format!(
+                        "coverage fixture has no nontransparent content for {alpha:?} {transform:?}"
+                    )
+                    .into());
+                }
+                if let Some((index, (a, b))) = actual
+                    .iter()
+                    .zip(&expected)
+                    .enumerate()
+                    .find(|(_, (a, b))| a.abs_diff(**b) > 2)
+                {
+                    return Err(format!("coverage changed pixel {} channel {} ({a} vs {b}) for {alpha:?} {transform:?}", index / 4, index % 4).into());
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 fn assert_pixel(bytes: &[u8], x: u32, y: u32, expected: [u8; 4]) {
     let offset = ((y * EXTENT[0] + x) * 4) as usize;
     let actual = &bytes[offset..offset + 4];
