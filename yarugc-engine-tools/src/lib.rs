@@ -7,7 +7,7 @@
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
 use std::{error::Error, io};
-use yarugc_engine::readback::RecordedReadback;
+use yarugc_engine::{gpu_work::Submission, readback::RecordedReadback};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -19,10 +19,11 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     encoder: wgpu::CommandEncoder,
+    submission: Submission,
     first: RecordedReadback<A>,
     second: RecordedReadback<B>,
 ) -> Result<(Vec<A>, Vec<B>)> {
-    queue.submit([encoder.finish()]);
+    let _ = submission.submit(queue, encoder);
     let mut first = first.begin();
     let mut second = second.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;

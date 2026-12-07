@@ -122,8 +122,14 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     solver.encode(&mut encoder);
     let output = solver.snapshot_states(device, &mut encoder);
     let impacts = solver.snapshot(device, &mut encoder);
-    let (output, impacts) =
-        yarugc_engine_tools::read_pair(device, queue, encoder, output, impacts)?;
+    let (output, impacts) = yarugc_engine_tools::read_pair(
+        device,
+        queue,
+        encoder,
+        yarugc_engine::gpu_work::Submission::default(),
+        output,
+        impacts,
+    )?;
     validate(&states, &output, &impacts);
     Ok(())
 }

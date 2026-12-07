@@ -9,6 +9,7 @@ use std::{
 };
 use yarugc_engine::{
     device::{AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance},
+    gpu_work::Submission,
     terrain::physics::{PresentationHistory, RigidBody},
     timing::TimestampRing,
 };
@@ -50,10 +51,15 @@ impl Workload {
         })
     }
 
-    fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, compact: bool) {
+    fn encode(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
+        compact: bool,
+    ) -> Result<()> {
         for _ in 0..REPEATS {
             if compact {
-                self.history.capture(encoder);
+                self.history.capture(encoder, submission)?;
             } else {
                 encoder.copy_buffer_to_buffer(
                     &self.source,
@@ -65,6 +71,7 @@ impl Workload {
                 self.next ^= 1;
             }
         }
+        Ok(())
     }
 }
 
@@ -76,11 +83,12 @@ fn measure(
 ) -> Result<()> {
     let mut workload = Workload::new(device, bodies)?;
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let submission = Submission::default();
     // Materialize the source and both destinations, including lazy GPU zero
     // initialization, outside the measured region.
-    workload.encode(&mut encoder, false);
-    workload.encode(&mut encoder, true);
-    queue.submit([encoder.finish()]);
+    workload.encode(&mut encoder, &submission, false)?;
+    workload.encode(&mut encoder, &submission, true)?;
+    let _ = submission.submit(queue, encoder);
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let mut ring = TimestampRing::new(device, queue, 1, 2, "presentation capture benchmark")?;
     let mut samples: [Vec<f64>; 2] = std::array::from_fn(|_| Vec::with_capacity(ROUNDS));
@@ -89,14 +97,15 @@ fn measure(
             .reserve(round)
             .ok_or_else(|| io::Error::other("benchmark ring full"))?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let submission = Submission::default();
         for index in [round % 2, 1 - round % 2] {
             let query = token.query_base() + u32::try_from(index)? * 2;
             encoder.write_timestamp(ring.query_set(), query);
-            workload.encode(&mut encoder, index == 1);
+            workload.encode(&mut encoder, &submission, index == 1)?;
             encoder.write_timestamp(ring.query_set(), query + 1);
         }
         ring.resolve(&mut encoder, &mut token)?;
-        queue.submit([encoder.finish()]);
+        let _ = submission.submit(queue, encoder);
         ring.submitted(token)?;
         ring.finish(device, |sample| {
             for (output, elapsed) in samples.iter_mut().zip(sample.milliseconds) {

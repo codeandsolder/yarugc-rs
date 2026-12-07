@@ -5,6 +5,7 @@ use super::{
     CONFIG, Collider, PhysicsConfig, PhysicsGpu, Result, RigidBody, StepBatch, TerrainGpu, body,
     encoder, io,
 };
+use yarugc_engine::gpu_work::Submission;
 use yarugc_engine::terrain::physics::{
     ArticulationLayout, Island, Joint, JointDrive, JointFrame, JointKind,
 };
@@ -26,9 +27,11 @@ fn read_state(
     steps: u32,
 ) -> Result<Vec<RigidBody>> {
     let mut commands = encoder(device);
+    let submission = Submission::default();
     physics.encode(
         device,
         &mut commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick: first,
@@ -37,7 +40,7 @@ fn read_state(
         },
     )?;
     let snapshot = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(pending
@@ -102,15 +105,16 @@ fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
     )?;
     let _ = read_state(device, queue, &mut physics, terrain, 0, 1024)?;
     let mut commands = encoder(device);
+    let submission = Submission::default();
     let batch = StepBatch {
         start_tick: 1024,
         steps: 416,
         hz: HZ,
     };
-    let contacts = physics.encode_contacts(device, &mut commands, terrain, batch)?;
+    let contacts = physics.encode_contacts(device, &mut commands, &submission, terrain, batch)?;
     let snapshot = physics.snapshot(device, &mut commands);
     let (states, events) =
-        yarugc_engine_tools::read_pair(device, queue, commands, snapshot, contacts)?;
+        yarugc_engine_tools::read_pair(device, queue, commands, submission, snapshot, contacts)?;
     let compression = 1.0 + states[1].position[2] - states[0].position[2];
     let force = events
         .last()
@@ -264,9 +268,11 @@ fn reverse_hinge(
 ) -> Result<()> {
     let angle = |state: RigidBody| 2.0 * state.rotation[0].atan2(state.rotation[3]);
     let mut commands = encoder(device);
+    let submission = Submission::default();
     physics.encode_joint_drive(
         device,
         &mut commands,
+        &submission,
         0,
         JointDrive {
             target_velocity: -1.0,
@@ -276,6 +282,7 @@ fn reverse_hinge(
     physics.encode(
         device,
         &mut commands,
+        &submission,
         terrain,
         StepBatch {
             start_tick: 240,
@@ -284,7 +291,7 @@ fn reverse_hinge(
         },
     )?;
     let snapshot = physics.snapshot(device, &mut commands);
-    queue.submit([commands.finish()]);
+    let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let states = pending

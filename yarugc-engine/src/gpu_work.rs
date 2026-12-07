@@ -154,6 +154,53 @@ impl Drop for Submission {
     }
 }
 
+/// CPU metadata for GPU-only writes whose previous contents survive abandonment.
+///
+/// Multiple changes can share a recording. The submitted baseline advances
+/// only when its recording has actually entered the queue. Unlike a resource
+/// modified by immediate queue writes, a discarded encoder needs no repair.
+#[derive(Debug)]
+pub(crate) struct RecordedValue<T> {
+    baseline: T,
+    pending: Option<(SubmissionStamp, T)>,
+}
+
+impl<T: Copy> RecordedValue<T> {
+    pub(crate) const fn new(value: T) -> Self {
+        Self {
+            baseline: value,
+            pending: None,
+        }
+    }
+
+    pub(crate) fn submitted(&self) -> T {
+        self.pending
+            .as_ref()
+            .filter(|(stamp, _)| stamp.is_submitted())
+            .map_or(self.baseline, |(_, value)| *value)
+    }
+
+    pub(crate) fn available(&self, submission: &Submission) -> std::io::Result<T> {
+        let Some((stamp, value)) = &self.pending else {
+            return Ok(self.baseline);
+        };
+        match stamp.state() {
+            SubmissionState::Submitted => Ok(*value),
+            SubmissionState::Recording if Arc::ptr_eq(&stamp.0, &submission.stamp.0) => Ok(*value),
+            SubmissionState::Recording => Err(std::io::Error::other(
+                "metadata belongs to another recording",
+            )),
+            SubmissionState::Abandoned => Ok(self.baseline),
+        }
+    }
+
+    // Call after validating availability and successfully encoding the write.
+    pub(crate) fn record(&mut self, submission: &Submission, value: T) {
+        self.baseline = self.submitted();
+        self.pending = Some((submission.stamp(), value));
+    }
+}
+
 /// Completion of an ordered GPU submission, without a host-side wait.
 #[derive(Clone, Debug)]
 pub struct GpuReceipt {
@@ -352,6 +399,31 @@ mod tests {
         drop(first);
         assert_eq!(pending.state(), SubmissionState::Abandoned);
         assert_eq!(published.state(), SubmissionState::Submitted);
+    }
+
+    #[test]
+    fn recorded_value_rolls_back_only_discarded_writes() -> std::io::Result<()> {
+        let mut value = RecordedValue::new(0);
+        let first = Submission::default();
+        value.record(&first, 1);
+        assert_eq!(value.available(&first)?, 1);
+        assert_eq!(value.submitted(), 0);
+        let other = Submission::default();
+        assert!(value.available(&other).is_err());
+        value.record(&first, 2);
+        first.submitted();
+        assert_eq!(value.submitted(), 2);
+        assert_eq!(value.available(&other)?, 2);
+        value.record(&other, 3);
+        value.record(&other, 4);
+        drop(other);
+        let retry = Submission::default();
+        assert_eq!(value.submitted(), 2);
+        assert_eq!(value.available(&retry)?, 2);
+        value.record(&retry, 5);
+        retry.submitted();
+        assert_eq!(value.submitted(), 5);
+        Ok(())
     }
 
     #[test]

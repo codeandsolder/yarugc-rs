@@ -12,7 +12,10 @@ pub use contact_grid::{ContactGrid, PinnedGrid};
 mod body_pairs;
 mod static_scene;
 use super::{GridProjection, Kernel, TerrainRequest, invalid, storage};
-use crate::readback::RecordedReadback;
+use crate::{
+    gpu_work::{RecordedValue, Submission},
+    readback::RecordedReadback,
+};
 pub use articulation::{
     ARTICULATION_WGSL, ArticulationLayout, Island, Joint, JointDrive, JointFrame, JointKind,
 };
@@ -320,7 +323,7 @@ pub struct PhysicsGpu {
     terrain: wgpu::Buffer,
     request: TerrainRequest,
     params: StepConfig,
-    submitted: u64,
+    clock: RecordedValue<u64>,
     hz: u32,
 }
 
@@ -423,7 +426,7 @@ impl PhysicsGpu {
             terrain: terrain.samples().clone(),
             request,
             params,
-            submitted: config.initial_tick,
+            clock: RecordedValue::new(config.initial_tick),
             hz: config.hz,
         })
     }
@@ -461,13 +464,17 @@ impl PhysicsGpu {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         index: usize,
         drive: JointDrive,
     ) -> io::Result<()> {
+        let tick = self.clock.available(submission)?;
         self.articulation
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| invalid("independent physics has no joints"))?
-            .drive(device, encoder, index, drive)
+            .drive(device, encoder, index, drive)?;
+        self.clock.record(submission, tick);
+        Ok(())
     }
 
     /// Geometry used by both the solver and its terrain draw.
@@ -533,10 +540,27 @@ impl PhysicsGpu {
         Ok(())
     }
 
+    /// Last physics tick scheduled by commands actually submitted to the queue.
+    ///
+    /// This is not a GPU completion fence or a stopped body's completed time.
+    #[must_use = "Plan the next batch from the actual submitted tick"]
+    pub fn submitted_tick(&self) -> u64 {
+        self.clock.submitted()
+    }
+
+    /// End tick visible to subsequent commands in this recording.
+    ///
+    /// # Errors
+    /// Rejects a different still-recording batch for the same physics state.
+    pub fn recording_tick(&self, submission: &Submission) -> io::Result<u64> {
+        self.clock.available(submission)
+    }
+
     /// Encode a fixed-step batch without synchronizing with the host.
     ///
     /// The pinned terrain address must still occupy its slot. Submit command
-    /// encoders in the order they were recorded; do not reuse the pinned slot
+    /// encoders in the order they were recorded; discarded batches do not advance
+    /// the submitted clock. Do not reuse the pinned slot
     /// while a physics batch using it is in flight.
     ///
     /// # Errors
@@ -545,10 +569,11 @@ impl PhysicsGpu {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
     ) -> io::Result<()> {
-        self.encode_batch(device, encoder, terrain, batch, None)
+        self.encode_batch(device, encoder, submission, terrain, batch, None)
     }
 
     /// Number of collider entries per body per integrated tick in the
@@ -570,6 +595,7 @@ impl PhysicsGpu {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
     ) -> io::Result<RecordedReadback<ContactEvent>> {
@@ -595,7 +621,7 @@ impl PhysicsGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        self.encode_batch(device, encoder, terrain, batch, Some(&contacts))?;
+        self.encode_batch(device, encoder, submission, terrain, batch, Some(&contacts))?;
         Ok(RecordedReadback::copy(device, encoder, &contacts, 0, size))
     }
 
@@ -603,6 +629,7 @@ impl PhysicsGpu {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         terrain: &(impl ContactGrid + ?Sized),
         batch: StepBatch,
         contacts: Option<&wgpu::Buffer>,
@@ -610,7 +637,7 @@ impl PhysicsGpu {
         if terrain.samples() != &self.terrain
             || terrain.grid_request(self.request.slot) != Some(self.request)
             || batch.hz != self.hz
-            || batch.start_tick != self.submitted
+            || batch.start_tick != self.clock.available(submission)?
             || !(1..=1024).contains(&batch.steps)
         {
             return Err(invalid("invalid physics batch or stale terrain slot"));
@@ -673,7 +700,7 @@ impl PhysicsGpu {
         } else {
             kernel.dispatch(encoder, "advance fixed physics ticks", &bind, groups);
         }
-        self.submitted = end;
+        self.clock.record(submission, end);
         Ok(())
     }
 

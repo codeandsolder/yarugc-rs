@@ -3,8 +3,11 @@
 
 //! GPU-only, independently timestamped presentation poses.
 use super::{PhysicsGpu, RigidBody};
-use crate::readback::RecordedReadback;
 use crate::terrain::{Kernel, invalid};
+use crate::{
+    gpu_work::{RecordedValue, Submission},
+    readback::RecordedReadback,
+};
 use std::io;
 use wgpu::util::DeviceExt;
 
@@ -61,8 +64,7 @@ pub struct PresentationHistory {
     states: [wgpu::Buffer; 2],
     poses: wgpu::Buffer,
     count: u32,
-    current: Option<usize>,
-    previous: Option<usize>,
+    history: RecordedValue<Option<[usize; 2]>>,
 }
 
 impl PresentationHistory {
@@ -158,8 +160,7 @@ impl PresentationHistory {
             states,
             poses,
             count,
-            current: None,
-            previous: None,
+            history: RecordedValue::new(None),
         })
     }
 
@@ -167,16 +168,25 @@ impl PresentationHistory {
     ///
     /// Gather only the presentation fields into an immutable GPU snapshot.
     /// The actual per-body completed time is retained, including stopped bodies.
-    pub fn capture(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let index = self.current.map_or(0, |current| 1 - current);
+    ///
+    /// # Errors
+    /// Rejects a different still-recording capture of the same history.
+    pub fn capture(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
+    ) -> io::Result<()> {
+        let current = self.history.available(submission)?.map(|pair| pair[1]);
+        let index = current.map_or(0, |current| 1 - current);
         self.capture_pipeline.dispatch(
             encoder,
             "capture compact presentation state",
             &self.capture_bindings[index],
             [self.count.div_ceil(64), 1, 1],
         );
-        self.previous = self.current.or(Some(index));
-        self.current = Some(index);
+        self.history
+            .record(submission, Some([current.unwrap_or(index), index]));
+        Ok(())
     }
 
     /// Compute poses at a requested timestamp, clamped to available states.
@@ -190,16 +200,15 @@ impl PresentationHistory {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         time: PresentationTime,
     ) -> io::Result<()> {
         if !(0.0..1.0).contains(&time.fraction) {
             return Err(invalid("invalid fractional presentation tick"));
         }
-        let previous = self
-            .previous
-            .ok_or_else(|| invalid("no presentation history"))?;
-        let current = self
-            .current
+        let [previous, current] = self
+            .history
+            .available(submission)?
             .ok_or_else(|| invalid("no presentation history"))?;
         let [lo0, lo1, lo2, lo3, hi0, hi1, hi2, hi3] = time.tick.to_le_bytes();
         let query = Query {
