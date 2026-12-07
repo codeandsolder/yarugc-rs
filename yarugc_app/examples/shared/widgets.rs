@@ -19,7 +19,7 @@ const SPACER_WIDTH: Length = yarugc_widgets::layout::length!(10.);
 
 /// The state of the entire application.
 ///
-/// This is owned by NativeApp, used to construct the view tree, and updated by event handlers.
+/// This is owned by `NativeApp`, used to construct the view tree, and updated by event handlers.
 struct WidgetGallery {
     tab: GalleryTab,
     progress: Option<f64>,

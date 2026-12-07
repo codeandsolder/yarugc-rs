@@ -40,7 +40,7 @@ fn app_logic(data: &mut i32) -> impl WidgetView<i32> + use<> {
     .main_axis_alignment(MainAxisAlignment::Center)
 }
 
-/// An application not managed by NativeApp, but which wishes to embed Xilem.
+/// An application not managed by `NativeApp`, but which wishes to embed the retained UI.
 struct ExternalApp {
     native_app_state: yarugc_winit::app::NativeAppState,
     app_driver: Box<dyn AppDriver>,

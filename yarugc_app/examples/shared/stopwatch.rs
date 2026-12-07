@@ -35,7 +35,7 @@ const STOPWATCH_SVG: &str = r#"
 
 /// The state of the entire application.
 ///
-/// This is owned by NativeApp, used to construct the view tree, and updated by event handlers.
+/// This is owned by `NativeApp`, used to construct the view tree, and updated by event handlers.
 struct Stopwatch {
     active: bool,
     /// The duration to add to the duration since the last instant.

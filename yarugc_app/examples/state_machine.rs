@@ -12,7 +12,7 @@ use yarugc_widgets::layout::AsUnit;
 
 /// The state of the entire application.
 ///
-/// This is owned by NativeApp, used to construct the view tree, and updated by event handlers.
+/// This is owned by `NativeApp`, used to construct the view tree, and updated by event handlers.
 struct StateMachine {
     state: IsEven,
     /// The history of which transitions were taken in this run.
