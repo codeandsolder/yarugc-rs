@@ -81,6 +81,22 @@ impl SubmissionStamp {
             _ => SubmissionState::Recording,
         }
     }
+
+    /// Whether this recording has entered its ordered GPU queue.
+    #[must_use = "Only submitted contents are reusable by a later recording"]
+    pub fn is_submitted(&self) -> bool {
+        self.state() == SubmissionState::Submitted
+    }
+
+    /// Whether the resource is available in this particular recording.
+    #[must_use = "Reject dependencies on unrelated or abandoned recordings"]
+    pub fn available_in(&self, submission: &Submission) -> bool {
+        match self.state() {
+            SubmissionState::Submitted => true,
+            SubmissionState::Recording => Arc::ptr_eq(&self.0, &submission.stamp.0),
+            SubmissionState::Abandoned => false,
+        }
+    }
 }
 
 /// Single owner of a command recording's publication state.
@@ -107,6 +123,18 @@ impl Submission {
     #[must_use = "Track the producing command recording"]
     pub fn stamp(&self) -> SubmissionStamp {
         self.stamp.clone()
+    }
+
+    /// Submit the associated encoder and publish its recording identity.
+    #[must_use = "Use the submission index for an explicit wait, or discard it for ordered asynchronous work"]
+    pub fn submit(
+        self,
+        queue: &wgpu::Queue,
+        encoder: wgpu::CommandEncoder,
+    ) -> wgpu::SubmissionIndex {
+        let index = queue.submit([encoder.finish()]);
+        self.submitted();
+        index
     }
 
     /// Publish this recording after submitting its associated encoder.
@@ -286,7 +314,7 @@ impl GpuWorkLane {
         gpu: GpuContext<'_>,
         budget: WorkBudget,
         keep: impl Send + 'static,
-        encode: impl FnOnce(&mut wgpu::CommandEncoder) -> Result<T>,
+        encode: impl FnOnce(&mut wgpu::CommandEncoder, &Submission) -> Result<T>,
     ) -> Result<Option<(T, GpuReceipt)>> {
         let started = Instant::now();
         if !self.allows(budget, started) {
@@ -297,8 +325,9 @@ impl GpuWorkLane {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("bounded optional GPU work"),
             });
-        let value = encode(&mut encoder)?;
-        gpu.queue.submit([encoder.finish()]);
+        let submission = Submission::default();
+        let value = encode(&mut encoder, &submission)?;
+        let _ = submission.submit(gpu.queue, encoder);
         let receipt = GpuReceipt::after(gpu.queue, started, keep);
         self.optional = Some(Flight {
             class: budget.class,

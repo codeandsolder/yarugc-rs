@@ -7,7 +7,7 @@ use super::slots::{CopyStats, SlotCut, SlotPayload, SlotPlan, UploadMode, Upload
 use crate::{
     buffer::changed_upload_span,
     geometry::position::{SplitPosition, TexturePhase},
-    gpu_work::GpuContext,
+    gpu_work::{GpuContext, Submission},
 };
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
@@ -371,6 +371,10 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         self.layout
     }
 
+    pub(super) fn record_sources(&mut self, submission: &Submission) {
+        self.sources.record(submission);
+    }
+
     /// Reset source ownership on a change of authoritative source.
     pub fn clear_sources(&mut self) {
         self.sources.clear();
@@ -483,6 +487,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
         &self,
         gpu: GpuContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         anchor_layout: &wgpu::BindGroupLayout,
         inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
     ) -> Result<(Self, UploadStats)> {
@@ -491,6 +496,7 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
             self.fork_plan(gpu.device, encoder, anchor_layout, &plan, &HashSet::new())?;
         let mut stats = next.upload_packed(gpu.queue, plan)?;
         stats.copies = copies;
+        next.record_sources(submission);
         Ok((next, stats))
     }
 

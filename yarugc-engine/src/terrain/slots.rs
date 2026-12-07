@@ -3,7 +3,10 @@
 
 //! Shared resident terrain payloads and exact local dependency snapshots.
 
-use crate::buffer::changed_upload_span;
+use crate::{
+    buffer::changed_upload_span,
+    gpu_work::{Submission, SubmissionStamp, SubmissionState},
+};
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 use std::{
@@ -172,6 +175,37 @@ pub struct SlotCut<K, A> {
     stride: usize,
     revision: Arc<()>,
     resident: HashMap<u32, Resident<K, A>>,
+    recording: Option<SubmissionStamp>,
+}
+
+impl<K, A> SlotCut<K, A> {
+    /// Whether all derived slot contents have been submitted.
+    #[must_use = "Do not reuse unsubmitted cut contents in another recording"]
+    pub fn is_submitted(&self) -> bool {
+        self.recording
+            .as_ref()
+            .is_none_or(SubmissionStamp::is_submitted)
+    }
+
+    /// Whether this cut's commands were discarded.
+    #[must_use = "Rebuild an abandoned cut rather than reusing its contents"]
+    pub fn is_abandoned(&self) -> bool {
+        self.recording
+            .as_ref()
+            .is_some_and(|stamp| stamp.state() == SubmissionState::Abandoned)
+    }
+
+    /// Whether this cut may be consumed in the supplied recording.
+    #[must_use = "Keep recorded-only geometry within its producing encoder"]
+    pub fn available_in(&self, submission: &Submission) -> bool {
+        self.recording
+            .as_ref()
+            .is_none_or(|stamp| stamp.available_in(submission))
+    }
+
+    pub(super) fn record(&mut self, submission: &Submission) {
+        self.recording = Some(submission.stamp());
+    }
 }
 
 impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
@@ -198,6 +232,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
             stride,
             revision: Arc::new(()),
             resident: HashMap::new(),
+            recording: None,
         })
     }
 
@@ -206,7 +241,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.resident.is_empty()
+        self.resident.is_empty() || self.is_abandoned()
     }
 
     pub(super) fn owns(&self, plan: &SlotPlan<K, A>) -> bool {
@@ -216,6 +251,9 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
     /// Current source payload, if still resident.
     #[must_use = "Use the current physical slot owner"]
     pub fn get(&self, slot: u32) -> Option<&SlotPayload<K, A>> {
+        if self.is_abandoned() {
+            return None;
+        }
         self.resident.get(&slot).map(|entry| &entry.payload)
     }
 
@@ -223,6 +261,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
     pub fn clear(&mut self) {
         self.resident.clear();
         self.revision = Arc::new(());
+        self.recording = None;
     }
 
     /// Validate the complete cut before any GPU buffer writes.
@@ -234,6 +273,21 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
         mode: UploadMode,
     ) -> Result<SlotPlan<K, A>> {
+        self.plan_with_baseline(inputs, mode, !self.is_abandoned())
+    }
+
+    pub(super) fn plan_with_baseline(
+        &self,
+        inputs: impl IntoIterator<Item = (u32, SlotPayload<K, A>)>,
+        mode: UploadMode,
+        reuse: bool,
+    ) -> Result<SlotPlan<K, A>> {
+        ensure!(
+            self.recording
+                .as_ref()
+                .is_none_or(|stamp| stamp.state() != SubmissionState::Recording),
+            "previous terrain cut is still recording"
+        );
         let mut uploads = Vec::new();
         let mut geometry = HashSet::new();
         let mut seen = HashSet::new();
@@ -248,7 +302,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
             );
             let old = self
                 .get(slot)
-                .filter(|old| old.identity == payload.identity);
+                .filter(|old| reuse && old.identity == payload.identity);
             let vertices = if let Some(old) = old {
                 if Arc::ptr_eq(&old.bytes, &payload.bytes) {
                     None
@@ -362,6 +416,7 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
         }
         self.resident = next;
         self.revision = Arc::new(());
+        self.recording = None;
     }
 
     /// Capture the exact versions of a nonempty local dependency set.
@@ -369,6 +424,10 @@ impl<K: Copy + Eq, A: Pod + Copy> SlotCut<K, A> {
     /// # Errors
     /// Rejects empty or nonresident dependencies.
     pub fn capture(&self, slots: impl IntoIterator<Item = u32>) -> Result<SlotSnapshot> {
+        ensure!(
+            self.is_submitted(),
+            "terrain snapshot requires submitted contents"
+        );
         let versions = slots
             .into_iter()
             .map(|slot| {
@@ -395,6 +454,16 @@ impl SlotSnapshot {
     /// Whether all captured slot versions still match this cut.
     #[must_use = "Reject stale local dependencies before publishing"]
     pub fn matches<K, A>(&self, cut: &SlotCut<K, A>) -> bool {
+        cut.is_submitted() && self.matches_versions(cut)
+    }
+
+    /// Whether captured versions remain available within this recording.
+    #[must_use = "Retain only available local dependencies"]
+    pub fn matches_in<K, A>(&self, cut: &SlotCut<K, A>, submission: &Submission) -> bool {
+        cut.available_in(submission) && self.matches_versions(cut)
+    }
+
+    fn matches_versions<K, A>(&self, cut: &SlotCut<K, A>) -> bool {
         self.versions.iter().all(|(slot, version)| {
             cut.resident
                 .get(slot)

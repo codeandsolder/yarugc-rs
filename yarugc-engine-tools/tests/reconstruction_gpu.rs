@@ -9,7 +9,7 @@ use yarugc_engine::graphics::{
     SceneTarget, TemporalTuning,
 };
 
-use yarugc_engine::scene::SceneConfig;
+use yarugc_engine::{gpu_work::Submission, scene::SceneConfig};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -51,9 +51,10 @@ fn frame(
             ..Default::default()
         });
     }
-    reconstruction.encode(queue, &mut encoder);
+    let submission = Submission::default();
+    reconstruction.encode(queue, &mut encoder, &submission)?;
     let output = reconstruction.output_texture();
-    let bytes = readback(device, queue, encoder, output, 8)?;
+    let bytes = readback(device, queue, encoder, submission, output, 8)?;
     let (pixels, remainder) = bytes.as_chunks::<8>();
     if !remainder.is_empty() {
         return Err("incomplete RGBA16Float pixel".into());
@@ -68,6 +69,7 @@ fn readback(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     mut encoder: wgpu::CommandEncoder,
+    submission: Submission,
     output: &wgpu::Texture,
     bytes_per_pixel: u32,
 ) -> TestResult<Vec<u8>> {
@@ -90,7 +92,7 @@ fn readback(
         },
         output.size(),
     );
-    queue.submit([encoder.finish()]);
+    let _ = submission.submit(queue, encoder);
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -208,6 +210,75 @@ fn reconstruction_resolves_and_rejects_stale_history() -> TestResult {
             [0.0, 0.0, 1.0, 1.0]
         )?,
         [0x3c00; 9]
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn discarded_temporal_recording_resets_history_and_jitter() -> TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    let create = || {
+        FrameReconstruction::new(
+            &device,
+            [3, 3],
+            GraphicsSettings {
+                reconstruction: Reconstruction::TemporalAa,
+                ..Default::default()
+            },
+            TemporalTuning {
+                history_weight: 1.,
+                ..Default::default()
+            },
+        )
+    };
+    let mut temporal = create()?;
+    let mut fresh = create()?;
+    let first_jitter = temporal.jitter_pixels();
+    let red = [0x3c00, 0, 0, 0x3c00];
+    let mut current = [red; 9];
+    frame(&device, &queue, &mut temporal, &current, [0., 0., 1., 1.])?;
+    assert!(
+        temporal.history_available(),
+        "Submitted output may seed temporal history"
+    );
+    assert_ne!(
+        temporal.jitter_pixels(),
+        first_jitter,
+        "Submitted frame advances the jitter sequence"
+    );
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let publication = Submission::default();
+    temporal.encode(&queue, &mut encoder, &publication)?;
+    assert!(
+        !temporal.history_available(),
+        "Pending output cannot seed another recording"
+    );
+    assert!(
+        temporal.encode(&queue, &mut encoder, &publication).is_err(),
+        "Reject overlapping resolves"
+    );
+    drop(encoder);
+    drop(publication);
+    assert!(
+        !temporal.history_available(),
+        "Abandoned output cannot seed history"
+    );
+    assert_eq!(
+        temporal.jitter_pixels(),
+        first_jitter,
+        "Discard resets raster jitter before next draw"
+    );
+    current[4] = [0, 0, 0, 0x3c00];
+    let recovered = frame(&device, &queue, &mut temporal, &current, [0., 0., 1., 1.])?;
+    let baseline = frame(&device, &queue, &mut fresh, &current, [0., 0., 1., 1.])?;
+    assert_eq!(
+        recovered, baseline,
+        "Recovery equals a fresh reconstruction, including spatial jitter"
     );
     Ok(())
 }
@@ -335,7 +406,7 @@ fn verify_depth_reprojection(
                 history_valid: 1.,
             },
         );
-        let bytes = readback(&device, &queue, encoder, &output, 16)?;
+        let bytes = readback(&device, &queue, encoder, Submission::default(), &output, 16)?;
         let (words, remainder) = bytes.as_chunks::<4>();
         if !remainder.is_empty() {
             return Err("incomplete reprojection word".into());
@@ -415,11 +486,13 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     assert!(scene.attachments().readable_depth().is_none());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     drop(scene.begin_with_motion(&mut encoder, None)?);
-    scene.encode(&queue, &mut encoder);
+    let submission = Submission::default();
+    scene.encode(&queue, &mut encoder, &submission)?;
     let bytes = readback(
         &device,
         &queue,
         encoder,
+        submission,
         scene.reconstruction().output_texture(),
         4,
     )?;
@@ -442,11 +515,13 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     assert!(temporal.attachments().readable_depth().is_some());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     drop(temporal.begin_with_motion(&mut encoder, None)?);
-    temporal.encode(&queue, &mut encoder);
+    let submission = Submission::default();
+    temporal.encode(&queue, &mut encoder, &submission)?;
     let bytes = readback(
         &device,
         &queue,
         encoder,
+        submission,
         temporal.reconstruction().output_texture(),
         4,
     )?;

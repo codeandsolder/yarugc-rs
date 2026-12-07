@@ -10,7 +10,11 @@ use super::{
     slots::{SlotPayload, SlotPlan, UploadMode, UploadStats},
     storage_chunks,
 };
-use crate::{geometry::SurfaceVertex, gpu_work::GpuContext, kernel::Kernel};
+use crate::{
+    geometry::SurfaceVertex,
+    gpu_work::{GpuContext, Submission, SubmissionStamp, SubmissionState},
+    kernel::Kernel,
+};
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use i_love_proland::terrain::Region;
@@ -161,6 +165,7 @@ pub struct RegionalSurface {
     weld: Kernel,
     cut: CutCache,
     revision: Option<Arc<()>>,
+    recording: Option<SubmissionStamp>,
     layout: PatchLayout,
     config: RegionalConfig,
 }
@@ -262,6 +267,7 @@ impl RegionalSurface {
             ),
             cut: CutCache::new(config.grid),
             revision: None,
+            recording: None,
         })
     }
 
@@ -293,13 +299,24 @@ impl RegionalSurface {
             "regional source does not match patch grid"
         );
         ensure!(
-            self.revision.as_ref().map_or_else(
-                || arena.sources().is_empty(),
-                |revision| Arc::ptr_eq(revision, arena.sources().revision())
-            ),
+            self.recording
+                .as_ref()
+                .is_none_or(|stamp| stamp.state() != SubmissionState::Recording),
+            "previous regional cut is still recording"
+        );
+        let recovering = self
+            .recording
+            .as_ref()
+            .is_some_and(|stamp| stamp.state() == SubmissionState::Abandoned);
+        ensure!(
+            recovering
+                || self.revision.as_ref().map_or_else(
+                    || arena.sources().is_empty(),
+                    |revision| Arc::ptr_eq(revision, arena.sources().revision())
+                ),
             "regional evaluator does not own this arena revision"
         );
-        let plan = arena.sources().plan(
+        let plan = arena.sources().plan_with_baseline(
             tiles.iter().map(|tile| {
                 (
                     tile.slot,
@@ -311,6 +328,7 @@ impl RegionalSurface {
                 )
             }),
             UploadMode::RawSource,
+            !recovering && !arena.sources().is_abandoned(),
         )?;
         arena.check_mode(UploadMode::RawSource, &plan)?;
         let topology = tiles
@@ -354,11 +372,12 @@ impl RegionalSurface {
         &mut self,
         gpu: GpuContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         arena: &mut PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
     ) -> Result<RegionalUpdate> {
         let prepared = self.prepare(arena, tiles)?;
-        self.encode_prepared(gpu, encoder, arena, tiles, prepared)
+        self.encode_prepared(gpu, encoder, submission, arena, tiles, prepared)
     }
 
     /// Fork a published regional cut with the same plan used for all
@@ -370,6 +389,7 @@ impl RegionalSurface {
         &mut self,
         gpu: GpuContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         anchor_layout: &wgpu::BindGroupLayout,
         arena: &PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
@@ -388,8 +408,11 @@ impl RegionalSurface {
             &prepared.sources,
             &rewritten,
         )?;
-        let mut stats = self.encode_prepared(gpu, encoder, &mut next, tiles, prepared)?;
+        let mut stats =
+            self.encode_prepared(gpu, encoder, submission, &mut next, tiles, prepared)?;
         stats.uploads.copies = copies;
+        next.record_sources(submission);
+        self.recording = Some(submission.stamp());
         Ok((next, stats))
     }
 
@@ -397,6 +420,7 @@ impl RegionalSurface {
         &mut self,
         gpu: GpuContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         arena: &mut PatchArena<Chunk, PatchAnchor>,
         tiles: &[RegionalTile<'_>],
         prepared: PreparedCut<'_>,
@@ -424,6 +448,14 @@ impl RegionalSurface {
         )?;
         self.cut.commit(&topology);
         self.revision = Some(Arc::clone(arena.sources().revision()));
+        // A no-op cut is immediately reusable. Compute-written geometry
+        // belongs only to its producing recording until submission.
+        if dirty.stitch.is_empty() && dirty.weld.is_empty() {
+            self.recording = None;
+        } else {
+            arena.record_sources(submission);
+            self.recording = Some(submission.stamp());
+        }
         let boundary = u64::try_from(Perimeter::new(self.config.grid).len())?;
         Ok(RegionalUpdate {
             uploads,
