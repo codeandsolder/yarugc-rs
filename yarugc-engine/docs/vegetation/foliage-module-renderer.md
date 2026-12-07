@@ -1,6 +1,6 @@
 # Source-preserving procedural foliage modules
 
-Proland now accepts immutable [procedural foliage](foliage/README.md)
+YARUGC accepts immutable [procedural foliage](https://github.com/codeandsolder/i-love-proland/blob/master/README.md)
 branch and canopy module tiers as GPU-resident visual geometry, sharing the
 existing tree family compactor, indirect draws, source wind and angular
 impostor handoff. The modules are an additional *geometry source*, not a new
@@ -8,10 +8,10 @@ scatter system or an automatic replacement for the current KSP assets.
 
 ## Data contract
 
-- Lorax owns the immutable source plant, tapering stems and spatial canopy
+- Proland owns the immutable source plant, tapering stems and spatial canopy
   group membership. Create each tier using Plant::module_tier with ScreenLod.
   Original source foliage IDs are kept for later texture/coverage baking.
-- Proland procedural::compile_modules collects independently generated
+- YARUGC procedural::compile_modules collects independently generated
   source-variant forms, normalizes them to **one explicit shared source
   frame**, and pads shorter tiers with inert records. Multiple seeded forms
   can share one persistent u64 source variant ID. The dense index order is
@@ -70,7 +70,7 @@ terrain canopy handoff remain independent.
 
 ## Test with the real GPU compactor
 
-Use the existing headless Proland scene with an *optional* module pass:
+Use the existing headless engine scene with an *optional* module pass:
 
 ~~~sh
 cargo +nightly run --locked -j 2 -p yarugc-engine-tools --features vegetation-gpu --example forest_render \

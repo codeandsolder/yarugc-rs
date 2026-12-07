@@ -1,6 +1,6 @@
 # Instanced source meshes and multi-angle tree impostors
 
-The optional `gpu` feature now includes two drawing pipelines that consume
+The optional `vegetation-gpu` feature now includes two drawing pipelines that consume
 the output of `GpuCompactor`. It is a real wgpu/Vulkan render path rather than
 a CPU-side visibility simulation.
 
@@ -41,7 +41,7 @@ a CPU-side visibility simulation.
   Each material receives the count from its own compacted tier, keeping
   its source index count. One compacted index binding is shared by all materials in a tier. Vertex
   shaders dereference those frame-local u32 slots into the single original
-  candidate buffer. No copied 112-byte records are needed per bin. Call `renderer.set_camera(queue, camera)` before
+  candidate buffer. No copied 128-byte records are needed per bin. Call `renderer.set_camera(queue, camera)` before
   submission; inside the pass `renderer.draw(pass)` emits every tier's
   source materials and **one** composite 32-view impostor. One compute
   dispatch classifies all candidate objects regardless of mesh-tier or
@@ -110,11 +110,11 @@ object IDs.
 
 ```bash
 cargo +stable run --release --locked -p yarugc-engine-tools --features vegetation-gpu --example forest_render -- \
-  /home/jan/builds/i-love-proland/render/forest
-magick /home/jan/builds/i-love-proland/render/forest-scene.ppm \
-  /home/jan/builds/i-love-proland/render/forest-scene.png
-magick /home/jan/builds/i-love-proland/render/forest-atlas.ppm \
-  /home/jan/builds/i-love-proland/render/forest-atlas.png
+  /home/jan/build/yarugc-vegetation-runtime/render/forest
+magick /home/jan/build/yarugc-vegetation-runtime/render/forest-scene.ppm \
+  /home/jan/build/yarugc-vegetation-runtime/render/forest-scene.png
+magick /home/jan/build/yarugc-vegetation-runtime/render/forest-atlas.ppm \
+  /home/jan/build/yarugc-vegetation-runtime/render/forest-atlas.png
 ```
 
 The Vulkan example generates its own asymmetric broadleaf source mesh,
@@ -132,10 +132,10 @@ adding DDS or PNG dependencies to the engine-independent crate:
 
 ```bash
 magick /path/to/oakLeaves.dds -depth 8 \
-  RGBA:/home/jan/builds/i-love-proland/textured-vegetation/oak-leaves.rgba
+  RGBA:/home/jan/build/yarugc-vegetation-runtime/textured-vegetation/oak-leaves.rgba
 cargo +stable run --release --locked -p yarugc-engine-tools --features vegetation-gpu --example forest_render -- \
-  /home/jan/builds/i-love-proland/textured-vegetation/oak-source \
-  /home/jan/builds/i-love-proland/textured-vegetation/oak-leaves.rgba 1024 1024
+  /home/jan/build/yarugc-vegetation-runtime/textured-vegetation/oak-source \
+  /home/jan/build/yarugc-vegetation-runtime/textured-vegetation/oak-leaves.rgba 1024 1024
 ```
 
 This exercises **the actual source texture**, including its DXT5-derived

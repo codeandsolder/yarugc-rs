@@ -41,7 +41,7 @@ p90; if GPU timestamp queries are unsupported, the fallback uses CPU elapsed
 time including submission and waits and should **not** be compared as GPU
 timing. The executable is a geometry experiment: it currently uses procedural
 alpha card shapes rather than real leaves, PBR bark, shadowing, or volumetric
-foliage. It does not alter the live Proland renderer.
+foliage. It does not alter the live engine renderer.
 
 ## Three-tier morphology hierarchy
 

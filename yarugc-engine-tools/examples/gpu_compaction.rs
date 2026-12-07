@@ -195,7 +195,7 @@ fn gpu_parity(
     }
     // The input records are the actual render-side source data. Verify
     // those GPU bytes too, not merely the host copy used for dereferencing.
-    let source_size = u64::try_from(core::mem::size_of_val(candidates))?;
+    let source_size = u64::try_from(size_of_val(candidates))?;
     let source = if source_size == 0 {
         None
     } else {
