@@ -10,7 +10,7 @@ struct Reach {
     stage_width: vec4<f32>,// stage a/b, width a/b
     bend_valley: vec4<f32>,
 }
-struct Job { origin: vec2<u32>, spacing: u32, slot: u32 }
+struct Job { origin: vec2<u32>, spacing: u32, first_sample: u32 }
 @group(0) @binding(0) var<uniform> config: Config;
 @group(0) @binding(1) var<storage,read> controls: array<vec2<u32>>;
 @group(0) @binding(2) var<storage,read> reaches: array<Reach>;
@@ -207,7 +207,7 @@ fn generate(@builtin(global_invocation_id) id:vec3<u32>){
     if id.x>=count {return;}
     let address=job.origin+vec2<u32>(id.x%config.grid_side,id.x/config.grid_side)*job.spacing;
     let p=vec2<f32>(address)*0.0625;
-    output[job.slot*count+id.x]=evaluate(p);
+    output[job.first_sample+id.x]=evaluate(p);
 }
 
 // Planetmap's spherical grid can supply its chart-projected addresses in
