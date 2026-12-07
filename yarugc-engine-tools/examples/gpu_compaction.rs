@@ -15,6 +15,7 @@ use yarugc_engine::vegetation::gpu::{
     CandidatePatch, CompactionPipeline, GpuCompactor, GpuView, IndexedDraw, MeshLod, MeshLods,
     PackedInstance, RenderPose, VisualLod, classify_cpu,
 };
+use yarugc_engine::{buffer::DenseTransfer, gpu_work::Submission};
 
 type Expected = Vec<BTreeMap<u128, PackedInstance>>;
 
@@ -417,20 +418,32 @@ fn validate_sparse_patches(
     );
     let patch = |compactor: &mut GpuCompactor,
                  expected: &[PackedInstance],
-                 slots: &[u32]|
+                 slots: &[u32],
+                 mode: DenseTransfer|
      -> Result<(), Box<dyn Error>> {
         let records = slots
             .iter()
             .map(|&slot| Ok(CandidatePatch::new(slot, expected[usize::try_from(slot)?])))
             .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        compactor.patch_candidates(
+        let submission = Submission::default();
+        let update = compactor.update_candidates(
             queue,
             &mut encoder,
-            u32::try_from(expected.len())?,
-            &records,
+            &submission,
+            expected,
+            Some(&records),
         )?;
+        assert_eq!(
+            update.transfer, mode,
+            "Select the smallest admissible upload"
+        );
+        assert!(
+            !update.buffer.reallocated,
+            "Existing capacity must be retained"
+        );
         queue.submit(Some(encoder.finish()));
+        submission.submitted();
         let (reference, _) = reference(expected, view, compactor.mesh_lods());
         gpu_parity(device, queue, compactor, expected, view, &reference)?;
         Ok(())
@@ -438,21 +451,95 @@ fn validate_sparse_patches(
     expected[2].tint = [0.2, 0.3, 0.4, 1.0];
     expected[17].position_radius[2] += 120.0;
     expected.extend_from_slice(&candidates[37..42]);
-    patch(compactor, &expected, &[2, 17, 37, 38, 39, 40, 41])?;
+    patch(
+        compactor,
+        &expected,
+        &[2, 17, 37, 38, 39, 40, 41],
+        DenseTransfer::Sparse,
+    )?;
     expected.truncate(9);
-    patch(compactor, &expected, &[])?;
+    patch(compactor, &expected, &[], DenseTransfer::CountOnly)?;
     expected.extend_from_slice(&candidates[9..20]);
     expected[9].position_radius[1] += 9.0;
-    patch(compactor, &expected, &(9..20).collect::<Vec<_>>())?;
+    patch(
+        compactor,
+        &expected,
+        &(9..20).collect::<Vec<_>>(),
+        DenseTransfer::Span(9..20),
+    )?;
     expected.clear();
-    patch(compactor, &expected, &[])?;
+    patch(compactor, &expected, &[], DenseTransfer::CountOnly)?;
     expected.extend_from_slice(&candidates[..4]);
-    patch(compactor, &expected, &[0, 1, 2, 3])?;
+    patch(compactor, &expected, &[0, 1, 2, 3], DenseTransfer::Replace)?;
+    validate_abandoned_patch(device, queue, compactor, &mut expected, view)?;
     assert!(
         !compactor.set_candidates(queue, candidates)?,
         "Sparse-patch cleanup must restore the population without growth"
     );
     println!("GPU_SPARSE_PATCH_PARITY PASS");
+    Ok(())
+}
+
+fn validate_abandoned_patch(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    compactor: &mut GpuCompactor,
+    expected: &mut [PackedInstance],
+    view: GpuView,
+) -> Result<(), Box<dyn Error>> {
+    // At four records, changes at opposite ends favor a sparse dispatch.
+    expected[0].tint[0] = 0.125;
+    expected[3].tint[1] = 0.625;
+    let patches = [
+        CandidatePatch::new(0, expected[0]),
+        CandidatePatch::new(3, expected[3]),
+    ];
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let abandoned = Submission::default();
+    let update =
+        compactor.update_candidates(queue, &mut encoder, &abandoned, expected, Some(&patches))?;
+    assert_eq!(
+        update.transfer,
+        DenseTransfer::Sparse,
+        "Fixture must encode a scatter write"
+    );
+    assert!(
+        !compactor.candidates_reusable(),
+        "Unsubmitted patch cannot seed a later frame"
+    );
+    assert!(
+        compactor
+            .update_candidates(queue, &mut encoder, &abandoned, expected, Some(&[]))
+            .is_err(),
+        "Overlapping candidate writes must be rejected"
+    );
+    drop(encoder);
+    drop(abandoned);
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    assert!(
+        compactor.encode(queue, &mut encoder, view).is_err(),
+        "Abandoned patch must not classify stale records"
+    );
+    let retry = Submission::default();
+    // The CPU population has already adopted the new identities, so a dirty
+    // comparison now yields no records. Full recovery is still mandatory.
+    let update = compactor.update_candidates(queue, &mut encoder, &retry, expected, Some(&[]))?;
+    assert_eq!(
+        update.transfer,
+        DenseTransfer::Replace,
+        "Recover complete population after abandoned patch"
+    );
+    assert_eq!(
+        update.buffer.uploaded_bytes,
+        size_of_val(expected),
+        "Recovery must upload every resident record"
+    );
+    queue.submit([encoder.finish()]);
+    retry.submitted();
+    let (reference, _) = reference(expected, view, compactor.mesh_lods());
+    gpu_parity(device, queue, compactor, expected, view, &reference)?;
+    println!("GPU_ABANDONED_CANDIDATE_PATCH_RECOVERY PASS");
     Ok(())
 }
 
