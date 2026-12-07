@@ -10,11 +10,13 @@ use i_love_proland::terrain::TERRAIN_TICKS_PER_METRE as TICKS_PER_METRE;
 use i_love_proland::terrain::{REFINEMENT_AMPLITUDES, Region, RegionChart};
 use std::io;
 mod lattice;
+mod pages;
 mod points;
 mod projection;
 use crate::kernel::Kernel;
 use crate::readback::{PendingReadback, RecordedReadback};
 pub use lattice::TerrainGridBounds;
+use pages::GridJob;
 pub use points::TerrainPointRequest;
 pub use projection::{GRID_PROJECTION_WGSL, GridProjection};
 /// GPU patch buffers, shared index patterns and immutable cut forks.
@@ -267,6 +269,7 @@ impl TerrainGpu {
             > limits
                 .max_buffer_size
                 .min(limits.max_storage_buffer_binding_size)
+            || u32::from(side).pow(2).checked_mul(slots).is_none()
             || u32::from(side).pow(2).div_ceil(64) > limits.max_compute_workgroups_per_dimension
         {
             return Err(invalid("GPU terrain pool exceeds device limits"));
@@ -342,26 +345,15 @@ impl TerrainGpu {
         {
             return Err(invalid("invalid GPU terrain request batch"));
         }
-        let jobs = storage(
-            device,
-            "terrain generation requests",
-            bytemuck::cast_slice(requests),
-        )?;
-        let buffers = [
-            &self.source.config,
-            &self.source.controls,
-            &self.source.reaches,
-            &self.source.bins,
-            &jobs,
-            &self.samples,
-        ];
-        self.pipeline.encode(
-            device,
-            encoder,
-            "generate terrain slots",
-            &buffers,
-            [self.samples_per_slot().div_ceil(64), count, 1],
-        )?;
+        let jobs = requests
+            .iter()
+            .map(|request| GridJob {
+                origin: request.origin_ticks,
+                spacing: request.spacing_ticks,
+                first_sample: request.slot * self.samples_per_slot(),
+            })
+            .collect::<Vec<_>>();
+        self.encode_grid_jobs(device, encoder, &jobs, self.samples.as_entire_binding())?;
         for request in requests {
             self.resident[request.slot as usize] = Some(Resident::Grid(*request));
         }
