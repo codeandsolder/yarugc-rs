@@ -207,6 +207,15 @@ fn check_presentation(
     let final_state = final_state
         .try_take()?
         .ok_or_else(|| io::Error::other("missing final physics state"))?;
+    verify_presentation(epoch, &poses, &final_state);
+    Ok(())
+}
+
+fn verify_presentation(
+    epoch: u64,
+    poses: &[Vec<yarugc_engine::terrain::physics::RenderPose>],
+    final_state: &[RigidBody],
+) {
     assert!(
         (poses[0][0].position[0] - 32.0).abs() < 1e-5,
         "First pose must reproduce the initial state"
@@ -228,7 +237,6 @@ fn check_presentation(
         "GPU_PRESENTATION epoch={epoch} samples=[{:.6},{:.6},{:.6}] physics_ticks=240",
         poses[0][0].position[0], poses[1][0].position[0], poses[2][0].position[0]
     );
-    Ok(())
 }
 
 fn check_prediction(
