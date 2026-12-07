@@ -14,14 +14,14 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use masonry_core::kurbo::Rect;
-use masonry_imaging::{OutlineGlyphStyle, PreparedOutlineGlyphs, texture_render::Renderer};
 use peniko::FontData;
 use skrifa::{
     FontRef, MetadataProvider,
     instance::{LocationRef, NormalizedCoord, Size},
 };
 use wgpu::util::DeviceExt;
+use yarugc_imaging::{OutlineGlyphStyle, PreparedOutlineGlyphs, texture_render::Renderer};
+use yarugc_ui_core::kurbo::Rect;
 
 use crate::geometry::SubrectMesh;
 use crate::{AlphaMode, Compositor, SlotGeometry, Surface};
@@ -1013,7 +1013,7 @@ mod tests {
     fn preflight_deduplicates_and_maps_only_requested_glyphs() {
         let font = FontData::new(
             peniko::Blob::new(Arc::new(include_bytes!(
-                "../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf"
+                "../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf"
             ))),
             0,
         );

@@ -18,7 +18,7 @@ vegetation-gpu = ["i-love-proland/gpu"]
 [dependencies]
 num-traits.workspace = true
 bytemuck = { version = "1.23", features = ["derive"] }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "bc06d5c78a12a97ccef36a339779cdf675d3d9b9", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "657c116ec960d7f8a614e6860c0f723dc6a78d91", default-features = false }
 anyhow = "1"
 futures-channel = "0.3"
 wgpu.workspace = true

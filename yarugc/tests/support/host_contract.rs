@@ -5,16 +5,16 @@
 
 use std::sync::Arc;
 
-use masonry::widgets::SizedBox;
-use masonry_core::app::{
-    PassTracing, RenderDiagnostics, RenderRootOptions, TracePass, WindowSizePolicy,
-};
-use masonry_core::core::{DefaultProperties, NewWidget, WindowEvent};
-use masonry_core::dpi::PhysicalSize;
-use masonry_core::properties::{Background, Dimensions};
-use masonry_imaging::texture_render::{Backend, Renderer};
 use peniko::Color;
 use yarugc::{AlphaMode, CachedWindow, Composition, Compositor, Layer, Refresh, Surface};
+use yarugc_imaging::texture_render::{Backend, Renderer};
+use yarugc_ui_core::app::{
+    PassTracing, RenderDiagnostics, RenderRootOptions, TracePass, WindowSizePolicy,
+};
+use yarugc_ui_core::core::{DefaultProperties, NewWidget, WindowEvent};
+use yarugc_ui_core::dpi::PhysicalSize;
+use yarugc_ui_core::properties::{Background, Dimensions};
+use yarugc_widgets::widgets::SizedBox;
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -166,45 +166,45 @@ fn write_dynamic(queue: &wgpu::Queue, surface: &Surface, color: [u8; 4]) {
 // core Widget contract avoids pulling the native test harness into WebGPU.
 struct ExternalLayerWidget;
 
-impl masonry_core::core::Widget for ExternalLayerWidget {
-    type Action = masonry_core::core::NoAction;
+impl yarugc_ui_core::core::Widget for ExternalLayerWidget {
+    type Action = yarugc_ui_core::core::NoAction;
 
-    fn register_children(&mut self, _: &mut masonry_core::core::RegisterCtx<'_>) {}
+    fn register_children(&mut self, _: &mut yarugc_ui_core::core::RegisterCtx<'_>) {}
 
     fn measure(
         &mut self,
-        _: &mut masonry_core::core::MeasureCtx<'_>,
-        _: &masonry_core::core::PropertiesRef<'_>,
-        _: masonry_core::kurbo::Axis,
-        _: masonry_core::layout::LenReq,
-        _: Option<masonry_core::layout::Length>,
-    ) -> masonry_core::layout::Length {
-        masonry_core::layout::Length::px(2.0)
+        _: &mut yarugc_ui_core::core::MeasureCtx<'_>,
+        _: &yarugc_ui_core::core::PropertiesRef<'_>,
+        _: yarugc_ui_core::kurbo::Axis,
+        _: yarugc_ui_core::layout::LenReq,
+        _: Option<yarugc_ui_core::layout::Length>,
+    ) -> yarugc_ui_core::layout::Length {
+        yarugc_ui_core::layout::Length::px(2.0)
     }
 
     fn layout(
         &mut self,
-        _: &mut masonry_core::core::LayoutCtx<'_>,
-        _: &masonry_core::core::PropertiesRef<'_>,
-        _: masonry_core::kurbo::Size,
+        _: &mut yarugc_ui_core::core::LayoutCtx<'_>,
+        _: &yarugc_ui_core::core::PropertiesRef<'_>,
+        _: yarugc_ui_core::kurbo::Size,
     ) {
     }
 
     fn paint(
         &mut self,
-        ctx: &mut masonry_core::core::PaintCtx<'_>,
-        _: &masonry_core::core::PropertiesRef<'_>,
-        _: &mut masonry_core::imaging::Painter<'_>,
+        ctx: &mut yarugc_ui_core::core::PaintCtx<'_>,
+        _: &yarugc_ui_core::core::PropertiesRef<'_>,
+        _: &mut yarugc_ui_core::imaging::Painter<'_>,
     ) {
-        ctx.set_paint_layer_mode(masonry_core::core::PaintLayerMode::External);
+        ctx.set_paint_layer_mode(yarugc_ui_core::core::PaintLayerMode::External);
     }
 
-    fn accessibility_role(&self) -> masonry_core::accesskit::Role {
-        masonry_core::accesskit::Role::GenericContainer
+    fn accessibility_role(&self) -> yarugc_ui_core::accesskit::Role {
+        yarugc_ui_core::accesskit::Role::GenericContainer
     }
 
-    fn children_ids(&self) -> masonry_core::core::ChildrenIds {
-        masonry_core::core::ChildrenIds::new()
+    fn children_ids(&self) -> yarugc_ui_core::core::ChildrenIds {
+        yarugc_ui_core::core::ChildrenIds::new()
     }
 }
 
@@ -216,7 +216,7 @@ pub(super) fn new_test_window() -> CachedWindow {
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
             diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
+            font_context: yarugc_ui_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(4, 4),
             scale_factor: 1.0,
@@ -354,7 +354,7 @@ fn verify_accessibility_retry(
     let external_id = external.id();
     window.root().add_layer(
         external,
-        masonry::core::LayerPlacement::Absolute(masonry::kurbo::Point::ZERO),
+        yarugc_widgets::core::LayerPlacement::Absolute(yarugc_widgets::kurbo::Point::ZERO),
     );
     window
         .root()
@@ -565,7 +565,7 @@ pub(super) fn exercise_text_runs<'a>(
 
         const EXTENT: [u32; 2] = [256, 96];
         const FONT: &[u8] =
-            include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+            include_bytes!("../../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
         let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
         let mut renderer = Renderer::new(Backend::VelloHybrid)?;
         let font = peniko::FontData::new(peniko::Blob::new(Arc::new(FONT)), 0);
@@ -723,18 +723,18 @@ const READOUT_COLUMNS: u16 = 16;
 const READOUT_ROWS: u16 = 16;
 #[cfg(feature = "readouts")]
 const READOUT_FONT: &[u8] =
-    include_bytes!("../../../masonry_testing/resources/fonts/roboto/Roboto-Regular.ttf");
+    include_bytes!("../../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
 #[cfg(feature = "readouts")]
 struct ReadoutGrid {
     window: CachedWindow,
-    ids: Vec<masonry_core::core::WidgetId>,
+    ids: Vec<yarugc_ui_core::core::WidgetId>,
     slots: Vec<yarugc::ReadoutSlot>,
 }
 #[cfg(feature = "readouts")]
 impl ReadoutGrid {
     fn new(gpu: &HostGpu<'_>, renderer: &mut Renderer) -> TestResult<Self> {
-        use masonry::widgets::{Grid, GridParams};
         use yarugc::ReadoutSlot;
+        use yarugc_widgets::widgets::{Grid, GridParams};
         let mut grid =
             Grid::with_dimensions(usize::from(READOUT_COLUMNS), usize::from(READOUT_ROWS));
         let mut ids = Vec::with_capacity(READOUT_COUNT);
@@ -756,7 +756,7 @@ impl ReadoutGrid {
             RenderRootOptions {
                 default_properties: Arc::new(DefaultProperties::new()),
                 diagnostics: RenderDiagnostics::default(),
-                font_context: masonry_core::app::empty_font_context(),
+                font_context: yarugc_ui_core::app::empty_font_context(),
                 size_policy: WindowSizePolicy::User,
                 size: PhysicalSize::new(READOUT_EXTENT[0], READOUT_EXTENT[1]),
                 scale_factor: 1.0,
@@ -788,9 +788,9 @@ fn verify_atlas_reuse(
     gpu: &HostGpu<'_>,
     renderer: &mut Renderer,
 ) -> TestResult<yarugc::ReadoutRenderer> {
-    use masonry::parley::{FontFamily, FontFamilyName, StyleProperty};
-    use masonry::widgets::Label;
     use yarugc::{ReadoutRenderer, ReadoutStyle};
+    use yarugc_widgets::parley::{FontFamily, FontFamilyName, StyleProperty};
+    use yarugc_widgets::widgets::Label;
     let font = peniko::FontData::new(peniko::Blob::new(Arc::new(READOUT_FONT)), 0);
     // Register the exact same Blob, then let Parley shape an ordinary label.
     // A single leading glyph at integral x with vertical hinting has phase 0.
@@ -804,7 +804,7 @@ fn verify_atlas_reuse(
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
             diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
+            font_context: yarugc_ui_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(64, 32),
             scale_factor: 1.0,

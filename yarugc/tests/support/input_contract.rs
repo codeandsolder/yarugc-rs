@@ -5,19 +5,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use masonry::widgets::{Button, SizedBox};
-use masonry_core::app::{
+use yarugc::{InputRouter, PlacedWindow, Placement};
+use yarugc_ui_core::app::{
     RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal, WindowSizePolicy,
 };
-use masonry_core::core::keyboard::Key;
-use masonry_core::core::{
+use yarugc_ui_core::core::keyboard::Key;
+use yarugc_ui_core::core::{
     PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerState,
     PointerType, PointerUpdate, TextEvent, Widget,
 };
-use masonry_core::dpi::{PhysicalPosition, PhysicalSize};
-use masonry_core::kurbo::{Affine, Rect};
-use masonry_core::properties::Dimensions;
-use yarugc::{InputRouter, PlacedWindow, Placement};
+use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
+use yarugc_ui_core::kurbo::{Affine, Rect};
+use yarugc_ui_core::properties::Dimensions;
+use yarugc_widgets::widgets::{Button, SizedBox};
 
 const MOUSE: PointerInfo = PointerInfo {
     pointer_id: Some(PointerId::PRIMARY),
@@ -38,9 +38,9 @@ fn button_root() -> (RenderRoot, Rc<Cell<u32>>) {
             }
         },
         RenderRootOptions {
-            default_properties: Arc::new(masonry::theme::default_property_set()),
+            default_properties: Arc::new(yarugc_widgets::theme::default_property_set()),
             diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
+            font_context: yarugc_ui_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::User,
             size: PhysicalSize::new(128, 128),
             scale_factor: 2.0,

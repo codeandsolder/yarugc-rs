@@ -6,20 +6,20 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use masonry::widgets::Passthrough;
-use masonry_core::app::{RenderRootOptions, RenderRootSignal};
-use masonry_core::core::{ErasedAction, Handled, TextEvent, WidgetId};
-use xilem_masonry::core::{
+use yarugc_ui_core::app::{RenderRootOptions, RenderRootSignal};
+use yarugc_ui_core::core::{ErasedAction, Handled, TextEvent, WidgetId};
+use yarugc_views::core::{
     DynMessage, MessageCtx, MessageResult, ProxyError, RawProxy, SendMessage, View, ViewId,
     ViewPathTracker,
 };
-use xilem_masonry::{InitialRootWidget, MasonryRoot, ViewCtx};
+use yarugc_views::{InitialRootWidget, ViewCtx, WidgetRoot};
+use yarugc_widgets::widgets::Passthrough;
 
 use crate::CachedWindow;
 
 use super::{Settings, SettingsEditor, SettingsTheme, settings_view};
 
-type RootViewState = <MasonryRoot<SettingsEditor> as View<SettingsEditor, (), ViewCtx>>::ViewState;
+type RootViewState = <WidgetRoot<SettingsEditor> as View<SettingsEditor, (), ViewCtx>>::ViewState;
 type Actions = Rc<RefCell<VecDeque<(ErasedAction, WidgetId)>>>;
 
 #[derive(Debug)]
@@ -46,7 +46,7 @@ pub struct SettingsWindow {
     editor: SettingsEditor,
     theme: SettingsTheme,
     actions: Actions,
-    view: MasonryRoot<SettingsEditor>,
+    view: WidgetRoot<SettingsEditor>,
     view_state: RootViewState,
     context: ViewCtx,
 }
@@ -72,7 +72,7 @@ impl SettingsWindow {
         let actions = Actions::default();
         let pending = Rc::clone(&actions);
         let mut context = ViewCtx::new(Arc::new(SynchronousProxy));
-        let view = MasonryRoot::new(settings_view(&editor, theme));
+        let view = WidgetRoot::new(settings_view(&editor, theme));
         let (InitialRootWidget(widget), view_state) = view.build(&mut context, &mut editor);
         let mut window = CachedWindow::new(widget.new_widget, options, move |signal| {
             if let RenderRootSignal::Action(action, id) = signal {
@@ -186,7 +186,7 @@ impl SettingsWindow {
     }
 
     fn rebuild(&mut self) {
-        let next = MasonryRoot::new(settings_view(&self.editor, self.theme));
+        let next = WidgetRoot::new(settings_view(&self.editor, self.theme));
         next.rebuild(
             &self.view,
             &mut self.view_state,

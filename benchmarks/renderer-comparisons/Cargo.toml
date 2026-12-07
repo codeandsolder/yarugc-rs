@@ -9,7 +9,7 @@ publish = false
 
 [dev-dependencies]
 yarugc = { path = "../../yarugc" }
-masonry_core.workspace = true
+yarugc_ui_core.workspace = true
 peniko.workspace = true
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles", "parking_lot"] }
 bytemuck = "1.25.0"

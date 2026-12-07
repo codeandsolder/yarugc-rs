@@ -6,16 +6,16 @@
 use num_traits::ToPrimitive;
 use std::sync::Arc;
 
-use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
-use masonry_core::core::{
+use yarugc_imaging::texture_render::{Backend, Renderer};
+use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
+use yarugc_ui_core::core::{
     Handled, PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
     PointerScrollEvent, PointerState, PointerType, PointerUpdate, ScrollDelta, TextEvent,
     WindowEvent,
 };
-use masonry_core::dpi::{PhysicalPosition, PhysicalSize};
-use masonry_core::kurbo::Rect;
-use masonry_core::parley::FontContext;
-use masonry_imaging::texture_render::{Backend, Renderer};
+use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
+use yarugc_ui_core::kurbo::Rect;
+use yarugc_ui_core::parley::FontContext;
 
 use super::{SettingsEditor, SettingsTheme, SettingsWindow};
 use crate::{Composition, Compositor, InputRouter, Layer, PlacedWindow, Placement, Refresh};
@@ -75,12 +75,12 @@ impl SettingsOverlay {
         editor: SettingsEditor,
         theme: SettingsTheme,
         fonts: FontContext,
-    ) -> Result<Self, masonry_imaging::texture_render::Error> {
+    ) -> Result<Self, yarugc_imaging::texture_render::Error> {
         let window = SettingsWindow::new(
             editor,
             theme,
             RenderRootOptions {
-                default_properties: Arc::new(masonry::theme::default_property_set()),
+                default_properties: Arc::new(yarugc_widgets::theme::default_property_set()),
                 font_context: fonts,
                 diagnostics: RenderDiagnostics::default(),
                 size_policy: WindowSizePolicy::User,
@@ -221,7 +221,7 @@ impl SettingsOverlay {
             pointer_id: None,
             ..POINTER
         }));
-        self.pointer.buttons = masonry_core::core::pointer::PointerButtons::default();
+        self.pointer.buttons = yarugc_ui_core::core::pointer::PointerButtons::default();
         self.pointer.pressure = 0.0;
     }
 

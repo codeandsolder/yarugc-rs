@@ -8,8 +8,8 @@
 [![Documentation build status.](https://img.shields.io/docsrs/tree_arena.svg)](https://docs.rs/tree_arena)
 [![Apache 2.0 license.](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](#license)
 \
-[![Linebender Zulip chat.](https://img.shields.io/badge/Linebender-%23masonry-blue?logo=Zulip)](https://xi.zulipchat.com/#narrow/stream/317477-masonry)
-[![GitHub Actions CI status.](https://img.shields.io/github/actions/workflow/status/linebender/xilem/ci.yml?logo=github&label=CI)](https://github.com/linebender/xilem/actions)
+[![Linebender Zulip chat.](https://img.shields.io/badge/Linebender-%23masonry-blue?logo=Zulip)](https://xi.zulipchat.com/#narrow/stream/317477-yarugc_widgets)
+[![GitHub Actions CI status.](https://img.shields.io/github/actions/workflow/status/linebender/yarugc_app/ci.yml?logo=github&label=CI)](https://github.com/linebender/xilem/actions)
 [![Dependency staleness status.](https://deps.rs/crate/tree_arena/latest/status.svg)](https://deps.rs/crate/tree_arena)
 
 </div>
@@ -97,7 +97,7 @@ This invariant is not checked by the compiler and thus relies on the logic to de
 |Descendant | O(Depth)     | O(Depth) |
 |From root  | O(Depth)     | O(1)     |
 
-[Masonry]: https://crates.io/crates/masonry
+[Masonry]: https://crates.io/crates/yarugc_widgets
 
 <!-- cargo-rdme end -->
 <!-- markdownlint-enable MD053 -->
@@ -111,7 +111,7 @@ It will not be treated as a breaking change and as such can even happen with sma
 
 ## Community
 
-Discussion of Tree Arena development happens in the [Linebender Zulip](https://xi.zulipchat.com/), specifically the [#masonry channel](https://xi.zulipchat.com/#narrow/stream/317477-masonry).
+Discussion of Tree Arena development happens in the [Linebender Zulip](https://xi.zulipchat.com/), specifically the [#yarugc_widgets channel](https://xi.zulipchat.com/#narrow/stream/317477-yarugc_widgets).
 All public content can be read without logging in.
 
 Contributions are welcome by pull request.

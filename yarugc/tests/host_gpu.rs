@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
-use masonry::widgets::SizedBox;
-use masonry_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
-use masonry_core::core::{DefaultProperties, NewWidget};
-use masonry_core::dpi::PhysicalSize;
-use masonry_imaging::texture_render::{Backend, Renderer};
 use yarugc::{AlphaMode, CachedWindow, CompositionError, Compositor, Layer, Refresh};
+use yarugc_imaging::texture_render::{Backend, Renderer};
+use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
+use yarugc_ui_core::core::{DefaultProperties, NewWidget};
+use yarugc_ui_core::dpi::PhysicalSize;
+use yarugc_widgets::widgets::SizedBox;
 
 #[path = "support/host_contract.rs"]
 mod host_contract;
@@ -138,8 +138,8 @@ fn composition_rejects_foreign_device_before_encoding() {
 #[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn content_window_refresh_uses_post_rewrite_extent() {
-    use masonry_core::core::WidgetMut;
-    use masonry_core::layout::Length;
+    use yarugc_ui_core::core::WidgetMut;
+    use yarugc_ui_core::layout::Length;
 
     fn defer_resize(mut widget: WidgetMut<'_, SizedBox>, remaining: u32, side: Length) {
         if remaining == 0 {
@@ -164,7 +164,7 @@ fn content_window_refresh_uses_post_rewrite_extent() {
         RenderRootOptions {
             default_properties: Arc::new(DefaultProperties::new()),
             diagnostics: RenderDiagnostics::default(),
-            font_context: masonry_core::app::empty_font_context(),
+            font_context: yarugc_ui_core::app::empty_font_context(),
             size_policy: WindowSizePolicy::Content,
             size: PhysicalSize::new(0, 0),
             scale_factor: 1.0,

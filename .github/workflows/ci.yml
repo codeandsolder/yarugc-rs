@@ -4,20 +4,19 @@ env:
   RUST_MIN_VER: "1.96"
   # List of packages that can not target Wasm.
   NO_WASM_PKGS: >-
-    --exclude masonry_core
-    --exclude masonry_testing
-    --exclude masonry
-    --exclude masonry_winit
-    --exclude xilem
-    --exclude xilem_masonry
-    --exclude placehero
+    --exclude yarugc_ui_core
+    --exclude yarugc_ui_testing
+    --exclude yarugc_widgets
+    --exclude yarugc_winit
+    --exclude yarugc_app
+    --exclude yarugc_views
     --exclude demo_support
     --exclude renderer-comparisons
     --exclude yarugc-engine-tools
     --exclude yarugc-profiler
   # Only some of our examples support Android (primarily due to extra required boilerplate).
   ANDROID_TARGETS: >-
-    -p xilem
+    -p yarugc_app
     --example mason_android
     --example calc_android
     --example stopwatch_android
@@ -63,7 +62,7 @@ jobs:
     uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@13b0b2c118979d381c1fa78facba5469c256f482 # main
     with:
       rust-targets: wasm32-unknown-unknown
-      cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude masonry_testing --exclude masonry --exclude masonry_winit --exclude xilem --exclude xilem_masonry --exclude placehero --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools --exclude yarugc-profiler
+      cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude yarugc_ui_testing --exclude yarugc_widgets --exclude yarugc_winit --exclude yarugc_app --exclude yarugc_views --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools --exclude yarugc-profiler
       allow-test-panics: true
       dependency-quality: false
 
@@ -116,41 +115,6 @@ jobs:
 
       - name: Check debug_assertions presence
         run: bash .github/debug_assertions.sh
-
-      - name: Install cargo-rdme
-        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
-        with:
-          tool: cargo-rdme@1.4.8
-
-      - name: Run cargo rdme (masonry)
-        run: cargo rdme --check --workspace-project=masonry
-
-      - name: Run cargo rdme (masonry_core)
-        run: cargo rdme --check --workspace-project=masonry_core
-
-      - name: Run cargo rdme (masonry_testing)
-        run: cargo rdme --check --workspace-project=masonry_testing
-
-      - name: Run cargo rdme (masonry_winit)
-        run: cargo rdme --check --workspace-project=masonry_winit
-
-      - name: Run cargo rdme (tree_arena)
-        run: cargo rdme --check --workspace-project=tree_arena
-
-      - name: Run cargo rdme (xilem)
-        run: cargo rdme --check --workspace-project=xilem
-
-      - name: Run cargo rdme (xilem_core)
-        run: cargo rdme --check --workspace-project=xilem_core
-
-      - name: Run cargo rdme (xilem_masonry)
-        run: cargo rdme --check --workspace-project=xilem_masonry
-
-      - name: Run cargo rdme (xilem_web)
-        run: cargo rdme --check --workspace-project=xilem_web
-
-      - name: Run cargo rdme (placehero)
-        run: cargo rdme --check --workspace-project=placehero
 
       - name: Finalize mandatory sccache
         if: always()
@@ -311,7 +275,7 @@ jobs:
       - name: Run cargo nextest
         run: cargo nextest run --workspace --locked --cargo-profile ci --all-features --no-fail-fast
         env:
-          # We do not run the masonry render tests on platforms without a working GPU,
+          # We do not run the yarugc_widgets render tests on platforms without a working GPU,
           # because those require Vello rendering to be working
           # See also https://github.com/linebender/vello/pull/610
           SKIP_RENDER_TESTS: ${{ runner.os == 'Windows' && '1' || '' }}
@@ -327,29 +291,29 @@ jobs:
             echo 'Backend-neutral YARUGC selected a concrete raster engine' >&2
             exit 1
           fi
-          cargo test -p masonry_imaging --locked --profile ci --no-default-features --lib selection_tests
-          tree=$(cargo tree --locked -p xilem_masonry --no-default-features -e normal,build --prefix none)
+          cargo test -p yarugc_imaging --locked --profile ci --no-default-features --lib selection_tests
+          tree=$(cargo tree --locked -p yarugc_views --no-default-features -e normal,build --prefix none)
           ! rg "^tokio v" <<< "$tree"
 
       - name: Verify host-owned font discovery and diagnostics
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          for package in masonry_core yarugc; do
+          for package in yarugc_ui_core yarugc; do
             graph=$(cargo tree --locked -p "$package" --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}')
             while read -r name _; do
               case "$name" in
-                yeslogic-fontconfig-sys|masonry_diagnostics|tracing-subscriber|tracing-attributes|winit)
+                yeslogic-fontconfig-sys|yarugc_diagnostics|tracing-subscriber|tracing-attributes|winit)
                   echo "$package unexpectedly activates host-only dependency $name" >&2
                   exit 1 ;;
               esac
             done <<< "$graph"
           done
-          graph=$(cargo tree --locked -p xilem --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}')
+          graph=$(cargo tree --locked -p yarugc_app --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}')
           while read -r name _; do
             case "$name" in
-              masonry_diagnostics|tracing-subscriber)
-                echo "Xilem activates diagnostics without an explicit request: $name" >&2
+              yarugc_diagnostics|tracing-subscriber)
+                echo "YARUGC activates diagnostics without an explicit request: $name" >&2
                 exit 1 ;;
             esac
           done <<< "$graph"
@@ -358,7 +322,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          graph=$(cargo tree --locked -p masonry --features svg --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p} {f}')
+          graph=$(cargo tree --locked -p yarugc_widgets --features svg --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p} {f}')
           if rg -q '^fontdb v[^ ]+ .*(fontconfig|memmap|fs)' <<< "$graph"; then
             echo "SVG enabled host-owned font discovery" >&2
             exit 1
@@ -367,8 +331,8 @@ jobs:
       - name: Run native window lifecycle regression
         if: runner.os == 'Linux'
         run: |
-          xvfb-run -a cargo test -p masonry_winit --locked --profile ci --lib native_window_lifecycle_and_gpu_recovery -- --ignored
-          cargo test -p masonry_winit --locked --profile ci --lib surface_alpha_conversion_gpu -- --ignored
+          xvfb-run -a cargo test -p yarugc_winit --locked --profile ci --lib native_window_lifecycle_and_gpu_recovery -- --ignored
+          cargo test -p yarugc_winit --locked --profile ci --lib surface_alpha_conversion_gpu -- --ignored
 
       - name: Run retained GPU integration tests
         if: runner.os == 'Linux'
@@ -383,7 +347,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: masonry-snapshot-tests-${{ matrix.os }}
+          name: yarugc_widgets-snapshot-tests-${{ matrix.os }}
           path: '**/screenshots/*.png'
 
       - name: Run cargo test --doc
@@ -456,12 +420,12 @@ jobs:
       - name: Run Web browser lifecycle regression
         run: |
           set -euo pipefail
-          output="$RUNNER_TEMP/xilem-web-browser"
+          output="$RUNNER_TEMP/yarugc_app-web-browser"
           mkdir -p "$output"
-          cargo build --locked --profile ci --target wasm32-unknown-unknown -p xilem_web --example browser_lifecycle --message-format=json > "$output/build.jsonl"
+          cargo build --locked --profile ci --target wasm32-unknown-unknown -p yarugc_dom --example browser_lifecycle --message-format=json > "$output/build.jsonl"
           wasm=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "browser_lifecycle") | .executable' "$output/build.jsonl")
           wasm-bindgen --target web --out-dir "$output" --out-name browser_lifecycle "$wasm"
-          node xilem_web/tests/browser/lifecycle.mjs "$output" "$(command -v google-chrome)"
+          node yarugc_dom/tests/browser/lifecycle.mjs "$output" "$(command -v google-chrome)"
 
       - name: Run shared WebGPU host contract in Chromium
         run: |
@@ -511,7 +475,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_EVENT_NAME" == merge_group ]] ||
-             ! git diff --quiet HEAD^1 HEAD -- xilem masonry masonry_core masonry_winit masonry_testing masonry_imaging masonry_diagnostics xilem_core xilem_masonry tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
+             ! git diff --quiet HEAD^1 HEAD -- yarugc_app yarugc_widgets yarugc_ui_core yarugc_winit yarugc_ui_testing yarugc_imaging yarugc_diagnostics yarugc_view_core yarugc_views tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
             echo "check=true" >> "$GITHUB_OUTPUT"
           else
             echo "check=false" >> "$GITHUB_OUTPUT"

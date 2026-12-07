@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use peniko::Color;
-use xilem_masonry::WidgetView;
-use xilem_masonry::masonry::properties::types::CrossAxisAlignment;
-use xilem_masonry::masonry::{self, layout::AsUnit};
-use xilem_masonry::style::Style;
-use xilem_masonry::view::{
+use yarugc_views::WidgetView;
+use yarugc_views::style::Style;
+use yarugc_views::view::{
     AnyFlexChild, FlexExt, FlexSpacer, flex_col, flex_row, label, portal, radio_button,
     radio_group, sized_box, switch, text_button,
 };
+use yarugc_views::yarugc_widgets::properties::types::CrossAxisAlignment;
+use yarugc_views::yarugc_widgets::{self, layout::AsUnit};
 
 use super::{Reconstruction, SettingsEditor, SettingsPage};
 
@@ -37,7 +37,7 @@ impl Default for SettingsTheme {
             secondary_size: 13.0,
             secondary: Color::from_rgb8(160, 165, 175),
             warning: Color::from_rgb8(240, 178, 100),
-            background: masonry::theme::BACKGROUND_COLOR,
+            background: yarugc_widgets::theme::BACKGROUND_COLOR,
             spacing: 10.0,
         }
     }

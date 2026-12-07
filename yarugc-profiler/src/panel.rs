@@ -12,8 +12,7 @@ use std::{
     time::Duration,
 };
 use yarugc::{
-    GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch,
-    masonry_imaging::texture_render::Renderer,
+    GpuTextBatch, ReadoutRenderer, ReadoutStyle, TextRunBatch, imaging::texture_render::Renderer,
 };
 use yarugc_engine::{
     gpu_work::GpuContext,
