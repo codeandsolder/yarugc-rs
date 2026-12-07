@@ -66,7 +66,7 @@ where
 /// The [`View`] created by [`split`].
 ///
 /// See `split` documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Split<ChildA, ChildB, State, Action = ()> {
     axis: Axis,
     point: widgets::SplitPoint,

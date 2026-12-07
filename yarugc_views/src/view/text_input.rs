@@ -99,7 +99,7 @@ where
 }
 
 /// The [`View`] created by [`text_input`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct TextInput<State: 'static, Action> {
     contents: String,
     on_changed: Callback<State, Action>,

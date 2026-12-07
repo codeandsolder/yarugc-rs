@@ -30,7 +30,7 @@
 //! ```rust,no_run
 //! use yarugc_app::RunError;
 //! use yarugc_app::view::{text_button, flex_col, label};
-//! use yarugc_app::{EventLoop, WindowOptions, WidgetView, Xilem};
+//! use yarugc_app::{EventLoop, WindowOptions, WidgetView, NativeApp};
 //!
 //! struct Counter(i32);
 //!
@@ -42,7 +42,7 @@
 //! }
 //!
 //! fn main() -> Result<(), RunError> {
-//!     let app = Xilem::new_simple(Counter(0), app_logic, WindowOptions::new("Counter app"));
+//!     let app = NativeApp::new_simple(Counter(0), app_logic, WindowOptions::new("Counter app"));
 //!     app.run_in(EventLoop::with_user_event())?;
 //!     Ok(())
 //! }
@@ -164,7 +164,7 @@ mod driver;
 mod window_options;
 mod window_view;
 
-pub use app::{AppState, ExitOnClose, RunError, Xilem};
+pub use app::{AppState, ExitOnClose, NativeApp, RunError};
 pub use driver::{ViewDriver, async_action};
 pub use window_options::WindowOptions;
 pub use window_view::{PodWindow, WindowView, window};

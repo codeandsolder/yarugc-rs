@@ -20,6 +20,7 @@ settings = [
     "dep:serde",
     "dep:keyboard-types",
     "dep:yarugc_widgets",
+    "dep:yarugc-engine",
 ]
 
 [dependencies]
@@ -32,6 +33,7 @@ yarugc_imaging.workspace = true
 wgpu.workspace = true
 peniko.workspace = true
 yarugc_views = { workspace = true, optional = true }
+yarugc-engine = { path = "../yarugc-engine", features = ["graphics-serde"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 keyboard-types = { version = "0.8", features = ["serde"], optional = true }
 

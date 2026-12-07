@@ -51,7 +51,7 @@ where
 }
 
 /// The [`View`] created by [`badged`] / [`badged_optional`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Badged<Content, BadgeV, State, Action = ()> {
     content: Content,
     badge: Option<BadgeV>,

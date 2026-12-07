@@ -184,7 +184,7 @@ where
     ) {
         let id = view.id;
         if let Err(err) = driver_ctx.create_window(self.build_window(view)) {
-            tracing::error!(%err, "Could not create Xilem window");
+            tracing::error!(%err, "Could not create native app window");
             self.windows.remove(&id);
         }
     }

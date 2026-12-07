@@ -35,7 +35,7 @@ pub fn inline_prose<State, Action>(content: impl Into<ArcStr>) -> Prose<State, A
 }
 
 /// The [`View`] created by [`prose`] or [`inline_prose`].
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Prose<State, Action> {
     content: ArcStr,
 

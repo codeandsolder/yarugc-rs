@@ -5,7 +5,7 @@
 
 use yarugc_app::RunError;
 use yarugc_app::view::{MainAxisAlignment, flex_col, prose, text_button};
-use yarugc_app::{EventLoop, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{EventLoop, NativeApp, WidgetView, WindowOptions};
 
 #[derive(Default)]
 struct AppState {
@@ -29,7 +29,7 @@ fn app_logic(state: &mut AppState) -> impl WidgetView<AppState> + use<> {
 }
 
 fn main() -> Result<(), RunError> {
-    let app = Xilem::new_simple(AppState::default(), app_logic, WindowOptions::new("Lists"));
+    let app = NativeApp::new_simple(AppState::default(), app_logic, WindowOptions::new("Lists"));
     app.run_in(EventLoop::with_user_event())?;
     Ok(())
 }

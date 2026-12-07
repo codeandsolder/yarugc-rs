@@ -9,7 +9,7 @@ use yarugc_app::view::{
     FlexSpacer, MainAxisAlignment, checkbox, collapse_panel, flex_col, flex_row, indexed_stack,
     label, progress_bar, sized_box, text_button,
 };
-use yarugc_app::{Color, WidgetView, WindowOptions, Xilem};
+use yarugc_app::{Color, NativeApp, WidgetView, WindowOptions};
 use yarugc_view_core::lens;
 use yarugc_widgets::dpi::LogicalSize;
 use yarugc_widgets::layout::{AsUnit, Length};
@@ -19,7 +19,7 @@ const SPACER_WIDTH: Length = yarugc_widgets::layout::length!(10.);
 
 /// The state of the entire application.
 ///
-/// This is owned by Xilem, used to construct the view tree, and updated by event handlers.
+/// This is owned by `NativeApp`, used to construct the view tree, and updated by event handlers.
 struct WidgetGallery {
     tab: GalleryTab,
     progress: Option<f64>,
@@ -136,10 +136,10 @@ pub(super) fn run(event_loop: EventLoopBuilder) -> Result<(), RunError> {
     // Instantiate and run the UI using the passed event loop.
     let min_window_size = LogicalSize::new(300., 200.);
     let window_size = LogicalSize::new(650., 500.);
-    let app = Xilem::new_simple(
+    let app = NativeApp::new_simple(
         data,
         app_logic,
-        WindowOptions::new("Xilem widgets")
+        WindowOptions::new("YARUGC widgets")
             .with_min_inner_size(min_window_size)
             .with_initial_inner_size(window_size),
     );

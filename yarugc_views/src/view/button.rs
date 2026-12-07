@@ -140,7 +140,7 @@ pub fn button_any_pointer<State: 'static, Action, V: WidgetView<State, Action>>(
 /// The [`View`] created by [`button`].
 ///
 /// See `button`'s documentation for more context.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Button<State, Action, F, V> {
     child: V,
     callback: F,

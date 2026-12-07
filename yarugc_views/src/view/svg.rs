@@ -25,7 +25,7 @@ pub const fn svg(tree: Arc<Tree>) -> Svg {
 }
 
 /// A view of an SVG image.
-#[must_use = "View values do nothing unless provided to Xilem."]
+#[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Svg {
     tree: Arc<Tree>,
     decorative: bool,
