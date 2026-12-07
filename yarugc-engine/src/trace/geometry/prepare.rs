@@ -82,6 +82,7 @@ pub(super) struct Prepared {
     grid: Grid,
     resolve: Option<Resolve>,
     dummy_winners: wgpu::Buffer,
+    dense_picker: Option<super::dense_pick::DensePicker>,
 }
 
 pub(super) const RECT_BYTES: u64 = 20;
@@ -198,6 +199,8 @@ impl Prepared {
                     "\n",
                     include_str!("../pixels.wgsl"),
                     "\n",
+                    include_str!("../batch.wgsl"),
+                    "\n",
                     include_str!("../prepare.wgsl")
                 ),
                 "prepare_geometry",
@@ -214,6 +217,8 @@ impl Prepared {
                 include_str!("../interval_single.wgsl"),
                 "\n",
                 include_str!("../pixels.wgsl"),
+                "\n",
+                include_str!("../batch.wgsl"),
                 "\n",
                 include_str!("../prepare.wgsl")
             ),
@@ -264,6 +269,7 @@ impl Prepared {
             using_labels: false,
             grid: Grid::default(),
             resolve: None,
+            dense_picker: None,
             dummy_winners: allocate(
                 device,
                 "unused trace pixel winners",
@@ -609,6 +615,39 @@ impl Prepared {
             pass.dispatch_workgroups(x, y, z);
         }
         Ok(())
+    }
+
+    pub(super) fn encode_dense_pick(
+        &mut self,
+        gpu: GpuContext<'_>,
+        geometry: &TraceGeometry,
+        encoder: &mut wgpu::CommandEncoder,
+        point: [u32; 2],
+    ) -> Result<Option<super::RecordedTraceHit>> {
+        if self.grid.count() == 0 {
+            return Ok(None);
+        }
+        let mut picker = self.dense_picker.take().unwrap_or_else(|| {
+            super::dense_pick::DensePicker::new(gpu.device, geometry, self.array_layout.as_ref())
+        });
+        let result = picker.encode(gpu, geometry, encoder, point, self);
+        self.dense_picker = Some(picker);
+        result.map(Some)
+    }
+
+    pub(super) const fn pick_view(&self) -> &wgpu::Buffer {
+        &self.view
+    }
+
+    pub(super) const fn pick_directory(&self) -> &batch::Directory {
+        &self.directory
+    }
+
+    pub(super) fn winner_buffers(&self) -> impl Iterator<Item = &wgpu::Buffer> {
+        self.pages
+            .iter()
+            .take(self.counts.len())
+            .filter_map(|page| page.pixels.as_ref().map(|pixels| &pixels.winners))
     }
 
     pub(super) fn dispatch_count(&self) -> usize {

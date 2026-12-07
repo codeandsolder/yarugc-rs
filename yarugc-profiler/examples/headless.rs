@@ -13,6 +13,8 @@ use std::{
 use yarugc::imaging::texture_render::{Backend, Renderer};
 #[path = "support/adapter.rs"]
 mod adapter;
+#[path = "support/inspection.rs"]
+mod inspection;
 mod support;
 use yarugc_engine::{
     device::NativeInstance,
@@ -185,6 +187,7 @@ struct Options {
     warmup: u32,
     adapter: Option<String>,
     history: bool,
+    pick_samples: u32,
 }
 
 fn options() -> Result<Options> {
@@ -194,6 +197,7 @@ fn options() -> Result<Options> {
         warmup: 0,
         adapter: None,
         history: false,
+        pick_samples: 0,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -207,6 +211,7 @@ fn options() -> Result<Options> {
             "--scopes" => options.scopes = value.parse::<NonZeroU32>()?.get(),
             "--warmup" => options.warmup = value.parse()?,
             "--adapter" => options.adapter = Some(value),
+            "--pick-samples" => options.pick_samples = value.parse()?,
             _ => anyhow::bail!("unknown option: {flag}"),
         }
     }
@@ -384,7 +389,11 @@ fn main() -> Result<()> {
         }
     }
     measurements.report(&options, &adapter_name, &mut stdout().lock())?;
-    verify_inspection(gpu, &capture, &mut panel, &target)
+    verify_inspection(gpu, &capture, &mut panel, &target)?;
+    if options.pick_samples != 0 {
+        inspection::benchmark(gpu, &capture, options.pick_samples, &mut stdout().lock())?;
+    }
+    Ok(())
 }
 
 fn verify_inspection(
@@ -443,6 +452,7 @@ mod tests {
             warmup: 0,
             adapter: None,
             history: false,
+            pick_samples: 0,
         };
         let measurements = || Measurements {
             cpu: vec![Duration::from_nanos(10)],
