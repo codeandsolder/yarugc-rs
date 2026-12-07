@@ -438,7 +438,7 @@ impl RegionalSurface {
             })
             .collect::<Vec<_>>();
         changed.sort_unstable_by_key(|tile| tile.slot);
-        self.refine_changed(gpu.device, encoder, &changed)?;
+        self.refine_changed(gpu.device, encoder, submission, &changed)?;
         self.encode_cut(gpu.device, encoder, tiles, &dirty, arena)?;
         let uploads = arena.upload_raw(
             gpu.queue,
@@ -480,6 +480,7 @@ impl RegionalSurface {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        submission: &Submission,
         changed: &[&RegionalTile<'_>],
     ) -> Result<()> {
         if changed.is_empty() {
@@ -506,7 +507,8 @@ impl RegionalSurface {
                 .iter()
                 .map(|tile| bytemuck::cast_slice(tile.source.points())),
         )?;
-        self.terrain.encode_points(device, encoder, &requests)?;
+        self.terrain
+            .encode_points(device, encoder, submission, &requests)?;
         self.refine.encode(
             device,
             encoder,

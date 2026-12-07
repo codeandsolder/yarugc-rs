@@ -176,7 +176,10 @@ impl PresentationHistory {
         encoder: &mut wgpu::CommandEncoder,
         submission: &Submission,
     ) -> io::Result<()> {
-        let current = self.history.available(submission)?.map(|pair| pair[1]);
+        let current = self
+            .history
+            .available(Some(submission))?
+            .map(|pair| pair[1]);
         let index = current.map_or(0, |current| 1 - current);
         self.capture_pipeline.dispatch(
             encoder,
@@ -208,7 +211,7 @@ impl PresentationHistory {
         }
         let [previous, current] = self
             .history
-            .available(submission)?
+            .available(Some(submission))?
             .ok_or_else(|| invalid("no presentation history"))?;
         let [lo0, lo1, lo2, lo3, hi0, hi1, hi2, hi3] = time.tick.to_le_bytes();
         let query = Query {

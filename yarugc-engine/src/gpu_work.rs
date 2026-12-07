@@ -180,13 +180,17 @@ impl<T: Copy> RecordedValue<T> {
             .map_or(self.baseline, |(_, value)| *value)
     }
 
-    pub(crate) fn available(&self, submission: &Submission) -> std::io::Result<T> {
+    pub(crate) fn available(&self, submission: Option<&Submission>) -> std::io::Result<T> {
         let Some((stamp, value)) = &self.pending else {
             return Ok(self.baseline);
         };
         match stamp.state() {
             SubmissionState::Submitted => Ok(*value),
-            SubmissionState::Recording if Arc::ptr_eq(&stamp.0, &submission.stamp.0) => Ok(*value),
+            SubmissionState::Recording
+                if submission.is_some_and(|owner| Arc::ptr_eq(&stamp.0, &owner.stamp.0)) =>
+            {
+                Ok(*value)
+            }
             SubmissionState::Recording => Err(std::io::Error::other(
                 "metadata belongs to another recording",
             )),
@@ -406,20 +410,20 @@ mod tests {
         let mut value = RecordedValue::new(0);
         let first = Submission::default();
         value.record(&first, 1);
-        assert_eq!(value.available(&first)?, 1);
+        assert_eq!(value.available(Some(&first))?, 1);
         assert_eq!(value.submitted(), 0);
         let other = Submission::default();
-        assert!(value.available(&other).is_err());
+        assert!(value.available(Some(&other)).is_err());
         value.record(&first, 2);
         first.submitted();
         assert_eq!(value.submitted(), 2);
-        assert_eq!(value.available(&other)?, 2);
+        assert_eq!(value.available(Some(&other))?, 2);
         value.record(&other, 3);
         value.record(&other, 4);
         drop(other);
         let retry = Submission::default();
         assert_eq!(value.submitted(), 2);
-        assert_eq!(value.available(&retry)?, 2);
+        assert_eq!(value.available(Some(&retry))?, 2);
         value.record(&retry, 5);
         retry.submitted();
         assert_eq!(value.submitted(), 5);

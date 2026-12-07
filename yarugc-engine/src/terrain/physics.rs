@@ -359,7 +359,7 @@ impl PhysicsGpu {
             return Err(invalid("physics body dispatch exceeds device limit"));
         }
         let request = terrain
-            .grid_request(slot)
+            .grid_request(slot, None)?
             .ok_or_else(|| invalid("physics terrain slot not initialized"))?;
         let (materials, material_cells) = config.material.upload(device, terrain.side())?;
         let pipeline = Kernel::new(device, "fixed physics steps", STEP_WGSL, "advance");
@@ -401,7 +401,7 @@ impl PhysicsGpu {
                 .max()
                 .unwrap_or(1),
             first_tick_low: 0,
-            projection: terrain.grid_projection(slot)?,
+            projection: terrain.grid_projection(slot, None)?,
         };
         Ok(Self {
             pipeline,
@@ -468,7 +468,7 @@ impl PhysicsGpu {
         index: usize,
         drive: JointDrive,
     ) -> io::Result<()> {
-        let tick = self.clock.available(submission)?;
+        let tick = self.clock.available(Some(submission))?;
         self.articulation
             .as_ref()
             .ok_or_else(|| invalid("independent physics has no joints"))?
@@ -553,7 +553,7 @@ impl PhysicsGpu {
     /// # Errors
     /// Rejects a different still-recording batch for the same physics state.
     pub fn recording_tick(&self, submission: &Submission) -> io::Result<u64> {
-        self.clock.available(submission)
+        self.clock.available(Some(submission))
     }
 
     /// Encode a fixed-step batch without synchronizing with the host.
@@ -635,9 +635,9 @@ impl PhysicsGpu {
         contacts: Option<&wgpu::Buffer>,
     ) -> io::Result<()> {
         if terrain.samples() != &self.terrain
-            || terrain.grid_request(self.request.slot) != Some(self.request)
+            || terrain.grid_request(self.request.slot, Some(submission))? != Some(self.request)
             || batch.hz != self.hz
-            || batch.start_tick != self.clock.available(submission)?
+            || batch.start_tick != self.clock.available(Some(submission))?
             || !(1..=1024).contains(&batch.steps)
         {
             return Err(invalid("invalid physics batch or stale terrain slot"));
