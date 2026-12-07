@@ -6,7 +6,10 @@
 use anyhow::{Context, Result, ensure};
 
 use super::{FrameReconstruction, GraphicsSettings, TemporalTuning};
-use crate::scene::{SceneAttachments, SceneConfig};
+use crate::{
+    gpu_work::Submission,
+    scene::{SceneAttachments, SceneConfig},
+};
 
 /// A scene and its corresponding reconstruction targets on one device.
 ///
@@ -96,12 +99,16 @@ impl SceneTarget {
     }
 
     /// Resolve the scene once per rendered frame after metadata generation.
+    ///
+    /// # Errors
+    /// Rejects overlapping reconstruction recordings.
     pub fn encode<'a>(
         &'a mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> &'a wgpu::TextureView {
-        self.reconstruction.encode(queue, encoder)
+        submission: &Submission,
+    ) -> Result<&'a wgpu::TextureView> {
+        Ok(self.reconstruction.encode(queue, encoder, submission)?)
     }
 
     /// Discard temporal history and reset the jitter sequence.

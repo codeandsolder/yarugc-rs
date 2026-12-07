@@ -19,6 +19,7 @@ use yarugc::ui::dpi::PhysicalPosition;
 use yarugc::ui::parley::fontique::{FallbackKey, Script};
 use yarugc::ui::peniko::Blob;
 use yarugc_engine::{
+    gpu_work::Submission,
     graphics::{FrameReconstruction, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
     inspection::{
         Camera, InspectionFrame, InspectionMesh, InspectionRenderer, Orientation, PickQuery,
@@ -131,6 +132,7 @@ impl Scene {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         frame: PanelFrame,
+        submission: &Submission,
     ) -> Result<(), JsValue> {
         for (i, panel) in self.panels.iter_mut().enumerate() {
             let index = frame.start + i;
@@ -142,7 +144,9 @@ impl Scene {
                     mesh,
                     InspectionFrame {
                         camera: frame.camera,
-                        previous: panel.previous,
+                        previous: panel
+                            .previous
+                            .filter(|_| panel.scene.reconstruction().history_available()),
                         aspect: panel.viewport.aspect(),
                         jitter_ndc: panel.jitter(viewport),
                         color: PALETTE[index % PALETTE.len()],
@@ -160,7 +164,10 @@ impl Scene {
                     self.renderer.draw(&mut pass, mesh, viewport);
                 }
             }
-            panel.scene.encode(queue, encoder);
+            panel
+                .scene
+                .encode(queue, encoder, submission)
+                .map_err(error)?;
             panel.previous = Some(frame.camera);
         }
         {
@@ -771,6 +778,7 @@ impl InspectionViewport {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let submission = Submission::default();
         self.scene.encode_panels(
             &self.queue,
             &self.meshes,
@@ -781,6 +789,7 @@ impl InspectionViewport {
                 wireframe,
                 start,
             },
+            &submission,
         )?;
         if self.settings_open {
             self.settings.resize(output, scale);
@@ -794,7 +803,7 @@ impl InspectionViewport {
                 )
                 .map_err(error)?;
         }
-        self.queue.submit(Some(encoder.finish()));
+        submission.submit(&self.queue, encoder);
         self.queue.present(frame);
         self.record_presented(camera, start, state_bits, wireframe);
         Ok(self.scene.graphics.reconstruction.is_temporal() && self.scene.settle > 0)

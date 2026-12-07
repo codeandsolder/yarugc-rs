@@ -50,13 +50,13 @@ mod tests {
     use yarugc_engine::readback::PendingMap;
     use yarugc_engine::{
         geometry::SurfaceVertex,
-        gpu_work::GpuContext,
+        gpu_work::{GpuContext, Submission},
         terrain::{
             TerrainSample,
             arena::{PatchAnchor, PatchArena, PatchLayout},
             cut,
             regional::{
-                RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile,
+                RegionalConfig, RegionalInput, RegionalPoint, RegionalSurface, RegionalTile, RegionalUpdate,
             },
         },
     };
@@ -403,9 +403,11 @@ mod tests {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         // Deliberately unsorted cut order; only the second word of slot 1
         // changes and a new fourth slot is appended.
+        let submission = Submission::default();
         let (next, stats) = old.fork_packed(
             gpu,
             &mut encoder,
+            &submission,
             &anchor_layout,
             [
                 payload(3, [4; 4]),
@@ -425,7 +427,7 @@ mod tests {
             },
             "two vertex ranges and one adjacent anchor range"
         );
-        queue.submit([encoder.finish()]);
+        submission.submit(&queue, encoder);
         assert_eq!(
             read_words::<u32>(gpu, old.vertices(), 0, 12)?,
             before,
@@ -516,13 +518,14 @@ mod tests {
         let mut arena = PatchArena::new(&device, &anchor_layout, layout, capacity)?;
         let mut surface = RegionalSurface::new(&device, &regional_fixture()?, config)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let stats = surface.encode(gpu, &mut encoder, &mut arena, &tiles)?;
+        let submission = Submission::default();
+        let stats = surface.encode(gpu, &mut encoder, &submission, &mut arena, &tiles)?;
         assert_eq!(
             stats.topology_upload_bytes,
             u64::from(capacity) * 32 * 32,
             "compact mixed-cut descriptors"
         );
-        queue.submit([encoder.finish()]);
+        submission.submit(&queue, encoder);
         let mesh = read_words::<SurfaceVertex>(
             gpu,
             arena.vertices(),
@@ -712,13 +715,15 @@ mod tests {
             topology: &topology[0],
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
+        let submission = Submission::default();
+        let stats = surface.encode(gpu, &mut encoder, &submission, &mut arena, &[tile(&a)])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         verify_compact_allocation(&surface, stats, cells);
-        queue.submit([encoder.finish()]);
+        submission.submit(queue, encoder);
         let snapshot = arena.sources().capture([slot])?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let stats = surface.encode(gpu, &mut encoder, &mut arena, &[tile(&a)])?;
+        let submission = Submission::default();
+        let stats = surface.encode(gpu, &mut encoder, &submission, &mut arena, &[tile(&a)])?;
         assert_eq!(
             stats.uploads.vertex_bytes, 0,
             "same source is already resident"
@@ -728,7 +733,7 @@ mod tests {
             stats.topology_upload_bytes, 0,
             "unchanged cut uploads no topology"
         );
-        queue.submit([encoder.finish()]);
+        submission.submit(queue, encoder);
         let old_bytes = read_words::<u32>(
             gpu,
             arena.vertices(),
@@ -736,7 +741,15 @@ mod tests {
             layout.slot_bytes() / 4,
         )?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let (next, stats) = surface.fork(gpu, &mut encoder, &anchor_layout, &arena, &[tile(&b)])?;
+        let submission = Submission::default();
+        let (next, stats) = surface.fork(
+            gpu,
+            &mut encoder,
+            &submission,
+            &anchor_layout,
+            &arena,
+            &[tile(&b)],
+        )?;
         assert_eq!(
             stats.uploads.vertex_bytes,
             layout.slot_bytes(),
@@ -755,11 +768,11 @@ mod tests {
             "old arena cannot reclaim evaluator ownership"
         );
         assert!(
-            next.fork_packed(gpu, &mut encoder, &anchor_layout, [])
+            next.fork_packed(gpu, &mut encoder, &submission, &anchor_layout, [])
                 .is_err(),
             "raw surface cannot be reused as packed geometry"
         );
-        queue.submit([encoder.finish()]);
+        submission.submit(queue, encoder);
         assert_eq!(
             read_words::<u32>(
                 gpu,
@@ -772,6 +785,140 @@ mod tests {
         );
         verify_regional_samples(gpu, &mut surface, &next, config)?;
         verify_regional_restitch(gpu, &mut surface, &anchor_layout, &next, tile(&b))
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn abandoned_regional_cut_rebuilds_and_revokes_dependencies() -> Result<()> {
+        let (device, queue) = vulkan_device()?;
+        let gpu = GpuContext {
+            device: &device,
+            queue: &queue,
+        };
+        let grid = PatchGrid::new(8).ok_or_else(|| io::Error::other("fixture grid"))?;
+        let config = RegionalConfig {
+            grid,
+            capacity: 2,
+            scratch_slots: 2,
+            sea_level: 7.,
+            dry_depth: 1.25,
+        };
+        let layout = PatchLayout::new(8, 2, size_of::<SurfaceVertex>())?;
+        let anchor_layout = PatchArena::<Chunk, PatchAnchor>::anchor_layout(&device);
+        let mut arena = PatchArena::new(&device, &anchor_layout, layout, 2)?;
+        let mut surface = RegionalSurface::new(&device, &regional_fixture()?, config)?;
+        let chunk = Chunk::root(Face::Px);
+        let topology = cut::build(
+            grid,
+            &[RenderableChunk {
+                chunk,
+                slot: 1,
+                neighborhood: Neighborhood::default(),
+            }],
+        )?;
+        let source = regional_source(config, 160)?;
+        let tile = RegionalTile {
+            slot: 1,
+            chunk,
+            anchor: PatchAnchor::zeroed(),
+            source: &source,
+            topology: &topology[0],
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let publication = Submission::default();
+        surface.encode(
+            gpu,
+            &mut encoder,
+            &publication,
+            &mut arena,
+            std::slice::from_ref(&tile),
+        )?;
+        assert!(
+            !arena.sources().is_submitted(),
+            "Recorded cut must not masquerade as submitted"
+        );
+        assert!(
+            arena.sources().available_in(&publication),
+            "Same encoder may consume its geometry"
+        );
+        assert!(
+            !arena.sources().available_in(&Submission::default()),
+            "Unrelated encoder must not reuse pending geometry"
+        );
+        assert!(
+            arena.sources().capture([1]).is_err(),
+            "Cannot capture an unsubmitted dependency"
+        );
+        drop(encoder);
+        drop(publication);
+        assert!(
+            arena.sources().is_abandoned(),
+            "Discard invalidates derived geometry"
+        );
+        let encode = |surface: &mut RegionalSurface,
+                      arena: &mut PatchArena<Chunk, PatchAnchor>|
+         -> Result<RegionalUpdate> {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let publication = Submission::default();
+            let stats = surface.encode(
+                gpu,
+                &mut encoder,
+                &publication,
+                arena,
+                std::slice::from_ref(&tile),
+            )?;
+            publication.submit(&queue, encoder);
+            Ok(stats)
+        };
+        let stats = encode(&mut surface, &mut arena)?;
+        assert_eq!(
+            stats.uploads.vertex_bytes,
+            layout.slot_bytes(),
+            "Abandoned cut needs complete source refresh"
+        );
+        assert_eq!(
+            stats.welded_slots, 1,
+            "Abandoned derived geometry must be regenerated"
+        );
+        let before = read_words::<u32>(
+            gpu,
+            arena.vertices(),
+            u64::try_from(layout.slot_bytes())?,
+            layout.slot_bytes() / 4,
+        )?;
+        let snapshot = arena.sources().capture([1])?;
+        // Abandon an in-place update after the previous cut was submitted.
+        let other = regional_source(config, 1600)?;
+        let changed = RegionalTile {
+            source: &other,
+            ..tile
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let publication = Submission::default();
+        surface.encode(gpu, &mut encoder, &publication, &mut arena, &[changed])?;
+        drop(encoder);
+        drop(publication);
+        assert!(
+            !snapshot.matches(arena.sources()),
+            "Old dependency cannot validate abandoned writes"
+        );
+        encode(&mut surface, &mut arena)?;
+        assert_eq!(
+            read_words::<u32>(
+                gpu,
+                arena.vertices(),
+                u64::try_from(layout.slot_bytes())?,
+                layout.slot_bytes() / 4
+            )?,
+            before,
+            "Recovery restores exact earlier mesh bytes"
+        );
+        assert!(
+            !snapshot.matches(arena.sources()),
+            "Rebuilt identities never resurrect invalidated versions"
+        );
+        Ok(())
     }
 
     fn verify_regional_restitch(
@@ -791,8 +938,15 @@ mod tests {
             layout.slot_bytes() / 4,
         )?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let (relocated_arena, stats) =
-            surface.fork(gpu, &mut encoder, anchor_layout, arena, &[relocated])?;
+        let submission = Submission::default();
+        let (relocated_arena, stats) = surface.fork(
+            gpu,
+            &mut encoder,
+            &submission,
+            anchor_layout,
+            arena,
+            &[relocated],
+        )?;
         assert_eq!(
             stats.stitched_slots, 1,
             "anchor change restitches the full slot"
@@ -809,7 +963,7 @@ mod tests {
             stats.uploads.copies.commands, 0,
             "changed anchor is uploaded, not copied"
         );
-        queue.submit([encoder.finish()]);
+        submission.submit(queue, encoder);
         assert_eq!(
             read_words::<u32>(
                 gpu,

@@ -4,6 +4,7 @@
 use wgpu::util::DeviceExt;
 
 use super::{GraphicsSettings, Reconstruction};
+use crate::gpu_work::{Submission, SubmissionStamp, SubmissionState};
 
 /// Configurable temporal history rejection and accumulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +36,9 @@ pub enum ReconstructionError {
     /// Temporal settings require single-sample color and valid tuning.
     #[error("invalid temporal reconstruction settings")]
     InvalidTemporalSettings,
+    /// A previous resolve has not been submitted or discarded.
+    #[error("previous reconstruction is still recording")]
+    RecordingInProgress,
 }
 
 #[derive(Debug)]
@@ -93,6 +97,7 @@ struct Resolve {
     next: usize,
     valid: bool,
     frame: u32,
+    pending: Option<SubmissionStamp>,
 }
 
 /// Persistent, host-device scene reconstruction prior to UI composition.
@@ -220,7 +225,20 @@ impl FrameReconstruction {
         self.resolve
             .as_ref()
             .filter(|r| r.motion.is_some())
-            .map_or([0.0; 2], |r| jitter(r.frame))
+            .map_or([0.0; 2], |r| {
+                jitter(if self.history_available() { r.frame } else { 0 })
+            })
+    }
+
+    /// Whether the previous temporal output is available to this frame.
+    #[must_use = "Use matching submitted camera metadata for history reprojection"]
+    pub fn history_available(&self) -> bool {
+        self.resolve.as_ref().is_some_and(|r| {
+            r.valid
+                && r.pending
+                    .as_ref()
+                    .is_some_and(SubmissionStamp::is_submitted)
+        })
     }
 
     /// Invalidate all temporal accumulation, including the jitter sequence.
@@ -233,16 +251,28 @@ impl FrameReconstruction {
 
     /// Resolve the scene into a linear HDR output texture on the GPU.
     /// No copy or draw is needed in native mode.
-    /// The returned view is valid until the next reconstruction or reallocation.
+    /// The returned view is valid within the recording or after submission.
+    ///
+    /// # Errors
+    /// Rejects overlapping reconstruction recordings.
     pub fn encode<'a>(
         &'a mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> &'a wgpu::TextureView {
+        submission: &Submission,
+    ) -> Result<&'a wgpu::TextureView, ReconstructionError> {
         let jitter = self.jitter_pixels();
+        let history_available = self.history_available();
         let Some(resolve) = &mut self.resolve else {
-            return &self.scene.view;
+            return Ok(&self.scene.view);
         };
+        if resolve
+            .pending
+            .as_ref()
+            .is_some_and(|s| s.state() == SubmissionState::Recording)
+        {
+            return Err(ReconstructionError::RecordingInProgress);
+        }
         let index = resolve.next;
         let temporal = resolve.motion.is_some();
         let params = ResolveParams {
@@ -252,7 +282,7 @@ impl FrameReconstruction {
                 self.tuning.history_weight,
                 self.tuning.depth_relative_tolerance,
                 self.tuning.depth_absolute_tolerance,
-                f32::from(u8::from(resolve.valid)),
+                f32::from(u8::from(history_available)),
             ],
         };
         queue.write_buffer(&resolve.params, 0, bytemuck::bytes_of(&params));
@@ -282,10 +312,11 @@ impl FrameReconstruction {
         }
         if temporal {
             resolve.valid = true;
-            resolve.frame = (resolve.frame + 1) % JITTER_PERIOD;
+            resolve.frame = (if history_available { resolve.frame } else { 0 } + 1) % JITTER_PERIOD;
             resolve.next ^= 1;
         }
-        color
+        resolve.pending = Some(submission.stamp());
+        Ok(color)
     }
 
     /// Views of every output image, in the same order as `output_index()`.
@@ -498,6 +529,7 @@ impl Resolve {
             next: 0,
             valid: false,
             frame: 0,
+            pending: None,
         }
     }
 }
