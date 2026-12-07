@@ -144,7 +144,9 @@ fn mesh_results_survive_discard_and_exclude_cross_recording_writes() -> Result<(
         CandidateDispatch, Domain, MeshCatalog, MeshPair, MeshSource, Midphase, QuerySettings,
     };
     let (_, device, queue) = device()?;
-    let make = || Recording::new(device.create_command_encoder(&Default::default()));
+    let make = || {
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()))
+    };
     let catalog = MeshCatalog::new(
         &device,
         &[MeshSource {

@@ -212,6 +212,14 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     order::check(device, queue, &geometry)?;
     planes::check(device, queue, &geometry)?;
     packed::check(device, queue, &geometry)?;
+    check_traversals(device, queue, &geometry)
+}
+
+fn check_traversals(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    geometry: &[Geometry],
+) -> Result<()> {
     let catalog = MeshCatalog::new(
         device,
         &geometry.iter().map(Geometry::source).collect::<Vec<_>>(),
@@ -248,38 +256,14 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         );
     }
     check_fixtures(&a);
-    let rotating = &a[rotations];
-    check_rotations(rotating)?;
-    let hits = rotating.iter().filter(|c| c.features[2] > 0).count();
-    assert!(
-        hits > 0 && hits < rotating.len(),
-        "Rotating fixture must include both hit and miss cases"
-    );
-    // Modify only the resident pose, not the mesh or bind group.
-    write_matrix(
+    check_resident_rotation(
         device,
         queue,
         &matrices,
-        5 * 64,
-        bytemuck::bytes_of(&pose(0., 3., 0., 0.)),
+        &voxels,
+        &a[rotations],
+        catalog.resident_bytes(),
     )?;
-    let updated = sample(device, queue, &voxels)?;
-    assert!(
-        updated[7].features[2] > 0,
-        "Updated transform must produce a contact"
-    );
-    write_matrix(
-        device,
-        queue,
-        &matrices,
-        5 * 64,
-        bytemuck::bytes_of(&IDENTITY),
-    )?;
-    println!(
-        "MESH_ROTATION cases={} hits={hits} resident_bytes={} exact_mode_agreement=true",
-        rotating.len(),
-        catalog.resident_bytes()
-    );
     let dual = catalog.queries(
         device,
         &matrices,
@@ -312,6 +296,48 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     ] {
         benchmark(device, queue, name, q, results)?;
     }
+    Ok(())
+}
+
+fn check_resident_rotation(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    matrices: &TrackedStorage,
+    voxels: &MeshQueries,
+    rotating: &[MeshContact],
+    resident_bytes: u64,
+) -> Result<()> {
+    check_rotations(rotating)?;
+    let hits = rotating.iter().filter(|c| c.features[2] > 0).count();
+    assert!(
+        hits > 0 && hits < rotating.len(),
+        "Rotating fixture must include both hit and miss cases"
+    );
+    // Modify only the resident pose, not the mesh or bind group.
+    write_matrix(
+        device,
+        queue,
+        matrices,
+        5 * 64,
+        bytemuck::bytes_of(&pose(0., 3., 0., 0.)),
+    )?;
+    let updated = sample(device, queue, voxels)?;
+    assert!(
+        updated[7].features[2] > 0,
+        "Updated transform must produce a contact"
+    );
+    write_matrix(
+        device,
+        queue,
+        matrices,
+        5 * 64,
+        bytemuck::bytes_of(&IDENTITY),
+    )?;
+    println!(
+        "MESH_ROTATION cases={} hits={hits} resident_bytes={} exact_mode_agreement=true",
+        rotating.len(),
+        resident_bytes
+    );
     Ok(())
 }
 
@@ -370,7 +396,8 @@ fn write_matrix(
     offset: u64,
     bytes: &[u8],
 ) -> Result<()> {
-    let mut recording = Recording::new(device.create_command_encoder(&Default::default()));
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     recording.upload_storage(device, matrices, offset, bytes)?;
     let _ = recording.submit(queue);
     Ok(())
