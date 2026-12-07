@@ -635,7 +635,9 @@ impl PhysicsGpu {
             mapped_at_creation: false,
         });
         self.encode_batch(device, encoder, submission, terrain, batch, Some(&contacts))?;
-        Ok(RecordedReadback::copy(device, encoder, &contacts, 0, size))
+        Ok(RecordedReadback::copy(
+            device, encoder, submission, &contacts, 0, size,
+        ))
     }
 
     fn encode_batch(
@@ -732,6 +734,7 @@ impl PhysicsGpu {
         Ok(RecordedReadback::copy(
             device,
             encoder,
+            submission,
             &self.bodies,
             0,
             self.bodies.size(),

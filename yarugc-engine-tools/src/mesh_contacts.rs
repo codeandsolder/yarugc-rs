@@ -24,6 +24,7 @@ mod sweep;
 mod timing;
 use std::{error::Error, io, time::Instant};
 use wgpu::util::DeviceExt;
+use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::terrain::mesh_contacts::{
     CandidateDispatch, Domain, MeshBatch, MeshCatalog, MeshContact, MeshPair, MeshQueries,
     MeshSource, Midphase, QuerySettings,
@@ -52,11 +53,13 @@ fn sample<T: bytemuck::Pod>(
     queue: &wgpu::Queue,
     queries: &MeshBatch<T>,
 ) -> Result<Vec<T>> {
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    queries.encode(&mut encoder);
-    let snapshot = queries.snapshot(device, &mut encoder);
-    queue.submit([encoder.finish()]);
-    let mut pending = snapshot.begin();
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (encoder, submission) = recording.parts();
+    queries.encode(encoder);
+    let snapshot = queries.snapshot(device, encoder, submission);
+    let _ = recording.submit(queue);
+    let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(pending
         .try_take()?

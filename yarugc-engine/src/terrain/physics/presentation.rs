@@ -318,6 +318,7 @@ impl PresentationHistory {
         Ok(RecordedReadback::copy(
             device,
             encoder,
+            submission,
             &self.poses,
             0,
             self.poses.size(),

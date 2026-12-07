@@ -115,20 +115,17 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         },
     )?;
     let solver = MeshImpulses::new(device, &bodies, &instances, queries.results(), &links)?;
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let (encoder, submission) = recording.parts();
     // Three GPU stages in queue order, no CPU transform or witness readback.
-    poses.encode(&mut encoder);
-    queries.encode(&mut encoder);
-    solver.encode(&mut encoder);
-    let output = solver.snapshot_states(device, &mut encoder);
-    let impacts = solver.snapshot(device, &mut encoder);
-    let (output, impacts) = yarugc_engine_tools::read_pair(
-        device,
-        queue,
-        yarugc_engine::gpu_work::Recording::new(encoder),
-        output,
-        impacts,
-    )?;
+    poses.encode(encoder);
+    queries.encode(encoder);
+    solver.encode(encoder);
+    let output = solver.snapshot_states(device, encoder, submission);
+    let impacts = solver.snapshot(device, encoder, submission);
+    let (output, impacts) =
+        yarugc_engine_tools::read_pair(device, queue, recording, output, impacts)?;
     validate(&states, &output, &impacts);
     Ok(())
 }
