@@ -127,40 +127,18 @@ fn verify_counts(delta: &upload::UploadSnapshot) {
                 bytes: sum.bytes + count.bytes,
             })
     };
-    assert_eq!(
-        counts(UploadKind::Initialize),
-        UploadCount {
-            calls: 3,
-            bytes: 32
-        }
-    );
-    assert_eq!(
-        counts(UploadKind::QueueBuffer),
-        UploadCount { calls: 1, bytes: 4 }
-    );
-    assert_eq!(
-        counts(UploadKind::QueueTexture),
-        UploadCount {
-            calls: 1,
-            bytes: 16
-        }
-    );
-    assert_eq!(
-        counts(UploadKind::RecordedBuffer),
-        UploadCount {
-            calls: 2,
-            bytes: 16
-        }
-    );
-    assert_eq!(
-        counts(UploadKind::MappedStaging),
-        UploadCount { calls: 1, bytes: 5 }
-    );
-    assert_eq!(
-        counts(UploadKind::InitializeTexture),
-        UploadCount {
-            calls: 1,
-            bytes: 16
-        }
-    );
+    for (kind, calls, bytes) in [
+        (UploadKind::Initialize, 3, 32),
+        (UploadKind::QueueBuffer, 1, 4),
+        (UploadKind::QueueTexture, 1, 16),
+        (UploadKind::RecordedBuffer, 2, 16),
+        (UploadKind::MappedStaging, 1, 5),
+        (UploadKind::InitializeTexture, 1, 16),
+    ] {
+        assert_eq!(
+            counts(kind),
+            UploadCount { calls, bytes },
+            "{kind:?} must attribute only the actual host payload to the caller"
+        );
+    }
 }
