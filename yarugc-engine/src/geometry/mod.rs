@@ -385,7 +385,7 @@ impl ResidentClusters {
         sequence: &mut crate::primitive::PrimitiveSequence,
         category: u32,
     ) -> io::Result<()> {
-        if range.start > range.end || range.end > self.selected_count {
+        if range.end > self.selected_count || range.start > range.end {
             return Err(io::Error::other("invalid primitive cluster range"));
         }
         if range.is_empty() {

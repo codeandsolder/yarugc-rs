@@ -1930,7 +1930,7 @@ impl TreeRenderer {
             .pipelines
             .primitive_ids
             .as_ref()
-            .ok_or(std::io::Error::other("primitive pipelines not configured"))?;
+            .ok_or_else(|| std::io::Error::other("primitive pipelines not configured"))?;
         self.draw_using(pass, pipelines, |pass, impostor| {
             sequence.bind(
                 pass,
