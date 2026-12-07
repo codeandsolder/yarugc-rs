@@ -88,9 +88,8 @@ fn simulate(
     let start = Instant::now();
     let mut commands = encoder(device);
     let submission = Submission::default();
-    while let Some(batch) = clock.plan(batch_size, 1440) {
+    while let Some(batch) = clock.plan(physics.recording_tick(&submission)?, batch_size, 1440)? {
         physics.encode(device, &mut commands, &submission, terrain, batch)?;
-        clock.submitted(batch)?;
     }
     let snapshot = physics.snapshot(device, &mut commands);
     let _ = submission.submit(queue, commands);
@@ -106,7 +105,7 @@ fn simulate(
         .map(RigidBody::completed_tick)
         .min()
         .ok_or_else(|| io::Error::other("no physics state"))?;
-    clock.completed(actual)?;
+    clock.completed(actual, physics.submitted_tick())?;
     println!(
         "GPU_PHYSICS bodies={} batch_steps={batch_size} requested={} actual={} duration_ms={:.3} bytes={}",
         initial.len(),
