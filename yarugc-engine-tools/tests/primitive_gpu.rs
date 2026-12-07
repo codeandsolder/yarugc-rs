@@ -132,7 +132,7 @@ fn exact_visible_ids_for_reused_indirect_geometry() -> TestResult {
     }
     target.record(recording.encoder());
     let snapshot = statistics.resolve(&device, &mut recording);
-    recording.submit(&queue);
+    let _ = recording.submit(&queue);
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let counters = pending.try_take()?.ok_or("statistics not mapped")?;
