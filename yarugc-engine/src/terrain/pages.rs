@@ -106,8 +106,9 @@ impl TerrainGpu {
     }
 
     /// Generate ordered canonical pages without touching resident terrain.
+    ///
     /// Storage destinations are written directly. Copy-only destinations
-    /// (including portable MAP_READ buffers) use one recording-local bounded
+    /// (including portable `MAP_READ` buffers) use one recording-local bounded
     /// scratch allocation and ordered GPU copies, never resident slots.
     ///
     /// # Errors
@@ -230,7 +231,7 @@ impl TerrainGpu {
                     })
                     .collect::<Vec<_>>();
                 let binding = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: scratch.unwrap_or(destination.buffer()),
+                    buffer: scratch.unwrap_or_else(|| destination.buffer()),
                     offset: if direct { window.offset } else { 0 },
                     size: NonZeroU64::new(if direct { window.bytes } else { bytes }),
                 });
