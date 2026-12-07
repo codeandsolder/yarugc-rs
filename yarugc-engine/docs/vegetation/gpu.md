@@ -41,11 +41,13 @@ with `#[repr(C)]` + bytemuck POD in Rust.
 | 32 | `axis_radii: vec4<f32>` | Physical XYZ half-axes in metres and appearance variation |
 | 48 | `object_id: vec4<u32>` | Low-to-high limbs of the **entire** 128-bit stable ID |
 | 64 | `metadata: vec4<u32>` | Low/high limbs of 64-bit variant and layer IDs |
-| 80 | `tint: vec4<f32>` | Independent source-space per-object linear RGB and alpha multiplier, separate from material tint and identity |
+| 80 | `render_model: vec4<u32>` | Dense visual model slot, independent of canonical source identity |
+| 96 | `tint: vec4<f32>` | Independent source-space per-object linear RGB and alpha multiplier, separate from material tint and identity |
+| 112 | `handoff_anchor_rank: vec4<f32>` | Physical anchor XYZ and stable distance-handoff rank |
 
 Runtime uniforms: 16-byte input count/bin stride/mesh tier count/host-population flag,
 16-byte projection thresholds, 16-byte normalized forward, 16-byte
-normalized source bounds center, and six 16-byte frustum planes = 160 bytes. The frustum plane equation is
+normalized source bounds center, six 16-byte frustum planes, and two 16-byte eye/handoff vectors = 192 bytes. The frustum plane equation is
 `dot(plane.xyz, camera_relative_position) + plane.w >= -radius`.
 Zero planes are accepted as explicitly disabled planes for broad visibility
 and reproducibility tests. `GpuView::from_projection` extracts normalized
@@ -133,11 +135,11 @@ S = align_up(C, A/gcd(A,4)) * 4 the byte stride across output index bins.
 The allocation is bounded by the actual GPU storage buffer and dispatch
 limits: one C*128-byte input, one B*S-byte candidate-index output buffer, B*20-byte
 indirect records, N*8-byte immutable squared mesh boundaries and preferences and a
-160-byte camera uniform. The shader uses four storage bindings
+192-byte camera uniform. The shader uses four storage bindings
 (input, output, indirect, thresholds) and one uniform. Slots inside a
 bin never overlap another bin, even when all candidates select one tier.
 Using u32 indices rather than copying 128-byte records reduces per-bin
-logical storage and writes by 24×. The fixed worst-case per-bin allocation trades memory for a single
+logical storage and writes by 32×. The fixed worst-case per-bin allocation trades memory for a single
 pass without per-bin prefix scans, extra dispatches or per-object CPU
 work. Padding is never drawn. Empty frames reset all indirect counts
 before returning.
@@ -217,9 +219,9 @@ initialized. A shrink can use an empty patch list. Growth beyond capacity
 uses `set_candidates` instead, which replaces the backing buffer and resets
 patch storage. The patch dispatch must precede classification and drawing
 in the same submitted encoder. Do not encode another candidate update
-before submitting this encoder. Each patch occupies 128 bytes; use full
+before submitting this encoder. Each patch occupies 144 bytes; use full
 replacement whenever the patch payload would exceed the full input size.
-The caller owns canonical ID-to-slot mapping; slot order is not semantic.
+The engine’s `geometry::residency::DenseSlots` plans stable canonical ID-to-slot mapping; slot order is not semantic.
 
 The GPU example checks actual storage bytes and classified IDs across
 replacement, shrink, zero count and regrowth on AMD Vulkan.

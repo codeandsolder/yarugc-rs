@@ -605,7 +605,10 @@ fn capture(gpu: &Gpu, pieces: &[(&DrawCase, usize)], path: &Path) -> AnyResult<V
         draw(gpu, &mut encoder, case, mode, index == 0, None);
     }
     let stride = W * 4;
-    assert!(stride.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+    assert!(
+        stride.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+        "Readback rows must satisfy WebGPU copy alignment"
+    );
     let bytes = u64::from(stride) * u64::from(H);
     let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("captured pixels"),

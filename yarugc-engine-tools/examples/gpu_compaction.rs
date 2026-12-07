@@ -114,7 +114,8 @@ fn reference(candidates: &[PackedInstance], view: GpuView, lods: &MeshLods) -> (
         assert!(
             accepted[bin]
                 .insert(candidate.stable_id(), *candidate)
-                .is_none()
+                .is_none(),
+            "Canonical input must not duplicate IDs within a CPU reference bin"
         );
     }
     (accepted, canopy)
@@ -215,7 +216,8 @@ fn gpu_parity(
     if let Some(source) = source {
         assert_eq!(
             readback(device, &source)?,
-            bytemuck::cast_slice::<PackedInstance, u8>(candidates)
+            bytemuck::cast_slice::<PackedInstance, u8>(candidates),
+            "GPU candidate storage must preserve every submitted byte"
         );
     }
     let args_bytes = readback(device, &args)?;
@@ -225,15 +227,27 @@ fn gpu_parity(
         .iter()
         .map(|bytes| bytemuck::pod_read_unaligned::<IndexedDraw>(bytes))
         .collect::<Vec<_>>();
-    assert_eq!(draws.len(), bins);
+    assert_eq!(
+        draws.len(),
+        bins,
+        "Indirect arguments must match the configured bin count"
+    );
     let mut unique = BTreeSet::new();
     for (index, (draw, output)) in draws.iter().zip(&outputs).enumerate() {
         assert_eq!(
             draw.index_count,
-            compactor.bin(index).ok_or("missing bin")?.index_count
+            compactor.bin(index).ok_or("missing bin")?.index_count,
+            "Indirect draw must preserve source geometry index count"
         );
-        assert_eq!(draw.first_instance, 0);
-        assert_eq!(usize::try_from(draw.instance_count)?, expected[index].len());
+        assert_eq!(
+            draw.first_instance, 0,
+            "Each aligned bin uses its local first instance zero"
+        );
+        assert_eq!(
+            usize::try_from(draw.instance_count)?,
+            expected[index].len(),
+            "GPU compacted count must match the CPU reference"
+        );
         let bytes = readback(device, output)?;
         let visible_bytes = usize::try_from(draw.instance_count)? * 4;
         let mut gpu = BTreeMap::new();
@@ -242,8 +256,14 @@ fn gpu_parity(
             let object = *candidates
                 .get(slot)
                 .ok_or("out-of-range compacted candidate")?;
-            assert!(gpu.insert(object.stable_id(), object).is_none());
-            assert!(unique.insert(object.stable_id()));
+            assert!(
+                gpu.insert(object.stable_id(), object).is_none(),
+                "A bin must not contain a duplicate canonical instance"
+            );
+            assert!(
+                unique.insert(object.stable_id()),
+                "A visible instance must occur in only one bin"
+            );
         }
         assert_eq!(
             gpu, expected[index],
@@ -286,18 +306,34 @@ fn validate_replacement(
     // Shrinking changes the submitted count, never the already allocated capacity.
     let subset = &candidates[..37];
     let (subset_expected, _) = reference(subset, view, compactor.mesh_lods());
-    assert!(!compactor.set_candidates(queue, subset)?);
-    assert_eq!(compactor.candidate_count(), 37);
+    assert!(
+        !compactor.set_candidates(queue, subset)?,
+        "Shrinking must retain the existing allocation"
+    );
+    assert_eq!(
+        compactor.candidate_count(),
+        37,
+        "Shrinking must publish the new dense count"
+    );
     gpu_parity(device, queue, compactor, subset, view, &subset_expected)?;
     // Empty frames must reset every indirect bin, including late mesh tiers.
     let empty = vec![BTreeMap::new(); compactor.bin_count()];
-    assert!(!compactor.set_candidates(queue, &[])?);
+    assert!(
+        !compactor.set_candidates(queue, &[])?,
+        "Clearing must retain the existing allocation"
+    );
     let (cleared, _) = gpu_parity(device, queue, compactor, &[], view, &empty)?;
-    assert!(cleared.iter().all(|draw| draw.instance_count == 0));
+    assert!(
+        cleared.iter().all(|draw| draw.instance_count == 0),
+        "Empty population must reset every indirect instance count"
+    );
 
     // Restore the full batch in the already grown storage.
     let (expected, _) = reference(candidates, view, compactor.mesh_lods());
-    assert!(!compactor.set_candidates(queue, candidates)?);
+    assert!(
+        !compactor.set_candidates(queue, candidates)?,
+        "Restoring the original population must reuse capacity"
+    );
     gpu_parity(device, queue, compactor, candidates, view, &expected)?;
     Ok(())
 }
@@ -325,7 +361,10 @@ fn validate_moving_handoff(
             Ok(c.with_handoff_anchor(anchor, rank)?)
         })
         .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-    assert!(!compactor.set_candidates(queue, &local_candidates)?);
+    assert!(
+        !compactor.set_candidates(queue, &local_candidates)?,
+        "Moving-handoff fixture must fit resident capacity"
+    );
     for eye in [
         [1024.0, 2048.0, -4096.0],
         [1032.0, 2020.0, -3920.0],
@@ -345,7 +384,10 @@ fn validate_moving_handoff(
         )?;
     }
     println!("GPU_RESIDENT_MOVING_HANDOFF_PARITY PASS");
-    assert!(!compactor.set_candidates(queue, candidates)?);
+    assert!(
+        !compactor.set_candidates(queue, candidates)?,
+        "Restoring the population must reuse capacity"
+    );
     Ok(())
 }
 
@@ -357,7 +399,10 @@ fn validate_sparse_patches(
     view: GpuView,
 ) -> Result<(), Box<dyn Error>> {
     let mut expected = candidates[..37].to_vec();
-    assert!(!compactor.set_candidates(queue, &expected)?);
+    assert!(
+        !compactor.set_candidates(queue, &expected)?,
+        "Initial sparse-patch fixture must fit resident capacity"
+    );
     let patch = |compactor: &mut GpuCompactor,
                  expected: &[PackedInstance],
                  slots: &[u32]|
@@ -391,7 +436,10 @@ fn validate_sparse_patches(
     patch(compactor, &expected, &[])?;
     expected.extend_from_slice(&candidates[..4]);
     patch(compactor, &expected, &[0, 1, 2, 3])?;
-    assert!(!compactor.set_candidates(queue, candidates)?);
+    assert!(
+        !compactor.set_candidates(queue, candidates)?,
+        "Sparse-patch cleanup must restore the population without growth"
+    );
     println!("GPU_SPARSE_PATCH_PARITY PASS");
     Ok(())
 }
@@ -484,10 +532,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let pipeline = CompactionPipeline::new(&device);
     let mut compactor = GpuCompactor::new(&pipeline, u32::try_from(candidates.len())?, lods, 6)?;
 
-    assert!(!compactor.set_candidates(&queue, &candidates)?);
+    assert!(
+        !compactor.set_candidates(&queue, &candidates)?,
+        "Initial candidate batch must fit the allocated capacity"
+    );
     let (draws, first_gpu_ms) =
         gpu_parity(&device, &queue, &compactor, &candidates, view, &expected)?;
-    assert!(draws.iter().all(|draw| draw.instance_count > 0));
+    assert!(
+        draws.iter().all(|draw| draw.instance_count > 0),
+        "Fixture must exercise every visual LOD bin"
+    );
 
     // Exercise nonzero frustum planes and rotated source-anchor offsets.
     let frustum = GpuView::new(
@@ -524,7 +578,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (authored_reference, _) = reference(&candidates, authored_view, &preferred);
     let mut authored =
         GpuCompactor::new(&pipeline, u32::try_from(candidates.len())?, preferred, 6)?;
-    assert!(!authored.set_candidates(&queue, &candidates)?);
+    assert!(
+        !authored.set_candidates(&queue, &candidates)?,
+        "Authored population must fit its allocated capacity"
+    );
     let (authored_draws, _) = gpu_parity(
         &device,
         &queue,
@@ -533,7 +590,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         authored_view,
         &authored_reference,
     )?;
-    assert!(authored_draws[authored.bin_count() - 2].instance_count > 0);
+    assert!(
+        authored_draws[authored.bin_count() - 2].instance_count > 0,
+        "Authored preferred mesh tier must remain populated"
+    );
     println!(
         "GPU_AUTHORED_HANDOFF_PARITY bins={:?}",
         authored_draws

@@ -723,9 +723,18 @@ fn validate_source_billboards(
     let billboard = Some(Billboard::new([0.0, 0.5, 0.0], 1.0)?);
     let animated_pixels = render(billboard)?;
     let repeated_pixels = render(billboard)?;
-    assert_eq!(static_pixels, 0);
-    assert!(animated_pixels > 1000);
-    assert_eq!(animated_pixels, repeated_pixels);
+    assert_eq!(
+        static_pixels, 0,
+        "Unrotated edge-on source card must not cover visible pixels"
+    );
+    assert!(
+        animated_pixels > 1000,
+        "Camera-facing card must cover a visible area"
+    );
+    assert_eq!(
+        animated_pixels, repeated_pixels,
+        "Identical billboard state must render deterministically"
+    );
     println!(
         "FOREST_BILLBOARD_PASS static_pixels={static_pixels} facing_pixels={animated_pixels} repeat_pixels={repeated_pixels}"
     );
@@ -821,7 +830,11 @@ fn make_source_renderer(
         .collect();
     let count = lods.tiers().len();
     let renderer = TreeRenderer::new(pipelines, capacity, lods, materials, atlas_texture)?;
-    assert_eq!(renderer.material_count(), 2 * count);
+    assert_eq!(
+        renderer.material_count(),
+        2 * count,
+        "Each mesh tier must retain bark and foliage material draws"
+    );
     Ok(renderer)
 }
 
@@ -917,10 +930,15 @@ fn validate_capacity_growth(
     for (tier, object) in fixture[..3].iter().enumerate() {
         assert_eq!(
             classify_cpu(object, view, lods),
-            VisualLod::Mesh(tier.min(lods.tiers().len() - 1))
+            VisualLod::Mesh(tier.min(lods.tiers().len() - 1)),
+            "Fixture must exercise its assigned mesh tier"
         );
     }
-    assert_eq!(classify_cpu(&fixture[3], view, lods), VisualLod::Impostor);
+    assert_eq!(
+        classify_cpu(&fixture[3], view, lods),
+        VisualLod::Impostor,
+        "Distant fixture must exercise the impostor path"
+    );
     let subset_capture = |renderer: &mut TreeRenderer, candidates: &[PackedInstance]| {
         renderer.set_candidates(queue, candidates)?;
         let scene = ForestPass {
@@ -944,14 +962,23 @@ fn validate_capacity_growth(
     let previous_indirect = bin.indirect.clone();
     let previous_visible = bin.indices.buffer.clone();
     let growth_started = Instant::now();
-    assert!(renderer.set_candidates(queue, full_candidates)?);
+    assert!(
+        renderer.set_candidates(queue, full_candidates)?,
+        "Full candidate population must grow the initial capacity"
+    );
     let growth_ms = growth_started.elapsed().as_secs_f64() * 1000.0;
     let bin = renderer
         .compactor()
         .bin(0)
         .ok_or("missing grown first bin")?;
-    assert_eq!(&previous_indirect, bin.indirect);
-    assert_ne!(&previous_visible, bin.indices.buffer);
+    assert_eq!(
+        &previous_indirect, bin.indirect,
+        "Capacity growth must preserve indirect argument storage"
+    );
+    assert_ne!(
+        &previous_visible, bin.indices.buffer,
+        "Capacity growth must allocate larger visible-index storage"
+    );
     let after = subset_capture(renderer, &fixture)?;
     assert_eq!(
         before, after,
@@ -962,7 +989,10 @@ fn validate_capacity_growth(
         renderer.compactor().capacity()
     );
     // The next render uses the complete resident batch without reupload.
-    assert!(!renderer.set_candidates(queue, full_candidates)?);
+    assert!(
+        !renderer.set_candidates(queue, full_candidates)?,
+        "Restored population must fit the grown capacity"
+    );
     Ok(())
 }
 
@@ -1149,8 +1179,7 @@ fn build_module_forest(
                     )?,
                 ))
             })
-            .collect::<std::result::Result<Vec<_>, yarugc_engine::i_love_proland::foliage::Error>>(
-            )?;
+            .collect::<Result<Vec<_>, yarugc_engine::i_love_proland::foliage::Error>>()?;
         let compiled = compile_modules(&model_tiers, shared_frame)?;
         largest_expansion = largest_expansion.max(
             compiled
