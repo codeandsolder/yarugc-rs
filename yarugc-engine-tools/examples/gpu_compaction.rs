@@ -673,6 +673,49 @@ fn reference_lods() -> Result<MeshLods, Box<dyn Error>> {
     ])?)
 }
 
+fn validate_authored_handoff(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &CompactionPipeline,
+    candidates: &[PackedInstance],
+    lods: &MeshLods,
+    view: GpuView,
+) -> Result<(), Box<dyn Error>> {
+    let mut preferred = lods.tiers().to_vec();
+    preferred
+        .last_mut()
+        .ok_or("missing authored tier")?
+        .prefer_mesh = true;
+    let preferred = MeshLods::new(preferred)?;
+    let authored_view = view.with_explicit_population();
+    let (authored_reference, _) = reference(candidates, authored_view, &preferred);
+    let mut authored = GpuCompactor::new(pipeline, u32::try_from(candidates.len())?, preferred, 6)?;
+    assert!(
+        !authored.set_candidates(queue, &candidates)?,
+        "Authored population must fit its allocated capacity"
+    );
+    let (authored_draws, _) = gpu_parity(
+        device,
+        queue,
+        &mut authored,
+        candidates,
+        authored_view,
+        &authored_reference,
+    )?;
+    assert!(
+        authored_draws[authored.bin_count() - 2].instance_count > 0,
+        "Authored preferred mesh tier must remain populated"
+    );
+    println!(
+        "GPU_AUTHORED_HANDOFF_PARITY bins={:?}",
+        authored_draws
+            .iter()
+            .map(|d| d.instance_count)
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let (candidates, generation_ms) = generate_sample()?;
     let view = GpuView::unculled(540.0, 32.0, 1.0)?.with_source_center([0.12, 0.4, -0.19])?;
@@ -724,39 +767,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         frustum,
         &frustum_reference,
     )?;
-    let mut preferred = compactor.mesh_lods().tiers().to_vec();
-    preferred
-        .last_mut()
-        .ok_or("missing authored tier")?
-        .prefer_mesh = true;
-    let preferred = MeshLods::new(preferred)?;
-    let authored_view = view.with_explicit_population();
-    let (authored_reference, _) = reference(&candidates, authored_view, &preferred);
-    let mut authored =
-        GpuCompactor::new(&pipeline, u32::try_from(candidates.len())?, preferred, 6)?;
-    assert!(
-        !authored.set_candidates(&queue, &candidates)?,
-        "Authored population must fit its allocated capacity"
-    );
-    let (authored_draws, _) = gpu_parity(
+    validate_authored_handoff(
         &device,
         &queue,
-        &mut authored,
+        &pipeline,
         &candidates,
-        authored_view,
-        &authored_reference,
+        compactor.mesh_lods(),
+        view,
     )?;
-    assert!(
-        authored_draws[authored.bin_count() - 2].instance_count > 0,
-        "Authored preferred mesh tier must remain populated"
-    );
-    println!(
-        "GPU_AUTHORED_HANDOFF_PARITY bins={:?}",
-        authored_draws
-            .iter()
-            .map(|d| d.instance_count)
-            .collect::<Vec<_>>()
-    );
     validate_projected_lod_parity(
         &device,
         &queue,
