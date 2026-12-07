@@ -361,7 +361,7 @@ fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> R
             stop_at_contact: false,
         },
         &[initial],
-        &[Collider::sphere([0.; 3], 0.5)],
+        &[Collider::sphere([0.; 3], 1.5)],
     )?;
     let mut history = PresentationHistory::new(&device, &physics)?;
     let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -445,15 +445,15 @@ fn verify_discarded_physics(
     let final_state = body.try_take()?.ok_or("missing final physics state")?;
     assert!(
         (before[0].position[0] - 17.).abs() < 1e-4,
-        "prior interpolation must survive discarded capture"
+        "prior interpolation must survive discarded capture: {before:?}"
     );
     assert!(
         (after[0].position[0] - 19.).abs() < 1e-4,
-        "retry interpolation must use actual submitted ticks"
+        "retry interpolation must use actual submitted ticks: {after:?}"
     );
     assert!(
         (final_state[0].position[0] - 20.).abs() < 1e-4,
-        "discarded steps must not execute"
+        "discarded steps must not execute: {final_state:?}"
     );
     assert_eq!(
         final_state[0].completed_tick(),
