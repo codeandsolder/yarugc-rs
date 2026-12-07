@@ -379,7 +379,7 @@ fn render_frame_with_queries(
     scene: &mut ForestPass<'_>,
     queries: ForestQueries<'_>,
 ) -> Result<(), Box<dyn Error>> {
-    scene.renderer.encode(scene.queue, encoder, scene.view)?;
+    scene.renderer.encode(encoder, scene.view)?;
     let mut pass = encoder
         .encoder()
         .begin_render_pass(&wgpu::RenderPassDescriptor {

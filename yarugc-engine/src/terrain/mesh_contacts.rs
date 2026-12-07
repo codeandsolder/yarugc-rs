@@ -17,7 +17,8 @@ use std::{
     marker::PhantomData,
     sync::{Arc, OnceLock},
 };
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
+
 mod body_response;
 mod build;
 pub use body_response::{
@@ -306,7 +307,7 @@ impl MeshCatalog {
                 &[("ENVELOPE", f64::from(u32::from(envelope)))],
             ))
         });
-        let args = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let args = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh indirect dispatch"),
             contents: bytemuck::cast_slice(&[0_u32, 1, 1]),
             usage: wgpu::BufferUsages::STORAGE
@@ -399,7 +400,7 @@ impl MeshCatalog {
             CandidateDispatch::Compact | CandidateDispatch::CompactEnvelope
         );
         let kernel = self.query_kernel(device, mode, dispatch, planes);
-        let config = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let config = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh contact config"),
             contents: bytemuck::bytes_of(&Config {
                 margin,

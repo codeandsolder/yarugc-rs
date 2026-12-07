@@ -16,7 +16,7 @@ pub mod residency;
 use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
-use wgpu::util::DeviceExt;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 /// Shared cluster ABI and conservative back-face test for specialized shaders.
 pub const CLUSTER_WGSL: &str = include_str!("cluster.wgsl");
@@ -152,7 +152,7 @@ fn upload<T: Pod>(
     data: &[T],
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(data),
         usage,
@@ -313,7 +313,7 @@ impl ResidentClusters {
             validate_view(view)?;
         }
         if count > 0 {
-            queue.write_buffer(&self.selected, 0, bytemuck::cast_slice(selected));
+            queue.upload_buffer(&self.selected, 0, bytemuck::cast_slice(selected));
         }
         self.selected_count = count;
         self.dispatch = dispatch;
@@ -342,7 +342,7 @@ impl ResidentClusters {
             uniform.eye = [x, y, z, 1.0];
             uniform.count[1] = 1;
         }
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
+        queue.upload_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }
 
     /// Record indirect command generation for the current cut, applying visibility

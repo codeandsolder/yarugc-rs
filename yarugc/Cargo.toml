@@ -24,6 +24,7 @@ settings = [
 ]
 
 [dependencies]
+yarugc-upload.workspace = true
 num-traits = { workspace = true, optional = true }
 thiserror = "2.0.18"
 bytemuck = { version = "1.25.0", features = ["derive"] }

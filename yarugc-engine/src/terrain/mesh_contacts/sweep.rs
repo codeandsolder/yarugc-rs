@@ -4,7 +4,7 @@
 //! GPU continuous candidate search over known rigid pose intervals.
 use super::{MeshBatch, MeshCatalog, MeshContact, TrackedStorage, invalid, output_buffer};
 use std::{io, marker::PhantomData, sync::Arc};
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 /// A rigid position and unit quaternion in a shared local metric frame.
 #[repr(C)]
@@ -131,7 +131,7 @@ impl MeshCatalog {
                 &[("SWEEP_ENVELOPE", f64::from(u32::from(envelope)))],
             ))
         });
-        let config = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let config = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh sweep settings"),
             contents: bytemuck::bytes_of(&settings),
             usage: wgpu::BufferUsages::UNIFORM,

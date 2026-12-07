@@ -6,10 +6,10 @@
 use super::{Result, device};
 use std::{num::NonZeroUsize, sync::mpsc, time::Duration};
 use yarugc_engine::{
-    buffer::LeasePlacement,
     readback::PendingMap,
     trace::{FrameBoundary, Interval, RecorderConfig, TraceChunk, TraceHistory, TraceRecorder},
     trace_scope, trace_scope_guard,
+    upload::LeasePlacement,
 };
 
 fn nz(value: usize) -> NonZeroUsize {

@@ -9,6 +9,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use yarugc_upload::QueueUploadExt;
 
 use wgpu::{
     self, CompositeAlphaMode, Device, Instance, MemoryBudgetThresholds, MemoryHints, PresentMode,
@@ -653,7 +655,7 @@ mod tests {
             (Premultiplied, Premultiplied, premultiplied, premultiplied),
             (Premultiplied, Straight, premultiplied, unpremultiplied),
         ] {
-            queue.write_texture(
+            queue.upload_texture(
                 source.as_image_copy(),
                 &input,
                 wgpu::TexelCopyBufferLayout {

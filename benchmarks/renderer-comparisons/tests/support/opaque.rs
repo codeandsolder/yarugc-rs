@@ -5,7 +5,7 @@
 //! Fixed cell backgrounds are known and opaque; this is not general pixel damage.
 
 use super::*;
-use wgpu::util::DeviceExt;
+use yarugc::upload::{DeviceUploadExt, QueueUploadExt};
 
 const GLYPHS: &str = " 0123456789.km";
 const CELLS: u32 = 8;
@@ -110,7 +110,7 @@ pub(super) fn glyph_atlas(
             data.push(255);
         }
     }
-    queue.write_texture(
+    queue.upload_texture(
         opaque.texture().as_image_copy(),
         &data,
         wgpu::TexelCopyBufferLayout {
@@ -352,7 +352,7 @@ impl Experiment {
         let background = surface()?;
         let transparent_final = surface()?;
         let opaque_final = surface()?;
-        let ids = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let ids = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&glyph_ids(1, COUNT)?),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -456,7 +456,7 @@ impl Experiment {
             ] {
                 let timer = Timings::new(device);
                 // Start from identical all-A data and a valid opaque panel.
-                queue.write_buffer(ids, 0, bytemuck::cast_slice(&glyph_ids(1, COUNT)?));
+                queue.upload_buffer(ids, 0, bytemuck::cast_slice(&glyph_ids(1, COUNT)?));
                 let mut enc =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 tiles(
@@ -468,7 +468,7 @@ impl Experiment {
                 queue.submit(Some(enc.finish()));
                 for f in 0..SAMPLES {
                     let values = glyph_ids(f, changed)?;
-                    queue.write_buffer(
+                    queue.upload_buffer(
                         ids,
                         0,
                         bytemuck::cast_slice(&values[..changed * CELLS as usize]),

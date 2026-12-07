@@ -4,6 +4,7 @@
 //! Shared native and browser GPU contract.
 
 use std::sync::Arc;
+use yarugc_upload::QueueUploadExt;
 
 use peniko::Color;
 use yarugc::{AlphaMode, CachedWindow, Composition, Compositor, Layer, Refresh, Surface};
@@ -150,7 +151,7 @@ fn assert_pixel(bytes: &[u8], x: u32, y: u32, expected: [u8; 4]) {
 }
 
 fn write_dynamic(queue: &wgpu::Queue, surface: &Surface, color: [u8; 4]) {
-    queue.write_texture(
+    queue.upload_texture(
         surface.texture().as_image_copy(),
         &color.repeat(4),
         wgpu::TexelCopyBufferLayout {

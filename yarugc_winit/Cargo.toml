@@ -27,6 +27,7 @@ diagnostics = ["dep:yarugc_diagnostics"]
 tracy = ["diagnostics", "dep:tracing-tracy", "yarugc_diagnostics/tracy"]
 
 [dependencies]
+yarugc-upload.workspace = true
 yarugc_widgets.workspace = true
 yarugc_ui_core.workspace = true
 parley = { workspace = true, features = ["system"] }

@@ -7,6 +7,7 @@ use super::{RecordedTraceHit, TraceGeometry, batch, buffer_entry, pick, prepare}
 use crate::gpu_work::GpuContext;
 use anyhow::{Context, Result};
 use std::num::NonZeroU64;
+use yarugc_upload::QueueUploadExt;
 
 #[derive(Debug)]
 pub(super) struct DensePicker {
@@ -184,7 +185,7 @@ impl DensePicker {
         prepared: &prepare::Prepared,
     ) -> Result<RecordedTraceHit> {
         self.bind_pages(gpu.device, prepared);
-        gpu.queue.write_buffer(
+        gpu.queue.upload_buffer(
             &self.point,
             0,
             bytemuck::bytes_of(&[point[0], point[1], 0, 0]),

@@ -26,6 +26,16 @@ Terrain topology belongs to Planetmap; deterministic placement and procedural
 foliage geometry belong to Proland. They are shared through the engine API
 rather than independently pinned by applications.
 
+## GPU upload ownership and telemetry
+
+The backend-neutral `yarugc-upload` workspace crate is the sole application
+host-to-GPU ingress: initialized buffers and textures, queue writes,
+recorded staging, discontiguous initialization and mapped streaming leases.
+Engine and UI share the same source-keyed byte counters and TRACE events.
+The inspection panel samples cumulative counters without resetting them.
+GPU copies and readback are deliberately excluded; counters measure supplied
+host payload, not bus bandwidth or third-party renderer internals.
+
 ## GPU resource ownership
 
 Tracked GPU stages take a single mutable Recording, which owns both the

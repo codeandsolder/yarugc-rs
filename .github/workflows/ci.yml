@@ -113,6 +113,9 @@ jobs:
       - name: Check copyright headers
         run: bash .github/copyright.sh
 
+      - name: Check central GPU upload boundary
+        run: bash .github/upload-boundary.sh
+
       - name: Check debug_assertions presence
         run: bash .github/debug_assertions.sh
 

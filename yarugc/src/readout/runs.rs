@@ -6,7 +6,8 @@
 use super::{GlyphMap, ReadoutError, ReadoutRenderer, TextViewport};
 use bytemuck::Zeroable;
 use std::{collections::HashMap, sync::Arc};
-use wgpu::util::DeviceExt;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
+
 use yarugc_imaging::PreparedOutlineGlyphs;
 
 // A bounded cache for stable technical labels. Dynamic status strings are
@@ -207,7 +208,7 @@ impl<T: bytemuck::Pod + PartialEq> Storage<T> {
         }
         let prefix_start = self.prefix;
         if prefix_start < prefix.len() {
-            queue.write_buffer(
+            queue.upload_buffer(
                 &self.buffer,
                 (prefix_start * size_of::<T>()) as u64,
                 bytemuck::cast_slice(&prefix[prefix_start..]),
@@ -235,7 +236,7 @@ impl<T: bytemuck::Pod + PartialEq> Storage<T> {
                 .map_or(first, |index| index + 1)
         };
         if first < last {
-            queue.write_buffer(
+            queue.upload_buffer(
                 &self.buffer,
                 ((self.prefix + first) * size_of::<T>()) as u64,
                 bytemuck::cast_slice(&suffix[first..last]),
@@ -335,7 +336,7 @@ impl ReadoutRenderer {
                 buffer_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
             ],
         });
-        let viewport = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let viewport = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("text run viewport"),
             contents: bytemuck::bytes_of(&Viewport::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -487,7 +488,7 @@ impl TextRunBatch {
                 resident_cells,
             };
             self.queue
-                .write_buffer(&self.viewport, 0, bytemuck::bytes_of(&viewport));
+                .upload_buffer(&self.viewport, 0, bytemuck::bytes_of(&viewport));
             self.uploaded_view = (self.extent, count, resident_cells);
         }
         let runs_grew = self.runs.upload(

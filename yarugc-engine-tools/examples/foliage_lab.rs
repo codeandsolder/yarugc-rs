@@ -5,7 +5,7 @@
 //! modules and expanded precomputed variants. This is a geometry/rendering
 //! experiment, not a new live KSP foliage renderer.
 use std::{error::Error, fmt::Write as _, fs, path::Path, sync::mpsc, time::Instant};
-use wgpu::util::DeviceExt;
+use yarugc_engine::upload::DeviceUploadExt;
 
 const W: u32 = 960;
 const H: u32 = 600;
@@ -269,7 +269,7 @@ fn gpu_buffer<T: bytemuck::Pod>(
     label: &'static str,
     value: &[T],
 ) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(value),
         usage: wgpu::BufferUsages::STORAGE,
@@ -483,13 +483,11 @@ impl DrawCase {
             counts: [clumps, MODELS, side, count],
             switches: [fade, W as f32, H as f32, 0.0],
         };
-        let uniform = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("foliage scene params"),
-                contents: bytemuck::bytes_of(&uniform_data),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let uniform = gpu.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+            label: Some("foliage scene params"),
+            contents: bytemuck::bytes_of(&uniform_data),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
         let trees_buf = gpu_buffer(&gpu.device, "forested instances", &trees);
         let module_buf = gpu_buffer(&gpu.device, "compressed foliage modules", &models.0);
         let expanded_buf = gpu_buffer(&gpu.device, "expanded foliage variants", &models.1);

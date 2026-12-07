@@ -49,3 +49,6 @@ pub use planetmap;
 /// Shared GPU vegetation rendering and residency.
 #[cfg(feature = "vegetation-gpu")]
 pub mod vegetation;
+
+/// Central host GPU uploads and traffic accounting.
+pub use yarugc_upload as upload;

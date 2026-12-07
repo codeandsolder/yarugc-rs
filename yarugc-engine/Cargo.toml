@@ -17,6 +17,7 @@ vegetation-gpu = []
 graphics-serde = ["dep:serde"]
 
 [dependencies]
+yarugc-upload.workspace = true
 num-traits.workspace = true
 bytemuck = { version = "1.23", features = ["derive"] }
 i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "3d03d55d2ebc963f27b8d0f7964ed1a5096ec6f2", default-features = false }

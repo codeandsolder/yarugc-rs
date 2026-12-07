@@ -22,7 +22,7 @@ pub use articulation::{
 pub use clock::{SimulationClock, StepBatch};
 pub use static_scene::{StaticScene, StaticTriangle};
 use std::io;
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 /// Shared collider storage ABI.
 pub const COLLIDER_WGSL: &str = include_str!("physics/collider.wgsl");
@@ -372,7 +372,7 @@ impl PhysicsGpu {
         {
             return Err(invalid("physics storage exceeds device limit"));
         }
-        let states = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let states = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("GPU rigid body state"),
             contents: bytes,
             usage: wgpu::BufferUsages::STORAGE
@@ -656,7 +656,7 @@ impl PhysicsGpu {
             record_contacts: u32::from(contacts.is_some()),
             ..self.params
         };
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("physics batch parameters"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,

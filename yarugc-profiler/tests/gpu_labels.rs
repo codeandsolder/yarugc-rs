@@ -16,7 +16,6 @@ use yarugc::{
     imaging::texture_render::{Backend, Renderer},
 };
 use yarugc_engine::{
-    buffer::{LeasePlacement, WriteRing},
     gpu_work::GpuContext,
     readback::PendingMap,
     trace::{
@@ -24,6 +23,7 @@ use yarugc_engine::{
         TraceHistory, TraceLabelOutput, TraceLabels, TraceLaneRows, TraceScene, TraceScopeStyle,
         TraceViewport,
     },
+    upload::{LeasePlacement, WriteRing},
 };
 
 const EXTENT: [u32; 2] = [256, 64];

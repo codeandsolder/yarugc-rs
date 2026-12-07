@@ -5,14 +5,9 @@
 
 use anyhow::{Context, Result, ensure};
 use std::ops::Range;
-mod lease;
-pub use lease::{HostWriteLease, LeasePlacement, PublishedLease, WriteRing};
 
 mod dense;
 pub use dense::{DenseTransfer, DenseUploadError, DenseUploadLayout, dense_transfer};
-
-mod init;
-pub use init::init_from_chunks;
 
 /// Minimal aligned upload span for an existing logical buffer.
 ///
@@ -195,6 +190,7 @@ impl ResidentBuffer {
     /// # Errors
     /// Rejects unaligned extents, an invalid prefix or an allocation that
     /// exceeds device limits, leaving the previous image intact.
+    #[track_caller]
     pub fn update(
         &mut self,
         device: &wgpu::Device,
@@ -232,8 +228,19 @@ impl ResidentBuffer {
             }
             self.buffer = replacement;
         }
+        let producer = yarugc_upload::UploadSource::at(
+            std::panic::Location::caller(),
+            yarugc_upload::UploadKind::QueueBuffer,
+        );
         let uploaded_bytes = span.as_ref().map_or(0, |range| {
-            queue.write_buffer(&self.buffer, range.start as u64, &bytes[range.clone()]);
+            yarugc_upload::write_buffer_at(
+                queue,
+                &self.buffer,
+                range.start as u64,
+                &bytes[range.clone()],
+                producer,
+                Some(self.label),
+            );
             range.len()
         });
         self.image.record(bytes, immutable_prefix, span.as_ref());

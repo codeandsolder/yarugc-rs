@@ -7,6 +7,8 @@
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
 use std::{error::Error, io};
+#[cfg(test)]
+use yarugc_engine::upload::{DeviceUploadExt, QueueUploadExt};
 use yarugc_engine::{gpu_work::Recording, readback::RecordedReadback};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -157,7 +159,7 @@ mod tests {
         );
         for seed in [0_u8, 48] {
             let pixels = (seed..seed + 48).collect::<Vec<_>>();
-            queue.write_texture(
+            queue.upload_texture(
                 source,
                 &pixels,
                 wgpu::TexelCopyBufferLayout {
@@ -603,7 +605,7 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan adapter"]
     fn mapped_chunk_initialization_preserves_order_and_padding() -> Result<()> {
-        use yarugc_engine::buffer::init_from_chunks;
+        use yarugc_engine::upload::init_from_chunks;
         let (device, queue) = vulkan_device()?;
         let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
         let chunks: [&[u8]; 4] = [&[1, 2, 3], &[], &[4], &[5, 6, 7]];
@@ -1460,7 +1462,6 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan adapter"]
     fn terrain_support_uses_displayed_triangles_and_preserves_physical_origins() -> Result<()> {
-        use wgpu::util::DeviceExt;
         use yarugc_engine::terrain::support::{
             PoseQuery, SupportHit, SupportQuery, TerrainSupport, VisualPose,
         };
@@ -1483,7 +1484,7 @@ mod tests {
         ];
         let indices = [0_u32, 1, 2, 0, 2, 1, 0, 1, u32::MAX];
         let buffer = |label, bytes: &[u8]| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents: bytes,
                 usage: wgpu::BufferUsages::STORAGE,
@@ -1720,7 +1721,7 @@ mod tests {
             mapped_at_creation: false,
         });
         let pattern: [u8; 32] = std::array::from_fn(|i| u8::try_from(i).unwrap_or_default());
-        queue.write_buffer(&staging, 0, &pattern);
+        queue.upload_buffer(&staging, 0, &pattern);
         queue.submit([]);
 
         let mut mapping = PendingMap::begin(&staging, 8..20)?;
@@ -1742,7 +1743,7 @@ mod tests {
 
         let cancelled = PendingMap::begin(&staging, 0..32)?;
         drop(cancelled);
-        queue.write_buffer(&staging, 0, &[73; 32]);
+        queue.upload_buffer(&staging, 0, &[73; 32]);
         queue.submit([]);
         let recovered = PendingMap::begin(&staging, 0..32)?.wait(&device, <[u8]>::to_vec)?;
         assert_eq!(

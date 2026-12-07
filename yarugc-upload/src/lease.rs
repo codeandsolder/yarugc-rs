@@ -264,6 +264,7 @@ impl HostWriteLease {
     /// A partial final copy word is zero-padded. Empty leases are simply
     /// returned to the ring and do not require a GPU handoff.
     #[must_use = "Retain the published lease through its final GPU submission"]
+    #[track_caller]
     pub fn publish(mut self) -> Option<PublishedLease> {
         if self.is_empty() {
             return None;
@@ -280,6 +281,15 @@ impl HostWriteLease {
         drop(view);
         self.buffer.unmap();
         self.state.store(DEVICE, Ordering::Release);
+        let kind = match self.placement {
+            LeasePlacement::Shared => crate::UploadKind::MappedShared,
+            LeasePlacement::Staging => crate::UploadKind::MappedStaging,
+        };
+        crate::record(
+            crate::UploadSource::at(std::panic::Location::caller(), kind),
+            self.written as u64,
+            None,
+        );
         Some(PublishedLease {
             buffer: self.buffer.clone(),
             state: Arc::clone(&self.state),

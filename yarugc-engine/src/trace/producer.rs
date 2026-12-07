@@ -7,7 +7,7 @@ use super::{
     ACTIVE_TOKEN, Interval, LaneInfo, RecorderConfig, RecordingState, SESSION, Shared, TraceChunk,
     lock, now_ns, register_site,
 };
-use crate::buffer::{HostWriteLease, WriteRing};
+use crate::upload::{HostWriteLease, WriteRing};
 use anyhow::Result;
 use std::{
     cell::RefCell,

@@ -8,6 +8,7 @@ use yarugc_engine::graphics::{
     DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, MOTION_FORMAT,
     Reconstruction, SceneTarget, TemporalTuning,
 };
+use yarugc_engine::upload::QueueUploadExt;
 
 use yarugc_engine::{gpu_work::Recording, scene::SceneConfig};
 
@@ -21,7 +22,7 @@ fn frame(
     metadata: [f64; 4],
 ) -> TestResult<Vec<u16>> {
     let scene = reconstruction.scene_texture();
-    queue.write_texture(
+    queue.upload_texture(
         scene.as_image_copy(),
         bytemuck::cast_slice(pixels),
         wgpu::TexelCopyBufferLayout {

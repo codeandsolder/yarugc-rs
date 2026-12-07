@@ -32,3 +32,6 @@ pub use yarugc_widgets as widgets;
 /// Native, themeable settings views and host-owned settings state.
 #[cfg(feature = "settings")]
 pub mod settings;
+
+/// Central host GPU uploads and traffic accounting.
+pub use yarugc_upload as upload;

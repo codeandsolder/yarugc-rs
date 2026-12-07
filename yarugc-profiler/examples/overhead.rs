@@ -15,11 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 use yarugc_engine::{
-    buffer::LeasePlacement,
     device::NativeInstance,
     gpu_work::GpuContext,
     trace::{CaptureOptions, TraceCapture, prepare_thread},
     trace_scope,
+    upload::LeasePlacement,
 };
 
 const FRAMES: u32 = 120;

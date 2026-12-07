@@ -6,7 +6,7 @@
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use std::future::Future;
-use wgpu::util::DeviceExt;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 use crate::{
     readback::PendingMap,
@@ -329,7 +329,7 @@ impl InspectionMesh {
     pub fn select(&mut self, queue: &wgpu::Queue, groups: &[u32]) {
         if let Some(changed) = self.groups.update(groups) {
             let offset = (*changed.start() as u64) * size_of::<u32>() as u64;
-            queue.write_buffer(
+            queue.upload_buffer(
                 &self.selection,
                 offset,
                 bytemuck::cast_slice(&self.groups.flags[changed]),
@@ -602,12 +602,12 @@ impl InspectionRenderer {
                 && group_bytes <= limits.max_storage_buffer_binding_size,
             "geometry exceeds device limits"
         );
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection vertices"),
             contents: bytemuck::cast_slice(stream),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let triangle_groups = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let triangle_groups = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection triangle groups"),
             contents: bytemuck::cast_slice(ids),
             usage: wgpu::BufferUsages::STORAGE,
@@ -623,7 +623,7 @@ impl InspectionRenderer {
         let uniform = uniform_buffer("inspection camera");
         let pick_uniform = uniform_buffer("inspection pick camera");
         let groups = SelectionFlags::new(group_count);
-        let selection = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let selection = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection group selection"),
             contents: bytemuck::cast_slice(&groups.flags),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -677,7 +677,7 @@ impl InspectionRenderer {
         query: PickQuery,
     ) -> Result<PendingPick> {
         let uniform = camera.pick_uniform(query)?;
-        queue.write_buffer(&mesh.pick_uniform, 0, bytemuck::bytes_of(&uniform));
+        queue.upload_buffer(&mesh.pick_uniform, 0, bytemuck::bytes_of(&uniform));
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("inspection ID readback"),
             size: 4,
@@ -743,7 +743,7 @@ impl InspectionRenderer {
             "nonfinite inspection jitter"
         );
         uniform.jitter[..2].copy_from_slice(&frame.jitter_ndc);
-        queue.write_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&uniform));
+        queue.upload_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&uniform));
         Ok(())
     }
 

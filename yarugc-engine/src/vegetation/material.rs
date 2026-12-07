@@ -10,7 +10,7 @@
 //! linear light and alpha is sampled without gamma conversion.
 
 use crate::vegetation::{Error, Result};
-use wgpu::util::DeviceExt;
+use yarugc_upload::DeviceUploadExt;
 
 /// CPU-side source material image with RGBA texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ impl SourceImage {
                 "source texture too large for GPU",
             ));
         }
-        let texture = device.create_texture_with_data(
+        let texture = device.init_texture(
             queue,
             &wgpu::TextureDescriptor {
                 label: Some("i-love-proland source UV/alpha-masked material"),

@@ -17,7 +17,7 @@ use crate::vegetation::{
     wind::{WindFrame, WindParameters},
 };
 use crate::{buffer::DenseTransfer, gpu_work::Recording};
-use wgpu::util::DeviceExt;
+use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 /// Number of evenly spaced azimuth views.
 pub const AZIMUTH_VIEWS: u32 = 8;
@@ -94,12 +94,12 @@ impl TreeMesh {
             ));
         }
         let index_count = u32::try_from(indices.len()).map_err(|_| Error::IndexOverflow)?;
-        let vertex = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vertex = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland source mesh"),
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let index = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland source index buffer"),
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
@@ -218,18 +218,18 @@ impl TreeModules {
                 "invalid padded foliage module bank or GPU storage limit",
             ));
         }
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland immutable procedural module bank"),
             contents: bytemuck::cast_slice(data),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let vertex_indices = (0..indices).collect::<Vec<_>>();
-        let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let index = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland procedural module topology indices"),
             contents: bytemuck::cast_slice(&vertex_indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniforms = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland procedural module stride"),
             contents: bytemuck::cast_slice(&[modules_per_variant, variants, 0_u32, 0]),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -465,7 +465,7 @@ impl AtlasImage {
                     .map_err(|_| Error::IndexOverflow)?;
                 data.extend_from_slice(&bytes);
             }
-            let texture = device.create_texture_with_data(
+            let texture = device.init_texture(
                 queue,
                 &wgpu::TextureDescriptor {
                     label: Some("i-love-proland per-variant filtered angular foliage views"),
@@ -492,7 +492,7 @@ impl AtlasImage {
         };
         let (color, view) = upload(wgpu::TextureFormat::Rgba8UnormSrgb, true)?;
         let (normal, normal_view) = upload(wgpu::TextureFormat::Rgba8Unorm, false)?;
-        let scale_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let scale_buffer = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland per-model impostor radius scales"),
             contents: bytemuck::cast_slice(&radius_scales),
             usage: wgpu::BufferUsages::STORAGE,
@@ -1234,7 +1234,7 @@ fn build_mesh_draw(
             }))
         }
     };
-    let indirect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let indirect = device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some("i-love-proland material indirect arguments"),
         contents: bytemuck::bytes_of(&IndexedDraw {
             index_count: source.geometry.index_count(),
@@ -1455,7 +1455,7 @@ impl TreePipelines {
             config.triangle_coverage,
             [&material_layout, &instance_layout, &module_layout],
         );
-        let quad_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let quad_indices = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland billboard quad 6 indices"),
             contents: bytemuck::cast_slice(&[0_u32, 1, 2, 2, 1, 3]),
             usage: wgpu::BufferUsages::INDEX,
@@ -1824,12 +1824,12 @@ impl TreeRenderer {
                     uniform.field_phase,
                 ) = frame.uniforms(p);
             }
-            queue.write_buffer(&material.uniforms, 0, bytemuck::bytes_of(&uniform));
+            queue.upload_buffer(&material.uniforms, 0, bytemuck::bytes_of(&uniform));
         }
         uniform.material[0] = 0.0;
         uniform.material[2] = -1.0; // composite impostor is a different primitive namespace
         uniform.wind_parameters = [0.0; 4];
-        queue.write_buffer(&self.impostor_uniforms, 0, bytemuck::bytes_of(&uniform));
+        queue.upload_buffer(&self.impostor_uniforms, 0, bytemuck::bytes_of(&uniform));
     }
 
     /// Classify resident candidates, then copy each GPU-computed tier
@@ -1837,13 +1837,8 @@ impl TreeRenderer {
     ///
     /// # Errors
     /// Rejects a GPU LOD layout that cannot fit the shader uniform ABI.
-    pub fn encode(
-        &mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut Recording,
-        view: GpuView,
-    ) -> Result<()> {
-        self.compactor.encode(queue, encoder, view)?;
+    pub fn encode(&mut self, encoder: &mut Recording, view: GpuView) -> Result<()> {
+        self.compactor.encode(encoder, view)?;
         for material in &self.mesh_draws {
             encoder.encoder().copy_buffer_to_buffer(
                 self.compactor.indirect(),
