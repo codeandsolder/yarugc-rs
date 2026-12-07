@@ -8,7 +8,10 @@
 //! variant; the GPU handles only camera-dependent visibility and mesh versus
 //! impostor selection. GPU atomic append order has no persistence semantics.
 
-use crate::vegetation::{Error, Result};
+use crate::{
+    gpu_work::{SubmissionStamp, SubmissionState},
+    vegetation::{Error, Result},
+};
 use i_love_proland::Instance;
 use std::num::NonZeroU64;
 use wgpu::util::DeviceExt;
@@ -20,8 +23,10 @@ pub const WGSL_COMPACTION: &str = concat!(
 );
 
 mod patch;
+mod upload;
 pub use patch::CandidatePatch;
 use patch::{PatchPipeline, PatchStorage};
+pub use upload::CandidateUpdate;
 
 const INSTANCE_BYTES: u64 = size_of::<PackedInstance>() as u64;
 const INDEX_BYTES: u64 = 4;
@@ -774,6 +779,7 @@ pub struct GpuCompactor {
     pipeline: CompactionPipeline,
     templates: Vec<IndexedDraw>,
     patch_storage: Option<PatchStorage>,
+    pending_sparse: Option<SubmissionStamp>,
 }
 
 const fn gcd(mut a: u64, mut b: u64) -> u64 {
@@ -1010,6 +1016,7 @@ impl GpuCompactor {
             pipeline: pipeline.clone(),
             templates,
             patch_storage: None,
+            pending_sparse: None,
         })
     }
 
@@ -1109,6 +1116,7 @@ impl GpuCompactor {
         queue: &wgpu::Queue,
         candidates: &[PackedInstance],
     ) -> Result<bool> {
+        self.ensure_not_recording()?;
         let count = u32::try_from(candidates.len())
             .map_err(|_| Error::InvalidConfiguration("too many GPU instances"))?;
         let grew = self.reserve(count)?;
@@ -1116,6 +1124,7 @@ impl GpuCompactor {
             queue.write_buffer(&self.input, 0, bytemuck::cast_slice(candidates));
         }
         self.count = count;
+        self.pending_sparse = None;
         Ok(grew)
     }
 
@@ -1136,6 +1145,15 @@ impl GpuCompactor {
         encoder: &mut wgpu::CommandEncoder,
         view: GpuView,
     ) -> Result<()> {
+        if self
+            .pending_sparse
+            .as_ref()
+            .is_some_and(|stamp| stamp.state() == SubmissionState::Abandoned)
+        {
+            return Err(Error::InvalidConfiguration(
+                "candidate contents belong to an abandoned recording",
+            ));
+        }
         let count = self.count;
         let uniform = GpuUniform {
             counts: [

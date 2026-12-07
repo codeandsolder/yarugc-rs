@@ -8,6 +8,9 @@ use std::ops::Range;
 mod lease;
 pub use lease::{HostWriteLease, LeasePlacement, PublishedLease, WriteRing};
 
+mod dense;
+pub use dense::{DenseTransfer, DenseUploadError, DenseUploadLayout, dense_transfer};
+
 mod init;
 pub use init::init_from_chunks;
 
