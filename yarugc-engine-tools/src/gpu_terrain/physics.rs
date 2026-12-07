@@ -91,7 +91,7 @@ fn simulate(
     while let Some(batch) = clock.plan(physics.recording_tick(&submission)?, batch_size, 1440)? {
         physics.encode(device, &mut commands, &submission, terrain, batch)?;
     }
-    let snapshot = physics.snapshot(device, &mut commands);
+    let snapshot = physics.snapshot(device, &mut commands, &submission)?;
     let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -121,7 +121,9 @@ fn check_presentation(
     queue: &wgpu::Queue,
     terrain: &TerrainGpu,
 ) -> Result<()> {
-    use yarugc_engine::terrain::physics::{PresentationHistory, PresentationTime, StepBatch};
+    use yarugc_engine::terrain::physics::{
+        PresentationHistory, PresentationSource, PresentationTime, StepBatch,
+    };
     let sphere = [Collider::sphere([0.0; 3], 0.5)];
     let mut initial = body([32.0, 32.0, 110.0], [1.0, 0.0, 0.0], 1);
     initial.clock = [u32::MAX - 100, 15, 0, 0];
@@ -138,7 +140,7 @@ fn check_presentation(
         &[initial],
         &sphere,
     )?;
-    let mut history = PresentationHistory::new(device, &physics)?;
+    let mut history = PresentationHistory::new(device, PresentationSource::Physics(&physics))?;
     let mut commands = encoder(device);
     let submission = Submission::default();
     let midpoint = PresentationTime {
@@ -151,7 +153,11 @@ fn check_presentation(
             .is_err(),
         "Interpolation outside the available history must be rejected"
     );
-    history.capture(&mut commands, &submission)?;
+    history.capture(
+        &mut commands,
+        &submission,
+        PresentationSource::Physics(&physics),
+    )?;
     physics.encode(
         device,
         &mut commands,
@@ -163,7 +169,11 @@ fn check_presentation(
             hz: CONFIG.hz,
         },
     )?;
-    history.capture(&mut commands, &submission)?;
+    history.capture(
+        &mut commands,
+        &submission,
+        PresentationSource::Physics(&physics),
+    )?;
     let mut snapshots = Vec::new();
     for time in [
         PresentationTime {
@@ -177,9 +187,9 @@ fn check_presentation(
         },
     ] {
         history.interpolate(device, &mut commands, &submission, time)?;
-        snapshots.push(history.snapshot(device, &mut commands));
+        snapshots.push(history.snapshot(device, &mut commands, &submission)?);
     }
-    let final_state = physics.snapshot(device, &mut commands);
+    let final_state = physics.snapshot(device, &mut commands, &submission)?;
     let _ = submission.submit(queue, commands);
     let mut pending: Vec<_> = snapshots
         .into_iter()
@@ -253,7 +263,7 @@ fn check_prediction(
             hz: CONFIG.hz,
         },
     )?;
-    let predicted = predictor.snapshot(device, &mut prediction_commands);
+    let predicted = predictor.snapshot(device, &mut prediction_commands, &submission)?;
     let _ = submission.submit(queue, prediction_commands);
     let mut pending = predicted.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -335,7 +345,7 @@ fn check_compliance(
             hz: CONFIG.hz,
         },
     )?;
-    let state = physics.snapshot(device, &mut commands);
+    let state = physics.snapshot(device, &mut commands, &submission)?;
     let (events, state) =
         yarugc_engine_tools::read_pair(device, queue, commands, submission, events, state)?;
     assert_eq!(

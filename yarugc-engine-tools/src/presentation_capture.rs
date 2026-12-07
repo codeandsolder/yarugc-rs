@@ -10,7 +10,7 @@ use std::{
 use yarugc_engine::{
     device::{AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance},
     gpu_work::Submission,
-    terrain::physics::{PresentationHistory, RigidBody},
+    terrain::physics::{PresentationHistory, PresentationSource, RigidBody},
     timing::TimestampRing,
 };
 
@@ -42,7 +42,7 @@ impl Workload {
                 mapped_at_creation: false,
             })
         });
-        let history = PresentationHistory::from_states(device, &source)?;
+        let history = PresentationHistory::new(device, PresentationSource::External(&source))?;
         Ok(Self {
             source,
             dense,
@@ -59,7 +59,11 @@ impl Workload {
     ) -> Result<()> {
         for _ in 0..REPEATS {
             if compact {
-                self.history.capture(encoder, submission)?;
+                self.history.capture(
+                    encoder,
+                    submission,
+                    PresentationSource::External(&self.source),
+                )?;
             } else {
                 encoder.copy_buffer_to_buffer(
                     &self.source,

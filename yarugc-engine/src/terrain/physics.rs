@@ -13,7 +13,7 @@ mod body_pairs;
 mod static_scene;
 use super::{GridProjection, Kernel, TerrainRequest, invalid, storage};
 use crate::{
-    gpu_work::{RecordedValue, Submission},
+    gpu_work::{ReadReservations, RecordedValue, Submission},
     readback::RecordedReadback,
 };
 pub use articulation::{
@@ -324,6 +324,7 @@ pub struct PhysicsGpu {
     request: TerrainRequest,
     params: StepConfig,
     clock: RecordedValue<u64>,
+    readers: ReadReservations,
     hz: u32,
 }
 
@@ -427,6 +428,7 @@ impl PhysicsGpu {
             request,
             params,
             clock: RecordedValue::new(config.initial_tick),
+            readers: ReadReservations::default(),
             hz: config.hz,
         })
     }
@@ -490,9 +492,20 @@ impl PhysicsGpu {
     }
 
     /// Bind state directly to a GPU rendering or telemetry kernel.
+    /// Call reserve_states before encoding actual reads.
     #[must_use = "Use the authoritative GPU body state buffer"]
     pub const fn states(&self) -> &wgpu::Buffer {
         &self.bodies
+    }
+
+    /// Reserve authoritative body storage for an actual GPU read.
+    ///
+    /// Call before encoding a consumer of a previously cached bind group.
+    /// # Errors
+    /// Rejects unrelated pending physics writes.
+    pub fn reserve_states(&self, submission: &Submission) -> io::Result<()> {
+        self.clock.available(Some(submission))?;
+        self.readers.reserve(submission)
     }
 
     /// Share immutable compound ellipsoid data with diagnostics and rendering.
@@ -645,6 +658,7 @@ impl PhysicsGpu {
             .start_tick
             .checked_add(u64::from(batch.steps))
             .ok_or_else(|| invalid("physics tick overflow"))?;
+        self.readers.prepare_write(submission)?;
         terrain.reserve_grid(self.request, submission)?;
         let params = StepConfig {
             steps: if self.body_pairs.is_some() {
@@ -705,18 +719,30 @@ impl PhysicsGpu {
     }
 
     /// Record an optional asynchronous state snapshot; no terrain download.
-    #[must_use = "Submit the encoder and begin the state readback"]
+    ///
+    /// # Errors
+    /// Rejects an unrelated pending write to the body state.
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> RecordedReadback<RigidBody> {
-        RecordedReadback::copy(device, encoder, &self.bodies, 0, self.bodies.size())
+        submission: &Submission,
+    ) -> io::Result<RecordedReadback<RigidBody>> {
+        self.reserve_states(submission)?;
+        Ok(RecordedReadback::copy(
+            device,
+            encoder,
+            &self.bodies,
+            0,
+            self.bodies.size(),
+        ))
     }
 }
 
 mod presentation;
-pub use presentation::{POSE_WGSL, PresentationHistory, PresentationTime, RenderPose};
+pub use presentation::{
+    POSE_WGSL, PresentationHistory, PresentationSource, PresentationTime, RenderPose,
+};
 
 #[cfg(test)]
 mod uniform_tests {

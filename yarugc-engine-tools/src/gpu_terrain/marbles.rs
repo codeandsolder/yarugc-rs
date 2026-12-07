@@ -62,7 +62,7 @@ fn sample(
             hz: HZ,
         },
     )?;
-    let snapshot = physics.snapshot(device, &mut commands);
+    let snapshot = physics.snapshot(device, &mut commands, &submission)?;
     let _ = submission.submit(queue, commands);
     let mut pending = snapshot.begin();
     device.poll(wgpu::PollType::wait_indefinitely())?;
