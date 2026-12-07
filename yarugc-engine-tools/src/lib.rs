@@ -744,7 +744,7 @@ mod tests {
         before: yarugc_engine::terrain::TerrainSnapshot,
         recovered: yarugc_engine::terrain::TerrainSnapshot,
         independent_snapshot: yarugc_engine::terrain::TerrainSnapshot,
-        explicit: yarugc_engine::readback::RecordedReadback<yarugc_engine::terrain::TerrainSample>,
+        explicit: RecordedReadback<TerrainSample>,
     ) -> Result<()> {
         let mut before = before.begin();
         let mut recovered = recovered.begin();
