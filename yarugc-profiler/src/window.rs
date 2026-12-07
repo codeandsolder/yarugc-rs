@@ -377,7 +377,7 @@ impl ProfilerWindow {
                 Key::Named(NamedKey::ArrowLeft) => self.panel.pan(80),
                 Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
                 Key::Character(c) if c.eq_ignore_ascii_case("u") && !event.repeat => {
-                    self.panel.toggle_uploads()
+                    self.panel.toggle_uploads();
                 }
                 Key::Character(c) if c.eq_ignore_ascii_case("f") => {
                     self.panel.follow_live();

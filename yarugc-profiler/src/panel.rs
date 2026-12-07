@@ -80,6 +80,12 @@ struct PickRequest {
     selecting: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PanelView {
+    Timeline,
+    Uploads,
+}
+
 /// A reusable timeline panel on the host's existing device.
 ///
 /// Interval placement, scope labels and hit testing use resident GPU records;
@@ -119,7 +125,7 @@ pub struct ProfilerPanel {
     budget_input: Option<String>,
     budget_error: Option<String>,
     uploads: UploadView,
-    uploads_open: bool,
+    active_view: PanelView,
 }
 
 impl ProfilerPanel {
@@ -199,7 +205,7 @@ impl ProfilerPanel {
             budget_input: None,
             budget_error: None,
             uploads: UploadView::default(),
-            uploads_open: false,
+            active_view: PanelView::Timeline,
         };
         panel.resize(options.extent);
         Ok(panel)
@@ -449,7 +455,7 @@ impl ProfilerPanel {
     /// Zoom by one step, preserving the timestamp under the pointer for
     /// every clock domain. Zooming disengages automatic following.
     pub fn zoom(&mut self, x: u32, closer: bool) {
-        if self.uploads_open {
+        if self.uploads_open() {
             self.uploads.scroll(if closer { -3 } else { 3 });
             return;
         }
@@ -477,7 +483,7 @@ impl ProfilerPanel {
 
     /// Pan the timeline by a signed physical-pixel drag.
     pub fn pan(&mut self, pixels: i64) {
-        if self.uploads_open {
+        if self.uploads_open() {
             return;
         }
         self.freeze_view();
@@ -495,7 +501,7 @@ impl ProfilerPanel {
 
     /// Scroll the flattened nesting rows.
     pub fn scroll_rows(&mut self, rows: i32) {
-        if self.uploads_open {
+        if self.uploads_open() {
             self.uploads.scroll(rows);
             return;
         }
@@ -547,7 +553,7 @@ impl ProfilerPanel {
             self.toggle_uploads();
             return;
         }
-        if self.uploads_open {
+        if self.uploads_open() {
             return;
         }
         let [top, bottom] = self.view.history_band();
@@ -813,7 +819,10 @@ impl ProfilerPanel {
 
     /// Switch between timing history and upload traffic in the same viewport.
     pub fn toggle_uploads(&mut self) {
-        self.uploads_open = !self.uploads_open;
+        self.active_view = match self.active_view {
+            PanelView::Timeline => PanelView::Uploads,
+            PanelView::Uploads => PanelView::Timeline,
+        };
         self.uploads.invalidate();
         self.invalidate_inspection();
         self.text_key = TextKey::default();
@@ -822,13 +831,13 @@ impl ProfilerPanel {
     /// Whether the upload report is selected.
     #[must_use = "Use the active profiler view"]
     pub const fn uploads_open(&self) -> bool {
-        self.uploads_open
+        matches!(self.active_view, PanelView::Uploads)
     }
 
     /// Next upload sample when its report is visible.
     #[must_use = "Schedule the next upload sample"]
     pub fn upload_deadline(&self) -> Option<std::time::Instant> {
-        self.uploads_open.then(|| self.uploads.deadline())
+        self.uploads_open().then(|| self.uploads.deadline())
     }
 
     /// Whether a targeted inspection needs nonblocking device progress.
@@ -884,7 +893,7 @@ impl ProfilerPanel {
             self.follow = self.capture.recording();
         }
         self.collect_inspection(gpu.device)?;
-        if self.uploads_open {
+        if self.uploads_open() {
             return self
                 .uploads
                 .prepare(&mut self.text, self.view.extent, self.view.row_height);
@@ -1173,7 +1182,7 @@ impl ProfilerPanel {
         let capture = self.capture.clone();
         let traced = (mode == OverlayMode::Frame).then_some(&capture);
         TraceCapture::encode_gpu(traced, "Profiler GPU preparation", encoder, |encoder| {
-            if self.uploads_open {
+            if self.uploads_open() {
                 return Ok(());
             }
             self.encode_trace_geometry(gpu, encoder)?;
@@ -1230,7 +1239,7 @@ impl ProfilerPanel {
 
     /// Draw chrome, resident bars, generated labels and native control text.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if !self.uploads_open {
+        if !self.uploads_open() {
             self.chrome.draw(pass);
             self.timeline.draw(pass);
             self.glyphs.draw(pass);
