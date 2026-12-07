@@ -87,7 +87,7 @@ fn atlas_texture(
     format: wgpu::TextureFormat,
     width: u32,
     data: &[u8],
-) -> wgpu::TextureView {
+) -> BenchResult<wgpu::TextureView> {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("inverse coverage atlas"),
         size: wgpu::Extent3d {
@@ -111,8 +111,8 @@ fn atlas_texture(
             rows_per_image: Some(AH),
         },
         texture.size(),
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+    )?;
+    Ok(texture.create_view(&wgpu::TextureViewDescriptor::default()))
 }
 
 fn compute_layout(device: &Device) -> wgpu::BindGroupLayout {
@@ -236,8 +236,8 @@ impl Fixture {
                 }
             }
         }
-        let mask8 = atlas_texture(device, queue, wgpu::TextureFormat::R8Unorm, AW, &inverse);
-        let mask4 = atlas_texture(device, queue, wgpu::TextureFormat::R8Uint, AW / 2, &packed);
+        let mask8 = atlas_texture(device, queue, wgpu::TextureFormat::R8Unorm, AW, &inverse)?;
+        let mask4 = atlas_texture(device, queue, wgpu::TextureFormat::R8Uint, AW / 2, &packed)?;
         let layout = compute_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,

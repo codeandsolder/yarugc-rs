@@ -262,7 +262,7 @@ fn assert_pixel(bytes: &[u8], x: u32, y: u32, expected: [u8; 4]) {
     );
 }
 
-fn write_dynamic(queue: &wgpu::Queue, surface: &Surface, color: [u8; 4]) {
+fn write_dynamic(queue: &wgpu::Queue, surface: &Surface, color: [u8; 4]) -> std::io::Result<()> {
     queue.upload_texture(
         surface.texture().as_image_copy(),
         &color.repeat(4),
@@ -272,7 +272,7 @@ fn write_dynamic(queue: &wgpu::Queue, surface: &Surface, color: [u8; 4]) {
             rows_per_image: Some(2),
         },
         surface.texture().size(),
-    );
+    )
 }
 
 // A real leaf widget marks its paint as an external host surface. Using the
@@ -375,7 +375,7 @@ pub(super) fn exercise<'a>(
         let target = compositor
             .create_surface(EXTENT, AlphaMode::Premultiplied)
             .ok_or("test surface extent must be supported")?;
-        write_dynamic(queue, &dynamic, [0, 128, 0, 128]);
+        write_dynamic(queue, &dynamic, [0, 128, 0, 128])?;
         let prepare = |w: &CachedWindow, x: f64| prepare_dynamic(&compositor, w, &dynamic, x);
         let composition = prepare(&window, 4.0)?;
         let pixels = read_composition(device, queue, &compositor, &composition, &target).await?;
@@ -385,7 +385,7 @@ pub(super) fn exercise<'a>(
 
         // Changing only dynamic data preserves the static texture AND the
         // prepared composition, so the root never performs another paint.
-        write_dynamic(queue, &dynamic, [128, 128, 0, 128]);
+        write_dynamic(queue, &dynamic, [128, 128, 0, 128])?;
         assert!(
             matches!(refresh(&mut window, &mut renderer)?, Refresh::Unchanged),
             "updating dynamic data does not repaint the window"
