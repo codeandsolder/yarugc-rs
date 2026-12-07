@@ -1047,7 +1047,7 @@ mod tests {
             old_bytes,
             "old final vertices remain byte-identical across fork"
         );
-        verify_regional_samples(gpu, &mut surface, &next, config)?;
+        verify_regional_samples(gpu, &surface, &next, config)?;
         verify_regional_restitch(gpu, &mut surface, &anchor_layout, &next, tile(&b))
     }
 
@@ -1369,7 +1369,7 @@ mod tests {
 
     fn verify_regional_samples(
         gpu: GpuContext<'_>,
-        surface: &mut RegionalSurface,
+        surface: &RegionalSurface,
         arena: &PatchArena<Chunk, PatchAnchor>,
         config: RegionalConfig,
     ) -> Result<()> {
