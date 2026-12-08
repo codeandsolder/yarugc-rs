@@ -22,6 +22,7 @@ pub struct VirtualScroll<State, Action, ChildrenViews, F, G> {
     phantom: PhantomData<fn(State, ChildrenViews) -> Action>,
     func: F,
     anchor_index: Option<usize>,
+    jump_revision: u64,
     len: usize,
     viewport: ViewportRange,
     extent_revision: u64,
@@ -32,7 +33,7 @@ pub struct VirtualScroll<State, Action, ChildrenViews, F, G> {
 
 crate::core::impl_view_debug!(VirtualScroll<State, Action, ChildrenViews, F, G> {
     types { child_type: ChildrenViews, func_type: F, on_scroll_type: G }
-    fields { anchor_index, len, viewport, extent_revision, direction, scrolling }
+    fields { anchor_index, jump_revision, len, viewport, extent_revision, direction, scrolling }
 });
 
 /// A (vertical) virtual scrolling View, for Masonry's [`VirtualScroll`](widgets::VirtualScroll).
@@ -72,6 +73,7 @@ where
         phantom: PhantomData,
         func,
         anchor_index: None,
+        jump_revision: 0,
         len,
         viewport: ViewportRange::FULL,
         extent_revision: 0,
@@ -101,6 +103,7 @@ where
         phantom: PhantomData,
         func,
         anchor_index: None,
+        jump_revision: 0,
         len: usize::MAX,
         viewport: ViewportRange::FULL,
         extent_revision: 0,
@@ -117,6 +120,15 @@ impl<State, Action, ChildrenViews, F, G> VirtualScroll<State, Action, ChildrenVi
     #[must_use = "Use the configured view."]
     pub const fn jump_to(mut self, anchor_index: Option<usize>) -> Self {
         self.anchor_index = anchor_index;
+        self
+    }
+
+    /// Reissues a jump even when its target index has not changed.
+    ///
+    /// Advance the revision only when issuing a new reveal request.
+    #[must_use = "Use the configured view."]
+    pub const fn jump_revision(mut self, revision: u64) -> Self {
+        self.jump_revision = revision;
         self
     }
 
@@ -161,6 +173,7 @@ impl<State, Action, ChildrenViews, F, G> VirtualScroll<State, Action, ChildrenVi
             phantom: self.phantom,
             func: self.func,
             anchor_index: self.anchor_index,
+            jump_revision: self.jump_revision,
             len: self.len,
             viewport: self.viewport,
             extent_revision: self.extent_revision,
@@ -316,7 +329,7 @@ where
             widgets::VirtualScroll::set_len(&mut element, self.len);
         }
 
-        if self.anchor_index != prev.anchor_index
+        if (self.anchor_index != prev.anchor_index || self.jump_revision != prev.jump_revision)
             && let Some(idx) = self.anchor_index
         {
             widgets::VirtualScroll::scroll_to(&mut element, idx);
@@ -542,6 +555,33 @@ mod tests {
             request.target().start > 0,
             "jump must leave the initial range"
         );
+    }
+
+    #[test]
+    fn repeated_reveal_returns_to_target_after_scroll() {
+        let mut ctx = view_context();
+        let component = |(): &mut (), _| spinner();
+        let original = virtual_scroll::<_, (), _, _>(100, component).jump_to(Some(80));
+        let reveal = virtual_scroll::<_, (), _, _>(100, component)
+            .jump_to(Some(80))
+            .jump_revision(1);
+        let (pod, mut state) = original.build(&mut ctx, &mut ());
+        let (mut root, receive) = render_root(pod.new_widget, (100, 200));
+        let initial = next_fetch(&receive);
+        assert!(initial.target().contains(&80), "initial reveal reaches target");
+        root.edit_base_layer(|mut element: yarugc_widgets::core::WidgetMut<'_, widgets::VirtualScroll>| {
+            assert!(matches!(original.message(&mut state, &mut message(initial), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild));
+            original.rebuild(&original, &mut state, &mut ctx, element.reborrow_mut(), &mut ());
+            widgets::VirtualScroll::scroll_to(&mut element, 0);
+        }).unwrap();
+        let away = next_fetch(&receive);
+        assert!(away.target().contains(&0), "viewport moved away from target");
+        root.edit_base_layer(|mut element: yarugc_widgets::core::WidgetMut<'_, widgets::VirtualScroll>| {
+            assert!(matches!(original.message(&mut state, &mut message(away), element.reborrow_mut(), &mut ()), MessageResult::RequestRebuild));
+            reveal.rebuild(&original, &mut state, &mut ctx, element, &mut ());
+        }).unwrap();
+        let repeated = next_fetch(&receive);
+        assert!(repeated.target().contains(&80), "same-index reveal returns to target");
     }
 
     #[test]

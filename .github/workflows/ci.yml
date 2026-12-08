@@ -46,20 +46,20 @@ permissions:
 
 jobs:
   strict-rust:
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@d979a87fc287c4af2447cc72f23a8a9cf086a352 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@e9b1e0c9a4ec0009f1d2281d7f24ce687e681b82 # main
     with:
       cargo-args: --locked --workspace --all-targets --all-features --keep-going
       allow-test-panics: true
 
   strict-tree-unsafe:
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@d979a87fc287c4af2447cc72f23a8a9cf086a352 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@e9b1e0c9a4ec0009f1d2281d7f24ce687e681b82 # main
     with:
       cargo-args: --locked -p tree_arena --all-targets --no-default-features
       allow-test-panics: true
       dependency-quality: false
 
   strict-wasm:
-    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@d979a87fc287c4af2447cc72f23a8a9cf086a352 # main
+    uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@e9b1e0c9a4ec0009f1d2281d7f24ce687e681b82 # main
     with:
       rust-targets: wasm32-unknown-unknown
       cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude yarugc_ui_testing --exclude yarugc_widgets --exclude yarugc_winit --exclude yarugc_app --exclude yarugc_views --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools --exclude yarugc-profiler
@@ -67,10 +67,10 @@ jobs:
       dependency-quality: false
 
   duplicates:
-    uses: codeandsolder/ci-workflows/.github/workflows/clone-regression.yml@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/clone-regression.yml@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   source-quality:
-    uses: codeandsolder/ci-workflows/.github/workflows/source-quality.yml@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/source-quality.yml@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   fmt:
     name: formatting
@@ -81,7 +81,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
       - name: Install resolved Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -90,7 +90,7 @@ jobs:
           components: rustfmt
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -121,7 +121,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   clippy-stable:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -136,7 +136,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           validation-tier: release
           rust-toolchain: ${{ env.RUST_STABLE_VER }}
@@ -154,12 +154,12 @@ jobs:
 
       - name: Prepare declared native packages
         if: runner.os == 'Linux'
-        uses: codeandsolder/ci-workflows/.github/actions/native-packages@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/native-packages@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           mode: hosted
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -183,7 +183,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   clippy-stable-wasm:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -195,7 +195,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           validation-tier: release
           rust-toolchain: ${{ env.RUST_STABLE_VER }}
@@ -213,7 +213,7 @@ jobs:
           tool: cargo-hack
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -237,7 +237,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   test-native:
     name: cargo test
@@ -252,7 +252,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
       - name: Install resolved Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -261,7 +261,7 @@ jobs:
 
       - name: Prepare declared native packages
         if: runner.os == 'Linux'
-        uses: codeandsolder/ci-workflows/.github/actions/native-packages@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/native-packages@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           mode: hosted
 
@@ -271,7 +271,7 @@ jobs:
           tool: cargo-nextest
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -358,7 +358,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   miri:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -369,7 +369,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
       - name: Install resolved Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -378,7 +378,7 @@ jobs:
           components: miri
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -387,7 +387,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   test-wasm:
     name: cargo test (wasm32)
@@ -398,7 +398,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
       - name: Install resolved Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -407,7 +407,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -459,7 +459,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   android-scope:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/tags/') }}
@@ -497,7 +497,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           validation-tier: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'routine' }}
           rust-toolchain: ${{ startsWith(github.ref, 'refs/tags/') && env.RUST_STABLE_VER || '' }}
@@ -509,7 +509,7 @@ jobs:
           targets: aarch64-linux-android
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -521,7 +521,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   check-msrv:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -536,7 +536,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           validation-tier: release
           rust-toolchain: ${{ env.RUST_MIN_VER }}
@@ -553,12 +553,12 @@ jobs:
 
       - name: Prepare declared native packages
         if: runner.os == 'Linux'
-        uses: codeandsolder/ci-workflows/.github/actions/native-packages@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/native-packages@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           mode: hosted
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -573,7 +573,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   check-msrv-wasm:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -585,7 +585,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           validation-tier: release
           rust-toolchain: ${{ env.RUST_MIN_VER }}
@@ -602,7 +602,7 @@ jobs:
           tool: cargo-hack
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
@@ -617,7 +617,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   doc:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -631,7 +631,7 @@ jobs:
 
       - name: Resolve compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
       - name: Install resolved Rust toolchain
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -639,13 +639,13 @@ jobs:
           toolchain: ${{ steps.compiler.outputs.channel }}
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
 
       - name: Prepare declared native packages
         if: runner.os == 'Linux'
-        uses: codeandsolder/ci-workflows/.github/actions/native-packages@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/native-packages@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
         with:
           mode: hosted
 
@@ -664,7 +664,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@fd8a9544b5b75ba7c3a39a44f702e9bf4737c562 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@b85250f71f2ed65b5b5fe65d9e2638679a365882 # main
 
   typos:
     runs-on: ubuntu-26.04

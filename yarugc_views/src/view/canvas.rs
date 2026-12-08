@@ -6,7 +6,8 @@ use std::marker::PhantomData;
 use yarugc_widgets::core::{ArcStr, MutateCtx};
 use yarugc_widgets::imaging::record::Scene;
 use yarugc_widgets::kurbo::Size;
-use yarugc_widgets::widgets::{self, CanvasSizeChanged};
+use yarugc_widgets::widgets::{self, CanvasAction};
+pub use yarugc_widgets::widgets::CanvasInput;
 
 use crate::core::{MessageCtx, MessageResult, Mut, View, ViewMarker};
 use crate::{Pod, ViewCtx};
@@ -39,15 +40,19 @@ where
     Canvas {
         draw,
         alt_text: Option::default(),
+        on_input: None,
         phantom: PhantomData,
     }
 }
+
+type InputHandler<State> = Box<dyn Fn(&mut State, CanvasInput) + Send + Sync>;
 
 /// The [`View`] created by [`canvas`].
 #[must_use = "View values do nothing until mounted in a view tree."]
 pub struct Canvas<State, F> {
     draw: F,
     alt_text: Option<ArcStr>,
+    on_input: Option<InputHandler<State>>,
     phantom: PhantomData<fn() -> State>,
 }
 
@@ -61,6 +66,12 @@ impl<State, F> std::fmt::Debug for Canvas<State, F> {
 }
 
 impl<State, F> Canvas<State, F> {
+    /// Handles click, drag and scroll gestures and requests a view rebuild.
+    pub fn on_input(mut self, handler: impl Fn(&mut State, CanvasInput) + Send + Sync + 'static) -> Self {
+        self.on_input = Some(Box::new(handler));
+        self
+    }
+
     /// Sets alt text for the contents of the canvas.
     ///
     /// Users are strongly encouraged to provide alt text for accessibility tools
@@ -90,7 +101,7 @@ where
                     .map_or_else(widgets::Canvas::default, |alt_text| {
                         widgets::Canvas::default().with_alt_text(alt_text.clone())
                     });
-                Pod::new(widget)
+                Pod::new(widget.interactive(self.on_input.is_some()))
             }),
             (),
         )
@@ -104,6 +115,9 @@ where
         mut element: Mut<'_, Self::Element>,
         state: &mut State,
     ) {
+        if self.on_input.is_some() != prev.on_input.is_some() {
+            widgets::Canvas::set_interactive(&mut element, self.on_input.is_some());
+        }
         widgets::Canvas::update_scene(&mut element, |ctx, scene, size| {
             (self.draw)(state, ctx, scene, size);
         });
@@ -119,16 +133,18 @@ where
         (): &mut Self::ViewState,
         message: &mut MessageCtx,
         _element: Mut<'_, Self::Element>,
-        _app_state: &mut State,
+        app_state: &mut State,
     ) -> MessageResult<Action> {
         if !message.remaining_path().is_empty() {
             return MessageResult::Stale;
         }
-        if message.take_message::<CanvasSizeChanged>().is_some() {
-            MessageResult::RequestRebuild
-        } else {
-            tracing::error!("Wrong message type in Canvas::message, got {message:?}.");
-            MessageResult::Stale
+        match message.take_message::<CanvasAction>().map(|action| *action) {
+            Some(CanvasAction::Resized(_)) => MessageResult::RequestRebuild,
+            Some(CanvasAction::Input(input)) => self.on_input.as_ref().map_or_else(|| MessageResult::Stale, |handler| { handler(app_state,input); MessageResult::RequestRebuild }),
+            None => {
+                tracing::error!("Wrong message type in Canvas::message, got {message:?}.");
+                MessageResult::Stale
+            }
         }
     }
 }

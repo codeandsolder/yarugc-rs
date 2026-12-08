@@ -375,6 +375,36 @@ impl ResidentClusters {
         );
         true
     }
+    /// Capture each GPU-selected cluster with an unambiguous draw namespace.
+    /// # Errors
+    /// Propagates invalid command ranges and exhausted primitive ordinals.
+    pub fn draw_primitives(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        range: Range<u32>,
+        sequence: &mut crate::primitive::PrimitiveSequence,
+        category: u32,
+    ) -> io::Result<()> {
+        let count = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| io::Error::other("invalid primitive cluster range"))?;
+        if range.end > self.selected_count {
+            return Err(io::Error::other("invalid primitive cluster range"));
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        pass.set_vertex_buffer(0, self.vertex.slice(..));
+        pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint32);
+        sequence.draw_indirect(
+            pass,
+            category,
+            &self.commands,
+            u64::from(range.start) * INDIRECT_STRIDE,
+            count,
+        )
+    }
 }
 
 pub(super) fn unit_direction(normal: [f32; 3]) -> bool {
