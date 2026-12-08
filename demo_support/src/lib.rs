@@ -26,23 +26,26 @@ pub fn client(user_agent: &str) -> Result<Client> {
     client_builder(user_agent)?.build().map_err(Into::into)
 }
 
-/// Construct a client builder using the bundled `WebPKI` trust roots and ring.
+/// Construct a client builder using the bundled `WebPKI` trust roots and AWS-LC with post-quantum key exchange.
 /// The crypto provider belongs to this client, not the process.
 /// # Errors
 /// Returns an error if the TLS configuration cannot be constructed.
 pub fn client_builder(user_agent: &str) -> Result<reqwest::ClientBuilder> {
-    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
     Ok(Client::builder()
-        .tls_backend_preconfigured(tls)
+        .tls_backend_preconfigured(tls_config()?)
         .user_agent(user_agent)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30)))
+}
+
+fn tls_config() -> Result<rustls::ClientConfig> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth())
 }
 
 /// Bound the actual streamed bytes even when Content-Length is absent or misleading.
@@ -123,6 +126,21 @@ mod tests {
         image::DynamicImage::new_rgba8(width, height)
             .write_to(&mut bytes, image::ImageFormat::Png)?;
         Ok(bytes.into_inner())
+    }
+
+    #[test]
+    fn http_client_prefers_hybrid_key_exchange() -> Result<()> {
+        let config = tls_config()?;
+        assert_eq!(
+            config
+                .crypto_provider()
+                .kx_groups
+                .first()
+                .map(|group| group.name()),
+            Some(rustls::NamedGroup::X25519MLKEM768),
+        );
+        let _client = client("YARUGC TLS regression")?;
+        Ok(())
     }
 
     #[test]
