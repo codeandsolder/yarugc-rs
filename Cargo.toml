@@ -60,7 +60,7 @@ imaging_vello_hybrid = { git = "https://github.com/codeandsolder/cargo-patches.g
 imaging_vello_cpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
 kurbo = "0.13.1"
-parley = { version = "0.13.0", default-features = false, features = ["std"] }
+parley = { version = "0.14.0", default-features = false, features = ["std"] }
 skrifa = "0.50.0"
 # TODO: Use no_std correctly in the DOM adapter.
 peniko = "0.6.1"
