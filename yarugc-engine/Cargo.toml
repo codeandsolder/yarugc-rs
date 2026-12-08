@@ -38,7 +38,7 @@ tokio = { version = "1.48", features = ["rt", "sync", "macros"] }
 wgpu = { workspace = true, features = ["webgpu"] }
 
 [dev-dependencies]
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 
 [lints]
 workspace = true
