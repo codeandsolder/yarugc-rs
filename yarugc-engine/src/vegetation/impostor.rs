@@ -736,6 +736,8 @@ pub struct TreeRenderConfig {
     pub reactive_stencil: bool,
     /// Allocate optional single-sample raw triangle-coverage pipelines.
     pub triangle_coverage: bool,
+    /// Allocate optional exact single-sample primitive identities.
+    pub primitive_ids: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -878,6 +880,7 @@ fn render_pipeline(
         ),
     };
     let coverage = matches!(output, PassOutput::Coverage);
+    let identities = matches!(output, PassOutput::PrimitiveIds);
     let (fragment_entry, alpha_to_coverage) = match output {
         PassOutput::Color => (fragment_entry, alpha_to_coverage),
         PassOutput::Coverage => (
@@ -919,11 +922,15 @@ fn render_pipeline(
             format: config.depth_format,
             depth_write_enabled: Some(true),
             depth_compare: Some(config.depth_compare),
-            stencil: reactive_stencil(config.reactive_stencil),
+            stencil: reactive_stencil(config.reactive_stencil && !identities),
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState {
-            count: if coverage { 1 } else { config.sample_count },
+            count: if coverage || identities {
+                1
+            } else {
+                config.sample_count
+            },
             alpha_to_coverage_enabled: alpha_to_coverage,
             ..Default::default()
         },
@@ -934,6 +941,8 @@ fn render_pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format: if coverage {
                     wgpu::TextureFormat::Rgba16Float
+                } else if identities {
+                    crate::primitive::FORMAT
                 } else {
                     config.color_format
                 },
@@ -1272,8 +1281,8 @@ fn build_mesh_draw(
 pub struct TreePipelines {
     compaction: CompactionPipeline,
     config: TreeRenderConfig,
-    triangle_ids: bool,
     normal: DrawPipelines,
+    primitive_ids: Option<DrawPipelines>,
     coverage: Option<DrawPipelines>,
     material_layout: wgpu::BindGroupLayout,
     instance_layout: wgpu::BindGroupLayout,
@@ -1315,7 +1324,8 @@ fn placeholder_texture(device: &wgpu::Device) -> wgpu::TextureView {
 fn tree_shader(device: &wgpu::Device, triangle_ids: bool) -> wgpu::ShaderModule {
     let source = if triangle_ids {
         format!(
-            "enable primitive_index;\n{SHADER}\n{}",
+            "enable primitive_index;\n{SHADER}\n{}\n{}",
+            crate::primitive::WGSL,
             include_str!("triangle_ids.wgsl.inc")
         )
     } else {
@@ -1330,15 +1340,19 @@ fn tree_shader(device: &wgpu::Device, triangle_ids: bool) -> wgpu::ShaderModule 
 fn compile_draw_pipelines(
     device: &wgpu::Device,
     config: TreeRenderConfig,
-    triangle_ids: bool,
-    build_coverage: bool,
+    output: PassOutput,
     [material_layout, instance_layout, module_layout]: [&wgpu::BindGroupLayout; 3],
-) -> (DrawPipelines, Option<DrawPipelines>) {
-    let shader = tree_shader(device, triangle_ids);
+) -> DrawPipelines {
+    let identities = matches!(output, PassOutput::PrimitiveIds);
+    let shader = tree_shader(device, identities);
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("i-love-proland standard tree and impostor layout"),
         bind_group_layouts: &[Some(material_layout), Some(instance_layout)],
-        immediate_size: 0,
+        immediate_size: if identities {
+            crate::primitive::IMMEDIATE_SIZE
+        } else {
+            0
+        },
     });
     let module_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("i-love-proland source module expansion layout"),
@@ -1347,14 +1361,18 @@ fn compile_draw_pipelines(
             Some(instance_layout),
             Some(module_layout),
         ],
-        immediate_size: 0,
+        immediate_size: if identities {
+            crate::primitive::IMMEDIATE_SIZE
+        } else {
+            0
+        },
     });
     let vertex_layout = [Some(wgpu::VertexBufferLayout {
         array_stride: size_of::<TreeVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2],
     })];
-    let make = |output| DrawPipelines {
+    DrawPipelines {
         mesh: render_pipeline(
             device,
             &pipeline_layout,
@@ -1382,14 +1400,7 @@ fn compile_draw_pipelines(
             config,
             output,
         ),
-    };
-    let normal = make(if triangle_ids {
-        PassOutput::PrimitiveIds
-    } else {
-        PassOutput::Color
-    });
-    let coverage = build_coverage.then(|| make(PassOutput::Coverage));
-    (normal, coverage)
+    }
 }
 
 impl TreePipelines {
@@ -1398,36 +1409,18 @@ impl TreePipelines {
     /// # Errors
     /// Rejects an invalid multisample count.
     pub fn new(compaction: &CompactionPipeline, config: TreeRenderConfig) -> Result<Self> {
-        Self::compile(compaction, config, false)
-    }
-
-    /// Build a diagnostic pipeline that writes primitive IDs instead of color.
-    /// Requires the `wgpu::Features::PRIMITIVE_INDEX` feature and a single-sample target.
-    ///
-    /// # Errors
-    /// Rejects unsupported sample settings or a device without the feature.
-    pub fn new_triangle_ids(
-        compaction: &CompactionPipeline,
-        config: TreeRenderConfig,
-    ) -> Result<Self> {
-        if config.sample_count != 1
-            || !compaction
+        if config.primitive_ids
+            && (!compaction
                 .device()
                 .features()
-                .contains(wgpu::Features::PRIMITIVE_INDEX)
+                .contains(crate::primitive::FEATURES)
+                || compaction.device().limits().max_immediate_size
+                    < crate::primitive::IMMEDIATE_SIZE)
         {
             return Err(Error::InvalidConfiguration(
-                "triangle identity capture requires one sample and PRIMITIVE_INDEX",
+                "primitive capture requires diagnostic features",
             ));
         }
-        Self::compile(compaction, config, true)
-    }
-
-    fn compile(
-        compaction: &CompactionPipeline,
-        config: TreeRenderConfig,
-        triangle_ids: bool,
-    ) -> Result<Self> {
         if config.sample_count == 0 || !config.sample_count.is_power_of_two() {
             return Err(Error::InvalidConfiguration("invalid tree sample count"));
         }
@@ -1448,13 +1441,21 @@ impl TreePipelines {
         let material_layout = render_layout(device);
         let instance_layout = instance_layout(device);
         let module_layout = module_layout(device);
-        let (normal, coverage) = compile_draw_pipelines(
-            device,
-            config,
-            triangle_ids,
-            config.triangle_coverage,
-            [&material_layout, &instance_layout, &module_layout],
-        );
+        let compile = |output| {
+            compile_draw_pipelines(
+                device,
+                config,
+                output,
+                [&material_layout, &instance_layout, &module_layout],
+            )
+        };
+        let normal = compile(PassOutput::Color);
+        let coverage = config
+            .triangle_coverage
+            .then(|| compile(PassOutput::Coverage));
+        let primitive_ids = config
+            .primitive_ids
+            .then(|| compile(PassOutput::PrimitiveIds));
         let quad_indices = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland billboard quad 6 indices"),
             contents: bytemuck::cast_slice(&[0_u32, 1, 2, 2, 1, 3]),
@@ -1464,7 +1465,7 @@ impl TreePipelines {
         Ok(Self {
             compaction: compaction.clone(),
             config,
-            triangle_ids,
+            primitive_ids,
             normal,
             coverage,
             material_layout,
@@ -1481,19 +1482,18 @@ impl TreePipelines {
     /// existing bind layout, sampler, compaction pipeline and coverage pass.
     ///
     /// # Errors
-    /// Rejects invalid sample counts and multisampled primitive-ID capture.
+    /// Rejects invalid sample counts.
     pub fn with_sample_count(&self, sample_count: u32) -> Result<Self> {
-        if !matches!(sample_count, 1 | 2 | 4 | 8 | 16) || (self.triangle_ids && sample_count != 1) {
+        if !matches!(sample_count, 1 | 2 | 4 | 8 | 16) {
             return Err(Error::InvalidConfiguration("invalid tree sample count"));
         }
         let mut next = self.clone();
         if sample_count != self.config.sample_count {
             next.config.sample_count = sample_count;
-            let (normal, _) = compile_draw_pipelines(
+            let normal = compile_draw_pipelines(
                 self.device(),
                 next.config,
-                self.triangle_ids,
-                false,
+                PassOutput::Color,
                 [
                     &self.material_layout,
                     &self.instance_layout,
@@ -1501,6 +1501,47 @@ impl TreePipelines {
                 ],
             );
             next.normal = normal;
+        }
+        Ok(next)
+    }
+
+    /// Compile requested single-sample diagnostic passes independently of
+    /// production sample count, preserving all retained material bindings.
+    ///
+    /// # Errors
+    /// Rejects primitive identities on a device without the necessary features.
+    pub fn with_diagnostics(&self, coverage: bool, primitive_ids: bool) -> Result<Self> {
+        if primitive_ids
+            && (!self
+                .device()
+                .features()
+                .contains(crate::primitive::FEATURES)
+                || self.device().limits().max_immediate_size < crate::primitive::IMMEDIATE_SIZE)
+        {
+            return Err(Error::InvalidConfiguration(
+                "primitive capture requires diagnostic features",
+            ));
+        }
+        let mut next = self.clone();
+        let compile = |output| {
+            compile_draw_pipelines(
+                self.device(),
+                self.config,
+                output,
+                [
+                    &self.material_layout,
+                    &self.instance_layout,
+                    &self.module_layout,
+                ],
+            )
+        };
+        if coverage && next.coverage.is_none() {
+            next.coverage = Some(compile(PassOutput::Coverage));
+            next.config.triangle_coverage = true;
+        }
+        if primitive_ids && next.primitive_ids.is_none() {
+            next.primitive_ids = Some(compile(PassOutput::PrimitiveIds));
+            next.config.primitive_ids = true;
         }
         Ok(next)
     }
@@ -1795,15 +1836,8 @@ impl TreeRenderer {
             eye: [camera.eye[0], camera.eye[1], camera.eye[2], 0.0],
             sun: [camera.sun[0], camera.sun[1], camera.sun[2], 0.0],
         };
-        for (material_id, material) in self.mesh_draws.iter().enumerate() {
+        for material in &self.mesh_draws {
             uniform.material[0] = material.cutoff;
-            // Diagnostic-only immutable draw identity, not used by production shading.
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "one material draw ordinal per GPU binding, always much smaller than 2^24"
-            )]
-            let draw_id = material_id as f32;
-            uniform.material[2] = draw_id;
             uniform.billboard_source = material.billboard.map_or([0.0; 4], |b| {
                 let [x, y, z] = b.center();
                 [x, y, z, b.radius()]
@@ -1827,7 +1861,6 @@ impl TreeRenderer {
             queue.upload_buffer(&material.uniforms, 0, bytemuck::bytes_of(&uniform));
         }
         uniform.material[0] = 0.0;
-        uniform.material[2] = -1.0; // composite impostor is a different primitive namespace
         uniform.wind_parameters = [0.0; 4];
         queue.upload_buffer(&self.impostor_uniforms, 0, bytemuck::bytes_of(&uniform));
     }
@@ -1854,7 +1887,9 @@ impl TreeRenderer {
     /// Draw every mesh tier's materials with its compacted instance set,
     /// then emit precisely one composite middle-distance impostor draw.
     pub fn draw<'pass>(&'pass self, pass: &mut wgpu::RenderPass<'pass>) {
-        self.draw_using(pass, &self.pipelines.normal);
+        let Ok(()) = self.draw_using(pass, &self.pipelines.normal, |_, _| {
+            Ok::<(), std::convert::Infallible>(())
+        });
     }
 
     /// Count rasterized triangle coverage in a single-sample `RGBA16Float`
@@ -1875,15 +1910,46 @@ impl TreeRenderer {
             .ok_or(Error::InvalidConfiguration(
                 "triangle coverage pipelines not configured",
             ))?;
-        self.draw_using(pass, pipelines);
+        let Ok(()) = self.draw_using(pass, pipelines, |_, _| {
+            Ok::<(), std::convert::Infallible>(())
+        });
         Ok(())
     }
 
-    fn draw_using<'pass>(
+    /// Draw exact visible identities using the same compaction and materials.
+    /// # Errors
+    /// Requires configured primitive pipelines and a valid draw namespace.
+    pub fn draw_primitives<'pass>(
+        &'pass self,
+        pass: &mut wgpu::RenderPass<'pass>,
+        sequence: &mut crate::primitive::PrimitiveSequence,
+        mesh_category: u32,
+        impostor_category: u32,
+    ) -> std::io::Result<()> {
+        let pipelines = self
+            .pipelines
+            .primitive_ids
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("primitive pipelines not configured"))?;
+        self.draw_using(pass, pipelines, |pass, impostor| {
+            sequence.bind(
+                pass,
+                if impostor {
+                    impostor_category
+                } else {
+                    mesh_category
+                },
+            )
+        })?;
+        Ok(())
+    }
+
+    fn draw_using<'pass, E>(
         &'pass self,
         pass: &mut wgpu::RenderPass<'pass>,
         pipelines: &'pass DrawPipelines,
-    ) {
+        mut before_draw: impl FnMut(&mut wgpu::RenderPass<'pass>, bool) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
         for material in &self.mesh_draws {
             pass.set_bind_group(0, &material.bind, &[]);
             pass.set_bind_group(1, &self.instance_bindings[material.tier], &[]);
@@ -1901,6 +1967,7 @@ impl TreeRenderer {
                     pass.set_index_buffer(modules.index.slice(..), wgpu::IndexFormat::Uint32);
                 }
             }
+            before_draw(pass, false)?;
             pass.draw_indexed_indirect(&material.indirect, 0);
         }
         pass.set_pipeline(&pipelines.impostor);
@@ -1914,7 +1981,9 @@ impl TreeRenderer {
             self.pipelines.quad_indices.slice(..),
             wgpu::IndexFormat::Uint32,
         );
+        before_draw(pass, true)?;
         pass.draw_indexed_indirect(self.compactor.indirect(), self.impostor_indirect_offset);
+        Ok(())
     }
 
     /// Number of authored material draws.
@@ -1944,7 +2013,8 @@ mod tests {
     #[test]
     fn primitive_identity_shader_parses_and_validates_with_production_entries() {
         let source = format!(
-            "enable primitive_index;\n{SHADER}\n{}",
+            "enable primitive_index;\n{SHADER}\n{}\n{}",
+            crate::primitive::WGSL,
             include_str!("triangle_ids.wgsl.inc")
         );
         let module =

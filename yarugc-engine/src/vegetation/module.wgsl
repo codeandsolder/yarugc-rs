@@ -52,7 +52,7 @@ fn module_vs(
         out.uv = vec2<f32>(0.0);
         out.kind = 0u;
         out.stable_id = 0u;
-        out.triangle_seed = 0u;
+        out.primitive_instance = 0u;
         out.normal = vec3<f32>(0.0,1.0,0.0);
         out.up = out.normal;
         return out;
@@ -98,8 +98,7 @@ fn module_vs(
     out.up = rotate(object.rotation,vec3<f32>(0.0,1.0,0.0));
     out.normal = rotate(object.rotation,safe_normal(local_normal/object.axis_radii.xyz,vec3<f32>(0.0,1.0,0.0)));
     out.kind = module_data.metadata.x;
-    out.triangle_seed = object.object_id.x ^ (object.object_id.y * 0x9e3779b9u) ^
-        (object.object_id.z * 0x85ebca6bu) ^ (object.object_id.w * 0xc2b2ae35u);
+    out.primitive_instance = instance_id;
     out.stable_id = module_hash(object.object_id.x ^ module_data.metadata.y);
     return out;
 }
