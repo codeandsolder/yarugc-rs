@@ -100,7 +100,7 @@ jobs:
       - name: Install Taplo
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         with:
-          tool: taplo@0.9.3
+          tool: taplo@0.10.0
 
       - name: Run taplo fmt
         run: taplo fmt --check --diff
