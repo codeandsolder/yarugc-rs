@@ -7,7 +7,11 @@
 //! The host chooses and enables an imaging backend. The optional
 //! `readouts` feature selects the shared Hybrid glyph atlas for fixed-cell layers.
 
+#[cfg(feature = "settings")]
+mod action_panel;
 mod compositor;
+#[cfg(feature = "settings")]
+pub use action_panel::{ActionPanel, PanelLine};
 mod geometry;
 mod input;
 #[cfg(feature = "readouts")]

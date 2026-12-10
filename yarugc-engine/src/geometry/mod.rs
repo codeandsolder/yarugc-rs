@@ -9,6 +9,8 @@
 
 /// View-dependent error projection and ordered level-of-detail selection.
 pub mod lod;
+/// CPU ray picking of immutable indexed meshes.
+pub mod picking;
 /// Precise floating-origin positions and projected material phases.
 pub mod position;
 /// Stable dense GPU instance slots with transactional cut planning.
