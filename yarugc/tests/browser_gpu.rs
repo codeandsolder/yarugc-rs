@@ -26,6 +26,115 @@ pub fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) -> wasm_bindgen_futures:
     })
 }
 
+/// Verify real browser event conversion using DOM events created by the test
+/// page and a canvas whose CSS size differs from its physical framebuffer.
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::js_sys::Array) {
+    use web_sys::wasm_bindgen::JsCast;
+    use yarugc::ui::core::{
+        PointerButton, PointerEvent, PointerId, PointerType, ScrollDelta,
+        keyboard::{Code, KeyState, Location, Modifiers},
+    };
+    use yarugc::ui::dpi::{PhysicalPosition, PhysicalSize};
+    use yarugc::web_input::{self, BrowserInput};
+
+    let mut input = BrowserInput::default();
+    let mut pointer = |index| {
+        let event = events
+            .get(index)
+            .dyn_into::<web_sys::PointerEvent>()
+            .expect("test pointer event");
+        input
+            .pointer(&canvas, &event)
+            .expect("translated pointer event")
+    };
+    let PointerEvent::Down(pen) = pointer(0) else {
+        panic!("pen down")
+    };
+    assert_eq!(pen.pointer.pointer_type, PointerType::Pen);
+    assert_ne!(pen.pointer.pointer_id, Some(PointerId::PRIMARY));
+    assert_eq!(pen.state.position, PhysicalPosition::new(29.625, 41.0));
+    assert_eq!(pen.state.contact_geometry, PhysicalSize::new(4.5, 10.0));
+    assert_eq!(pen.button, Some(PointerButton::Primary));
+    assert!(pen.state.buttons.contains(PointerButton::Primary));
+    assert_eq!(pen.state.pressure, 0.75);
+    assert!(pen.state.modifiers.contains(Modifiers::SHIFT));
+    assert_eq!(pen.state.count, 1);
+    let PointerEvent::Down(touch) = pointer(1) else {
+        panic!("touch down")
+    };
+    assert_eq!(touch.pointer.pointer_type, PointerType::Touch);
+    assert_ne!(touch.pointer.pointer_id, pen.pointer.pointer_id);
+    let PointerEvent::Cancel(cancelled) = pointer(2) else {
+        panic!("touch cancel")
+    };
+    assert_eq!(cancelled, touch.pointer);
+    let PointerEvent::Move(moved) = pointer(3) else {
+        panic!("pen move")
+    };
+    assert_eq!(moved.pointer, pen.pointer);
+    assert_eq!(moved.current.count, 1);
+    let PointerEvent::Up(released) = pointer(4) else {
+        panic!("pen up")
+    };
+    assert_eq!(released.pointer, pen.pointer);
+    assert!(released.state.buttons.is_empty());
+
+    let PointerEvent::Down(mouse) = pointer(5) else {
+        panic!("mouse down")
+    };
+    assert_eq!(mouse.pointer.pointer_id, Some(PointerId::PRIMARY));
+    let PointerEvent::Down(chord) = pointer(6) else {
+        panic!("secondary chord down")
+    };
+    assert_eq!(chord.pointer, mouse.pointer);
+    assert_eq!(chord.button, Some(PointerButton::Secondary));
+    assert!(chord.state.buttons.contains(PointerButton::Primary));
+    assert!(chord.state.buttons.contains(PointerButton::Secondary));
+    let PointerEvent::Up(chord) = pointer(7) else {
+        panic!("secondary chord up")
+    };
+    assert_eq!(chord.button, Some(PointerButton::Secondary));
+    assert!(chord.state.buttons.contains(PointerButton::Primary));
+    assert!(!chord.state.buttons.contains(PointerButton::Secondary));
+    assert!(matches!(pointer(8), PointerEvent::Up(_)));
+    let PointerEvent::Down(second_click) = pointer(9) else {
+        panic!("second click")
+    };
+    assert_eq!(second_click.state.count, 2);
+
+    for (index, expected) in [
+        (
+            10,
+            ScrollDelta::PixelDelta(PhysicalPosition::new(-4.5, 8.0)),
+        ),
+        (11, ScrollDelta::LineDelta(-3.0, 4.0)),
+        (12, ScrollDelta::PageDelta(-3.0, 4.0)),
+    ] {
+        let event = events
+            .get(index)
+            .dyn_into::<web_sys::WheelEvent>()
+            .expect("test wheel");
+        let Some(PointerEvent::Scroll(scroll)) = BrowserInput::wheel(&canvas, &event) else {
+            panic!("wheel event did not translate");
+        };
+        assert_eq!(scroll.delta, expected);
+        assert_eq!(scroll.pointer, mouse.pointer);
+        assert_eq!(scroll.state.position, pen.state.position);
+    }
+    let key = events
+        .get(13)
+        .dyn_into::<web_sys::KeyboardEvent>()
+        .expect("test key");
+    let key = web_input::keyboard(&key).expect("translated key");
+    assert_eq!(key.code, Code::ShiftRight);
+    assert_eq!(key.state, KeyState::Down);
+    assert_eq!(key.location, Location::Right);
+    assert!(key.modifiers.contains(Modifiers::SHIFT));
+    assert!(key.repeat && key.is_composing);
+}
+
 #[cfg(target_arch = "wasm32")]
 fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFuture<'static> {
     Box::pin(async move {

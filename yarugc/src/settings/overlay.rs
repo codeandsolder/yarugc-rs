@@ -9,11 +9,10 @@ use std::sync::Arc;
 use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use yarugc_ui_core::core::{
-    Handled, PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
-    PointerScrollEvent, PointerState, PointerType, PointerUpdate, ScrollDelta, TextEvent,
-    WindowEvent, keyboard::KeyboardEvent,
+    Handled, PointerEvent, PointerInfo, PointerType, TextEvent, WindowEvent,
+    keyboard::KeyboardEvent,
 };
-use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
+use yarugc_ui_core::dpi::PhysicalSize;
 use yarugc_ui_core::kurbo::Rect;
 use yarugc_ui_core::parley::FontContext;
 
@@ -33,12 +32,6 @@ fn overlay_extent(viewport: [u32; 2], scale: f64) -> [u32; 2] {
     })
 }
 
-const POINTER: PointerInfo = PointerInfo {
-    pointer_id: Some(PointerId::PRIMARY),
-    persistent_device_id: None,
-    pointer_type: PointerType::Mouse,
-};
-
 /// Shared modal input and cached rendering for settings. The host still owns
 /// device lifetime, actual settings application and the presentation loop.
 pub struct SettingsOverlay {
@@ -48,7 +41,6 @@ pub struct SettingsOverlay {
     rasterizer: Renderer,
     composition: Option<Composition>,
     router: InputRouter,
-    pointer: PointerState,
     extent: [u32; 2],
     viewport: [u32; 2],
     origin: [f64; 2],
@@ -97,7 +89,6 @@ impl SettingsOverlay {
             rasterizer: Renderer::new(backend)?,
             composition: None,
             router: InputRouter::default(),
-            pointer: PointerState::default(),
             extent: [1, 1],
             viewport: [1, 1],
             origin: [0.0; 2],
@@ -191,7 +182,6 @@ impl SettingsOverlay {
         self.viewport = viewport;
         self.extent = extent;
         self.scale = scale;
-        self.pointer.scale_factor = scale;
         self.composition = None;
     }
 
@@ -224,57 +214,6 @@ impl SettingsOverlay {
         }
     }
 
-    /// Move the pointer in physical host coordinates.
-    pub fn cursor(&mut self, x: f64, y: f64) {
-        if !self.open {
-            return;
-        }
-        self.pointer.position = PhysicalPosition::new(x, y);
-        self.dispatch(PointerEvent::Move(PointerUpdate {
-            pointer: POINTER,
-            current: self.pointer.clone(),
-            coalesced: Vec::new(),
-            predicted: Vec::new(),
-        }));
-    }
-
-    /// Deliver primary-button presses and releases.
-    pub fn click(&mut self, pressed: bool) {
-        if !self.open {
-            return;
-        }
-        if pressed {
-            self.pointer.buttons.insert(PointerButton::Primary);
-            self.pointer.count = 1;
-            self.pointer.pressure = 0.5;
-        } else {
-            self.pointer.buttons.remove(PointerButton::Primary);
-            self.pointer.pressure = 0.0;
-        }
-        let event = PointerButtonEvent {
-            pointer: POINTER,
-            button: Some(PointerButton::Primary),
-            state: self.pointer.clone(),
-        };
-        self.dispatch(if pressed {
-            PointerEvent::Down(event)
-        } else {
-            PointerEvent::Up(event)
-        });
-    }
-
-    /// Scroll the settings panel with the platform's scroll units.
-    pub fn scroll(&mut self, delta: ScrollDelta) {
-        if !self.open {
-            return;
-        }
-        self.dispatch(PointerEvent::Scroll(PointerScrollEvent {
-            pointer: POINTER,
-            delta,
-            state: self.pointer.clone(),
-        }));
-    }
-
     /// Capture shortcuts before normal focused-widget keyboard handling.
     fn text(&mut self, event: &TextEvent) -> Handled {
         let captured = self.window.capture_text(event);
@@ -296,10 +235,9 @@ impl SettingsOverlay {
     fn reset_pointers(&mut self) {
         self.dispatch(PointerEvent::Cancel(PointerInfo {
             pointer_id: None,
-            ..POINTER
+            persistent_device_id: None,
+            pointer_type: PointerType::Unknown,
         }));
-        self.pointer.buttons = yarugc_ui_core::core::pointer::PointerButtons::default();
-        self.pointer.pressure = 0.0;
     }
 
     /// Reset capture when closing the modal or losing host focus.
