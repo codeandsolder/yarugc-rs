@@ -38,6 +38,16 @@ pub enum PanelLine<A> {
     Buttons(Vec<(String, A)>),
 }
 
+/// Model of a retained action panel. Header rows remain visible while the
+/// body scrolls, so navigation and primary actions are always reachable.
+#[derive(Debug)]
+pub struct PanelContent<A> {
+    /// Pinned controls above the scroll viewport.
+    pub header: Vec<PanelLine<A>>,
+    /// Independently scrolling content.
+    pub body: Vec<PanelLine<A>>,
+}
+
 const MOUSE: PointerInfo = PointerInfo {
     pointer_id: Some(PointerId::PRIMARY),
     persistent_device_id: None,
@@ -63,14 +73,7 @@ pub struct ActionPanel<A> {
     router: InputRouter,
 }
 
-fn build<A>(
-    lines: Vec<PanelLine<A>>,
-    extent: [u32; 2],
-    scale: f64,
-    fonts: &FontContext,
-    actions: Rc<RefCell<Vec<WidgetId>>>,
-) -> (CachedWindow, HashMap<WidgetId, A>, WidgetId) {
-    let mut commands = HashMap::new();
+fn build_rows<A>(lines: Vec<PanelLine<A>>, commands: &mut HashMap<WidgetId, A>) -> Flex {
     let mut content = Flex::column();
     for line in lines {
         match line {
@@ -88,6 +91,19 @@ fn build<A>(
             }
         }
     }
+    content
+}
+
+fn build<A>(
+    model: PanelContent<A>,
+    extent: [u32; 2],
+    scale: f64,
+    fonts: &FontContext,
+    actions: Rc<RefCell<Vec<WidgetId>>>,
+) -> (CachedWindow, HashMap<WidgetId, A>, WidgetId) {
+    let mut commands = HashMap::new();
+    let header = (!model.header.is_empty()).then(|| build_rows(model.header, &mut commands));
+    let content = build_rows(model.body, &mut commands);
     let px = yarugc_ui_core::layout::Length::px;
     let mut defaults = yarugc_widgets::theme::default_property_set();
     defaults.insert::<Flex, _>(Gap::new(px(4.0)));
@@ -97,11 +113,17 @@ fn build<A>(
             .constrain_horizontal(true)
             .content_must_fill(true),
     )
-    .with_props(Dimensions::STRETCH)
-    .with_props(Background::Color(peniko::Color::from_rgb8(24, 28, 35)));
+    .with_props(Dimensions::STRETCH);
     let id = portal.id();
+    let mut layout = Flex::column();
+    if let Some(header) = header {
+        layout = layout.with_fixed(NewWidget::new(header).with_props(Padding::all(px(8.0))));
+    }
+    let root = NewWidget::new(layout.with(portal, 1.0))
+        .with_props(Dimensions::STRETCH)
+        .with_props(Background::Color(peniko::Color::from_rgb8(24, 28, 35)));
     let window = CachedWindow::new(
-        portal,
+        root,
         RenderRootOptions {
             default_properties: Arc::new(defaults),
             font_context: fonts.clone(),
@@ -137,7 +159,7 @@ impl<A: Clone> ActionPanel<A> {
     pub fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
-        lines: Vec<PanelLine<A>>,
+        model: PanelContent<A>,
         viewport: [u32; 2],
         extent: [u32; 2],
         scale: f64,
@@ -145,7 +167,7 @@ impl<A: Clone> ActionPanel<A> {
     ) -> Result<Self> {
         let actions = Rc::new(RefCell::new(Vec::new()));
         let fonts = FontContext::new();
-        let (window, commands, portal) = build(lines, extent, scale, &fonts, actions.clone());
+        let (window, commands, portal) = build(model, extent, scale, &fonts, actions.clone());
         Ok(Self {
             window,
             commands,
@@ -168,7 +190,7 @@ impl<A: Clone> ActionPanel<A> {
     /// Replace the action model while preserving the previous scroll position.
     pub fn sync(
         &mut self,
-        lines: Vec<PanelLine<A>>,
+        model: PanelContent<A>,
         viewport: [u32; 2],
         extent: [u32; 2],
         scale: f64,
@@ -184,7 +206,7 @@ impl<A: Clone> ActionPanel<A> {
         self.scale = scale;
         self.actions.borrow_mut().clear();
         (self.window, self.commands, self.portal) =
-            build(lines, self.extent, scale, &self.fonts, self.actions.clone());
+            build(model, self.extent, scale, &self.fonts, self.actions.clone());
         self.captured = false;
         self.pointer.buttons = PointerButtons::default();
         self.composition = None;
