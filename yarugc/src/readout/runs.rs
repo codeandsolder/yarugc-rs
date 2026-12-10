@@ -178,32 +178,43 @@ impl<T: bytemuck::Pod + PartialEq> Storage<T> {
             .min(limit))
     }
 
-    fn upload(
-        &mut self,
+    fn prepare_growth(
+        &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         capacity: u64,
+    ) -> Result<Option<wgpu::Buffer>, ReadoutError> {
+        if capacity <= self.buffer.size() {
+            return Ok(None);
+        }
+        let replacement = Self::allocate(device, self.label, capacity);
+        if self.prefix != 0 {
+            // Prepare the replacement without changing the published storage.
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("preserve resident text glyphs"),
+            });
+            encoder.copy_buffer_to_buffer(
+                &self.buffer,
+                0,
+                &replacement,
+                0,
+                (self.prefix * size_of::<T>()) as u64,
+            );
+            let _ = yarugc_upload::submit_commands(queue, [encoder.finish()])
+                .map_err(|_| ReadoutError::SubmissionRejected)?;
+        }
+        Ok(Some(replacement))
+    }
+
+    fn upload(
+        &mut self,
+        queue: &wgpu::Queue,
+        replacement: Option<wgpu::Buffer>,
         prefix: &[T],
         suffix: &[T],
     ) -> bool {
-        let grew = capacity > self.buffer.size();
-        if grew {
-            let replacement = Self::allocate(device, self.label, capacity);
-            if self.prefix != 0 {
-                // Already published labels remain on the device, including
-                // when the buffer grows. Submit before writing the new tail.
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("preserve resident text glyphs"),
-                });
-                encoder.copy_buffer_to_buffer(
-                    &self.buffer,
-                    0,
-                    &replacement,
-                    0,
-                    (self.prefix * size_of::<T>()) as u64,
-                );
-                queue.submit([encoder.finish()]);
-            }
+        let grew = replacement.is_some();
+        if let Some(replacement) = replacement {
             self.buffer = replacement;
         }
         let prefix_start = self.prefix;
@@ -466,7 +477,7 @@ impl TextRunBatch {
     /// Upload changed run descriptors and glyph sequences, not positioned quads.
     ///
     /// # Errors
-    /// Reports unsupported extents or buffer limits.
+    /// Reports unsupported extents, buffer limits or rejected storage copies.
     pub fn prepare(&mut self) -> Result<(), ReadoutError> {
         if self.extent.contains(&0) {
             return Err(ReadoutError::InvalidExtent);
@@ -479,32 +490,42 @@ impl TextRunBatch {
         let id_capacity =
             self.ids
                 .capacity(&self.device, &self.store.resident, &self.store.transient)?;
-        if self.uploaded_view != (self.extent, count, resident_cells) {
+        let viewport = if self.uploaded_view == (self.extent, count, resident_cells) {
+            None
+        } else {
             let view = TextViewport::new(self.extent, self.cell)?;
-            let viewport = Viewport {
+            Some(Viewport {
                 scale_cell: view.scale_cell,
                 extent: view.extent,
                 runs: count,
                 resident_cells,
-            };
+            })
+        };
+        // Both replacements must be ready before changing either storage,
+        // its binding, or the published viewport and instance count.
+        let (runs_grew, ids_grew) = {
+            let run_growth = self
+                .runs
+                .prepare_growth(&self.device, &self.queue, run_capacity)?;
+            let id_growth = self
+                .ids
+                .prepare_growth(&self.device, &self.queue, id_capacity)?;
+            (
+                self.runs
+                    .upload(&self.queue, run_growth, &[], &self.store.runs),
+                self.ids.upload(
+                    &self.queue,
+                    id_growth,
+                    &self.store.resident,
+                    &self.store.transient,
+                ),
+            )
+        };
+        if let Some(viewport) = viewport {
             self.queue
                 .upload_buffer(&self.viewport, 0, bytemuck::bytes_of(&viewport));
             self.uploaded_view = (self.extent, count, resident_cells);
         }
-        let runs_grew = self.runs.upload(
-            &self.device,
-            &self.queue,
-            run_capacity,
-            &[],
-            &self.store.runs,
-        );
-        let ids_grew = self.ids.upload(
-            &self.device,
-            &self.queue,
-            id_capacity,
-            &self.store.resident,
-            &self.store.transient,
-        );
         if runs_grew || ids_grew {
             self.binding = run_binding(
                 &self.device,
@@ -540,6 +561,83 @@ impl TextRunBatch {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn rejected_cached_glyph_growth_keeps_the_published_batch()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::ReadoutStyle;
+        use yarugc_imaging::texture_render::{Backend, Renderer};
+        let instance = wgpu::Instance::default();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let mut renderer = Renderer::new(Backend::VelloHybrid)?;
+        let font = peniko::FontData::new(
+            peniko::Blob::new(Arc::new(include_bytes!(
+                "../../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf"
+            ))),
+            0,
+        );
+        let readouts = ReadoutRenderer::new(
+            &mut renderer,
+            &device,
+            &queue,
+            &font,
+            ReadoutStyle {
+                font_size: 14.0,
+                advance: Some(12.0),
+                hint: true,
+                normalized_coords: &[],
+            },
+            ' '..='~',
+        )?;
+        let mut batch = readouts.text_runs(wgpu::TextureFormat::Rgba8Unorm)?;
+        drop(readouts);
+        drop(renderer);
+        batch.begin([256, 96]);
+        batch.cached_text([0.0, 0.0, 256.0, 32.0], "AB", [255; 4])?;
+        batch.prepare()?;
+        let _ = yarugc_upload::submit_commands(&queue, [])?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let previous_runs = batch.runs.buffer.clone();
+        let previous_ids = batch.ids.buffer.clone();
+        let previous_binding = batch.binding.clone();
+        let previous_view = batch.uploaded_view;
+        let previous_count = batch.cell_count();
+        batch.begin([512, 96]);
+        batch.cached_text([0.0, 0.0, 512.0, 32.0], "AB", [255; 4])?;
+        batch.cached_text([0.0, 32.0, 512.0, 64.0], "more resident glyphs", [255; 4])?;
+        assert!(batch.runs.capacity(&device, &[], &batch.store.runs)? > previous_runs.size());
+        assert!(
+            batch
+                .ids
+                .capacity(&device, &batch.store.resident, &batch.store.transient)?
+                > previous_ids.size()
+        );
+        previous_ids.destroy();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        assert_eq!(batch.prepare(), Err(ReadoutError::SubmissionRejected));
+        assert!(pollster::block_on(scope.pop()).is_some());
+        assert_eq!(
+            batch.runs.buffer, previous_runs,
+            "the descriptor allocation must not advance alone"
+        );
+        assert_eq!(
+            batch.ids.buffer, previous_ids,
+            "the rejected glyph copy must not publish"
+        );
+        assert_eq!(
+            batch.binding, previous_binding,
+            "the published bindings must not change"
+        );
+        drop((previous_runs, previous_ids, previous_binding));
+        assert_eq!(batch.uploaded_view, previous_view);
+        assert_eq!(batch.cell_count(), previous_count);
+        Ok(())
+    }
 
     #[test]
     fn stable_run_cache_survives_batch_reset_and_bounds_admission() -> Result<(), ReadoutError> {

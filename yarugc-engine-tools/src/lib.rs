@@ -388,6 +388,54 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
+    fn rejected_resident_growth_preserves_published_image() -> Result<()> {
+        use yarugc_engine::{buffer::ResidentBuffer, upload::submit_commands};
+        let (device, queue) = vulkan_device()?;
+        let mut resident =
+            ResidentBuffer::new(&device, "resident growth", wgpu::BufferUsages::VERTEX);
+        let _ = resident.update(&device, &queue, &[17; 16], 16)?;
+        let _ = submit_commands(&queue, [])?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let previous = resident.buffer().clone();
+        let mut bytes = vec![17; usize::try_from(previous.size())? + 4];
+        bytes[16..].fill(42);
+        previous.destroy();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        assert!(resident.update(&device, &queue, &bytes, 16).is_err());
+        assert!(pollster::block_on(scope.pop()).is_some());
+        assert_eq!(
+            resident.len(),
+            16,
+            "failed copy must not publish the larger image"
+        );
+        assert_eq!(
+            resident.buffer(),
+            &previous,
+            "failed copy must not replace the allocation"
+        );
+        drop(previous);
+        // Explicit invalidation after loss must permit rebuilding without
+        // attempting to preserve bytes from the destroyed allocation.
+        resident.invalidate();
+        let rebuilt = resident.update(&device, &queue, &bytes, 16)?;
+        assert_eq!(rebuilt.uploaded_bytes, bytes.len());
+        assert_eq!(rebuilt.copied_bytes, 0);
+        let output = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rebuilt geometry readback"),
+            size: u64::try_from(bytes.len())?,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(resident.buffer(), 0, &output, 0, output.size());
+        let _ = submit_commands(&queue, [encoder.finish()])?;
+        let actual = PendingMap::begin(&output, 0..output.size())?.wait(&device, <[u8]>::to_vec)?;
+        assert_eq!(actual, bytes, "rebuild uploads the complete logical image");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
     fn packed_fork_coalesces_retained_ranges_without_overwriting_updates() -> Result<()> {
         use std::sync::Arc;
         use yarugc_engine::terrain::slots::{CopyStats, SlotPayload, UploadMode};

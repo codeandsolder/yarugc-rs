@@ -169,13 +169,7 @@ impl Recording {
     /// Returns an error when the native queue rejects the submission. Pending
     /// resource stamps are abandoned rather than published in that case.
     pub fn submit(self, queue: &wgpu::Queue) -> std::io::Result<Option<wgpu::SubmissionIndex>> {
-        let index = queue.submit([self.encoder.finish()]);
-        let accepted = index.is_some();
-        #[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
-        let accepted = accepted || queue.as_webgpu().is_some();
-        if !accepted {
-            return Err(std::io::Error::other("GPU queue rejected recording"));
-        }
+        let index = yarugc_upload::submit_commands(queue, [self.encoder.finish()])?;
         self.submission.publish();
         Ok(index)
     }

@@ -60,6 +60,8 @@ pub enum ReadoutError {
     Atlas(String),
     /// Formatting the generated atlas shader failed.
     ShaderSource,
+    /// A GPU copy needed to grow retained text storage was rejected.
+    SubmissionRejected,
 }
 
 impl std::fmt::Display for ReadoutError {
@@ -74,6 +76,7 @@ impl std::fmt::Display for ReadoutError {
             Self::DifferentDevice => f.write_str("readout compositor uses a different device"),
             Self::Atlas(error) => write!(f, "shared glyph atlas: {error}"),
             Self::ShaderSource => f.write_str("could not generate atlas shader source"),
+            Self::SubmissionRejected => f.write_str("GPU rejected retained text storage copy"),
         }
     }
 }

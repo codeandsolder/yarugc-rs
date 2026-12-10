@@ -224,7 +224,7 @@ impl ResidentBuffer {
                 );
                 // Submission flushes any preceding queued writes to the
                 // old allocation. New writes occur after this copy.
-                queue.submit([encoder.finish()]);
+                let _ = yarugc_upload::submit_commands(queue, [encoder.finish()])?;
             }
             self.buffer = replacement;
         }

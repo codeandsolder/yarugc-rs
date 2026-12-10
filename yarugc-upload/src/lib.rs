@@ -13,6 +13,28 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 /// Checked format-derived upload and readback layouts.
 pub mod texture;
 
+/// Submit GPU commands without publishing host-side state after native rejection.
+///
+/// WebGPU does not expose a submission index; its asynchronous validation is
+/// reported through the device error mechanism instead.
+///
+/// # Errors
+/// Returns an error when a backend supporting submission indices rejects the commands.
+pub fn submit_commands(
+    queue: &wgpu::Queue,
+    commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+) -> std::io::Result<Option<wgpu::SubmissionIndex>> {
+    let index = queue.submit(commands);
+    if index.is_some() {
+        return Ok(index);
+    }
+    #[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+    if queue.as_webgpu().is_some() {
+        return Ok(None);
+    }
+    Err(std::io::Error::other("GPU queue rejected commands"))
+}
+
 mod init;
 pub use init::init_from_chunks;
 mod lease;
