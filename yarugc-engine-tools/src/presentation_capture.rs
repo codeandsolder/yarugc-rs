@@ -88,7 +88,7 @@ fn measure(
     // initialization, outside the measured region.
     workload.encode(encoder, false)?;
     workload.encode(encoder, true)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let mut ring = TimestampRing::new(device, queue, 1, 2, "presentation capture benchmark")?;
     let mut samples: [Vec<f64>; 2] = std::array::from_fn(|_| Vec::with_capacity(ROUNDS));
@@ -109,7 +109,7 @@ fn measure(
                 .write_timestamp(ring.query_set(), query + 1);
         }
         ring.resolve(encoder.encoder(), &mut token)?;
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         ring.submitted(token)?;
         ring.finish(device, |sample| {
             for (output, elapsed) in samples.iter_mut().zip(sample.milliseconds) {

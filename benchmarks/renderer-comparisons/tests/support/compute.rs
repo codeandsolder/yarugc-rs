@@ -101,6 +101,7 @@ fn atlas_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.upload_texture(
         texture.as_image_copy(),

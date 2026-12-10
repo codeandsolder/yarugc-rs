@@ -18,7 +18,7 @@ bytemuck = { version = "1.25.0", features = ["derive"] }
 yarugc-engine = { path = "../yarugc-engine" }
 yarugc = { path = "../yarugc", features = ["readouts"] }
 peniko.workspace = true
-wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles", "parking_lot"] }
+wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles"] }
 winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]

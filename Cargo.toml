@@ -58,7 +58,7 @@ imaging_skia = { git = "https://github.com/codeandsolder/cargo-patches.git", bra
 imaging_vello = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 imaging_vello_hybrid = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 imaging_vello_cpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
-wgpu = { version = "31.0.0", default-features = false, features = ["std", "wgsl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
 kurbo = "0.13.1"
 parley = { version = "0.14.0", default-features = false, features = ["std"] }
 skrifa = "0.50.0"
@@ -163,6 +163,7 @@ debug-assertions = true # Keep always on for dependencies for cache reuse.
 
 # Shared reviewed dependency-owner patches. Locked revisions track the generated families.
 [patch.crates-io]
+vello = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 glifo = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 vello_gpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 ui-events-winit = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }

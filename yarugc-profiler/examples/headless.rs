@@ -65,6 +65,7 @@ fn setup_panel(
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let panel = ProfilerPanel::new(
@@ -374,7 +375,7 @@ fn main() -> Result<()> {
         panel.after_submit()?;
         // A blocking wait is used ONLY by this deterministic smoke test.
         device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.ok_or_else(|| std::io::Error::other("native submission has no wait index"))?),
             timeout: Some(Duration::from_secs(10)),
         })?;
         let device_time = verify_frame(gpu, &capture, frame_id)?;
@@ -431,7 +432,7 @@ fn verify_inspection(
         let submission = gpu.queue.submit([encoder.finish()]);
         panel.after_submit()?;
         gpu.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.ok_or_else(|| std::io::Error::other("native submission has no wait index"))?),
             timeout: Some(Duration::from_secs(10)),
         })?;
         anyhow::ensure!(

@@ -58,7 +58,7 @@ fn sample<T: bytemuck::Pod>(
     let encoder = &mut recording;
     queries.encode(encoder)?;
     let snapshot = queries.snapshot(device, encoder)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(pending
@@ -398,7 +398,7 @@ fn write_matrix(
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     recording.upload_storage(device, matrices, offset, bytes)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     Ok(())
 }
 
@@ -418,7 +418,7 @@ fn benchmark(
         for _ in 0..16 {
             queries.encode(&mut encoder)?;
         }
-        let _ = encoder.submit(queue);
+        let _ = encoder.submit(queue)?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
         times.push(start.elapsed().as_secs_f64() * 1000. / 16.);
     }

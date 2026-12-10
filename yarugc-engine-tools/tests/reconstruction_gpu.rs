@@ -94,7 +94,7 @@ fn readback(
         },
         output.size(),
     );
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -281,7 +281,7 @@ fn discarded_temporal_recording_preserves_submitted_frame() -> TestResult {
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     temporal.encode(&device, &mut invalidated, 3)?;
     temporal.invalidate_history();
-    let _ = invalidated.submit(&queue);
+    let _ = invalidated.submit(&queue)?;
     assert_eq!(
         temporal.history(),
         None,
@@ -357,6 +357,7 @@ fn verify_depth_reprojection(
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let depth = texture(
@@ -424,7 +425,7 @@ fn verify_depth_reprojection(
             },
         )?;
     }
-    let _ = recording.submit(&queue);
+    let _ = recording.submit(&queue)?;
     verify_motion_outputs(&device, &queue, &outputs, expected_depth)
 }
 

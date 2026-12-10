@@ -220,7 +220,7 @@ fn gpu_parity(
         );
         Some(buffer)
     };
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let gpu_ms = start.elapsed().as_secs_f64() * 1000.0;
     if let Some(source) = source {
@@ -315,7 +315,7 @@ fn benchmark(
         ));
         let encoder = &mut recording;
         compactor.encode(encoder, view)?;
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
     }
     Ok(start.elapsed().as_secs_f64() * 1000.0 / f64::from(REPETITIONS))
@@ -450,7 +450,7 @@ fn validate_sparse_patches(
             !update.buffer.reallocated,
             "Existing capacity must be retained"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         let (reference, _) = reference(expected, view, compactor.mesh_lods());
         gpu_parity(device, queue, compactor, expected, view, &reference)?;
         Ok(())
@@ -550,7 +550,7 @@ fn validate_abandoned_patch(
         size_of_val(expected),
         "Recovery must upload every resident record"
     );
-    let _ = retry_recording.submit(queue);
+    let _ = retry_recording.submit(queue)?;
     let (reference, _) = reference(expected, view, compactor.mesh_lods());
     gpu_parity(device, queue, compactor, expected, view, &reference)?;
     validate_abandoned_classification(device, queue, compactor, expected, view)?;

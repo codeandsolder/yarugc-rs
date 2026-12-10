@@ -528,6 +528,7 @@ impl InspectionRenderer {
             format: pick_config.color,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let pick_view = pick_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let pick_attachments = SceneAttachments::new(device, [1, 1], pick_config)?;

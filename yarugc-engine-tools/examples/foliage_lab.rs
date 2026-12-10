@@ -428,6 +428,7 @@ fn open_gpu() -> AnyResult<Gpu> {
         format: FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("foliage offscreen depth"),
@@ -442,6 +443,7 @@ fn open_gpu() -> AnyResult<Gpu> {
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     Ok(Gpu {
         name: info.name,

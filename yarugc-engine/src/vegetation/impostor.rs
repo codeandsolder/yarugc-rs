@@ -480,6 +480,7 @@ impl AtlasImage {
                     format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
                 },
                 wgpu::util::TextureDataOrder::LayerMajor,
                 &data,
@@ -1315,6 +1316,7 @@ fn placeholder_texture(device: &wgpu::Device) -> wgpu::TextureView {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
 }

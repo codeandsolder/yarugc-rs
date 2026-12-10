@@ -24,7 +24,7 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
     first: RecordedReadback<A>,
     second: RecordedReadback<B>,
 ) -> Result<(Vec<A>, Vec<B>)> {
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut first = first.begin()?;
     let mut second = second.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -141,6 +141,7 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Uint,
             usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let extent = wgpu::Extent3d {
             width: 3,
@@ -439,7 +440,7 @@ mod tests {
             },
             "two vertex ranges and one adjacent anchor range"
         );
-        let _ = recording.submit(&queue);
+        let _ = recording.submit(&queue)?;
         assert_eq!(
             read_words::<u32>(gpu, old.vertices(), 0, 12)?,
             before,
@@ -539,7 +540,7 @@ mod tests {
             u64::from(capacity) * 32 * 32,
             "compact mixed-cut descriptors"
         );
-        let _ = recording.submit(&queue);
+        let _ = recording.submit(&queue)?;
         let mesh = read_words::<SurfaceVertex>(
             gpu,
             arena.vertices(),
@@ -696,7 +697,7 @@ mod tests {
             "Unsubmitted grid cannot initialize a physics island"
         );
         let before = terrain.snapshot(&device, commands, 0)?;
-        let _ = initial_recording.submit(&queue);
+        let _ = initial_recording.submit(&queue)?;
 
         let addresses = [[3200, 3200]; 81];
         let independent_snapshot = discard_raw_terrain_writes(
@@ -742,7 +743,7 @@ mod tests {
             }],
         )?;
         let explicit = terrain.snapshot_samples(&device, commands, 0)?;
-        let _ = retry_recording.submit(&queue);
+        let _ = retry_recording.submit(&queue)?;
         assert_eq!(
             terrain.grid_request(0, None)?,
             None,
@@ -818,7 +819,7 @@ mod tests {
         );
         let commands = &mut initial_recording;
         terrain.encode(&device, commands, &[grid])?;
-        let _ = initial_recording.submit(&queue);
+        let _ = initial_recording.submit(&queue)?;
 
         let mut first_reader_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
@@ -856,7 +857,7 @@ mod tests {
             "Physics cannot use its stale physical grid after replacement"
         );
         let updated = terrain.snapshot(&device, writer, 0)?;
-        let _ = write_recording.submit(&queue);
+        let _ = write_recording.submit(&queue)?;
         let mut old = snapshot.begin()?;
         let mut new = updated.begin()?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -1045,7 +1046,7 @@ mod tests {
             next.fork_packed(gpu, encoder, &anchor_layout, []).is_err(),
             "raw surface cannot be reused as packed geometry"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         assert_eq!(
             read_words::<u32>(
                 gpu,
@@ -1075,7 +1076,7 @@ mod tests {
         let stats = surface.encode(gpu, encoder, arena, &[tile])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         verify_compact_allocation(surface, stats, cells);
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
@@ -1090,7 +1091,7 @@ mod tests {
             stats.topology_upload_bytes, 0,
             "unchanged cut uploads no topology"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         Ok(())
     }
 
@@ -1328,7 +1329,7 @@ mod tests {
             stats.uploads.copies.commands, 0,
             "changed anchor is uploaded, not copied"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         assert_eq!(
             read_words::<u32>(
                 gpu,
@@ -1470,7 +1471,7 @@ mod tests {
                     offset,
                 },
             )?;
-            let _ = recording.submit(queue);
+            let _ = recording.submit(queue)?;
             let after = read_words::<TerrainSample>(gpu, terrain.samples(), bytes, point_count)?;
             assert_eq!(
                 after, samples,

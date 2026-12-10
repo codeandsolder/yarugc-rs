@@ -467,7 +467,7 @@ fn capture(
             depth_or_array_layers: 1,
         },
     );
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     buffer
@@ -540,6 +540,7 @@ fn make_frame_targets(device: &wgpu::Device) -> FrameTargets {
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("forest GPU depth capture"),
@@ -554,6 +555,7 @@ fn make_frame_targets(device: &wgpu::Device) -> FrameTargets {
         format: wgpu::TextureFormat::Depth24Plus,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
@@ -772,7 +774,7 @@ fn benchmark_forest(
         ));
         let encoder = &mut recording;
         render_frame(encoder, scene)?;
-        let _ = recording.submit(scene.queue);
+        let _ = recording.submit(scene.queue)?;
     }
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES))
@@ -1661,7 +1663,7 @@ mod primitive_tests {
             renderer.draw_primitives(&mut pass, &mut PrimitiveSequence::default(), 5, 6)?;
         }
         target.record(recording.encoder());
-        let _ = recording.submit(&queue);
+        let _ = recording.submit(&queue)?;
         let ids = target.read()?.wait(&device, |rows| {
             rows.rows()
                 .flat_map(|row| row.as_chunks::<16>().0.iter().map(primitive::decode))

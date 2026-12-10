@@ -217,7 +217,7 @@ pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
                     fragments: Some((&fragments, i)),
                 });
             render_frame_with_queries(encoder, &mut scene, query)?;
-            let _ = recording.submit(&queue);
+            let _ = recording.submit(&queue)?;
         }
     }
     summarize(

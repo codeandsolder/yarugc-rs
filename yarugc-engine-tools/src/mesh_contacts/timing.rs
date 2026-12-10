@@ -49,7 +49,7 @@ pub(super) fn compare(
                 entries[index].1.encode(&mut encoder)?;
             }
             encoder.encoder().write_timestamp(&set, query + 1);
-            let _ = encoder.submit(queue);
+            let _ = encoder.submit(queue)?;
             device.poll(wgpu::PollType::wait_indefinitely())?;
         }
     }
@@ -86,7 +86,7 @@ pub(super) fn compare(
                 );
                 queries.encode(&mut encoder)?;
                 let start = std::time::Instant::now();
-                let _ = encoder.submit(queue);
+                let _ = encoder.submit(queue)?;
                 device.poll(wgpu::PollType::wait_indefinitely())?;
                 times.push(start.elapsed().as_secs_f64() * 1000.0);
             }

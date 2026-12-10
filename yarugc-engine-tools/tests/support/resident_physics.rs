@@ -58,6 +58,40 @@ fn take<T: bytemuck::Pod>(mut pending: PendingReadback<T>) -> Result<Vec<T>> {
 
 #[test]
 #[ignore = "requires a working wgpu adapter"]
+fn rejected_recording_does_not_publish_its_resources() -> Result<()> {
+    use yarugc_engine::gpu_work::SubmissionState;
+
+    let (_, device, queue) = device()?;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("destroyed before submission"),
+        size: 4,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut recording =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let stamp = recording.submission().stamp();
+    recording.encoder().clear_buffer(&buffer, 0, None);
+    buffer.destroy();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    assert!(recording.submit(&queue).is_err());
+    assert_eq!(stamp.state(), SubmissionState::Abandoned);
+    assert!(pollster::block_on(scope.pop()).is_some());
+
+    let retry =
+        Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
+    let stamp = retry.submission().stamp();
+    let index = retry.submit(&queue)?.ok_or("native submission index missing")?;
+    assert_eq!(stamp.state(), SubmissionState::Submitted);
+    device.poll(wgpu::PollType::Wait {
+        submission_index: Some(index),
+        timeout: Some(std::time::Duration::from_secs(10)),
+    })?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a working wgpu adapter"]
 fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
     let (_, device, queue) = device()?;
     // Two simultaneous contacts on one body; the other two bodies are in
@@ -114,7 +148,7 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
     solver.encode(commands)?;
     let repeated = solver.snapshot_states(&device, commands)?;
     let repeated_events = solver.snapshot(&device, commands)?;
-    let _ = recording.submit(&queue);
+    let _ = recording.submit(&queue)?;
     let pending = (
         output.begin()?,
         events.begin()?,
@@ -188,7 +222,7 @@ fn mesh_results_survive_discard_and_exclude_cross_recording_writes() -> Result<(
     assert!(query.encode(&mut rejected).is_err());
     let mut initialize = make();
     initialize.upload_storage(&device, &input, 0, bytemuck::cast_slice(&[IDENTITY, near]))?;
-    let _ = initialize.submit(&queue);
+    let _ = initialize.submit(&queue)?;
     let mut abandoned = make();
     let mut reader = make();
     assert!(query.snapshot(&device, &mut reader).is_err());
@@ -205,7 +239,7 @@ fn mesh_results_survive_discard_and_exclude_cross_recording_writes() -> Result<(
     let first = query.snapshot(&device, &mut reader)?;
     let mut writer = make();
     assert!(query.encode(&mut writer).is_err());
-    let _ = reader.submit(&queue);
+    let _ = reader.submit(&queue)?;
     let mut far = near;
     far[3][2] = 5.;
     let far = [IDENTITY, far];
@@ -218,7 +252,7 @@ fn mesh_results_survive_discard_and_exclude_cross_recording_writes() -> Result<(
     retry.upload_storage(&device, &input, 0, bytemuck::cast_slice(&far))?;
     query.encode(&mut retry)?;
     let distant = query.snapshot(&device, &mut retry)?;
-    let _ = retry.submit(&queue);
+    let _ = retry.submit(&queue)?;
     let [first, retained, distant] = [first.begin()?, retained.begin()?, distant.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let (first, retained, distant) = (take(first)?, take(retained)?, take(distant)?);
@@ -347,7 +381,7 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
     })?;
     let midpoint = sample(&history, &device, commands, epoch + 1, 0.5)?;
     let last = sample(&history, &device, commands, epoch + 10, 0.)?;
-    let _ = recording.submit(&queue);
+    let _ = recording.submit(&queue)?;
     let pending = [first.begin()?, midpoint.begin()?, last.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let [first, midpoint, last] = pending.map(take);
@@ -469,7 +503,7 @@ fn readback_requires_its_producing_submission() -> Result<()> {
     let unrelated = physics.snapshot(&device, encoder)?;
     let abandoned = physics.snapshot(&device, encoder)?;
     assert!(premature.begin().is_err());
-    let _ = recording().submit(&queue);
+    let _ = recording().submit(&queue)?;
     assert!(unrelated.begin().is_err());
     drop(producer);
     assert!(abandoned.begin().is_err());
@@ -477,7 +511,7 @@ fn readback_requires_its_producing_submission() -> Result<()> {
     let mut producer = recording();
     let encoder = &mut producer;
     let submitted = physics.snapshot(&device, encoder)?;
-    let _ = producer.submit(&queue);
+    let _ = producer.submit(&queue)?;
     let pending = submitted.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let bodies = take(pending)?;
@@ -514,7 +548,7 @@ fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let capture = &mut capture_stamp_recording;
     history.capture(capture)?;
-    let _ = read_recording.submit(&queue);
+    let _ = read_recording.submit(&queue)?;
     assert!(
         physics.encode(&device, writer, &terrain, batch).is_err(),
         "A presentation capture is also a body reader"
@@ -533,7 +567,7 @@ fn body_reads_exclude_unrelated_physics_steps() -> Result<()> {
         "Capture cannot bypass the pending body write"
     );
     let after = physics.snapshot(&device, writer)?;
-    let _ = write_recording.submit(&queue);
+    let _ = write_recording.submit(&queue)?;
     let [before, after] = [before.begin()?, after.begin()?];
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let (before, after) = (take(before)?, take(after)?);
@@ -561,7 +595,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
     history.capture(commands)?;
     advance_and_capture(&device, commands, &terrain, &mut physics, &mut history, 0)?;
     let before = sample(&history, &device, commands, 2, 0.)?;
-    let _ = initial_recording.submit(&queue);
+    let _ = initial_recording.submit(&queue)?;
 
     let mut read_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
@@ -578,7 +612,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
         history.interpolate(&device, writer, time).is_err(),
         "Cannot replace a pose with a pending reader"
     );
-    let _ = read_recording.submit(&queue);
+    let _ = read_recording.submit(&queue)?;
     history.interpolate(&device, writer, time)?;
     let mut other_recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
@@ -595,7 +629,7 @@ fn pose_reads_exclude_replacement_and_discard_preserves_output() -> Result<()> {
     let recovered = history.snapshot(&device, unrelated)?;
     history.capture(unrelated)?;
     let updated = sample(&history, &device, unrelated, 4, 0.)?;
-    let _ = other_recording.submit(&queue);
+    let _ = other_recording.submit(&queue)?;
     let pending = [
         before.begin()?,
         retained.begin()?,
@@ -640,7 +674,7 @@ fn discarded_physics_and_pose_writes_preserve_submitted_clock_and_history() -> R
         4,
         "same encoder sees its own writes"
     );
-    let _ = first_recording.submit(&queue);
+    let _ = first_recording.submit(&queue)?;
     verify_discarded_physics(&device, &queue, &terrain, &mut physics, &mut history)
 }
 
@@ -682,7 +716,7 @@ fn verify_discarded_physics(
     advance_and_capture(device, commands, terrain, physics, history, 4)?;
     let pose = sample(history, device, commands, 6, 0.)?;
     let body = physics.snapshot(device, commands)?;
-    let _ = retry_recording.submit(queue);
+    let _ = retry_recording.submit(queue)?;
     assert_eq!(physics.submitted_tick(), 8, "retry advances exactly once");
     let mut prior = prior.begin()?;
     let mut pose = pose.begin()?;

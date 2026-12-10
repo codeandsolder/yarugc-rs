@@ -70,7 +70,7 @@ fn every_host_upload_path_is_counted_once() -> Result<()> {
         .encoder()
         .copy_buffer_to_buffer(tracked.buffer(), 0, &output, 16, 8);
     lease.copy_to(recording.encoder(), &output, 24)?;
-    let _ = recording.submit(&queue);
+    let _ = recording.submit(&queue)?;
     lease.retire();
     let bytes = PendingMap::begin(&output, 0..32)?.wait(&device, <[u8]>::to_vec)?;
     assert_eq!(&bytes[..16], bytemuck::bytes_of(&[99_u32, 2, 3, 4]));
@@ -94,6 +94,7 @@ fn upload_textures(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     };
     let texture = device.create_texture(&descriptor);
     assert!(

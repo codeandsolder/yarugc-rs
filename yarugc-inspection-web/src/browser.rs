@@ -813,7 +813,7 @@ impl InspectionViewport {
                 )
                 .map_err(error)?;
         }
-        let _ = recording.submit(&self.queue);
+        let _ = recording.submit(&self.queue).map_err(error)?;
         self.queue.present(frame);
         self.record_presented(camera, start, state_bits, wireframe);
         Ok(self.scene.graphics.reconstruction.is_temporal() && self.scene.settle > 0)
