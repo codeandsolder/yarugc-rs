@@ -83,11 +83,11 @@ impl MarkerRenderer {
                 module: &shader,
                 entry_point: Some("vs"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Instance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4],
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -183,6 +183,17 @@ impl MarkerRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn marker_shader_is_valid() -> Result<()> {
+        let module = naga::front::wgsl::parse_str(include_str!("markers.wgsl"))?;
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)?;
+        Ok(())
+    }
+
     #[test]
     fn circular_markers_keep_physical_radius_on_rectangular_targets() -> Result<()> {
         let instance = Instance::new(
