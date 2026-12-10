@@ -1772,12 +1772,19 @@ mod tests {
             bytemuck::cast_slice::<_, u32>(&physical),
             "final morph is byte-exact"
         );
+        verify_rejected_morph(gpu, surface)
+    }
+
+    fn verify_rejected_morph(
+        gpu: GpuContext<'_>,
+        surface: &mut yarugc_engine::terrain::morph::MorphedSurface,
+    ) -> Result<()> {
         surface.vertices().destroy();
         // Force native queue rejection after a previously successful factor.
         // A retry of the rejected factor must still attempt submission, not
         // return false as if the GPU had already generated that geometry.
         for _ in 0..2 {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
             assert!(
                 surface.set_morph(gpu, 0.5).is_err(),
                 "rejected factor must not publish"

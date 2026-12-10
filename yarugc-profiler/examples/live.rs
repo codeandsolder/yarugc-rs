@@ -151,39 +151,52 @@ impl App {
             ))),
             0,
         );
-        let capture = TraceCapture::new(gpu, &adapter, self.options)?;
-        anyhow::ensure!(
-            capture.prepare_current_thread(),
-            "cannot prepare main trace lane"
-        );
-        self.gpu = Some(GpuWork::new(gpu));
-        self.window = Some(ProfilerWindow::new(
-            target,
-            gpu,
-            &mut imaging,
-            &font,
-            capture.clone(),
-            PanelOptions::default(),
+        self.capture = Some(TraceCapture::new(gpu, &adapter, self.options).and_then(
+            |capture| {
+                anyhow::ensure!(
+                    capture.prepare_current_thread(),
+                    "cannot prepare main trace lane"
+                );
+                self.gpu = Some(GpuWork::new(gpu));
+                self.window = Some(ProfilerWindow::new(
+                    target,
+                    gpu,
+                    &mut imaging,
+                    &font,
+                    capture.clone(),
+                    PanelOptions::default(),
+                )?);
+                Ok(capture)
+            },
         )?);
-        self.capture = Some(capture);
         Ok(())
     }
 
     fn frame(&mut self) -> Result<()> {
-        let capture = self.capture.as_ref().context("missing capture session")?;
-        if let Some(gpu) = &self.gpu {
-            gpu.tick(capture)?;
-        }
-        if let Some(window) = &mut self.window {
-            window.finish_host_frame()?;
-        } else {
-            capture.finish_frame()?;
-        }
-        Ok(())
+        self.capture
+            .as_ref()
+            .context("missing capture session")
+            .and_then(|capture| {
+                if let Some(gpu) = &self.gpu {
+                    gpu.tick(capture)?;
+                }
+                if let Some(window) = &mut self.window {
+                    window.finish_host_frame()?;
+                } else {
+                    capture.finish_frame()?;
+                }
+                Ok(())
+            })
     }
 
     fn verify_smoke(&self) -> Result<()> {
-        let capture = self.capture.as_ref().context("missing capture session")?;
+        self.capture
+            .as_ref()
+            .context("missing capture session")
+            .and_then(|capture| self.verify_capture(capture))
+    }
+
+    fn verify_capture(&self, capture: &TraceCapture) -> Result<()> {
         let frame = capture
             .history()
             .frames()
@@ -359,8 +372,9 @@ fn main() -> Result<()> {
             .map_err(|_| anyhow::anyhow!("example worker panicked"))?;
     }
     result?;
-    if let Some(error) = app.error {
+    if let Some(error) = app.error.take() {
         return Err(error);
     }
+    drop(app);
     Ok(())
 }

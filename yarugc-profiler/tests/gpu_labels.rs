@@ -60,26 +60,29 @@ fn fixture(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<(TraceHisto
         2 * size_of::<Interval>(),
         slots,
     )?;
-    let mut lease = ring.try_acquire()?.context("fixture lease")?;
-    // The first event is visible; the second uses a filtered scope.
-    for (scope_id, depth) in [(0, 0), (1, 1)] {
-        anyhow::ensure!(
-            lease.push(&Interval {
-                start_ns: 100,
-                end_ns: 900,
-                scope_id,
-                depth
-            }),
-            "fixture overflow"
-        );
-    }
+    let published = {
+        let mut lease = ring.try_acquire()?.context("fixture lease")?;
+        // The first event is visible; the second uses a filtered scope.
+        for (scope_id, depth) in [(0, 0), (1, 1)] {
+            anyhow::ensure!(
+                lease.push(&Interval {
+                    start_ns: 100,
+                    end_ns: 900,
+                    scope_id,
+                    depth
+                }),
+                "fixture overflow"
+            );
+        }
+        lease.publish().context("fixture publication")?
+    };
     let mut chunks = vec![TraceChunk {
         epoch: 0,
         lane: 0,
         max_depth: 1,
         bounds: [100, 900],
         records: 2,
-        lease: lease.publish().context("fixture publication")?,
+        lease: published,
     }];
     let mut history = TraceHistory::new(
         gpu.device,

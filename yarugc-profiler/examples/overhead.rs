@@ -114,6 +114,7 @@ fn measure(
         return Err(error);
     }
     let stats = capture.stats();
+    drop(capture);
     Ok(Measurement {
         work,
         worker_work,

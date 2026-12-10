@@ -398,6 +398,8 @@ fn main() -> Result<()> {
     if options.pick_samples != 0 {
         inspection::benchmark(gpu, &capture, options.pick_samples, &mut stdout().lock())?;
     }
+    drop(panel);
+    drop(capture);
     Ok(())
 }
 
