@@ -49,14 +49,14 @@ pub(super) fn compare(
                 entries[index].1.encode(&mut encoder)?;
             }
             encoder.encoder().write_timestamp(&set, query + 1);
-            let _ = encoder.submit(queue);
+            let _ = encoder.submit(queue)?;
             device.poll(wgpu::PollType::wait_indefinitely())?;
         }
     }
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.resolve_query_set(&set, 0..count, &resolve, 0);
     encoder.copy_buffer_to_buffer(&resolve, 0, &readback, 0, size);
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     let (send, receive) = mpsc::sync_channel(1);
     readback
         .slice(..)
@@ -86,7 +86,7 @@ pub(super) fn compare(
                 );
                 queries.encode(&mut encoder)?;
                 let start = std::time::Instant::now();
-                let _ = encoder.submit(queue);
+                let _ = encoder.submit(queue)?;
                 device.poll(wgpu::PollType::wait_indefinitely())?;
                 times.push(start.elapsed().as_secs_f64() * 1000.0);
             }

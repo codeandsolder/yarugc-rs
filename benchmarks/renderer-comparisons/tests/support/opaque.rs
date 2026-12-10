@@ -76,7 +76,7 @@ pub(super) fn glyph_atlas(
     )?;
     let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     renderer.render(&atlas, &viewport, &mut clear_pass(&mut enc, &alpha))?;
-    queue.submit(Some(enc.finish()));
+    let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
     let coverage = pixels(device, queue, &alpha)?;
     let (coverage_pixels, remainder) = coverage.as_chunks::<4>();
     assert!(remainder.is_empty(), "incomplete RGBA pixel");
@@ -412,14 +412,14 @@ impl Experiment {
             full(&mut pass, &p.full_alpha, apb);
         }
         full(&mut clear_pass(&mut enc, opaque_final), &p.full_opaque, opb);
-        queue.submit(Some(enc.finish()));
+        let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
         compare(
             &pixels(device, queue, transparent_final)?,
             &pixels(device, queue, opaque_final)?,
         )?;
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         tiles(&mut clear_pass(&mut enc, opaque_final), &p.mixed, ab, COUNT)?;
-        queue.submit(Some(enc.finish()));
+        let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
         compare(
             &pixels(device, queue, transparent_final)?,
             &pixels(device, queue, opaque_final)?,
@@ -465,7 +465,7 @@ impl Experiment {
                     ob,
                     COUNT,
                 )?;
-                queue.submit(Some(enc.finish()));
+                let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                 for f in 0..SAMPLES {
                     let values = glyph_ids(f, changed)?;
                     queue.upload_buffer(
@@ -509,7 +509,7 @@ impl Experiment {
                         _ => unreachable!(),
                     }
                     enc.write_timestamp(&timer.query, f * 2 + 1);
-                    queue.submit(Some(enc.finish()));
+                    let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                 }
                 let (med, p95) = stats(timer.finish(device, queue)?);
                 eprintln!("OPAQUE,{kind},{changed},{med:.2},{p95:.2}");
@@ -551,7 +551,7 @@ impl Experiment {
                     }
                 }
                 enc.write_timestamp(&timer.query, f * 2 + 1);
-                queue.submit(Some(enc.finish()));
+                let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
             }
             let (med, p95) = stats(timer.finish(device, queue)?);
             eprintln!("OPAQUE,{kind},256,{med:.2},{p95:.2}");

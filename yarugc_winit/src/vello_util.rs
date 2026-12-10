@@ -341,6 +341,7 @@ impl RenderContext {
             required_features,
             required_limits,
             memory_hints: MemoryHints::default(),
+            default_queue: wgpu::QueueDescriptor::default(),
             trace: wgpu::Trace::Off,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
         }))
@@ -540,6 +541,7 @@ fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, Texture
             | TextureUsages::RENDER_ATTACHMENT,
         format: TextureFormat::Rgba8Unorm,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let target_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
     (target_texture, target_view)
@@ -636,6 +638,7 @@ mod tests {
                 format: TextureFormat::Rgba8Unorm,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let source = texture(TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
@@ -690,7 +693,7 @@ mod tests {
                 },
                 size,
             );
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_upload::submit_commands(&queue, [encoder.finish()])?;
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             buffer
                 .slice(..)

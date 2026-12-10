@@ -324,6 +324,7 @@ impl TraceCapture {
         state.omitted_gpu = 0;
         state.generation = state.generation.wrapping_add(1);
         state.revision = state.revision.wrapping_add(1);
+        drop(state);
         Ok(())
     }
 
@@ -361,6 +362,7 @@ impl TraceCapture {
         }
         state.recorder.set_recording(active);
         state.revision = state.revision.wrapping_add(1);
+        drop(state);
         Ok(())
     }
 
@@ -489,20 +491,22 @@ impl TraceCapture {
     /// A paused capture still submits the application's commands.
     ///
     /// # Errors
-    /// A frame is inconsistent or an encoder region is left open.
+    /// A frame is inconsistent, an encoder region is left open, or submission fails.
     pub fn submit_frame(
         &self,
         recording: Recording,
-    ) -> Result<(wgpu::SubmissionIndex, Option<FrameBoundary>)> {
+    ) -> Result<(Option<wgpu::SubmissionIndex>, Option<FrameBoundary>)> {
         let mut state = self.0.state.borrow_mut();
         if !state.needs_boundary() {
-            return Ok((recording.submit(&self.0.queue), None));
+            drop(state);
+            return Ok((recording.submit(&self.0.queue)?, None));
         }
         let gpu = GpuContext {
             device: &self.0.device,
             queue: &self.0.queue,
         };
         let (submission, boundary) = state.submit_frame(gpu, recording)?;
+        drop(state);
         // Drive asynchronous ownership return, never wait for completion.
         gpu.device.poll(wgpu::PollType::Poll)?;
         Ok((submission, Some(boundary)))
@@ -538,7 +542,7 @@ impl State {
         &mut self,
         gpu: GpuContext<'_>,
         mut recording: Recording,
-    ) -> Result<(wgpu::SubmissionIndex, FrameBoundary)> {
+    ) -> Result<(Option<wgpu::SubmissionIndex>, FrameBoundary)> {
         let boundary = self.recorder.finish_frame(&mut self.chunks);
         ensure!(
             boundary.epoch == self.epoch,
@@ -552,7 +556,7 @@ impl State {
             .and_then(GpuTraceRing::resume_frame)
             .map(|frame| frame.resolve(gpu.queue, recording.encoder()))
             .transpose()?;
-        let submission = recording.submit(gpu.queue);
+        let submission = recording.submit(gpu.queue)?;
         self.history.retire_after_submit();
         if let Some(resolved) = resolved {
             resolved.publish_after_submit();

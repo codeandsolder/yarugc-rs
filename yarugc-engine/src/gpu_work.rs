@@ -163,11 +163,15 @@ impl Recording {
     }
 
     /// Submit this recording's own commands and publish their identity.
-    #[must_use = "Use the submission index for an explicit wait, or discard it for ordered asynchronous work"]
-    pub fn submit(self, queue: &wgpu::Queue) -> wgpu::SubmissionIndex {
-        let index = queue.submit([self.encoder.finish()]);
+    /// WebGPU accepts asynchronous submissions without exposing a wait index.
+    ///
+    /// # Errors
+    /// Returns an error when the native queue rejects the submission. Pending
+    /// resource stamps are abandoned rather than published in that case.
+    pub fn submit(self, queue: &wgpu::Queue) -> std::io::Result<Option<wgpu::SubmissionIndex>> {
+        let index = yarugc_upload::submit_commands(queue, [self.encoder.finish()])?;
         self.submission.publish();
-        index
+        Ok(index)
     }
 }
 
@@ -458,7 +462,7 @@ impl GpuWorkLane {
             },
         ));
         let value = encode(&mut recording)?;
-        let _ = recording.submit(gpu.queue);
+        let _ = recording.submit(gpu.queue)?;
         let receipt = GpuReceipt::after(gpu.queue, started, keep);
         self.optional = Some(Flight {
             class: budget.class,

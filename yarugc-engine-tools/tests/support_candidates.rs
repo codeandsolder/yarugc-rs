@@ -43,7 +43,7 @@ struct Cap {
 }
 
 impl Cap {
-    fn new(chunk: &Chunk) -> Self {
+    fn new(chunk: Chunk) -> Self {
         let center = chunk.origin::<f64>();
         Self {
             center: [center.x, center.y, center.z],
@@ -110,7 +110,7 @@ fn verify(index: &SupportCandidates, caps: &[Cap], directions: &[[f64; 3]]) -> R
 fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
     let chunks = cut(clearance_m, depth)?;
     let start = Instant::now();
-    let caps = chunks.iter().map(Cap::new).collect::<Vec<_>>();
+    let caps = chunks.iter().copied().map(Cap::new).collect::<Vec<_>>();
     let linear_build = start.elapsed();
     let start = Instant::now();
     let index = SupportCandidates::new(chunks.iter().copied(), ANGULAR_MARGIN)?;
@@ -118,7 +118,7 @@ fn benchmark(clearance_m: f64, depth: u8) -> Result<()> {
     let directions = caps.iter().map(|cap| cap.center).collect::<Vec<_>>();
     let extra = verify(&index, &caps, &directions)?;
     let (original, original_count) = measure(&directions, |direction, output| {
-        exhaustive(chunks.iter().map(Cap::new), direction, output);
+        exhaustive(chunks.iter().copied().map(Cap::new), direction, output);
         Ok(())
     })?;
     let (linear, linear_count) = measure(&directions, |direction, output| {

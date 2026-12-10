@@ -125,7 +125,7 @@ fn pixels(device: &Device, queue: &Queue, target: &Surface) -> BenchResult<Vec<u
         },
         target.texture().size(),
     );
-    queue.submit(Some(encoder.finish()));
+    let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
     read_buffer(device, &buffer)
 }
 
@@ -192,7 +192,7 @@ impl Timings {
             0,
             Some(u64::from(SAMPLES * 2) * 8),
         );
-        queue.submit(Some(encoder.finish()));
+        let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
         let bytes = read_buffer(device, &self.read)?;
         let (words, remainder) = bytes.as_chunks::<8>();
         let (pairs, unpaired) = words.as_chunks::<2>();
@@ -241,14 +241,14 @@ fn bench(
     renderer.prepare(device, queue, &mut encoder, 0, COUNT)?;
     let cold_prepare = cold.elapsed().as_secs_f64() * 1e6;
     renderer.draw(&mut clear_pass(&mut encoder, target))?;
-    queue.submit(Some(encoder.finish()));
+    let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     eprintln!("COLD,{name},prepare_us,{cold_prepare:.2}");
     for f in 0..16 {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.prepare(device, queue, &mut encoder, f, COUNT)?;
         renderer.draw(&mut clear_pass(&mut encoder, target))?;
-        queue.submit(Some(encoder.finish()));
+        let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
     }
     device.poll(wgpu::PollType::wait_indefinitely())?;
     verify_ink(device, queue, target)?;
@@ -266,7 +266,7 @@ fn bench(
             encoder.write_timestamp(&timer.query, f * 2);
             renderer.draw(&mut clear_pass(&mut encoder, target))?;
             encoder.write_timestamp(&timer.query, f * 2 + 1);
-            queue.submit(Some(encoder.finish()));
+            let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
             encode.push(t.elapsed().as_secs_f64() * 1e6);
         }
         let (c, c95) = stats(cpu);
@@ -564,13 +564,13 @@ fn bench_vello(device: &Device, queue: &Queue, target: &Surface) -> BenchResult<
             cpu.push(t.elapsed().as_secs_f64() * 1e6);
             let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             e.write_timestamp(&timer.query, f * 2);
-            queue.submit(Some(e.finish()));
+            let _ = yarugc::upload::submit_commands(queue, [e.finish()])?;
             let t = Instant::now();
             renderer.render_to_texture(device, queue, &scene, target.view(), &params)?;
             submit.push(t.elapsed().as_secs_f64() * 1e6);
             let mut e = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             e.write_timestamp(&timer.query, f * 2 + 1);
-            queue.submit(Some(e.finish()));
+            let _ = yarugc::upload::submit_commands(queue, [e.finish()])?;
         }
         let (c, c95) = stats(cpu);
         let (e, e95) = stats(submit);

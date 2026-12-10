@@ -216,6 +216,7 @@ impl Lane {
         // its new frame allocation prematurely.
         writer.advance(self.info.id, epoch);
         completed.append(&mut writer.sealed);
+        drop(writer);
     }
 
     pub(super) fn close(&self) {
@@ -380,6 +381,7 @@ impl Drop for TraceScope {
                     },
                 );
             }
+            drop(thread);
         });
     }
 }

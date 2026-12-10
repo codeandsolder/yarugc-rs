@@ -142,7 +142,7 @@ fn composition_rejects_foreign_device_before_encoding() {
         }
         compositor.draw(&mut pass, &local).unwrap();
     }
-    queue.submit(Some(encoder.finish()));
+    assert!(yarugc::upload::submit_commands(&queue, [encoder.finish()]).is_ok());
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 }
 

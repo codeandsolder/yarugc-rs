@@ -49,6 +49,7 @@ impl<'a> Probe<'a> {
             format: config.color,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let readback = TextureReadback::new(
@@ -116,7 +117,7 @@ impl<'a> Probe<'a> {
             self.renderer.draw(&mut pass, mesh, self.viewport);
         }
         self.readback.record(&mut encoder);
-        self.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(self.queue, [encoder.finish()])?;
         let pixels = self.readback.begin()?.wait(self.device, |rows| {
             let row = rows.rows().next().ok_or("missing sample row")?;
             let left: [u8; 4] = row

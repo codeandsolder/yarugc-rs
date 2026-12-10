@@ -96,7 +96,7 @@ fn simulate(
         physics.encode(device, commands, terrain, batch)?;
     }
     let snapshot = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let output = pending
@@ -181,7 +181,7 @@ fn check_presentation(
         snapshots.push(history.snapshot(device, commands)?);
     }
     let final_state = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut pending: Vec<_> = snapshots
         .into_iter()
         .map(yarugc_engine::readback::RecordedReadback::begin)
@@ -262,7 +262,7 @@ fn check_prediction(
         },
     )?;
     let predicted = predictor.snapshot(device, prediction_commands)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut pending = predicted.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let predicted = pending
@@ -486,7 +486,7 @@ pub(super) fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             slot: 0,
         }],
     )?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     marbles::run(device, queue, &terrain)?;
     check_presentation(device, queue, &terrain)?;
     check_ellipsoid_compliance(device, queue, &terrain)?;
@@ -608,7 +608,7 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
         }],
     )?;
     let snapshot = sloped.snapshot(device, commands, 0)?;
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut pending = snapshot.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
     let grid = pending

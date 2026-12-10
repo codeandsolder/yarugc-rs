@@ -24,7 +24,7 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
     first: RecordedReadback<A>,
     second: RecordedReadback<B>,
 ) -> Result<(Vec<A>, Vec<B>)> {
-    let _ = recording.submit(queue);
+    let _ = recording.submit(queue)?;
     let mut first = first.begin()?;
     let mut second = second.begin()?;
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -141,6 +141,7 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Uint,
             usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let extent = wgpu::Extent3d {
             width: 3,
@@ -181,7 +182,7 @@ mod tests {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             readback.record(&mut encoder);
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
             readback.begin()?.wait(&device, |rows| {
                 assert_eq!(rows.rows().len(), 4);
                 let (expected_rows, remainder) = pixels.as_chunks::<12>();
@@ -252,7 +253,7 @@ mod tests {
             ring.resolve(&mut encoder, &mut token).is_err(),
             "duplicate resolve rejected"
         );
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
         ring.submitted(token)?;
         let second = ring.reserve(14).expect("remaining slot");
         assert!(
@@ -269,7 +270,7 @@ mod tests {
                 encoder.write_timestamp(ring.query_set(), index);
             }
             ring.resolve(&mut encoder, &mut token)?;
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
             ring.submitted(token)?;
             let mut samples = Vec::new();
             ring.finish(&device, |sample| samples.push(sample))?;
@@ -369,7 +370,7 @@ mod tests {
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(buffer.buffer(), 0, &read, 0, read.size());
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
         let actual = PendingMap::begin(&read, 0..read.size())?.wait(&device, <[u8]>::to_vec)?;
         assert_eq!(actual, bytes, "final GPU bytes match exact logical image");
         buffer.invalidate();
@@ -382,6 +383,54 @@ mod tests {
             60,
             "replacement cannot reuse revoked prefix"
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn rejected_resident_growth_preserves_published_image() -> Result<()> {
+        use yarugc_engine::{buffer::ResidentBuffer, upload::submit_commands};
+        let (device, queue) = vulkan_device()?;
+        let mut resident =
+            ResidentBuffer::new(&device, "resident growth", wgpu::BufferUsages::VERTEX);
+        let _ = resident.update(&device, &queue, &[17; 16], 16)?;
+        let _ = submit_commands(&queue, [])?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let previous = resident.buffer().clone();
+        let mut bytes = vec![17; usize::try_from(previous.size())? + 4];
+        bytes[16..].fill(42);
+        previous.destroy();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        assert!(resident.update(&device, &queue, &bytes, 16).is_err());
+        assert!(pollster::block_on(scope.pop()).is_some());
+        assert_eq!(
+            resident.len(),
+            16,
+            "failed copy must not publish the larger image"
+        );
+        assert_eq!(
+            resident.buffer(),
+            &previous,
+            "failed copy must not replace the allocation"
+        );
+        drop(previous);
+        // Explicit invalidation after loss must permit rebuilding without
+        // attempting to preserve bytes from the destroyed allocation.
+        resident.invalidate();
+        let rebuilt = resident.update(&device, &queue, &bytes, 16)?;
+        assert_eq!(rebuilt.uploaded_bytes, bytes.len());
+        assert_eq!(rebuilt.copied_bytes, 0);
+        let output = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rebuilt geometry readback"),
+            size: u64::try_from(bytes.len())?,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(resident.buffer(), 0, &output, 0, output.size());
+        let _ = submit_commands(&queue, [encoder.finish()])?;
+        let actual = PendingMap::begin(&output, 0..output.size())?.wait(&device, <[u8]>::to_vec)?;
+        assert_eq!(actual, bytes, "rebuild uploads the complete logical image");
         Ok(())
     }
 
@@ -439,7 +488,7 @@ mod tests {
             },
             "two vertex ranges and one adjacent anchor range"
         );
-        let _ = recording.submit(&queue);
+        let _ = recording.submit(&queue)?;
         assert_eq!(
             read_words::<u32>(gpu, old.vertices(), 0, 12)?,
             before,
@@ -539,7 +588,7 @@ mod tests {
             u64::from(capacity) * 32 * 32,
             "compact mixed-cut descriptors"
         );
-        let _ = recording.submit(&queue);
+        let _ = recording.submit(&queue)?;
         let mesh = read_words::<SurfaceVertex>(
             gpu,
             arena.vertices(),
@@ -696,7 +745,7 @@ mod tests {
             "Unsubmitted grid cannot initialize a physics island"
         );
         let before = terrain.snapshot(&device, commands, 0)?;
-        let _ = initial_recording.submit(&queue);
+        let _ = initial_recording.submit(&queue)?;
 
         let addresses = [[3200, 3200]; 81];
         let independent_snapshot = discard_raw_terrain_writes(
@@ -742,7 +791,7 @@ mod tests {
             }],
         )?;
         let explicit = terrain.snapshot_samples(&device, commands, 0)?;
-        let _ = retry_recording.submit(&queue);
+        let _ = retry_recording.submit(&queue)?;
         assert_eq!(
             terrain.grid_request(0, None)?,
             None,
@@ -818,7 +867,7 @@ mod tests {
         );
         let commands = &mut initial_recording;
         terrain.encode(&device, commands, &[grid])?;
-        let _ = initial_recording.submit(&queue);
+        let _ = initial_recording.submit(&queue)?;
 
         let mut first_reader_recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
@@ -856,7 +905,7 @@ mod tests {
             "Physics cannot use its stale physical grid after replacement"
         );
         let updated = terrain.snapshot(&device, writer, 0)?;
-        let _ = write_recording.submit(&queue);
+        let _ = write_recording.submit(&queue)?;
         let mut old = snapshot.begin()?;
         let mut new = updated.begin()?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -1045,7 +1094,7 @@ mod tests {
             next.fork_packed(gpu, encoder, &anchor_layout, []).is_err(),
             "raw surface cannot be reused as packed geometry"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         assert_eq!(
             read_words::<u32>(
                 gpu,
@@ -1075,7 +1124,7 @@ mod tests {
         let stats = surface.encode(gpu, encoder, arena, &[tile])?;
         assert_eq!(stats.stitched_slots, 1, "initial full surface");
         verify_compact_allocation(surface, stats, cells);
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         let mut recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
@@ -1090,7 +1139,7 @@ mod tests {
             stats.topology_upload_bytes, 0,
             "unchanged cut uploads no topology"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         Ok(())
     }
 
@@ -1328,7 +1377,7 @@ mod tests {
             stats.uploads.copies.commands, 0,
             "changed anchor is uploaded, not copied"
         );
-        let _ = recording.submit(queue);
+        let _ = recording.submit(queue)?;
         assert_eq!(
             read_words::<u32>(
                 gpu,
@@ -1470,7 +1519,7 @@ mod tests {
                     offset,
                 },
             )?;
-            let _ = recording.submit(queue);
+            let _ = recording.submit(queue)?;
             let after = read_words::<TerrainSample>(gpu, terrain.samples(), bytes, point_count)?;
             assert_eq!(
                 after, samples,
@@ -1576,7 +1625,7 @@ mod tests {
                 &[PoseQuery::new(origin, [-1.0, 0.0, 0.0], 0..0)?],
             )?
             .ok_or_else(|| io::Error::other("missing empty pose output"))?;
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
         let offsets = read_words::<SupportHit>(gpu, &hits, 0, 4)?
             .into_iter()
             .map(SupportHit::offset_m)
@@ -1723,6 +1772,29 @@ mod tests {
             bytemuck::cast_slice::<_, u32>(&physical),
             "final morph is byte-exact"
         );
+        verify_rejected_morph(gpu, surface)
+    }
+
+    fn verify_rejected_morph(
+        gpu: GpuContext<'_>,
+        surface: &mut yarugc_engine::terrain::morph::MorphedSurface,
+    ) -> Result<()> {
+        surface.vertices().destroy();
+        // Force native queue rejection after a previously successful factor.
+        // A retry of the rejected factor must still attempt submission, not
+        // return false as if the GPU had already generated that geometry.
+        for _ in 0..2 {
+            let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            assert!(
+                surface.set_morph(gpu, 0.5).is_err(),
+                "rejected factor must not publish"
+            );
+            assert!(pollster::block_on(scope.pop()).is_some());
+        }
+        assert!(
+            !surface.set_morph(gpu, 1.0)?,
+            "last accepted factor is retained"
+        );
         Ok(())
     }
 
@@ -1743,7 +1815,7 @@ mod tests {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
-        gpu.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
         Ok(
             PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
                 bytemuck::try_cast_slice::<_, T>(bytes)
@@ -1765,7 +1837,7 @@ mod tests {
         });
         let pattern: [u8; 32] = std::array::from_fn(|i| u8::try_from(i).unwrap_or_default());
         queue.upload_buffer(&staging, 0, &pattern);
-        queue.submit([]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [])?;
 
         let mut mapping = PendingMap::begin(&staging, 8..20)?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -1787,7 +1859,7 @@ mod tests {
         let cancelled = PendingMap::begin(&staging, 0..32)?;
         drop(cancelled);
         queue.upload_buffer(&staging, 0, &[73; 32]);
-        queue.submit([]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [])?;
         let recovered = PendingMap::begin(&staging, 0..32)?.wait(&device, <[u8]>::to_vec)?;
         assert_eq!(
             recovered,
@@ -1892,7 +1964,7 @@ mod tests {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         mesh.encode_commands(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
         Ok(PendingMap::begin(&staging, 0..size)?.wait(device, |bytes| {
             bytemuck::cast_slice::<u8, [u32; 5]>(bytes).to_vec()
         })?)

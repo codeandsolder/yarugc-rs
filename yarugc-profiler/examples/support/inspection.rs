@@ -130,7 +130,7 @@ impl Pair {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         prepared.encode(gpu, &mut encoder, None)?;
-        gpu.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
         gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
         Ok(Self {
             reference,
@@ -158,7 +158,7 @@ impl Pair {
         let optimized_cpu = start.elapsed();
         encoder.write_timestamp(&self.queries.set, 3);
         self.queries.resolve(&mut encoder);
-        gpu.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
         let mut original = original.begin()?;
         let mut optimized = optimized.begin()?;
         let times = self.queries.times(gpu)?;

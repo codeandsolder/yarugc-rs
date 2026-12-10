@@ -101,6 +101,7 @@ fn atlas_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     queue.upload_texture(
         texture.as_image_copy(),
@@ -577,7 +578,7 @@ impl Experiment {
                 let mut enc =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encode(&mut enc, &init, binding, all.len())?;
-                queue.submit(Some(enc.finish()));
+                let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                 opaque::compare(
                     &pixels(device, queue, panel)?,
                     &fixture.expected(initial, variant.packed, variant.white)?,
@@ -588,7 +589,7 @@ impl Experiment {
                     let mut enc =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                     encode(&mut enc, &pipeline, binding, list.len())?;
-                    queue.submit(Some(enc.finish()));
+                    let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                     opaque::compare(
                         &pixels(device, queue, panel)?,
                         &fixture.expected(expected, variant.packed, variant.white)?,
@@ -611,7 +612,7 @@ impl Experiment {
                     enc.write_timestamp(&timer.query, sample * 2);
                     encode(&mut enc, &pipeline, binding, list.len())?;
                     enc.write_timestamp(&timer.query, sample * 2 + 1);
-                    queue.submit(Some(enc.finish()));
+                    let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                 }
                 let (cpu_med, _) = stats(cpu);
                 let (gpu_med, p95) = stats(timer.finish(device, queue)?);
@@ -653,7 +654,7 @@ impl Experiment {
                 let mut enc =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encode(&mut enc, &init, binding, all.len())?;
-                queue.submit(Some(enc.finish()));
+                let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                 let draw = |enc: &mut CommandEncoder, n: usize| {
                     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -677,7 +678,7 @@ impl Experiment {
                     let mut enc =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                     draw(&mut enc, list.len())?;
-                    queue.submit(Some(enc.finish()));
+                    let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                     opaque::compare(
                         &pixels(device, queue, panel)?,
                         &fixture.expected(expected, false, true)?,
@@ -700,7 +701,7 @@ impl Experiment {
                     enc.write_timestamp(&timer.query, sample * 2);
                     draw(&mut enc, list.len())?;
                     enc.write_timestamp(&timer.query, sample * 2 + 1);
-                    queue.submit(Some(enc.finish()));
+                    let _ = yarugc::upload::submit_commands(queue, [enc.finish()])?;
                 }
                 let (cpu_med, _) = stats(cpu);
                 let (gpu_med, p95) = stats(timer.finish(device, queue)?);

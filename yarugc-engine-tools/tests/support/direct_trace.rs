@@ -40,7 +40,7 @@ fn close_frame(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     history.ingest(device, &mut encoder, boundary, chunks)?;
     assert!(chunks.is_empty(), "history consumed ownership");
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     history.retire_after_submit();
     // Only tests wait for deterministic verification. The application polls.
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -83,7 +83,7 @@ fn snapshots(
         offset += bytes;
     }
     assert_eq!(offset, size, "directory accounts every GPU interval");
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     let bytes = PendingMap::begin(&output, 0..size)?.wait(device, <[u8]>::to_vec)?;
     let (records, remainder) = bytes.as_chunks::<{ size_of::<Interval>() }>();
     assert!(
@@ -308,6 +308,7 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
         );
         assert_eq!(history.frames().len(), 2, "fixed retention");
     }
+    drop(recorder);
     let recycled = scope_id("recycled frame")?;
     let snapshot = snapshots(device, queue, &history)?;
     assert_eq!(snapshot.len(), 2, "two retained epochs of one lane");
@@ -389,6 +390,7 @@ fn exercise_batch(
             "timestamps preserve completion ordering"
         );
     }
+    drop(recorder);
     history.clear_after_submit();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())

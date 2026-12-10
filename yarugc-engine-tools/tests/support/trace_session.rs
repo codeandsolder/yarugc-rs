@@ -25,7 +25,7 @@ fn encode_pass(encoder: &mut wgpu::CommandEncoder, capture: &TraceCapture, label
     });
 }
 
-fn submit_application(gpu: GpuContext<'_>, capture: &TraceCapture) {
+fn submit_application(gpu: GpuContext<'_>, capture: &TraceCapture) -> Result<()> {
     trace_scope!("application CPU");
     let mut encoder = gpu
         .device
@@ -42,7 +42,8 @@ fn submit_application(gpu: GpuContext<'_>, capture: &TraceCapture) {
             });
         });
     });
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
+    Ok(())
 }
 
 #[test]
@@ -65,7 +66,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     let capture = TraceCapture::new(gpu, &adapter, options)?;
     let viewer = capture.clone();
     for epoch in 0..5 {
-        submit_application(gpu, &capture);
+        submit_application(gpu, &capture)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             trace_scope!("overlay CPU");
@@ -76,7 +77,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
                 capture.submit_frame(yarugc_engine::gpu_work::Recording::new(encoder))?;
             boundary
         } else {
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
             capture.finish_frame()?
         }
         .ok_or("missing frame boundary")?;
@@ -90,6 +91,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
             Some(epoch),
             "viewer sees same CPU directory"
         );
+        drop(history);
         let gpu_history = viewer.gpu_history().ok_or("missing GPU history")?;
         let block = gpu_history
             .frames()
@@ -106,6 +108,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
             2 + regions,
             "two submissions and nested regions in one epoch"
         );
+        drop(gpu_history);
         assert!(
             capture.stats().allocated_bytes <= options.bytes.get() as u64,
             "physical budget"
@@ -114,6 +117,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     device.poll(wgpu::PollType::wait_indefinitely())?;
     assert_eq!(capture.history().frames().len(), 3, "bounded frame count");
     verify_pause_resume(gpu, &capture, &viewer)?;
+    drop(viewer);
     verify_reconfiguration(gpu, &capture, options)
 }
 
@@ -168,7 +172,7 @@ fn verify_pause_resume(
         "paused snapshot remains stable"
     );
     capture.set_recording(true)?;
-    submit_application(gpu, capture);
+    submit_application(gpu, capture)?;
     let resumed = capture.finish_frame()?.ok_or("resumed frame")?;
     assert_eq!(
         resumed.epoch,
@@ -214,7 +218,7 @@ fn verify_reconfiguration(
         "old ring data cannot survive physical replacement"
     );
     assert!(capture.recording(), "resize preserves recording state");
-    submit_application(gpu, capture);
+    submit_application(gpu, capture)?;
     assert_eq!(
         capture.finish_frame()?.ok_or("new frame")?.epoch,
         0,

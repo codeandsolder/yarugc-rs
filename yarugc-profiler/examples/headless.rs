@@ -65,6 +65,7 @@ fn setup_panel(
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let panel = ProfilerPanel::new(
@@ -131,7 +132,7 @@ fn verify_cpu(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> Res
         0,
         size,
     );
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     let found = PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
         bytes
             .as_chunks::<{ size_of::<Interval>() }>()
@@ -336,32 +337,7 @@ fn main() -> Result<()> {
         )?;
         let encoding_time = overlay_started.elapsed();
         if frame_id > 0 {
-            if options.history {
-                let history = capture.history();
-                anyhow::ensure!(
-                    panel.view().frame.is_none()
-                        && history
-                            .frames()
-                            .front()
-                            .is_some_and(|first| panel.view().origin == first.cpu[0])
-                        && history.frames().back().is_some_and(|last| panel
-                            .view()
-                            .origin
-                            .saturating_add(panel.view().duration)
-                            >= last.cpu[1]),
-                    "history view must cover every completed host frame"
-                );
-            } else {
-                anyhow::ensure!(
-                    panel.view().frame == Some(frame_id - 1),
-                    "viewer must show previous completed frame"
-                );
-            }
-            let [rects, cells] = panel.candidate_counts();
-            anyhow::ensure!(
-                rects > 0 && cells > 0,
-                "profiler must draw interval candidates and chrome"
-            );
+            verify_panel_view(&capture, &panel, frame_id, options.history)?;
         }
         let boundary_started = Instant::now();
         let (submission, boundary) =
@@ -374,7 +350,10 @@ fn main() -> Result<()> {
         panel.after_submit()?;
         // A blocking wait is used ONLY by this deterministic smoke test.
         device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(
+                submission
+                    .ok_or_else(|| std::io::Error::other("native submission has no wait index"))?,
+            ),
             timeout: Some(Duration::from_secs(10)),
         })?;
         let device_time = verify_frame(gpu, &capture, frame_id)?;
@@ -394,6 +373,43 @@ fn main() -> Result<()> {
     if options.pick_samples != 0 {
         inspection::benchmark(gpu, &capture, options.pick_samples, &mut stdout().lock())?;
     }
+    drop(panel);
+    drop(capture);
+    Ok(())
+}
+
+fn verify_panel_view(
+    capture: &TraceCapture,
+    panel: &ProfilerPanel,
+    frame_id: u64,
+    history_view: bool,
+) -> Result<()> {
+    if history_view {
+        let history = capture.history();
+        anyhow::ensure!(
+            panel.view().frame.is_none()
+                && history
+                    .frames()
+                    .front()
+                    .is_some_and(|first| panel.view().origin == first.cpu[0])
+                && history.frames().back().is_some_and(|last| panel
+                    .view()
+                    .origin
+                    .saturating_add(panel.view().duration)
+                    >= last.cpu[1]),
+            "history view must cover every completed host frame"
+        );
+    } else {
+        anyhow::ensure!(
+            panel.view().frame == Some(frame_id - 1),
+            "viewer must show previous completed frame"
+        );
+    }
+    let [rects, cells] = panel.candidate_counts();
+    anyhow::ensure!(
+        rects > 0 && cells > 0,
+        "profiler must draw interval candidates and chrome"
+    );
     Ok(())
 }
 
@@ -428,10 +444,13 @@ fn verify_inspection(
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             OverlayMode::Inspection,
         )?;
-        let submission = gpu.queue.submit([encoder.finish()]);
+        let submission = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
         panel.after_submit()?;
         gpu.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(
+                submission
+                    .ok_or_else(|| std::io::Error::other("native submission has no wait index"))?,
+            ),
             timeout: Some(Duration::from_secs(10)),
         })?;
         anyhow::ensure!(

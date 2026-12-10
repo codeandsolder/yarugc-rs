@@ -363,12 +363,14 @@ impl TraceRecorder {
     pub fn restart(&mut self, config: RecorderConfig) -> Result<()> {
         config.validate(&self.shared.device)?;
         let token = if self.recording() { next_token() } else { 0 };
-        let shared = Arc::new(Shared::new(&self.shared.device, config, token));
-        ACTIVE_TOKEN.store(0, Ordering::Release);
-        self.shared.close();
-        self.sealed.clear();
-        *lock(&SESSION) = Some(Arc::downgrade(&shared));
-        self.shared = shared;
+        {
+            let shared = Arc::new(Shared::new(&self.shared.device, config, token));
+            ACTIVE_TOKEN.store(0, Ordering::Release);
+            self.shared.close();
+            self.sealed.clear();
+            *lock(&SESSION) = Some(Arc::downgrade(&shared));
+            self.shared = shared;
+        }
         self.previous_boundary = now_ns();
         self.token = token;
         ACTIVE_TOKEN.store(token, Ordering::Release);

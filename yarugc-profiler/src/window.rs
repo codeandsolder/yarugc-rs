@@ -498,7 +498,7 @@ impl ProfilerWindow {
                 .capture()
                 .submit_frame(yarugc_engine::gpu_work::Recording::new(encoder))?;
         } else {
-            self.queue.submit([encoder.finish()]);
+            let _ = yarugc_engine::upload::submit_commands(&self.queue, [encoder.finish()])?;
         }
         self.panel.after_submit()?;
         self.target.window.pre_present_notify();

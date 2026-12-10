@@ -28,6 +28,7 @@ tracy = ["diagnostics", "dep:tracing-tracy", "yarugc_diagnostics/tracy"]
 
 [dependencies]
 yarugc_widgets.workspace = true
+yarugc-upload.workspace = true
 yarugc_ui_core.workspace = true
 parley = { workspace = true, features = ["system"] }
 yarugc_diagnostics = { workspace = true, optional = true }
@@ -38,7 +39,7 @@ ui-events-winit.workspace = true
 pollster = "1.0.0"
 accesskit_winit.workspace = true
 yarugc_imaging = { workspace = true, default-features = false }
-wgpu = { workspace = true, features = ["parking_lot"] }
+wgpu.workspace = true
 
 # Only the native host selects platform backends. Input translation does not
 # implicitly activate Winit defaults or a separate client-side title renderer.
@@ -59,9 +60,6 @@ wgpu = { workspace = true, features = ["dx12", "vulkan", "gles"] }
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # Metal also integrates with CoreAnimation during macOS window resizing.
 wgpu = { workspace = true, features = ["metal"] }
-
-[dev-dependencies]
-yarugc-upload.workspace = true
 
 [lints]
 workspace = true

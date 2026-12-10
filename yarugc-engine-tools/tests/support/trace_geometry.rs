@@ -71,18 +71,21 @@ fn history(
             depth: 1,
         },
     ];
-    let mut lease = ring.try_acquire()?.ok_or("missing mapped slot")?;
-    assert!(
-        lease.append(bytemuck::cast_slice(&records)),
-        "fixed trace payload fits"
-    );
+    let lease = {
+        let mut write = ring.try_acquire()?.ok_or("missing mapped slot")?;
+        assert!(
+            write.append(bytemuck::cast_slice(&records)),
+            "fixed trace payload fits"
+        );
+        write.publish().ok_or("missing published trace")?
+    };
     let mut chunks = vec![TraceChunk {
         epoch: 0,
         lane: 0,
         max_depth: 1,
         bounds: [ORIGIN - 100, ORIGIN + 1500],
         records: 4,
-        lease: lease.publish().ok_or("missing published trace")?,
+        lease,
     }];
     let mut history = TraceHistory::new(
         gpu.device,
@@ -131,6 +134,7 @@ fn render_extent(
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     {
@@ -175,7 +179,7 @@ fn pixels(
     output: &wgpu::Buffer,
     history: &mut TraceHistory,
 ) -> Result<Vec<u8>> {
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     history.retire_after_submit();
     Ok(PendingMap::begin(output, 0..output.size())?.wait(gpu.device, <[u8]>::to_vec)?)
 }
@@ -198,7 +202,7 @@ fn pick(
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let result = geometry.encode_pick(gpu, &mut encoder, point)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     let mut pending = result.begin()?;
     // Only the diagnostic waits; the native view uses nonblocking probes.
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -386,18 +390,21 @@ fn dense_history(
             per_frame + 1
         };
         let records = dense_records(epoch, count);
-        let mut lease = ring.try_acquire()?.ok_or("missing dense mapped slot")?;
-        assert!(
-            lease.append(bytemuck::cast_slice(&records)),
-            "dense payload fits"
-        );
+        let lease = {
+            let mut write = ring.try_acquire()?.ok_or("missing dense mapped slot")?;
+            assert!(
+                write.append(bytemuck::cast_slice(&records)),
+                "dense payload fits"
+            );
+            write.publish().ok_or("missing dense published trace")?
+        };
         let mut chunks = vec![TraceChunk {
             epoch: u64::from(epoch),
             lane: 0,
             max_depth: 1,
             bounds: [ORIGIN, ORIGIN + 1050],
             records: u32::try_from(records.len())?,
-            lease: lease.publish().ok_or("missing dense published trace")?,
+            lease,
         }];
         history.ingest(
             gpu.device,
@@ -564,7 +571,7 @@ fn verify_dense_transitions(
         },
     )?;
     geometry.encode(gpu, &mut encoder, None)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     assert!(
         pick(gpu, geometry, [250, 8])?.is_none(),
         "empty view never selects stale history"
@@ -658,7 +665,7 @@ fn dense_combined(gpu: GpuContext<'_>, placement: LeasePlacement, wide: bool) ->
     let left = if wide { 300 } else { 248 };
     let row_height = extent[1] / 4;
     let (mut history, _ring, _) = dense_history(gpu, placement, &mut encoder, frames, per_frame)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     history.retire_after_submit();
     let mut ring = GpuTraceRing::new(
         gpu,
@@ -819,7 +826,7 @@ fn combined_cpu_gpu_geometry_pixels() -> Result<()> {
     };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let (mut history, _ring) = history(gpu, LeasePlacement::Staging, &mut encoder)?;
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
     history.retire_after_submit();
     let mut ring = GpuTraceRing::new(
         gpu,

@@ -103,7 +103,7 @@ fn present_window<'a>(
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         host_contract::draw_over_host_scene(&mut encoder, &view, &compositor, &composition)?;
-        queue.submit(Some(encoder.finish()));
+        let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
         queue.present(frame);
         let (sender, receiver) = futures_channel::oneshot::channel();
         queue.on_submitted_work_done(move || {

@@ -17,7 +17,7 @@ vegetation-gpu = ["yarugc-engine/vegetation-gpu"]
 [dependencies]
 yarugc-engine = { path = "../yarugc-engine" }
 bytemuck = "1.23"
-wgpu = { workspace = true, features = ["vulkan", "parking_lot"] }
+wgpu = { workspace = true, features = ["vulkan"] }
 pollster = "1.0"
 
 

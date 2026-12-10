@@ -1151,7 +1151,15 @@ impl NativeAppState {
             );
             return FrameOutcome::Skipped;
         }
-        Self::present_surface(surface, surface_texture, &window.handle, device, queue);
+        if let Err(error) =
+            Self::present_surface(surface, surface_texture, &window.handle, device, queue)
+        {
+            tracing::error!(%error, "Surface blit submission failed");
+            if handle.is_lost() {
+                return FrameOutcome::SurfaceLost;
+            }
+            return FrameOutcome::Skipped;
+        }
         FrameOutcome::Presented
     }
 
@@ -1203,7 +1211,7 @@ impl NativeAppState {
         window: &WindowHandle,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) {
+    ) -> std::io::Result<()> {
         // Copy the new surface content to the surface.
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Surface Blit"),
@@ -1214,7 +1222,7 @@ impl NativeAppState {
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default()),
         );
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_upload::submit_commands(queue, [encoder.finish()])?;
         window.pre_present_notify();
         queue.present(surface_texture);
         {
@@ -1224,6 +1232,7 @@ impl NativeAppState {
                 tracing::error!(?err, "GPU polling failed");
             }
         }
+        Ok(())
     }
 
     // --- MARK: WINDOW_EVENT

@@ -11,13 +11,13 @@ publish = false
 yarugc = { path = "../../yarugc" }
 yarugc_ui_core.workspace = true
 peniko.workspace = true
-wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles", "parking_lot"] }
+wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles"] }
 bytemuck = "1.25.0"
 pollster = "1.0"
-glyphon = "=0.12.0"
-sluggrs_skylines = "=0.3.4"
-vello = "=0.12.0"
-wgpu-font-renderer = { git = "https://github.com/ValentinRio/wgpu-font-renderer", rev = "831beb37d2a6fc5e366d4acb6d23876df367ed44" } # v1.1.0, LF shader source
+glyphon = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+sluggrs_skylines = "=0.3.6"
+vello = "=0.12.1"
+wgpu-font-renderer = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 
 [lints]
 workspace = true
