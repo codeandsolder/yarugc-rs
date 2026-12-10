@@ -16,8 +16,8 @@ use yarugc_ui_core::{
     ui_events::{
         ScrollDelta,
         pointer::{
-            PointerButton, PointerButtonEvent, PointerButtons, PointerEvent, PointerId,
-            PointerInfo, PointerScrollEvent, PointerState, PointerType, PointerUpdate,
+            PointerButtons, PointerEvent, PointerId, PointerInfo, PointerScrollEvent, PointerState,
+            PointerType, PointerUpdate,
         },
     },
 };
@@ -236,24 +236,8 @@ impl<A: Clone> ActionPanel<A> {
             return (false, Vec::new());
         }
         self.captured = pressed;
-        if pressed {
-            self.pointer.buttons.insert(PointerButton::Primary);
-            self.pointer.count = 1;
-            self.pointer.pressure = 0.5;
-        } else {
-            self.pointer.buttons.remove(PointerButton::Primary);
-            self.pointer.pressure = 0.0;
-        }
-        let event = PointerButtonEvent {
-            pointer: MOUSE,
-            button: Some(PointerButton::Primary),
-            state: self.pointer.clone(),
-        };
-        self.dispatch(if pressed {
-            PointerEvent::Down(event)
-        } else {
-            PointerEvent::Up(event)
-        });
+        let event = crate::input::primary_button(&mut self.pointer, MOUSE, pressed);
+        self.dispatch(event);
         let actions = std::mem::take(&mut *self.actions.borrow_mut())
             .into_iter()
             .filter_map(|id| self.commands.get(&id).cloned())

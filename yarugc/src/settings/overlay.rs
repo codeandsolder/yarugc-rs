@@ -9,9 +9,8 @@ use std::sync::Arc;
 use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use yarugc_ui_core::core::{
-    Handled, PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
-    PointerScrollEvent, PointerState, PointerType, PointerUpdate, ScrollDelta, TextEvent,
-    WindowEvent,
+    Handled, PointerEvent, PointerId, PointerInfo, PointerScrollEvent, PointerState, PointerType,
+    PointerUpdate, ScrollDelta, TextEvent, WindowEvent,
 };
 use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
 use yarugc_ui_core::kurbo::Rect;
@@ -175,24 +174,8 @@ impl SettingsOverlay {
 
     /// Deliver primary-button presses and releases.
     pub fn click(&mut self, pressed: bool) {
-        if pressed {
-            self.pointer.buttons.insert(PointerButton::Primary);
-            self.pointer.count = 1;
-            self.pointer.pressure = 0.5;
-        } else {
-            self.pointer.buttons.remove(PointerButton::Primary);
-            self.pointer.pressure = 0.0;
-        }
-        let event = PointerButtonEvent {
-            pointer: POINTER,
-            button: Some(PointerButton::Primary),
-            state: self.pointer.clone(),
-        };
-        self.dispatch(if pressed {
-            PointerEvent::Down(event)
-        } else {
-            PointerEvent::Up(event)
-        });
+        let event = crate::input::primary_button(&mut self.pointer, POINTER, pressed);
+        self.dispatch(event);
     }
 
     /// Scroll the settings panel with the platform's scroll units.

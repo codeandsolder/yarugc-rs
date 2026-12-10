@@ -10,6 +10,34 @@ use yarugc_ui_core::kurbo::{Affine, Point, Vec2};
 
 use crate::Placement;
 
+/// Update synthetic primary-button state and produce its matching event.
+#[cfg(feature = "settings")]
+pub(crate) fn primary_button(
+    state: &mut PointerState,
+    pointer: yarugc_ui_core::core::PointerInfo,
+    pressed: bool,
+) -> PointerEvent {
+    use yarugc_ui_core::core::{PointerButton, PointerButtonEvent};
+    if pressed {
+        state.buttons.insert(PointerButton::Primary);
+        state.count = 1;
+        state.pressure = 0.5;
+    } else {
+        state.buttons.remove(PointerButton::Primary);
+        state.pressure = 0.0;
+    }
+    let event = PointerButtonEvent {
+        pointer,
+        button: Some(PointerButton::Primary),
+        state: state.clone(),
+    };
+    if pressed {
+        PointerEvent::Down(event)
+    } else {
+        PointerEvent::Up(event)
+    }
+}
+
 /// A window root and the exact placement used to compose its surface.
 /// The host supplies windows in painter order, back to front.
 #[derive(Debug)]

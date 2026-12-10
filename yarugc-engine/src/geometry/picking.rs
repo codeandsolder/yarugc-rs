@@ -45,17 +45,7 @@ fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| {
-        let j = (i + 1) % 3;
-        let k = (i + 2) % 3;
-        a[j].mul_add(b[k], -a[k] * b[j])
-    })
-}
+use super::{cross, dot};
 
 fn bounds_hit(node: &Node, origin: [f64; 3], direction: [f64; 3], mut far: f64) -> bool {
     let mut near = 0.0_f64;
