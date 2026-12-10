@@ -5,10 +5,15 @@
 //! Surface hosts translate platform events and own capture and presentation;
 //! they do not implement orbit, pan, zoom, click recognition or LOD projection.
 
+#[cfg(feature = "settings")]
+mod session;
+#[cfg(feature = "settings")]
+pub use session::{InspectionOutput, InspectionSession, RecordedInspection};
+
 use num_traits::ToPrimitive;
 use std::num::NonZeroU32;
 use yarugc_engine::{
-    inspection::{Camera, ComparisonLayout, PanelSelection},
+    inspection::{Camera, ComparisonLayout, Orientation, PanelSelection},
     scene::Viewport,
 };
 use yarugc_ui_core::{
@@ -211,6 +216,14 @@ impl InspectionNavigation {
         self.camera = camera;
         self.cancel();
         Ok(())
+    }
+
+    /// Change the normalized model coordinate frame without changing the view.
+    pub fn set_orientation(&mut self, orientation: Orientation) {
+        if self.camera.orientation != orientation {
+            self.camera.orientation = orientation;
+            self.cancel();
+        }
     }
 
     /// Restore the fitted view without changing the model orientation.

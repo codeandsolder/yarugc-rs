@@ -9,28 +9,21 @@ use wasm_bindgen_futures::{
     js_sys::{Array, Promise},
 };
 use yarugc::imaging::texture_render::Backend;
-use yarugc::inspection::NavigationEffect;
+use yarugc::inspection::{InspectionOutput, InspectionSession, NavigationEffect};
 use yarugc::settings::{
     Binding, Settings, SettingsEditor, SettingsOverlay, SettingsTheme, Shortcut,
 };
-use yarugc::ui::core::{
-    PointerEvent,
-    keyboard::{Code, KeyState, Modifiers},
-    pointer_event_state,
-};
+use yarugc::ui::core::keyboard::{Code, Modifiers};
 use yarugc::ui::parley::fontique::{FallbackKey, Script};
 use yarugc::ui::peniko::Blob;
 use yarugc::web_input;
 use yarugc_engine::{
     gpu_work::{GpuContext, Recording},
     graphics::{COLOR_FORMAT, GraphicsCapabilities, GraphicsSettings},
-    inspection::{
-        Camera, ComparisonLayout, ComparisonScene, ComparisonStyle, Orientation, PanelSelection,
-        PickOutcome,
-    },
+    inspection::{ComparisonLayout, ComparisonScene, ComparisonStyle, PanelSelection, PickOutcome},
 };
 
-use crate::InspectionControls;
+use crate::{InspectionControls, controls::orientation_from_rows};
 
 pub(crate) fn error(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
@@ -45,10 +38,7 @@ pub struct InspectionViewport {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    scene: ComparisonScene,
-    orientation: Orientation,
-    settings: SettingsOverlay,
-    updated_settings: Option<String>,
+    session: InspectionSession,
     gpu_failure: Option<oneshot::Receiver<String>>,
 }
 
@@ -160,7 +150,6 @@ pub async fn create_viewport(
             || defaults.clone(),
             |saved| Settings::restore(&defaults, &saved, &capabilities),
         );
-    let updated_settings = Some(serde_json::to_string(&applied).map_err(error)?);
     let graphics = applied.graphics;
     let layout = ComparisonLayout::new(extent, panels, PanelSelection::All).map_err(error)?;
     let scene = ComparisonScene::new(
@@ -196,58 +185,9 @@ pub async fn create_viewport(
         device,
         queue,
         config,
-        scene,
-        orientation: Orientation::IDENTITY,
-        settings,
-        updated_settings,
+        session: InspectionSession::new(scene, settings).map_err(error)?,
         gpu_failure: Some(failure_rx),
     })
-}
-
-impl InspectionViewport {
-    fn dispatch_pointer(
-        &mut self,
-        controls: &mut InspectionControls,
-        event: PointerEvent,
-    ) -> NavigationEffect {
-        if self.settings.is_open() {
-            self.settings.pointer_event(event);
-            return NavigationEffect::None;
-        }
-        if controls.navigation.layout(controls.extent()) != Some(self.scene.layout()) {
-            self.scene.hide();
-        }
-        let viewport = pointer_event_state(&event).1.and_then(|state| {
-            self.scene
-                .presented_viewport_at([state.position.x, state.position.y])
-        });
-        controls.navigation.pointer(&event, viewport)
-    }
-
-    fn apply_pending_settings(
-        &mut self,
-        controls: &mut InspectionControls,
-        layout: ComparisonLayout,
-    ) {
-        let scene = &mut self.scene;
-        let device = &self.device;
-        let updated = &mut self.updated_settings;
-        let was_open = self.settings.is_open();
-        self.settings.apply_pending(|settings| {
-            let serialized = serde_json::to_string(settings).map_err(|e| e.to_string())?;
-            if settings.graphics != scene.graphics() {
-                scene
-                    .configure(device, settings.graphics, layout)
-                    .map_err(|e| e.to_string())?;
-            }
-            *updated = Some(serialized);
-            Ok(())
-        });
-        if was_open != self.settings.is_open() {
-            controls.reset();
-            self.scene.hide();
-        }
-    }
 }
 
 #[wasm_bindgen]
@@ -255,14 +195,14 @@ impl InspectionViewport {
     /// Orient all comparison meshes around their common physical center.
     /// # Errors
     /// The nine row-major floats must describe a finite proper rotation.
-    pub fn set_orientation(&mut self, rows: &[f32]) -> Result<(), JsValue> {
-        let ([first, second, third], []) = rows.as_chunks::<3>() else {
-            return Err(error("expected nine orientation values"));
-        };
-        let orientation = Orientation::from_rows([*first, *second, *third]).map_err(error)?;
-        self.scene.invalidate().map_err(error)?;
-        self.orientation = orientation;
-        Ok(())
+    pub fn set_orientation(
+        &mut self,
+        controls: &mut InspectionControls,
+        rows: &[f32],
+    ) -> Result<(), JsValue> {
+        self.session
+            .set_orientation(&mut controls.navigation, orientation_from_rows(rows)?)
+            .map_err(error)
     }
 
     /// Replace one panel's resident mesh.
@@ -275,7 +215,7 @@ impl InspectionViewport {
         ids: &[u32],
         groups: u32,
     ) -> Result<(), JsValue> {
-        self.scene
+        self.session
             .set_mesh(&self.device, panel, stream, ids, groups)
             .map_err(error)
     }
@@ -284,14 +224,16 @@ impl InspectionViewport {
     /// # Errors
     /// A comparison recording is still open.
     pub fn clear(&mut self) -> Result<(), JsValue> {
-        self.scene.clear().map_err(error)
+        self.session.clear().map_err(error)
     }
 
     /// Update the selection flags of a panel.
     /// # Errors
     /// Invalid panel or unfinished recording.
     pub fn select(&mut self, panel: u32, groups: &[u32]) -> Result<(), JsValue> {
-        self.scene.select(&self.queue, panel, groups).map_err(error)
+        self.session
+            .select(&self.queue, panel, groups)
+            .map_err(error)
     }
 
     /// Pick the displayed framebuffer pixel asynchronously.
@@ -304,7 +246,7 @@ impl InspectionViewport {
     /// Reports GPU query setup or mapping failure.
     pub fn pick(&mut self, x: f64, y: f64) -> Result<Promise, JsValue> {
         let pending = self
-            .scene
+            .session
             .request_pick(
                 GpuContext {
                     device: &self.device,
@@ -344,10 +286,11 @@ impl InspectionViewport {
 
     /// Show or hide the shared modal settings window.
     pub fn set_settings_open(&mut self, controls: &mut InspectionControls, open: bool) {
-        if self.settings.is_open() != open {
-            self.settings.set_open(open);
+        if self
+            .session
+            .set_settings_open(&mut controls.navigation, open)
+        {
             controls.reset();
-            self.scene.hide();
         }
     }
 
@@ -358,16 +301,18 @@ impl InspectionViewport {
         reason = "wasm-bindgen rejects const exported methods."
     )]
     pub fn settings_open(&self) -> bool {
-        self.settings.is_open()
+        self.session.settings_open()
     }
 
     /// Return the normalized startup snapshot and each subsequently accepted configuration.
-    #[expect(
-        clippy::missing_const_for_fn,
-        reason = "wasm-bindgen rejects const exported methods."
-    )]
-    pub fn take_settings_update(&mut self) -> Option<String> {
-        self.updated_settings.take()
+    ///
+    /// # Errors
+    /// Settings serialization failed.
+    pub fn take_settings_update(&mut self) -> Result<Option<String>, JsValue> {
+        self.session
+            .take_settings_update()
+            .map(|settings| serde_json::to_string(&settings).map_err(error))
+            .transpose()
     }
 
     /// Route an original DOM pointer event to the modal or the shared
@@ -383,7 +328,11 @@ impl InspectionViewport {
         let Some(event) = controls.translate_pointer(event) else {
             return Ok(None);
         };
-        if let NavigationEffect::Pick([x, y]) = self.dispatch_pointer(controls, event) {
+        let extent = controls.extent();
+        if let NavigationEffect::Pick([x, y]) =
+            self.session
+                .pointer(&mut controls.navigation, extent, event)
+        {
             self.pick(x, y).map(Some)
         } else {
             Ok(None)
@@ -393,13 +342,16 @@ impl InspectionViewport {
     /// Route an original DOM wheel event to the modal or camera zoom.
     pub fn wheel(&mut self, controls: &mut InspectionControls, event: &web_sys::WheelEvent) {
         if let Some(event) = controls.translate_wheel(event) {
-            let _ = self.dispatch_pointer(controls, event);
+            let extent = controls.extent();
+            let _ = self
+                .session
+                .pointer(&mut controls.navigation, extent, event);
         }
     }
 
     /// Forward host focus changes independently of modal visibility.
     pub fn focus(&mut self, controls: &mut InspectionControls, focused: bool) {
-        self.settings.host_focus(focused);
+        self.session.focus(&mut controls.navigation, focused);
         controls.focus(focused);
     }
 
@@ -410,24 +362,15 @@ impl InspectionViewport {
         event: &web_sys::KeyboardEvent,
     ) -> Option<String> {
         let event = web_input::keyboard(event)?;
-        if self.settings.is_open() {
-            self.settings.keyboard(event);
-            if !self.settings.is_open() {
-                controls.reset();
-                self.scene.hide();
-            }
-            return None;
+        let was_open = self.session.settings_open();
+        let action = self.session.keyboard(&mut controls.navigation, event);
+        if was_open != self.session.settings_open() {
+            controls.reset();
         }
-        if event.state != KeyState::Down || event.repeat {
-            return None;
-        }
-        self.settings
-            .applied()
-            .action_for(&event)
-            .map(str::to_owned)
+        action
     }
 
-    /// Present all panels side-by-side, or one panel when active is nonnegative.
+    /// Present the current panel selection and shared camera.
     /// Returns true while temporal history is still settling.
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
@@ -439,32 +382,27 @@ impl InspectionViewport {
         height: u32,
         scale: f64,
     ) -> Result<bool, JsValue> {
-        let output = [width, height];
-        controls.sync_extent(output);
-        let count = self.scene.layout().slots();
-        if controls.navigation.slots() != count {
-            return Err(error("camera controls and resident scene slots differ"));
+        let output = InspectionOutput {
+            extent: [width, height],
+            scale,
+        };
+        controls.sync_extent(output.extent);
+        let was_open = self.session.settings_open();
+        let drawable = self
+            .session
+            .prepare(&self.device, &mut controls.navigation, output)
+            .map_err(error)?;
+        if was_open != self.session.settings_open() {
+            controls.reset();
         }
-        let selection = controls.navigation.selection();
-        if width == 0 || height == 0 || (selection == PanelSelection::All && width < count) {
-            self.scene.hide();
+        if !drawable {
             return Ok(false);
         }
-        let layout = ComparisonLayout::new(output, count, selection).map_err(error)?;
-        let camera = Camera {
-            orientation: self.orientation,
-            ..controls.navigation.camera()
-        };
-        let wireframe = controls.navigation.wireframe();
-        self.scene
-            .configure(&self.device, self.scene.graphics(), layout)
-            .map_err(error)?;
         if width != self.config.width || height != self.config.height {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
         }
-        self.apply_pending_settings(controls, layout);
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -478,34 +416,20 @@ impl InspectionViewport {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
         let scene_frame = self
-            .scene
+            .session
             .encode(
+                &self.adapter,
                 GpuContext {
                     device: &self.device,
                     queue: &self.queue,
                 },
+                &controls.navigation,
                 &mut recording,
                 &view,
-                camera,
-                wireframe,
             )
             .map_err(error)?;
-        if self.settings.is_open() {
-            self.settings.resize(output, scale);
-            self.settings
-                .draw(
-                    &self.adapter,
-                    &self.device,
-                    &self.queue,
-                    recording.encoder(),
-                    &view,
-                )
-                .map_err(error)?;
-        }
         let _ = recording.submit(&self.queue).map_err(error)?;
         self.queue.present(frame);
-        scene_frame
-            .mark_presented(!self.settings.is_open())
-            .map_err(error)
+        scene_frame.mark_presented().map_err(error)
     }
 }
