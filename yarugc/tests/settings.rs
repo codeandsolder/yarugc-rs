@@ -406,7 +406,7 @@ fn exercise_overlay_keyboard(
     assert_eq!(
         overlay.window().editor().draft().bindings[0]
             .shortcut
-            .map(|shortcut| shortcut.code()),
+            .map(yarugc::settings::Shortcut::code),
         Some(Code::KeyX),
         "completed capture binds physical X key"
     );
