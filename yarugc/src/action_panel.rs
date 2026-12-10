@@ -22,7 +22,7 @@ use yarugc_ui_core::{
     },
 };
 use yarugc_widgets::{
-    properties::Gap,
+    properties::{Gap, types::CrossAxisAlignment},
     widgets::{Button, Flex, Label, Portal},
 };
 
@@ -74,7 +74,7 @@ pub struct ActionPanel<A> {
 }
 
 fn build_rows<A>(lines: Vec<PanelLine<A>>, commands: &mut HashMap<WidgetId, A>) -> Flex {
-    let mut content = Flex::column();
+    let mut content = Flex::column().cross_axis_alignment(CrossAxisAlignment::Stretch);
     for line in lines {
         match line {
             PanelLine::Text(text) => {
@@ -115,7 +115,7 @@ fn build<A>(
     )
     .with_props(Dimensions::STRETCH);
     let id = portal.id();
-    let mut layout = Flex::column();
+    let mut layout = Flex::column().cross_axis_alignment(CrossAxisAlignment::Stretch);
     if let Some(header) = header {
         layout = layout.with_fixed(NewWidget::new(header).with_props(Padding::all(px(8.0))));
     }
@@ -368,6 +368,49 @@ impl<A: Clone> ActionPanel<A> {
             });
             self.compositor.draw(&mut pass, composition)?;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_remains_visible_and_fixed_when_body_scrolls() -> Result<()> {
+        let fonts = FontContext::new();
+        let model = PanelContent {
+            header: vec![PanelLine::Buttons(vec![("Header".into(), 0)])],
+            body: (1..=30)
+                .map(|id| PanelLine::Buttons(vec![(format!("Item {id}"), id)]))
+                .collect(),
+        };
+        let (mut window, commands, portal) = build(
+            model,
+            [360, 240],
+            1.0,
+            &fonts,
+            Rc::new(RefCell::new(Vec::new())),
+        );
+        let id = |action| {
+            commands
+                .iter()
+                .find_map(|(id, value)| (*value == action).then_some(*id))
+        };
+        let header = id(0).ok_or("header action")?;
+        let first = id(1).ok_or("first action")?;
+        let last = id(30).ok_or("last action")?;
+        let _ = window.root().redraw_visual();
+        let header_before = window.slot(header).ok_or("header not visible")?;
+        assert!(window.slot(first).is_some());
+        assert!(window.slot(last).is_none());
+        window.root().edit_widget(portal, |mut widget| {
+            Portal::<Flex>::set_viewport_pos(&mut widget, Point::new(0.0, 10000.0))
+        });
+        let _ = window.root().redraw_visual();
+        assert_eq!(window.slot(header), Some(header_before));
+        assert!(window.slot(first).is_none());
+        assert!(window.slot(last).is_some());
         Ok(())
     }
 }

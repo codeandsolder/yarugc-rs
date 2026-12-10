@@ -14,6 +14,7 @@ readme = "README.md"
 default = []
 imaging_vello = ["yarugc_imaging/imaging_vello"]
 readouts = ["dep:num-traits", "dep:skrifa", "yarugc_imaging/imaging_vello_hybrid"]
+action-panel = ["dep:yarugc_widgets"]
 settings = [
     "dep:num-traits",
     "dep:yarugc_views",
