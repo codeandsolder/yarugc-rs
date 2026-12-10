@@ -132,8 +132,15 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
                 try{faultViewport.wait_for_gpu_failure();}catch{duplicate=true;}
                 if(!duplicate)throw Error("GPU failure observer accepted a second subscriber");
                 if(loss)device.destroy();
-                else device.createBuffer({size:4,usage:0,label:"intentional validation error"});
-                const message=await notification;
+                else {
+                    const buffer=device.createBuffer({size:4,usage:GPUBufferUsage.VERTEX});
+                    device.queue.writeBuffer(buffer,0,new Uint32Array([1]));
+                    buffer.destroy();
+                }
+                const message=await Promise.race([
+                    notification,
+                    new Promise((_,reject)=>setTimeout(()=>reject(Error("No GPU failure notification for "+(loss?"device destruction":"validation error"))),10000))
+                ]);
                 if(!message.startsWith(loss?"WebGPU device lost":"Uncaptured WebGPU error")){
                     throw Error("Unexpected GPU diagnostic: "+message);
                 }

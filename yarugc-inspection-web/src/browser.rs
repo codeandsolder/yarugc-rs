@@ -317,6 +317,34 @@ fn create_scene(
     Ok(scene)
 }
 
+fn observe_gpu_failure(device: &wgpu::Device) -> oneshot::Receiver<String> {
+    // Browser device loss and uncaptured validation errors are asynchronous:
+    // queue submission may have returned normally before the failure arrives.
+    // The host can observe the first failure even when no frame is scheduled.
+    let (failure_tx, failure_rx) = oneshot::channel();
+    let failure_tx = Arc::new(Mutex::new(Some(failure_tx)));
+    let notify = {
+        let failure_tx = Arc::clone(&failure_tx);
+        move |message: String| {
+            let sender = failure_tx
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(sender) = sender {
+                let _ = sender.send(message);
+            }
+        }
+    };
+    let notify_loss = notify.clone();
+    device.set_device_lost_callback(move |reason, message| {
+        notify_loss(format!("WebGPU device lost ({reason:?}): {message}"));
+    });
+    device.on_uncaptured_error(Arc::new(move |failure| {
+        notify(format!("Uncaptured WebGPU error: {failure}"));
+    }));
+    failure_rx
+}
+
 /// Create a WebGPU-backed comparison viewport with shared GPU settings.
 ///
 /// # Errors
@@ -351,30 +379,7 @@ pub async fn create_viewport(
         .open(&adapter)
         .await
         .map_err(error)?;
-    // Browser device loss and uncaptured validation errors are asynchronous:
-    // queue submission may have returned normally before the failure arrives.
-    // The host can observe the first failure even when no frame is scheduled.
-    let (failure_tx, failure_rx) = oneshot::channel();
-    let failure_tx = Arc::new(Mutex::new(Some(failure_tx)));
-    let notify = {
-        let failure_tx = Arc::clone(&failure_tx);
-        move |message: String| {
-            if let Some(sender) = failure_tx
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-            {
-                let _ = sender.send(message);
-            }
-        }
-    };
-    let notify_loss = notify.clone();
-    device.set_device_lost_callback(move |reason, message| {
-        notify_loss(format!("WebGPU device lost ({reason:?}): {message}"));
-    });
-    device.on_uncaptured_error(Arc::new(move |failure| {
-        notify(format!("Uncaptured WebGPU error: {failure}"));
-    }));
+    let failure_rx = observe_gpu_failure(&device);
     let config = surface
         .get_default_config(&adapter, extent[0], extent[1])
         .ok_or_else(|| error("no surface configuration"))?;
