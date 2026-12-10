@@ -81,7 +81,9 @@ fn rejected_recording_does_not_publish_its_resources() -> Result<()> {
     let retry =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let stamp = retry.submission().stamp();
-    let index = retry.submit(&queue)?.ok_or("native submission index missing")?;
+    let index = retry
+        .submit(&queue)?
+        .ok_or("native submission index missing")?;
     assert_eq!(stamp.state(), SubmissionState::Submitted);
     device.poll(wgpu::PollType::Wait {
         submission_index: Some(index),
