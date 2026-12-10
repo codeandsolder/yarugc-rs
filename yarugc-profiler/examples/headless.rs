@@ -337,32 +337,7 @@ fn main() -> Result<()> {
         )?;
         let encoding_time = overlay_started.elapsed();
         if frame_id > 0 {
-            if options.history {
-                let history = capture.history();
-                anyhow::ensure!(
-                    panel.view().frame.is_none()
-                        && history
-                            .frames()
-                            .front()
-                            .is_some_and(|first| panel.view().origin == first.cpu[0])
-                        && history.frames().back().is_some_and(|last| panel
-                            .view()
-                            .origin
-                            .saturating_add(panel.view().duration)
-                            >= last.cpu[1]),
-                    "history view must cover every completed host frame"
-                );
-            } else {
-                anyhow::ensure!(
-                    panel.view().frame == Some(frame_id - 1),
-                    "viewer must show previous completed frame"
-                );
-            }
-            let [rects, cells] = panel.candidate_counts();
-            anyhow::ensure!(
-                rects > 0 && cells > 0,
-                "profiler must draw interval candidates and chrome"
-            );
+            verify_panel_view(&capture, &panel, frame_id, options.history)?;
         }
         let boundary_started = Instant::now();
         let (submission, boundary) =
@@ -400,6 +375,41 @@ fn main() -> Result<()> {
     }
     drop(panel);
     drop(capture);
+    Ok(())
+}
+
+fn verify_panel_view(
+    capture: &TraceCapture,
+    panel: &ProfilerPanel,
+    frame_id: u64,
+    history_view: bool,
+) -> Result<()> {
+    if history_view {
+        let history = capture.history();
+        anyhow::ensure!(
+            panel.view().frame.is_none()
+                && history
+                    .frames()
+                    .front()
+                    .is_some_and(|first| panel.view().origin == first.cpu[0])
+                && history.frames().back().is_some_and(|last| panel
+                    .view()
+                    .origin
+                    .saturating_add(panel.view().duration)
+                    >= last.cpu[1]),
+            "history view must cover every completed host frame"
+        );
+    } else {
+        anyhow::ensure!(
+            panel.view().frame == Some(frame_id - 1),
+            "viewer must show previous completed frame"
+        );
+    }
+    let [rects, cells] = panel.candidate_counts();
+    anyhow::ensure!(
+        rects > 0 && cells > 0,
+        "profiler must draw interval candidates and chrome"
+    );
     Ok(())
 }
 
