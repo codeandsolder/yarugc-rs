@@ -8,6 +8,8 @@ pub use target::SceneTarget;
 
 mod depth_motion;
 pub use depth_motion::{DepthMotion, DepthMotionParams};
+mod markers;
+pub use markers::{MarkerRenderer, ScreenMarker};
 mod present;
 pub use present::ScenePresenter;
 mod resolve;

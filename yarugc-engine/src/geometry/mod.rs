@@ -13,6 +13,8 @@ pub mod lod;
 pub mod picking;
 /// Precise floating-origin positions and projected material phases.
 pub mod position;
+/// Physical-pixel projection and unprojection for interactive 3D tools.
+pub mod projection;
 /// Stable dense GPU instance slots with transactional cut planning.
 pub mod residency;
 use crate::kernel::Kernel;
