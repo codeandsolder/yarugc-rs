@@ -30,6 +30,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 /// One row of content in a typed action panel.
+#[derive(Debug)]
 pub enum PanelLine<A> {
     /// Noninteractive text.
     Text(String),
@@ -116,6 +117,16 @@ fn build<A>(
         },
     );
     (window, commands, id)
+}
+
+impl<A> std::fmt::Debug for ActionPanel<A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActionPanel")
+            .field("extent", &self.extent)
+            .field("viewport", &self.viewport)
+            .field("commands", &self.commands.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<A: Clone> ActionPanel<A> {
@@ -267,7 +278,16 @@ impl<A: Clone> ActionPanel<A> {
     pub fn cancel(&mut self) {
         self.captured = false;
         self.pointer.buttons = PointerButtons::default();
+        self.pointer.pressure = 0.0;
         self.dispatch(PointerEvent::Cancel(MOUSE));
+        self.window
+            .root()
+            .handle_text_event(&yarugc_ui_core::core::TextEvent::WindowFocusChange(false));
+    }
+
+    /// Reset scrolling on a navigation transition instead of restoring the old page.
+    pub fn reset_scroll(&mut self) {
+        self.pending_scroll = Some(Point::ZERO);
     }
 
     /// Composite at native resolution after the host scene.
