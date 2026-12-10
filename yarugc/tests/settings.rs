@@ -131,6 +131,60 @@ fn widget_actions_stage_and_apply_settings() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn modal_keyboard_capture_precedes_dismissal() -> Result<(), String> {
+    use yarugc_ui_core::core::{
+        TextEvent,
+        keyboard::{Code, KeyState, KeyboardEvent},
+    };
+
+    let mut window = SettingsWindow::new(
+        editor(),
+        SettingsTheme::default(),
+        RenderRootOptions {
+            default_properties: Arc::new(yarugc_widgets::theme::default_property_set()),
+            diagnostics: RenderDiagnostics::default(),
+            font_context: fonts(),
+            size_policy: WindowSizePolicy::User,
+            size: PhysicalSize::new(720, 640),
+            scale_factor: 1.0,
+        },
+        |_| {},
+    );
+    window
+        .window()
+        .root()
+        .handle_text_event(&TextEvent::WindowFocusChange(true));
+    click(&mut window, "Key bindings")?;
+    click(&mut window, "Unbound")?;
+    assert!(window.editor().capturing());
+    for (state, repeat, is_composing) in [
+        (KeyState::Down, false, false),
+        (KeyState::Down, true, false),
+        (KeyState::Up, false, false),
+        (KeyState::Down, false, true),
+    ] {
+        window.modal_keyboard(KeyboardEvent {
+            code: Code::Escape,
+            state,
+            repeat,
+            is_composing,
+            ..KeyboardEvent::default()
+        });
+        assert!(!window.take_close_request());
+    }
+    assert!(!window.editor().capturing());
+    assert!(window.editor().draft().bindings[0].shortcut.is_none());
+    window.modal_keyboard(KeyboardEvent {
+        code: Code::Escape,
+        state: KeyState::Down,
+        ..KeyboardEvent::default()
+    });
+    assert!(window.take_close_request());
+    assert!(!window.take_close_request());
+    Ok(())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn overlay_pointer(
     overlay: &mut yarugc::settings::SettingsOverlay,
@@ -160,10 +214,7 @@ fn overlay_pointer(
 fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String> {
     use yarugc::{AlphaMode, Compositor, settings::SettingsOverlay};
     use yarugc_imaging::texture_render::Backend;
-    use yarugc_ui_core::core::{
-        TextEvent,
-        keyboard::{Code, KeyState, KeyboardEvent},
-    };
+    use yarugc_ui_core::core::keyboard::{Code, KeyState, KeyboardEvent};
 
     let instance = wgpu::Instance::default();
     let adapter =
@@ -187,7 +238,7 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
     let origin = [137.0, 55.0];
     let scale = 1.25;
     overlay.resize(target.size(), scale);
-    overlay.focus();
+    overlay.set_open(true);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     overlay
         .draw(&adapter, &device, &queue, &mut encoder, target.view())
@@ -214,7 +265,7 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
     overlay_pointer(&mut overlay, "Apply", origin, scale)?;
     overlay.click(true);
     overlay.click(false);
-    overlay.window().apply_pending(|_| Ok(()));
+    overlay.apply_pending(|_| Ok(()));
     assert!(!overlay.window().editor().dirty());
 
     overlay_pointer(&mut overlay, "Key bindings", origin, scale)?;
@@ -224,21 +275,34 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
     overlay.click(true);
     overlay.click(false);
     assert!(overlay.window().editor().capturing());
-    overlay.cancel();
+    overlay.host_focus(false);
     assert!(!overlay.window().editor().capturing());
     assert!(!overlay.window().window().root().window_focused());
-    overlay.focus();
+    overlay.host_focus(true);
     assert!(overlay.window().window().root().window_focused());
     overlay_pointer(&mut overlay, "Unbound", origin, scale)?;
     overlay.click(true);
     overlay.click(false);
     assert!(overlay.window().editor().capturing());
     for state in [KeyState::Down, KeyState::Up] {
-        overlay.text(&TextEvent::Keyboard(KeyboardEvent {
+        overlay.keyboard(KeyboardEvent {
+            code: Code::Escape,
+            state,
+            ..KeyboardEvent::default()
+        });
+    }
+    assert!(overlay.is_open());
+    assert!(!overlay.window().editor().capturing());
+    overlay_pointer(&mut overlay, "Unbound", origin, scale)?;
+    overlay.click(true);
+    overlay.click(false);
+    assert!(overlay.window().editor().capturing());
+    for state in [KeyState::Down, KeyState::Up] {
+        overlay.keyboard(KeyboardEvent {
             code: Code::KeyX,
             state,
             ..KeyboardEvent::default()
-        }));
+        });
     }
     assert_eq!(
         overlay.window().editor().draft().bindings[0]
@@ -247,5 +311,32 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
             .code(),
         Code::KeyX
     );
+    overlay.keyboard(KeyboardEvent {
+        code: Code::Escape,
+        state: KeyState::Down,
+        repeat: true,
+        ..KeyboardEvent::default()
+    });
+    assert!(overlay.is_open());
+    overlay.keyboard(KeyboardEvent {
+        code: Code::Escape,
+        state: KeyState::Down,
+        ..KeyboardEvent::default()
+    });
+    assert!(!overlay.is_open());
+    assert!(!overlay.window().window().root().window_focused());
+    overlay.host_focus(true);
+    assert!(!overlay.window().window().root().window_focused());
+    // Closed modal cannot receive pointer actions, even when the host still
+    // forwards events; reopening preserves the draft but not held contacts.
+    overlay.click(true);
+    overlay.set_open(true);
+    overlay.click(false);
+    assert!(overlay.is_open());
+    overlay_pointer(&mut overlay, "Close", origin, scale)?;
+    overlay.click(true);
+    overlay.click(false);
+    overlay.apply_pending(|_| Ok(()));
+    assert!(!overlay.is_open());
     Ok(())
 }

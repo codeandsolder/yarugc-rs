@@ -12,7 +12,7 @@ use yarugc::settings::{
     Binding, Settings, SettingsEditor, SettingsOverlay, SettingsTheme, Shortcut,
 };
 use yarugc::ui::core::{
-    ScrollDelta, TextEvent,
+    ScrollDelta,
     keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers},
 };
 use yarugc::ui::dpi::PhysicalPosition;
@@ -217,7 +217,6 @@ pub struct InspectionViewport {
     meshes: Vec<Option<InspectionMesh>>,
     orientation: Orientation,
     settings: SettingsOverlay,
-    settings_open: bool,
     updated_settings: Option<String>,
     selection_epoch: Rc<Cell<u64>>,
     presented: Option<PresentedFrame>,
@@ -401,7 +400,6 @@ pub async fn create_viewport(
         meshes,
         orientation: Orientation::IDENTITY,
         settings,
-        settings_open: false,
         updated_settings,
         selection_epoch: Rc::new(Cell::new(0)),
         presented: None,
@@ -413,7 +411,8 @@ impl InspectionViewport {
         let scene = &mut self.scene;
         let device = &self.device;
         let updated = &mut self.updated_settings;
-        self.settings.window().apply_pending(|settings| {
+        let was_open = self.settings.is_open();
+        self.settings.apply_pending(|settings| {
             let serialized = serde_json::to_string(settings).map_err(|e| e.to_string())?;
             if settings.graphics != scene.graphics {
                 scene
@@ -426,8 +425,8 @@ impl InspectionViewport {
             *updated = Some(serialized);
             Ok(())
         });
-        if self.settings.window().take_close_request() {
-            self.set_settings_open(false);
+        if was_open != self.settings.is_open() {
+            self.invalidate_frame();
         }
     }
 
@@ -451,7 +450,7 @@ impl InspectionViewport {
         if self.presented.as_ref() != Some(&presented) {
             self.invalidate_pick();
         }
-        self.presented = (!self.settings_open).then_some(presented);
+        self.presented = (!self.settings.is_open()).then_some(presented);
         self.scene.previous_state = Some(state_bits);
         self.scene.previous_wireframe = wireframe;
         self.scene.settle = self.scene.settle.saturating_sub(1);
@@ -539,7 +538,7 @@ impl InspectionViewport {
     /// Reports GPU query setup or mapping failure.
     pub fn pick(&self, x: f64, y: f64) -> Result<Promise, JsValue> {
         self.invalidate_pick();
-        if self.settings_open {
+        if self.settings.is_open() {
             return Ok(Promise::resolve(&JsValue::UNDEFINED));
         }
         let Some((frame, panel, query)) = self.presented.as_ref().and_then(|frame| {
@@ -583,12 +582,9 @@ impl InspectionViewport {
 
     /// Show or hide the shared modal settings window.
     pub fn set_settings_open(&mut self, open: bool) {
-        self.settings_open = open;
-        self.invalidate_frame();
-        if open {
-            self.settings.focus();
-        } else {
-            self.settings.cancel();
+        if self.settings.is_open() != open {
+            self.settings.set_open(open);
+            self.invalidate_frame();
         }
     }
 
@@ -599,7 +595,7 @@ impl InspectionViewport {
         reason = "wasm-bindgen rejects const exported methods."
     )]
     pub fn settings_open(&self) -> bool {
-        self.settings_open
+        self.settings.is_open()
     }
 
     /// Return the normalized startup snapshot and each subsequently accepted configuration.
@@ -613,42 +609,28 @@ impl InspectionViewport {
 
     /// Forward mouse motion in canvas physical pixels.
     pub fn settings_cursor(&mut self, x: f64, y: f64) {
-        if self.settings_open {
-            self.settings.cursor(x, y);
-        }
+        self.settings.cursor(x, y);
     }
 
     /// Forward primary clicks while the settings modal is open.
     pub fn settings_click(&mut self, pressed: bool) {
-        if self.settings_open {
-            self.settings.click(pressed);
-        }
+        self.settings.click(pressed);
     }
 
     /// Forward scroll in physical pixels.
     pub fn settings_scroll(&mut self, x: f64, y: f64) {
-        if self.settings_open {
-            self.settings
-                .scroll(ScrollDelta::PixelDelta(PhysicalPosition::new(x, y)));
-        }
+        self.settings
+            .scroll(ScrollDelta::PixelDelta(PhysicalPosition::new(x, y)));
     }
 
     /// Cancel held pointer contacts without blurring the settings window.
     pub fn settings_cancel_pointers(&mut self) {
-        if self.settings_open {
-            self.settings.cancel_pointers();
-        }
+        self.settings.cancel_pointers();
     }
 
     /// Forward host focus changes independently of modal visibility.
     pub fn settings_focus(&mut self, focused: bool) {
-        if self.settings_open {
-            if focused {
-                self.settings.focus();
-            } else {
-                self.settings.cancel();
-            }
-        }
+        self.settings.host_focus(focused);
     }
 
     /// Dispatch an ordinary DOM keyboard event to the native settings overlay,
@@ -689,15 +671,10 @@ impl InspectionViewport {
             repeat,
             ..Default::default()
         };
-        if self.settings_open {
-            if code == Code::Escape
-                && pressed
-                && !repeat
-                && !self.settings.window().editor().capturing()
-            {
-                self.set_settings_open(false);
-            } else {
-                self.settings.text(&TextEvent::Keyboard(event));
+        if self.settings.is_open() {
+            self.settings.keyboard(event);
+            if !self.settings.is_open() {
+                self.invalidate_frame();
             }
             return None;
         }
@@ -705,8 +682,6 @@ impl InspectionViewport {
             return None;
         }
         self.settings
-            .window()
-            .editor()
             .applied()
             .action_for(&event)
             .map(str::to_owned)
@@ -801,7 +776,7 @@ impl InspectionViewport {
                 start,
             },
         )?;
-        if self.settings_open {
+        if self.settings.is_open() {
             self.settings.resize(output, scale);
             self.settings
                 .draw(
