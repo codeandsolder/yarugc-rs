@@ -612,18 +612,18 @@ impl InspectionViewport {
 
     /// Deliver the original DOM pointer event to the shared retained input router.
     /// The host owns DOM listener registration and pointer capture.
-    pub fn settings_pointer(&mut self, event: web_sys::PointerEvent) {
+    pub fn settings_pointer(&mut self, event: &web_sys::PointerEvent) {
         if self.settings.is_open()
-            && let Some(event) = self.input.pointer(&self.canvas, &event)
+            && let Some(event) = self.input.pointer(&self.canvas, event)
         {
             self.settings.pointer_event(event);
         }
     }
 
     /// Deliver a DOM wheel event with its original scroll units and position.
-    pub fn settings_wheel(&mut self, event: web_sys::WheelEvent) {
+    pub fn settings_wheel(&mut self, event: &web_sys::WheelEvent) {
         if self.settings.is_open()
-            && let Some(event) = BrowserInput::wheel(&self.canvas, &event)
+            && let Some(event) = BrowserInput::wheel(&self.canvas, event)
         {
             self.settings.pointer_event(event);
         }
@@ -638,8 +638,8 @@ impl InspectionViewport {
     }
 
     /// Route a DOM keyboard event to the shared modal or resolve a host shortcut.
-    pub fn keyboard(&mut self, event: web_sys::KeyboardEvent) -> Option<String> {
-        let event = web_input::keyboard(&event)?;
+    pub fn keyboard(&mut self, event: &web_sys::KeyboardEvent) -> Option<String> {
+        let event = web_input::keyboard(event)?;
         if self.settings.is_open() {
             self.settings.keyboard(event);
             if !self.settings.is_open() {
