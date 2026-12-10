@@ -20,7 +20,7 @@ graphics-serde = ["dep:serde"]
 yarugc-upload.workspace = true
 num-traits.workspace = true
 bytemuck = { version = "1.23", features = ["derive"] }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "dfd9150fa7ec8807aaa243832b6799752f0c5e75", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "fe2e9329a4d0036f8a1cfd4ae1b9848dc400aee8", default-features = false }
 anyhow = "1"
 thiserror = "2.0.18"
 serde = { version = "1", features = ["derive"], optional = true }
