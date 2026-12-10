@@ -270,7 +270,7 @@ impl<A: Clone> ActionPanel<A> {
     }
 
     /// Reset scrolling on a navigation transition instead of restoring the old page.
-    pub fn reset_scroll(&mut self) {
+    pub const fn reset_scroll(&mut self) {
         self.pending_scroll = Some(Point::ZERO);
     }
 
