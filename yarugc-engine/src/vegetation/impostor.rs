@@ -835,7 +835,7 @@ enum PassOutput {
     PrimitiveIds,
 }
 
-fn reactive_stencil(enabled: bool) -> wgpu::StencilState {
+const fn reactive_stencil(enabled: bool) -> wgpu::StencilState {
     if !enabled {
         return wgpu::StencilState::default();
     }
