@@ -179,7 +179,7 @@ fn pixels(
     output: &wgpu::Buffer,
     history: &mut TraceHistory,
 ) -> Result<Vec<u8>> {
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     history.retire_after_submit();
     Ok(PendingMap::begin(output, 0..output.size())?.wait(gpu.device, <[u8]>::to_vec)?)
 }
@@ -202,7 +202,7 @@ fn pick(
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let result = geometry.encode_pick(gpu, &mut encoder, point)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     let mut pending = result.begin()?;
     // Only the diagnostic waits; the native view uses nonblocking probes.
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -571,7 +571,7 @@ fn verify_dense_transitions(
         },
     )?;
     geometry.encode(gpu, &mut encoder, None)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     assert!(
         pick(gpu, geometry, [250, 8])?.is_none(),
         "empty view never selects stale history"
@@ -665,7 +665,7 @@ fn dense_combined(gpu: GpuContext<'_>, placement: LeasePlacement, wide: bool) ->
     let left = if wide { 300 } else { 248 };
     let row_height = extent[1] / 4;
     let (mut history, _ring, _) = dense_history(gpu, placement, &mut encoder, frames, per_frame)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     history.retire_after_submit();
     let mut ring = GpuTraceRing::new(
         gpu,
@@ -826,7 +826,7 @@ fn combined_cpu_gpu_geometry_pixels() -> Result<()> {
     };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let (mut history, _ring) = history(gpu, LeasePlacement::Staging, &mut encoder)?;
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
     history.retire_after_submit();
     let mut ring = GpuTraceRing::new(
         gpu,

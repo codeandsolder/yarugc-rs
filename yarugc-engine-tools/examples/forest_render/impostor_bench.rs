@@ -114,7 +114,7 @@ fn read_queries(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.resolve_query_set(set, 0..count, &resolve, 0);
     encoder.copy_buffer_to_buffer(&resolve, 0, &read, 0, size);
-    queue.submit(Some(encoder.finish()));
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     read.slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {

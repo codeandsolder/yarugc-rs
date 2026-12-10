@@ -100,7 +100,7 @@ fn fixture(gpu: GpuContext<'_>, placement: LeasePlacement) -> Result<(TraceHisto
         },
         &mut chunks,
     )?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     history.retire_after_submit();
     Ok((history, ring))
 }
@@ -159,7 +159,7 @@ fn render(
         },
         texture.size(),
     );
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     Ok(PendingMap::begin(&output, 0..output.size())?.wait(gpu.device, <[u8]>::to_vec)?)
 }
 

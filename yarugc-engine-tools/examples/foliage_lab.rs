@@ -637,7 +637,7 @@ fn capture(gpu: &Gpu, pieces: &[(&DrawCase, usize)], path: &Path) -> AnyResult<V
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     let rgba = map_read(gpu, &staging)?;
     let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
     ppm.reserve(usize::try_from(W)? * usize::try_from(H)? * 3);
@@ -667,7 +667,7 @@ fn measure(gpu: &Gpu, case: &DrawCase, mode: usize) -> AnyResult<Timing> {
                 label: Some("warmup trees"),
             });
         draw(gpu, &mut encoder, case, mode, true, None);
-        gpu.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     }
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     let start = Instant::now();
@@ -706,7 +706,7 @@ fn measure(gpu: &Gpu, case: &DrawCase, mode: usize) -> AnyResult<Timing> {
         encoder.copy_buffer_to_buffer(&gpu_times, 0, &host, 0, size);
         (gpu_times, host)
     });
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
     let cpu_ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(u32::try_from(FRAMES)?);
     let mut times = if let Some((_, host)) = mapping {

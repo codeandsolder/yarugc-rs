@@ -80,7 +80,7 @@ impl GpuWork {
         }
     }
 
-    fn tick(&self, capture: &TraceCapture) {
+    fn tick(&self, capture: &TraceCapture) -> Result<()> {
         trace_scope!("Host compute dispatch");
         let mut encoder = self
             .device
@@ -96,7 +96,8 @@ impl GpuWork {
             pass.set_bind_group(0, &self.binding, &[]);
             pass.dispatch_workgroups(256, 1, 1);
         });
-        self.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&self.queue, [encoder.finish()])?;
+        Ok(())
     }
 }
 
@@ -171,7 +172,7 @@ impl App {
     fn frame(&mut self) -> Result<()> {
         let capture = self.capture.as_ref().context("missing capture session")?;
         if let Some(gpu) = &self.gpu {
-            gpu.tick(capture);
+            gpu.tick(capture)?;
         }
         if let Some(window) = &mut self.window {
             window.finish_host_frame()?;

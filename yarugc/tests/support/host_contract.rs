@@ -61,7 +61,7 @@ fn begin_read_composition(
         },
         target.texture().size(),
     );
-    queue.submit(Some(encoder.finish()));
+    let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
     let (tx, rx) = futures_channel::oneshot::channel();
     buffer
         .slice(..)
@@ -661,7 +661,7 @@ fn render_runs<'a>(
                 });
                 runs.draw(&mut pass);
             }
-            queue.submit([encoder.finish()]);
+            let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
         }
         let composition = compositor.prepare(target.size(), &[Layer::at(surface, [0.0, 0.0])])?;
         read_composition(device, queue, compositor, &composition, target).await
@@ -996,15 +996,15 @@ fn verify_atlas_reuse(
 }
 #[cfg(feature = "readouts")]
 impl HostGpu<'_> {
-    fn draw_batch(&self, batch: &mut yarugc::ReadoutBatch) -> bool {
+    fn draw_batch(&self, batch: &mut yarugc::ReadoutBatch) -> TestResult<bool> {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let rendered = batch.render(&mut encoder);
         if rendered {
-            self.queue.submit(Some(encoder.finish()));
+            let _ = yarugc::upload::submit_commands(self.queue, [encoder.finish()])?;
         }
-        rendered
+        Ok(rendered)
     }
 }
 #[cfg(feature = "readouts")]
@@ -1058,11 +1058,11 @@ fn initialize_batch(
     drop(discarded);
     batch.invalidate_surface();
     assert!(
-        gpu.draw_batch(&mut batch),
+        gpu.draw_batch(&mut batch)?,
         "explicit invalidation recovers discarded encoder"
     );
     assert!(
-        !gpu.draw_batch(&mut batch),
+        !gpu.draw_batch(&mut batch)?,
         "unchanged dynamic layer must not encode work"
     );
 
@@ -1117,7 +1117,7 @@ fn verify_readout_updates<'a>(
             );
         }
         assert!(
-            scene.gpu.draw_batch(batch),
+            scene.gpu.draw_batch(batch)?,
             "updated dynamic layer encodes a draw"
         );
         assert!(
@@ -1167,7 +1167,7 @@ fn verify_sparse_reconstruction<'a>(
             batch.set_text(0, "0")?,
             "sparse update changes the first slot"
         );
-        assert!(scene.gpu.draw_batch(batch), "sparse update encodes work");
+        assert!(scene.gpu.draw_batch(batch)?, "sparse update encodes work");
         let sparse_stats = batch
             .last_raster_stats()
             .ok_or("raster statistics must exist after rendering")?;
@@ -1182,7 +1182,7 @@ fn verify_sparse_reconstruction<'a>(
         let sparse_pixels = scene.read().await?;
         batch.invalidate_surface();
         assert!(
-            scene.gpu.draw_batch(batch),
+            scene.gpu.draw_batch(batch)?,
             "explicit invalidation encodes full reconstruction"
         );
         let full_stats = batch
@@ -1199,7 +1199,10 @@ fn verify_sparse_reconstruction<'a>(
             "sparse and full reconstruction produce identical pixels"
         );
         assert!(batch.set_text(0, "1.00 km")?, "restore first readout value");
-        assert!(scene.gpu.draw_batch(batch), "restored readout encodes work");
+        assert!(
+            scene.gpu.draw_batch(batch)?,
+            "restored readout encodes work"
+        );
 
         Ok(())
     })
@@ -1239,7 +1242,7 @@ fn verify_overlap<'a>(
             "initialize final slot"
         );
         assert!(
-            gpu.draw_batch(&mut overlap),
+            gpu.draw_batch(&mut overlap)?,
             "initial overlapping batch encodes work"
         );
         let overlap_composition = gpu
@@ -1250,7 +1253,7 @@ fn verify_overlap<'a>(
             "change lower readout independently"
         );
         assert!(
-            gpu.draw_batch(&mut overlap),
+            gpu.draw_batch(&mut overlap)?,
             "overlapping damage encodes work"
         );
         assert!(
@@ -1270,7 +1273,7 @@ fn verify_overlap<'a>(
         .await?;
         overlap.invalidate_surface();
         assert!(
-            gpu.draw_batch(&mut overlap),
+            gpu.draw_batch(&mut overlap)?,
             "invalidated overlapping layer encodes work"
         );
         assert_eq!(
@@ -1314,7 +1317,7 @@ fn benchmark_updates(
         );
     }
     assert!(
-        scene.gpu.draw_batch(batch),
+        scene.gpu.draw_batch(batch)?,
         "changed benchmark values require rendering"
     );
     assert!(
@@ -1439,12 +1442,12 @@ fn measure_readout_gpu(
                 compositor.draw(&mut pass, composition)?;
             }
             encoder.write_timestamp(&query_set, base + 2);
-            queue.submit(Some(encoder.finish()));
+            let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.resolve_query_set(&query_set, 0..QUERY_COUNT, &resolve, 0);
         encoder.copy_buffer_to_buffer(&resolve, 0, &read, 0, Some(BYTES));
-        queue.submit(Some(encoder.finish()));
+        let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         read.slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {

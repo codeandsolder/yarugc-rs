@@ -40,7 +40,7 @@ fn close_frame(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     history.ingest(device, &mut encoder, boundary, chunks)?;
     assert!(chunks.is_empty(), "history consumed ownership");
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     history.retire_after_submit();
     // Only tests wait for deterministic verification. The application polls.
     device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -83,7 +83,7 @@ fn snapshots(
         offset += bytes;
     }
     assert_eq!(offset, size, "directory accounts every GPU interval");
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     let bytes = PendingMap::begin(&output, 0..size)?.wait(device, <[u8]>::to_vec)?;
     let (records, remainder) = bytes.as_chunks::<{ size_of::<Interval>() }>();
     assert!(

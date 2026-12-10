@@ -43,7 +43,7 @@ pub(crate) fn gpu_intervals(
         0,
         size,
     );
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     Ok(
         PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
             bytes

@@ -693,7 +693,7 @@ mod tests {
                 },
                 size,
             );
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_upload::submit_commands(&queue, [encoder.finish()])?;
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             buffer
                 .slice(..)

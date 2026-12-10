@@ -182,7 +182,7 @@ mod tests {
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             readback.record(&mut encoder);
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
             readback.begin()?.wait(&device, |rows| {
                 assert_eq!(rows.rows().len(), 4);
                 let (expected_rows, remainder) = pixels.as_chunks::<12>();
@@ -253,7 +253,7 @@ mod tests {
             ring.resolve(&mut encoder, &mut token).is_err(),
             "duplicate resolve rejected"
         );
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
         ring.submitted(token)?;
         let second = ring.reserve(14).expect("remaining slot");
         assert!(
@@ -270,7 +270,7 @@ mod tests {
                 encoder.write_timestamp(ring.query_set(), index);
             }
             ring.resolve(&mut encoder, &mut token)?;
-            queue.submit([encoder.finish()]);
+            let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
             ring.submitted(token)?;
             let mut samples = Vec::new();
             ring.finish(&device, |sample| samples.push(sample))?;
@@ -370,7 +370,7 @@ mod tests {
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(buffer.buffer(), 0, &read, 0, read.size());
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
         let actual = PendingMap::begin(&read, 0..read.size())?.wait(&device, <[u8]>::to_vec)?;
         assert_eq!(actual, bytes, "final GPU bytes match exact logical image");
         buffer.invalidate();
@@ -1625,7 +1625,7 @@ mod tests {
                 &[PoseQuery::new(origin, [-1.0, 0.0, 0.0], 0..0)?],
             )?
             .ok_or_else(|| io::Error::other("missing empty pose output"))?;
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [encoder.finish()])?;
         let offsets = read_words::<SupportHit>(gpu, &hits, 0, 4)?
             .into_iter()
             .map(SupportHit::offset_m)
@@ -1772,6 +1772,22 @@ mod tests {
             bytemuck::cast_slice::<_, u32>(&physical),
             "final morph is byte-exact"
         );
+        surface.vertices().destroy();
+        // Force native queue rejection after a previously successful factor.
+        // A retry of the rejected factor must still attempt submission, not
+        // return false as if the GPU had already generated that geometry.
+        for _ in 0..2 {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            assert!(
+                surface.set_morph(gpu, 0.5).is_err(),
+                "rejected factor must not publish"
+            );
+            assert!(pollster::block_on(scope.pop()).is_some());
+        }
+        assert!(
+            !surface.set_morph(gpu, 1.0)?,
+            "last accepted factor is retained"
+        );
         Ok(())
     }
 
@@ -1792,7 +1808,7 @@ mod tests {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         encoder.copy_buffer_to_buffer(source, offset, &staging, 0, size);
-        gpu.queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
         Ok(
             PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
                 bytemuck::try_cast_slice::<_, T>(bytes)
@@ -1814,7 +1830,7 @@ mod tests {
         });
         let pattern: [u8; 32] = std::array::from_fn(|i| u8::try_from(i).unwrap_or_default());
         queue.upload_buffer(&staging, 0, &pattern);
-        queue.submit([]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [])?;
 
         let mut mapping = PendingMap::begin(&staging, 8..20)?;
         device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -1836,7 +1852,7 @@ mod tests {
         let cancelled = PendingMap::begin(&staging, 0..32)?;
         drop(cancelled);
         queue.upload_buffer(&staging, 0, &[73; 32]);
-        queue.submit([]);
+        let _ = yarugc_engine::upload::submit_commands(&queue, [])?;
         let recovered = PendingMap::begin(&staging, 0..32)?.wait(&device, <[u8]>::to_vec)?;
         assert_eq!(
             recovered,
@@ -1941,7 +1957,7 @@ mod tests {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         mesh.encode_commands(&mut encoder);
         encoder.copy_buffer_to_buffer(mesh.commands(), 0, &staging, 0, size);
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
         Ok(PendingMap::begin(&staging, 0..size)?.wait(device, |bytes| {
             bytemuck::cast_slice::<u8, [u32; 5]>(bytes).to_vec()
         })?)

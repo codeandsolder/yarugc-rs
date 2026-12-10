@@ -52,7 +52,7 @@ fn readback(
     for (index, lease) in leases.iter().enumerate() {
         lease.copy_to(&mut encoder, &output, u64::try_from(index * SLOT_BYTES)?)?;
     }
-    queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(queue, [encoder.finish()])?;
     Ok(PendingMap::begin(&output, 0..output.size())?.wait(device, <[u8]>::to_vec)?)
 }
 

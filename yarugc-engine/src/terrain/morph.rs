@@ -168,7 +168,7 @@ impl MorphedSurface {
     ///
     /// # Errors
     /// Rejects inconsistent geometry, nonfinite attributes, invalid factors
-    /// and device storage or dispatch limits.
+    /// and device storage or dispatch limits, or rejected initial submission.
     pub fn new(
         gpu: GpuContext<'_>,
         kernel: &MorphKernel,
@@ -243,7 +243,7 @@ impl MorphedSurface {
     /// Submit a new display factor, returning false for an identical GPU factor.
     ///
     /// # Errors
-    /// Rejects a nonfinite or out-of-range factor without changing the owner.
+    /// Rejects an invalid factor or failed GPU submission without publishing the factor.
     pub fn set_morph(&mut self, gpu: GpuContext<'_>, morph: f64) -> Result<bool> {
         let value = factor(morph)?;
         if self.last_morph == Some(value.to_bits()) {
@@ -265,7 +265,7 @@ impl MorphedSurface {
             &self.morph_bind,
             self.layout.groups,
         );
-        gpu.queue.submit([encoder.finish()]);
+        let _ = yarugc_upload::submit_commands(gpu.queue, [encoder.finish()])?;
         self.last_morph = Some(value.to_bits());
         Ok(true)
     }

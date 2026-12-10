@@ -42,7 +42,7 @@ pub(super) fn capture(
         }
     }
     let resolved = frame.resolve(gpu.queue, &mut encoder)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     resolved.publish_after_submit();
     Ok(())
 }
@@ -59,7 +59,7 @@ pub(super) fn readback(gpu: GpuContext<'_>, ring: &GpuTraceRing) -> Result<Vec<G
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.copy_buffer_to_buffer(ring.buffer(), 0, &output, 0, size);
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     Ok(
         PendingMap::begin(&output, 0..size)?.wait(gpu.device, |bytes| {
             let (records, remainder) = bytes.as_chunks::<{ size_of::<GpuInterval>() }>();
@@ -101,7 +101,7 @@ fn exercise(gpu: GpuContext<'_>) -> Result<()> {
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let empty = ring.begin_frame(5)?.resolve(gpu.queue, &mut encoder)?;
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     empty.publish_after_submit();
     assert_eq!(
         ring.frames()

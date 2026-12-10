@@ -669,7 +669,7 @@ impl InspectionRenderer {
     /// extra CPU geometry or full-frame ID attachment is needed.
     ///
     /// # Errors
-    /// Invalid camera or pick window, or failed staging map setup.
+    /// Invalid camera or pick window, rejected submission, or failed staging map setup.
     pub fn request_pick(
         &self,
         device: &wgpu::Device,
@@ -714,7 +714,7 @@ impl InspectionRenderer {
                 depth_or_array_layers: 1,
             },
         );
-        queue.submit([encoder.finish()]);
+        let _ = yarugc_upload::submit_commands(queue, [encoder.finish()])?;
         Ok(PendingPick(PendingMap::begin(&staging, 0..4)?))
     }
 

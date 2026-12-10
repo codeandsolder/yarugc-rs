@@ -192,7 +192,8 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
     overlay
         .draw(&adapter, &device, &queue, &mut encoder, target.view())
         .unwrap();
-    queue.submit([encoder.finish()]);
+    let _ = yarugc::upload::submit_commands(&queue, [encoder.finish()])
+        .map_err(|error| error.to_string())?;
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 
     overlay_pointer(&mut overlay, "SSAA", origin, scale)?;

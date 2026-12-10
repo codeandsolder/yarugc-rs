@@ -132,7 +132,7 @@ fn verify_cpu(gpu: GpuContext<'_>, capture: &TraceCapture, frame_id: u64) -> Res
         0,
         size,
     );
-    gpu.queue.submit([encoder.finish()]);
+    let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     let found = PendingMap::begin(&staging, 0..size)?.wait(gpu.device, |bytes| {
         bytes
             .as_chunks::<{ size_of::<Interval>() }>()
@@ -432,7 +432,7 @@ fn verify_inspection(
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             OverlayMode::Inspection,
         )?;
-        let submission = gpu.queue.submit([encoder.finish()]);
+        let submission = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
         panel.after_submit()?;
         gpu.device.poll(wgpu::PollType::Wait {
             submission_index: Some(
