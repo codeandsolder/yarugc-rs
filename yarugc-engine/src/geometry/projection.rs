@@ -33,6 +33,29 @@ pub struct ScreenRay {
     pub direction: [f64; 3],
 }
 
+impl ScreenRay {
+    /// Intersect a world-space plane without narrowing its position to GPU precision.
+    /// Returns no point for parallel rays or intersections behind the near plane.
+    #[must_use = "Use the intersection as the cursor's world-space position."]
+    pub fn intersect_plane(self, point: [f64; 3], normal: [f64; 3]) -> Option<[f64; 3]> {
+        let origin = Vector3::from(self.origin);
+        let direction = Vector3::from(self.direction);
+        let normal = Vector3::from(normal).try_normalize(0.0)?;
+        let denominator = direction.dot(&normal);
+        if !denominator.is_finite() || denominator.abs() <= 1e-12 {
+            return None;
+        }
+        let distance = (Vector3::from(point) - origin).dot(&normal) / denominator;
+        if !distance.is_finite() || distance < 0.0 {
+            return None;
+        }
+        let hit = origin + distance * direction;
+        hit.iter()
+            .all(|value| value.is_finite())
+            .then_some(hit.into())
+    }
+}
+
 /// One validated projection and its inverse, shared by overlays and picking.
 #[derive(Clone, Debug)]
 pub struct ScreenProjection {
@@ -167,6 +190,21 @@ mod tests {
         assert!((sample - Vector3::new(0.5, 0.5, 0.25)).norm() < 1e-10);
         assert!(projection.ray([20.0, 450.0], DepthOrder::Forward).is_none());
         Ok(())
+    }
+
+    #[test]
+    fn drag_plane_intersection_rejects_parallel_and_behind_rays() {
+        let ray = ScreenRay {
+            origin: [1.0, 2.0, 3.0],
+            direction: [0.0, 0.0, -1.0],
+        };
+        let hit = ray.intersect_plane([0.0; 3], [0.0, 0.0, 2.0]);
+        assert_eq!(hit, Some([1.0, 2.0, 0.0]));
+        assert!(ray.intersect_plane([0.0; 3], [0.0, 1.0, 0.0]).is_none());
+        assert!(
+            ray.intersect_plane([0.0, 0.0, 4.0], [0.0, 0.0, 1.0])
+                .is_none()
+        );
     }
 
     #[test]
