@@ -133,6 +133,24 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
     assert_eq!(key.location, Location::Right);
     assert!(key.modifiers.contains(Modifiers::SHIFT));
     assert!(key.repeat && key.is_composing);
+
+    // Releasing a drag away from its press must not extend a click series.
+    assert!(matches!(pointer(14), PointerEvent::Up(_)));
+    let PointerEvent::Down(after_drag) = pointer(15) else {
+        panic!("click after drag");
+    };
+    assert_eq!(after_drag.state.count, 1);
+    // A hidden canvas still owes the captured contact a cancellation.
+    canvas.set_width(0);
+    let PointerEvent::Cancel(hidden_release) = pointer(16) else {
+        panic!("hidden canvas release");
+    };
+    assert_eq!(hidden_release, after_drag.pointer);
+    canvas.set_width(300);
+    let PointerEvent::Down(after_cancel) = pointer(17) else {
+        panic!("click after cancellation");
+    };
+    assert_eq!(after_cancel.state.count, 1);
 }
 
 #[cfg(target_arch = "wasm32")]
