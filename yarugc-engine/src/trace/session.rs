@@ -489,13 +489,14 @@ impl TraceCapture {
     /// A paused capture still submits the application's commands.
     ///
     /// # Errors
-    /// A frame is inconsistent or an encoder region is left open.
+    /// A frame is inconsistent, an encoder region is left open, or submission fails.
     pub fn submit_frame(
         &self,
         recording: Recording,
     ) -> Result<(Option<wgpu::SubmissionIndex>, Option<FrameBoundary>)> {
         let mut state = self.0.state.borrow_mut();
         if !state.needs_boundary() {
+            drop(state);
             return Ok((recording.submit(&self.0.queue)?, None));
         }
         let gpu = GpuContext {
@@ -503,6 +504,7 @@ impl TraceCapture {
             queue: &self.0.queue,
         };
         let (submission, boundary) = state.submit_frame(gpu, recording)?;
+        drop(state);
         // Drive asynchronous ownership return, never wait for completion.
         gpu.device.poll(wgpu::PollType::Poll)?;
         Ok((submission, Some(boundary)))
