@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Shared inspection camera controls for native and browser input streams.
+//!
 //! Surface hosts translate platform events and own capture and presentation;
 //! they do not implement orbit, pan, zoom, click recognition or LOD projection.
 
@@ -111,11 +112,12 @@ impl Drag {
             }
         } else {
             let Some(yaw) = normalized_yaw(
-                f64::from(camera.yaw) + delta[0] / self.scale * ORBIT_RADIANS_PER_PIXEL,
+                (delta[0] / self.scale).mul_add(ORBIT_RADIANS_PER_PIXEL, f64::from(camera.yaw)),
             ) else {
                 return NavigationEffect::None;
             };
-            let pitch = (f64::from(camera.pitch) + delta[1] / self.scale * ORBIT_RADIANS_PER_PIXEL)
+            let pitch = (delta[1] / self.scale)
+                .mul_add(ORBIT_RADIANS_PER_PIXEL, f64::from(camera.pitch))
                 .clamp(-MAX_PITCH, MAX_PITCH)
                 .to_f32()
                 .unwrap_or(camera.pitch);
@@ -148,6 +150,7 @@ pub struct InspectionNavigation {
 
 impl InspectionNavigation {
     /// Start with all slots displayed and the fitted orbit camera.
+    #[must_use = "Retain the navigation state for the inspection host."]
     pub fn new(slots: NonZeroU32) -> Self {
         Self {
             camera: Camera::default(),
