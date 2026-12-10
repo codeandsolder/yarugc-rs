@@ -222,7 +222,7 @@ fn overlay_press(
             buttons: if pressed {
                 PointerButton::Primary.into()
             } else {
-                Default::default()
+                yarugc_ui_core::core::pointer::PointerButtons::new()
             },
             pressure: if pressed { 0.5 } else { 0.0 },
             count: 1,
@@ -243,10 +243,7 @@ fn overlay_press(
 fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String> {
     use yarugc::{AlphaMode, Compositor, settings::SettingsOverlay};
     use yarugc_imaging::texture_render::Backend;
-    use yarugc_ui_core::core::{
-        PointerEvent, PointerId, PointerInfo, PointerType,
-        keyboard::{Code, KeyState, KeyboardEvent},
-    };
+    use yarugc_ui_core::core::{PointerId, PointerInfo, PointerType};
 
     let instance = wgpu::Instance::default();
     let adapter =
@@ -284,49 +281,72 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
         persistent_device_id: None,
         pointer_type: PointerType::Touch,
     };
+    exercise_overlay_graphics(&mut overlay, finger, origin, scale)?;
+    exercise_overlay_keyboard(&mut overlay, finger, origin, scale)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn exercise_overlay_graphics(
+    overlay: &mut yarugc::settings::SettingsOverlay,
+    finger: yarugc_ui_core::core::PointerInfo,
+    origin: [f64; 2],
+    scale: f64,
+) -> Result<(), String> {
+    use yarugc_ui_core::core::{PointerEvent, PointerId, PointerInfo};
     let other = PointerInfo {
         pointer_id: PointerId::new(10),
         ..finger
     };
-    let mut position = overlay_position(&mut overlay, "SSAA", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
+    let mut position = overlay_position(overlay, "SSAA", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
     // An unrelated contact cannot cancel the captured interaction.
     overlay.pointer_event(PointerEvent::Cancel(other));
     assert!(overlay.window().window().root().captures_pointer(&finger));
     overlay.cancel_pointers();
-    overlay_press(&mut overlay, finger, position, false);
+    overlay_press(overlay, finger, position, false);
     assert_eq!(
         overlay.window().editor().draft().graphics.reconstruction,
         Reconstruction::Native
     );
     assert!(overlay.window().window().root().window_focused());
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
     assert_eq!(
         overlay.window().editor().draft().graphics.reconstruction,
         Reconstruction::Supersample
     );
-    position = overlay_position(&mut overlay, "Apply", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
+    position = overlay_position(overlay, "Apply", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
     overlay.apply_pending(|_| Ok(()));
     assert!(!overlay.window().editor().dirty());
 
-    position = overlay_position(&mut overlay, "Key bindings", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
-    position = overlay_position(&mut overlay, "Unbound", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn exercise_overlay_keyboard(
+    overlay: &mut yarugc::settings::SettingsOverlay,
+    finger: yarugc_ui_core::core::PointerInfo,
+    origin: [f64; 2],
+    scale: f64,
+) -> Result<(), String> {
+    use yarugc_ui_core::core::keyboard::{Code, KeyState, KeyboardEvent};
+    let mut position = overlay_position(overlay, "Key bindings", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
+    position = overlay_position(overlay, "Unbound", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
     assert!(overlay.window().editor().capturing());
     overlay.host_focus(false);
     assert!(!overlay.window().editor().capturing());
     assert!(!overlay.window().window().root().window_focused());
     overlay.host_focus(true);
     assert!(overlay.window().window().root().window_focused());
-    position = overlay_position(&mut overlay, "Unbound", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
+    position = overlay_position(overlay, "Unbound", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
     assert!(overlay.window().editor().capturing());
     for state in [KeyState::Down, KeyState::Up] {
         overlay.keyboard(KeyboardEvent {
@@ -337,9 +357,9 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
     }
     assert!(overlay.is_open());
     assert!(!overlay.window().editor().capturing());
-    position = overlay_position(&mut overlay, "Unbound", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
+    position = overlay_position(overlay, "Unbound", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
     assert!(overlay.window().editor().capturing());
     for state in [KeyState::Down, KeyState::Up] {
         overlay.keyboard(KeyboardEvent {
@@ -373,13 +393,13 @@ fn modal_overlay_routes_fractional_dpi_and_restores_focus() -> Result<(), String
     assert!(!overlay.window().window().root().window_focused());
     // Closed modal cannot receive pointer actions, even when the host still
     // forwards events; reopening preserves the draft but not held contacts.
-    overlay_press(&mut overlay, finger, position, true);
+    overlay_press(overlay, finger, position, true);
     overlay.set_open(true);
-    overlay_press(&mut overlay, finger, position, false);
+    overlay_press(overlay, finger, position, false);
     assert!(overlay.is_open());
-    position = overlay_position(&mut overlay, "Close", origin, scale)?;
-    overlay_press(&mut overlay, finger, position, true);
-    overlay_press(&mut overlay, finger, position, false);
+    position = overlay_position(overlay, "Close", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
     overlay.apply_pending(|_| Ok(()));
     assert!(!overlay.is_open());
     Ok(())

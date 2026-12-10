@@ -32,12 +32,8 @@ pub fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) -> wasm_bindgen_futures:
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::js_sys::Array) {
     use web_sys::wasm_bindgen::JsCast;
-    use yarugc::ui::core::{
-        PointerButton, PointerEvent, PointerId, PointerType, ScrollDelta,
-        keyboard::{Code, KeyState, Location, Modifiers},
-    };
-    use yarugc::ui::dpi::{PhysicalPosition, PhysicalSize};
-    use yarugc::web_input::{self, BrowserInput};
+    use yarugc::ui::core::PointerEvent;
+    use yarugc::web_input::BrowserInput;
 
     let mut input = BrowserInput::default();
     let mut pointer = |index| {
@@ -49,6 +45,35 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
             .pointer(&canvas, &event)
             .expect("translated pointer event")
     };
+    exercise_contacts(&mut pointer);
+    let mouse = exercise_chords(&mut pointer);
+    exercise_wheel_and_key(&canvas, &events, mouse);
+
+    // Releasing a drag away from its press must not extend a click series.
+    assert!(matches!(pointer(14), PointerEvent::Up(_)));
+    let PointerEvent::Down(after_drag) = pointer(15) else {
+        panic!("click after drag");
+    };
+    assert_eq!(after_drag.state.count, 1);
+    // A hidden canvas still owes the captured contact a cancellation.
+    canvas.set_width(0);
+    let PointerEvent::Cancel(hidden_release) = pointer(16) else {
+        panic!("hidden canvas release");
+    };
+    assert_eq!(hidden_release, after_drag.pointer);
+    canvas.set_width(300);
+    let PointerEvent::Down(after_cancel) = pointer(17) else {
+        panic!("click after cancellation");
+    };
+    assert_eq!(after_cancel.state.count, 1);
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+fn exercise_contacts(pointer: &mut impl FnMut(u32) -> yarugc::ui::core::PointerEvent) {
+    use yarugc::ui::core::{
+        PointerButton, PointerEvent, PointerId, PointerType, keyboard::Modifiers,
+    };
+    use yarugc::ui::dpi::{PhysicalPosition, PhysicalSize};
     let PointerEvent::Down(pen) = pointer(0) else {
         panic!("pen down")
     };
@@ -58,7 +83,7 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
     assert_eq!(pen.state.contact_geometry, PhysicalSize::new(4.5, 10.0));
     assert_eq!(pen.button, Some(PointerButton::Primary));
     assert!(pen.state.buttons.contains(PointerButton::Primary));
-    assert_eq!(pen.state.pressure, 0.75);
+    assert_eq!(pen.state.pressure.to_bits(), 0.75_f32.to_bits());
     assert!(pen.state.modifiers.contains(Modifiers::SHIFT));
     assert_eq!(pen.state.count, 1);
     let PointerEvent::Down(touch) = pointer(1) else {
@@ -80,7 +105,13 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
     };
     assert_eq!(released.pointer, pen.pointer);
     assert!(released.state.buttons.is_empty());
+}
 
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+fn exercise_chords(
+    pointer: &mut impl FnMut(u32) -> yarugc::ui::core::PointerEvent,
+) -> yarugc::ui::core::PointerInfo {
+    use yarugc::ui::core::{PointerButton, PointerEvent, PointerId};
     let PointerEvent::Down(mouse) = pointer(5) else {
         panic!("mouse down")
     };
@@ -104,6 +135,22 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
     };
     assert_eq!(second_click.state.count, 2);
 
+    mouse.pointer
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+fn exercise_wheel_and_key(
+    canvas: &web_sys::HtmlCanvasElement,
+    events: &web_sys::js_sys::Array,
+    mouse: yarugc::ui::core::PointerInfo,
+) {
+    use web_sys::wasm_bindgen::JsCast;
+    use yarugc::ui::core::{
+        PointerEvent, ScrollDelta,
+        keyboard::{Code, KeyState, Location, Modifiers},
+    };
+    use yarugc::ui::dpi::PhysicalPosition;
+    use yarugc::web_input::{self, BrowserInput};
     for (index, expected) in [
         (
             10,
@@ -116,12 +163,12 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
             .get(index)
             .dyn_into::<web_sys::WheelEvent>()
             .expect("test wheel");
-        let Some(PointerEvent::Scroll(scroll)) = BrowserInput::wheel(&canvas, &event) else {
+        let Some(PointerEvent::Scroll(scroll)) = BrowserInput::wheel(canvas, &event) else {
             panic!("wheel event did not translate");
         };
         assert_eq!(scroll.delta, expected);
-        assert_eq!(scroll.pointer, mouse.pointer);
-        assert_eq!(scroll.state.position, pen.state.position);
+        assert_eq!(scroll.pointer, mouse);
+        assert_eq!(scroll.state.position, PhysicalPosition::new(29.625, 41.0));
     }
     let key = events
         .get(13)
@@ -133,24 +180,6 @@ pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::j
     assert_eq!(key.location, Location::Right);
     assert!(key.modifiers.contains(Modifiers::SHIFT));
     assert!(key.repeat && key.is_composing);
-
-    // Releasing a drag away from its press must not extend a click series.
-    assert!(matches!(pointer(14), PointerEvent::Up(_)));
-    let PointerEvent::Down(after_drag) = pointer(15) else {
-        panic!("click after drag");
-    };
-    assert_eq!(after_drag.state.count, 1);
-    // A hidden canvas still owes the captured contact a cancellation.
-    canvas.set_width(0);
-    let PointerEvent::Cancel(hidden_release) = pointer(16) else {
-        panic!("hidden canvas release");
-    };
-    assert_eq!(hidden_release, after_drag.pointer);
-    canvas.set_width(300);
-    let PointerEvent::Down(after_cancel) = pointer(17) else {
-        panic!("click after cancellation");
-    };
-    assert_eq!(after_cancel.state.count, 1);
 }
 
 #[cfg(target_arch = "wasm32")]

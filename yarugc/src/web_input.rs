@@ -3,7 +3,7 @@
 
 //! DOM event translation for host-owned canvases using the same input types as
 //! native windows. The host still owns listeners, pointer capture, focus and
-//! preventDefault policy.
+//! `preventDefault` policy.
 
 use num_traits::ToPrimitive;
 use web_sys::js_sys::{Array, Function, Reflect};
