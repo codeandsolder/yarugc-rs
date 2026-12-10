@@ -1201,7 +1201,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1649,6 +1649,7 @@ checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 [[package]]
 name = "glifo"
 version = "0.6.0"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -1691,6 +1692,7 @@ dependencies = [
 [[package]]
 name = "glyphon"
 version = "0.12.0"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -2120,6 +2122,7 @@ checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 [[package]]
 name = "imaging"
 version = "0.0.2"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "kurbo",
  "peniko",
@@ -2128,6 +2131,7 @@ dependencies = [
 [[package]]
 name = "imaging_skia"
 version = "0.0.2"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "ash",
  "imaging",
@@ -2143,6 +2147,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello"
 version = "0.0.3"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "imaging",
  "imaging_wgpu",
@@ -2154,6 +2159,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello_cpu"
 version = "0.0.3"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "glifo",
  "imaging",
@@ -2166,6 +2172,7 @@ dependencies = [
 [[package]]
 name = "imaging_vello_hybrid"
 version = "0.0.3"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "glifo",
  "imaging",
@@ -2181,6 +2188,7 @@ dependencies = [
 [[package]]
 name = "imaging_wgpu"
 version = "0.0.3"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "imaging",
  "wgpu",
@@ -2884,7 +2892,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3570,7 +3578,7 @@ dependencies = [
 [[package]]
 name = "png"
 version = "0.18.1"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fksp-image-codecs#a159bab49cc6fa31e453f2ec862beb83f6d9c777"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fksp-image-codecs#ea27a0fd2f7d26ba77a4812fe2712de959dc9568"
 dependencies = [
  "bitflags 2.11.0",
  "crc32fast",
@@ -4048,7 +4056,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4104,7 +4112,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4367,6 +4375,7 @@ checksum = "b2aa850e253778c88a04c3d7323b043aeda9d3e30d5971937c1855769763678e"
 [[package]]
 name = "skia-bindings"
 version = "0.158.0"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fksp-image-codecs#ea27a0fd2f7d26ba77a4812fe2712de959dc9568"
 dependencies = [
  "bindgen",
  "cc",
@@ -4467,9 +4476,9 @@ dependencies = [
 
 [[package]]
 name = "sluggrs_skylines"
-version = "0.3.7"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d03471b02e8eaeaf0bd33dee49efebe7473ffd0cc1627b300512b66586cbf0b8"
+checksum = "e589cc0659ce82771cdebfb68f1d057e1402893a282907b880a7e02893f0a8bc"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -4546,7 +4555,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4707,7 +4716,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4716,7 +4725,7 @@ version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8c27177b12a6399ffc08b98f76f7c9a1f4fe9fc967c784c5a071fa8d93cf7e1"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5170,7 +5179,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5269,7 +5278,7 @@ dependencies = [
 [[package]]
 name = "usvg"
 version = "0.50.0"
-source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fksp-image-codecs#a159bab49cc6fa31e453f2ec862beb83f6d9c777"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fksp-image-codecs#ea27a0fd2f7d26ba77a4812fe2712de959dc9568"
 dependencies = [
  "base64 0.23.1",
  "data-url",
@@ -5319,6 +5328,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 [[package]]
 name = "vello"
 version = "0.12.1"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "bytemuck",
  "futures-intrusive",
@@ -5354,6 +5364,7 @@ dependencies = [
 [[package]]
 name = "vello_cpu"
 version = "0.5.0"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "bytemuck",
  "fearless_simd",
@@ -5381,6 +5392,7 @@ dependencies = [
 [[package]]
 name = "vello_gpu"
 version = "0.5.0"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "bytemuck",
  "glifo",
@@ -5867,6 +5879,7 @@ dependencies = [
 [[package]]
 name = "wgpu-font-renderer"
 version = "1.1.0"
+source = "git+https://github.com/codeandsolder/cargo-patches.git?branch=generated%2Fimaging-glyph-atlas#ebb0e080344daad14b2392e2d12a0a500eae0195"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -6014,7 +6027,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

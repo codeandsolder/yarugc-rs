@@ -324,6 +324,7 @@ impl TraceCapture {
         state.omitted_gpu = 0;
         state.generation = state.generation.wrapping_add(1);
         state.revision = state.revision.wrapping_add(1);
+        drop(state);
         Ok(())
     }
 
@@ -361,6 +362,7 @@ impl TraceCapture {
         }
         state.recorder.set_recording(active);
         state.revision = state.revision.wrapping_add(1);
+        drop(state);
         Ok(())
     }
 

@@ -15,7 +15,7 @@ wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles"] }
 bytemuck = "1.25.0"
 pollster = "1.0"
 glyphon = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
-sluggrs_skylines = "=0.3.7"
+sluggrs_skylines = "=0.3.6"
 vello = "=0.12.1"
 wgpu-font-renderer = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 
