@@ -301,25 +301,36 @@ fn exercise_overlay_graphics(
     overlay_press(overlay, finger, position, true);
     // An unrelated contact cannot cancel the captured interaction.
     overlay.pointer_event(PointerEvent::Cancel(other));
-    assert!(overlay.window().window().root().captures_pointer(&finger));
+    assert!(
+        overlay.window().window().root().captures_pointer(&finger),
+        "unrelated cancel preserves the captured contact"
+    );
     overlay.cancel_pointers();
     overlay_press(overlay, finger, position, false);
     assert_eq!(
         overlay.window().editor().draft().graphics.reconstruction,
-        Reconstruction::Native
+        Reconstruction::Native,
+        "cancelled press cannot change reconstruction"
     );
-    assert!(overlay.window().window().root().window_focused());
+    assert!(
+        overlay.window().window().root().window_focused(),
+        "pointer cancellation preserves modal focus"
+    );
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
     assert_eq!(
         overlay.window().editor().draft().graphics.reconstruction,
-        Reconstruction::Supersample
+        Reconstruction::Supersample,
+        "completed contact selects supersampling"
     );
     position = overlay_position(overlay, "Apply", origin, scale)?;
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
     overlay.apply_pending(|_| Ok(()));
-    assert!(!overlay.window().editor().dirty());
+    assert!(
+        !overlay.window().editor().dirty(),
+        "apply clears dirty draft"
+    );
 
     Ok(())
 }
@@ -338,16 +349,31 @@ fn exercise_overlay_keyboard(
     position = overlay_position(overlay, "Unbound", origin, scale)?;
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
-    assert!(overlay.window().editor().capturing());
+    assert!(
+        overlay.window().editor().capturing(),
+        "unbound row enters shortcut capture"
+    );
     overlay.host_focus(false);
-    assert!(!overlay.window().editor().capturing());
-    assert!(!overlay.window().window().root().window_focused());
+    assert!(
+        !overlay.window().editor().capturing(),
+        "focus loss cancels shortcut capture"
+    );
+    assert!(
+        !overlay.window().window().root().window_focused(),
+        "focus loss unfocuses retained root"
+    );
     overlay.host_focus(true);
-    assert!(overlay.window().window().root().window_focused());
+    assert!(
+        overlay.window().window().root().window_focused(),
+        "host focus restores modal root"
+    );
     position = overlay_position(overlay, "Unbound", origin, scale)?;
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
-    assert!(overlay.window().editor().capturing());
+    assert!(
+        overlay.window().editor().capturing(),
+        "capture can restart after focus loss"
+    );
     for state in [KeyState::Down, KeyState::Up] {
         overlay.keyboard(KeyboardEvent {
             code: Code::Escape,
@@ -355,12 +381,21 @@ fn exercise_overlay_keyboard(
             ..KeyboardEvent::default()
         });
     }
-    assert!(overlay.is_open());
-    assert!(!overlay.window().editor().capturing());
+    assert!(
+        overlay.is_open(),
+        "escape cancels capture rather than closing modal"
+    );
+    assert!(
+        !overlay.window().editor().capturing(),
+        "escape ends shortcut capture"
+    );
     position = overlay_position(overlay, "Unbound", origin, scale)?;
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
-    assert!(overlay.window().editor().capturing());
+    assert!(
+        overlay.window().editor().capturing(),
+        "capture restarts after escape"
+    );
     for state in [KeyState::Down, KeyState::Up] {
         overlay.keyboard(KeyboardEvent {
             code: Code::KeyX,
@@ -371,9 +406,9 @@ fn exercise_overlay_keyboard(
     assert_eq!(
         overlay.window().editor().draft().bindings[0]
             .shortcut
-            .unwrap()
-            .code(),
-        Code::KeyX
+            .map(|shortcut| shortcut.code()),
+        Some(Code::KeyX),
+        "completed capture binds physical X key"
     );
     overlay.keyboard(KeyboardEvent {
         code: Code::Escape,
@@ -381,26 +416,32 @@ fn exercise_overlay_keyboard(
         repeat: true,
         ..KeyboardEvent::default()
     });
-    assert!(overlay.is_open());
+    assert!(overlay.is_open(), "repeated escape cannot close modal");
     overlay.keyboard(KeyboardEvent {
         code: Code::Escape,
         state: KeyState::Down,
         ..KeyboardEvent::default()
     });
-    assert!(!overlay.is_open());
-    assert!(!overlay.window().window().root().window_focused());
+    assert!(!overlay.is_open(), "fresh escape closes modal");
+    assert!(
+        !overlay.window().window().root().window_focused(),
+        "closing modal clears root focus"
+    );
     overlay.host_focus(true);
-    assert!(!overlay.window().window().root().window_focused());
+    assert!(
+        !overlay.window().window().root().window_focused(),
+        "host focus cannot focus a closed modal"
+    );
     // Closed modal cannot receive pointer actions, even when the host still
     // forwards events; reopening preserves the draft but not held contacts.
     overlay_press(overlay, finger, position, true);
     overlay.set_open(true);
     overlay_press(overlay, finger, position, false);
-    assert!(overlay.is_open());
+    assert!(overlay.is_open(), "closed modal ignores held contact");
     position = overlay_position(overlay, "Close", origin, scale)?;
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
     overlay.apply_pending(|_| Ok(()));
-    assert!(!overlay.is_open());
+    assert!(!overlay.is_open(), "close button closes modal");
     Ok(())
 }

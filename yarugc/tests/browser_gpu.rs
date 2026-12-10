@@ -28,114 +28,214 @@ pub fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) -> wasm_bindgen_futures:
 
 /// Verify real browser event conversion using DOM events created by the test
 /// page and a canvas whose CSS size differs from its physical framebuffer.
+///
+/// # Errors
+/// An event is missing or does not translate to the expected event kind.
+/// # Panics
+/// A browser event violates the shared input contract.
 #[cfg(all(target_arch = "wasm32", feature = "web-input"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn exercise_dom_input(canvas: web_sys::HtmlCanvasElement, events: web_sys::js_sys::Array) {
+pub fn exercise_dom_input(
+    canvas: &web_sys::HtmlCanvasElement,
+    events: &web_sys::js_sys::Array,
+) -> Result<(), wasm_bindgen::JsValue> {
     use web_sys::wasm_bindgen::JsCast;
     use yarugc::ui::core::PointerEvent;
     use yarugc::web_input::BrowserInput;
 
     let mut input = BrowserInput::default();
     let mut pointer = |index| {
-        let event = events
-            .get(index)
-            .dyn_into::<web_sys::PointerEvent>()
-            .expect("test pointer event");
+        let event = events.get(index).dyn_into::<web_sys::PointerEvent>()?;
         input
-            .pointer(&canvas, &event)
-            .expect("translated pointer event")
+            .pointer(canvas, &event)
+            .ok_or_else(|| wasm_bindgen::JsValue::from_str("missing translated pointer event"))
     };
-    exercise_contacts(&mut pointer);
-    let mouse = exercise_chords(&mut pointer);
-    exercise_wheel_and_key(&canvas, &events, mouse);
+    exercise_contacts(&mut pointer)?;
+    let mouse = exercise_chords(&mut pointer)?;
+    exercise_wheel_and_key(canvas, events, mouse)?;
 
     // Releasing a drag away from its press must not extend a click series.
-    assert!(matches!(pointer(14), PointerEvent::Up(_)));
-    let PointerEvent::Down(after_drag) = pointer(15) else {
-        panic!("click after drag");
+    assert!(
+        matches!(pointer(14)?, PointerEvent::Up(_)),
+        "drag release must translate as an up event"
+    );
+    let PointerEvent::Down(after_drag) = pointer(15)? else {
+        return Err(wasm_bindgen::JsValue::from_str("click after drag"));
     };
-    assert_eq!(after_drag.state.count, 1);
+    assert_eq!(
+        after_drag.state.count, 1,
+        "drag release resets click series"
+    );
     // A hidden canvas still owes the captured contact a cancellation.
     canvas.set_width(0);
-    let PointerEvent::Cancel(hidden_release) = pointer(16) else {
-        panic!("hidden canvas release");
+    let PointerEvent::Cancel(hidden_release) = pointer(16)? else {
+        return Err(wasm_bindgen::JsValue::from_str("hidden canvas release"));
     };
-    assert_eq!(hidden_release, after_drag.pointer);
+    assert_eq!(
+        hidden_release, after_drag.pointer,
+        "hidden canvas cancels the original contact"
+    );
     canvas.set_width(300);
-    let PointerEvent::Down(after_cancel) = pointer(17) else {
-        panic!("click after cancellation");
+    let PointerEvent::Down(after_cancel) = pointer(17)? else {
+        return Err(wasm_bindgen::JsValue::from_str("click after cancellation"));
     };
-    assert_eq!(after_cancel.state.count, 1);
+    assert_eq!(after_cancel.state.count, 1, "cancel resets click series");
+    Ok(())
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "web-input"))]
-fn exercise_contacts(pointer: &mut impl FnMut(u32) -> yarugc::ui::core::PointerEvent) {
+fn exercise_contacts(
+    pointer: &mut impl FnMut(u32) -> Result<yarugc::ui::core::PointerEvent, wasm_bindgen::JsValue>,
+) -> Result<(), wasm_bindgen::JsValue> {
     use yarugc::ui::core::{
         PointerButton, PointerEvent, PointerId, PointerType, keyboard::Modifiers,
     };
     use yarugc::ui::dpi::{PhysicalPosition, PhysicalSize};
-    let PointerEvent::Down(pen) = pointer(0) else {
-        panic!("pen down")
+    let PointerEvent::Down(pen) = pointer(0)? else {
+        return Err(wasm_bindgen::JsValue::from_str("pen down"));
     };
-    assert_eq!(pen.pointer.pointer_type, PointerType::Pen);
-    assert_ne!(pen.pointer.pointer_id, Some(PointerId::PRIMARY));
-    assert_eq!(pen.state.position, PhysicalPosition::new(29.625, 41.0));
-    assert_eq!(pen.state.contact_geometry, PhysicalSize::new(4.5, 10.0));
-    assert_eq!(pen.button, Some(PointerButton::Primary));
-    assert!(pen.state.buttons.contains(PointerButton::Primary));
-    assert_eq!(pen.state.pressure.to_bits(), 0.75_f32.to_bits());
-    assert!(pen.state.modifiers.contains(Modifiers::SHIFT));
-    assert_eq!(pen.state.count, 1);
-    let PointerEvent::Down(touch) = pointer(1) else {
-        panic!("touch down")
+    assert_eq!(
+        pen.pointer.pointer_type,
+        PointerType::Pen,
+        "pen retains device kind"
+    );
+    assert_ne!(
+        pen.pointer.pointer_id,
+        Some(PointerId::PRIMARY),
+        "pen does not impersonate mouse"
+    );
+    assert_eq!(
+        pen.state.position,
+        PhysicalPosition::new(29.625, 41.0),
+        "pen position maps CSS pixels to framebuffer"
+    );
+    assert_eq!(
+        pen.state.contact_geometry,
+        PhysicalSize::new(4.5, 10.0),
+        "contact size uses independent framebuffer scales"
+    );
+    assert_eq!(
+        pen.button,
+        Some(PointerButton::Primary),
+        "pen tip maps to primary button"
+    );
+    assert!(
+        pen.state.buttons.contains(PointerButton::Primary),
+        "pen tip remains held"
+    );
+    assert_eq!(
+        pen.state.pressure.to_bits(),
+        0.75_f32.to_bits(),
+        "pen pressure survives conversion"
+    );
+    assert!(
+        pen.state.modifiers.contains(Modifiers::SHIFT),
+        "shift modifier survives conversion"
+    );
+    assert_eq!(pen.state.count, 1, "first pen contact starts click series");
+    let PointerEvent::Down(touch) = pointer(1)? else {
+        return Err(wasm_bindgen::JsValue::from_str("touch down"));
     };
-    assert_eq!(touch.pointer.pointer_type, PointerType::Touch);
-    assert_ne!(touch.pointer.pointer_id, pen.pointer.pointer_id);
-    let PointerEvent::Cancel(cancelled) = pointer(2) else {
-        panic!("touch cancel")
+    assert_eq!(
+        touch.pointer.pointer_type,
+        PointerType::Touch,
+        "touch retains device kind"
+    );
+    assert_ne!(
+        touch.pointer.pointer_id, pen.pointer.pointer_id,
+        "simultaneous pen and touch retain separate identities"
+    );
+    let PointerEvent::Cancel(cancelled) = pointer(2)? else {
+        return Err(wasm_bindgen::JsValue::from_str("touch cancel"));
     };
-    assert_eq!(cancelled, touch.pointer);
-    let PointerEvent::Move(moved) = pointer(3) else {
-        panic!("pen move")
+    assert_eq!(
+        cancelled, touch.pointer,
+        "cancellation targets the touch contact"
+    );
+    let PointerEvent::Move(moved) = pointer(3)? else {
+        return Err(wasm_bindgen::JsValue::from_str("pen move"));
     };
-    assert_eq!(moved.pointer, pen.pointer);
-    assert_eq!(moved.current.count, 1);
-    let PointerEvent::Up(released) = pointer(4) else {
-        panic!("pen up")
+    assert_eq!(
+        moved.pointer, pen.pointer,
+        "pen move retains contact identity"
+    );
+    assert_eq!(moved.current.count, 1, "pen move retains click count");
+    let PointerEvent::Up(released) = pointer(4)? else {
+        return Err(wasm_bindgen::JsValue::from_str("pen up"));
     };
-    assert_eq!(released.pointer, pen.pointer);
-    assert!(released.state.buttons.is_empty());
+    assert_eq!(
+        released.pointer, pen.pointer,
+        "pen release retains contact identity"
+    );
+    assert!(
+        released.state.buttons.is_empty(),
+        "pen release clears held buttons"
+    );
+    Ok(())
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "web-input"))]
 fn exercise_chords(
-    pointer: &mut impl FnMut(u32) -> yarugc::ui::core::PointerEvent,
-) -> yarugc::ui::core::PointerInfo {
+    pointer: &mut impl FnMut(u32) -> Result<yarugc::ui::core::PointerEvent, wasm_bindgen::JsValue>,
+) -> Result<yarugc::ui::core::PointerInfo, wasm_bindgen::JsValue> {
     use yarugc::ui::core::{PointerButton, PointerEvent, PointerId};
-    let PointerEvent::Down(mouse) = pointer(5) else {
-        panic!("mouse down")
+    let PointerEvent::Down(mouse) = pointer(5)? else {
+        return Err(wasm_bindgen::JsValue::from_str("mouse down"));
     };
-    assert_eq!(mouse.pointer.pointer_id, Some(PointerId::PRIMARY));
-    let PointerEvent::Down(chord) = pointer(6) else {
-        panic!("secondary chord down")
+    assert_eq!(
+        mouse.pointer.pointer_id,
+        Some(PointerId::PRIMARY),
+        "mouse uses primary identity"
+    );
+    let PointerEvent::Down(chord) = pointer(6)? else {
+        return Err(wasm_bindgen::JsValue::from_str("secondary chord down"));
     };
-    assert_eq!(chord.pointer, mouse.pointer);
-    assert_eq!(chord.button, Some(PointerButton::Secondary));
-    assert!(chord.state.buttons.contains(PointerButton::Primary));
-    assert!(chord.state.buttons.contains(PointerButton::Secondary));
-    let PointerEvent::Up(chord) = pointer(7) else {
-        panic!("secondary chord up")
+    assert_eq!(
+        chord.pointer, mouse.pointer,
+        "mouse chord retains contact identity"
+    );
+    assert_eq!(
+        chord.button,
+        Some(PointerButton::Secondary),
+        "chord reports secondary button"
+    );
+    assert!(
+        chord.state.buttons.contains(PointerButton::Primary),
+        "chord retains primary hold"
+    );
+    assert!(
+        chord.state.buttons.contains(PointerButton::Secondary),
+        "chord includes secondary hold"
+    );
+    let PointerEvent::Up(chord) = pointer(7)? else {
+        return Err(wasm_bindgen::JsValue::from_str("secondary chord up"));
     };
-    assert_eq!(chord.button, Some(PointerButton::Secondary));
-    assert!(chord.state.buttons.contains(PointerButton::Primary));
-    assert!(!chord.state.buttons.contains(PointerButton::Secondary));
-    assert!(matches!(pointer(8), PointerEvent::Up(_)));
-    let PointerEvent::Down(second_click) = pointer(9) else {
-        panic!("second click")
+    assert_eq!(
+        chord.button,
+        Some(PointerButton::Secondary),
+        "release reports secondary button"
+    );
+    assert!(
+        chord.state.buttons.contains(PointerButton::Primary),
+        "secondary release preserves primary hold"
+    );
+    assert!(
+        !chord.state.buttons.contains(PointerButton::Secondary),
+        "secondary release clears secondary hold"
+    );
+    assert!(
+        matches!(pointer(8)?, PointerEvent::Up(_)),
+        "primary release ends chord"
+    );
+    let PointerEvent::Down(second_click) = pointer(9)? else {
+        return Err(wasm_bindgen::JsValue::from_str("second click"));
     };
-    assert_eq!(second_click.state.count, 2);
+    assert_eq!(
+        second_click.state.count, 2,
+        "second mouse click advances count"
+    );
 
-    mouse.pointer
+    Ok(mouse.pointer)
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "web-input"))]
@@ -143,7 +243,7 @@ fn exercise_wheel_and_key(
     canvas: &web_sys::HtmlCanvasElement,
     events: &web_sys::js_sys::Array,
     mouse: yarugc::ui::core::PointerInfo,
-) {
+) -> Result<(), wasm_bindgen::JsValue> {
     use web_sys::wasm_bindgen::JsCast;
     use yarugc::ui::core::{
         PointerEvent, ScrollDelta,
@@ -159,27 +259,46 @@ fn exercise_wheel_and_key(
         (11, ScrollDelta::LineDelta(-3.0, 4.0)),
         (12, ScrollDelta::PageDelta(-3.0, 4.0)),
     ] {
-        let event = events
-            .get(index)
-            .dyn_into::<web_sys::WheelEvent>()
-            .expect("test wheel");
+        let event = events.get(index).dyn_into::<web_sys::WheelEvent>()?;
         let Some(PointerEvent::Scroll(scroll)) = BrowserInput::wheel(canvas, &event) else {
-            panic!("wheel event did not translate");
+            return Err(wasm_bindgen::JsValue::from_str(
+                "wheel event did not translate",
+            ));
         };
-        assert_eq!(scroll.delta, expected);
-        assert_eq!(scroll.pointer, mouse);
-        assert_eq!(scroll.state.position, PhysicalPosition::new(29.625, 41.0));
+        assert_eq!(
+            scroll.delta, expected,
+            "wheel preserves pixel, line or page units"
+        );
+        assert_eq!(scroll.pointer, mouse, "wheel uses mouse identity");
+        assert_eq!(
+            scroll.state.position,
+            PhysicalPosition::new(29.625, 41.0),
+            "wheel maps position to framebuffer"
+        );
     }
-    let key = events
-        .get(13)
-        .dyn_into::<web_sys::KeyboardEvent>()
-        .expect("test key");
-    let key = web_input::keyboard(&key).expect("translated key");
-    assert_eq!(key.code, Code::ShiftRight);
-    assert_eq!(key.state, KeyState::Down);
-    assert_eq!(key.location, Location::Right);
-    assert!(key.modifiers.contains(Modifiers::SHIFT));
-    assert!(key.repeat && key.is_composing);
+    let key = events.get(13).dyn_into::<web_sys::KeyboardEvent>()?;
+    let key = web_input::keyboard(&key)
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("missing translated key"))?;
+    assert_eq!(
+        key.code,
+        Code::ShiftRight,
+        "right shift retains physical code"
+    );
+    assert_eq!(key.state, KeyState::Down, "key down retains state");
+    assert_eq!(
+        key.location,
+        Location::Right,
+        "right shift retains location"
+    );
+    assert!(
+        key.modifiers.contains(Modifiers::SHIFT),
+        "key retains shift modifier"
+    );
+    assert!(
+        key.repeat && key.is_composing,
+        "repeat and composition survive conversion"
+    );
+    Ok(())
 }
 
 #[cfg(target_arch = "wasm32")]
