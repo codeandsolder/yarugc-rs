@@ -72,32 +72,32 @@ fn bounds_hit(node: &Node, origin: [f64; 3], direction: [f64; 3], mut far: f64) 
 
 impl Triangle {
     fn hit(self, origin: [f64; 3], direction: [f64; 3], maximum: f64, faces: Faces) -> Option<Hit> {
-        let [a, b, c] = self.vertices.map(|v| v.map(f64::from));
-        let ab = subtract(b, a);
-        let ac = subtract(c, a);
-        let p = cross(direction, ac);
-        let det = dot(ab, p);
+        let [first, second, third] = self.vertices.map(|weight_c| weight_c.map(f64::from));
+        let ab = subtract(second, first);
+        let ac = subtract(third, first);
+        let direction_cross = cross(direction, ac);
+        let det = dot(ab, direction_cross);
         if det == 0.0 || matches!(faces, Faces::Front) && det < 0.0 {
             return None;
         }
-        let offset = subtract(origin, a);
-        let u = dot(offset, p) / det;
-        if !(0.0..=1.0).contains(&u) {
+        let offset = subtract(origin, first);
+        let weight_b = dot(offset, direction_cross) / det;
+        if !(0.0..=1.0).contains(&weight_b) {
             return None;
         }
-        let q = cross(offset, ab);
-        let v = dot(direction, q) / det;
-        if !(0.0..=1.0 - u).contains(&v) {
+        let offset_cross = cross(offset, ab);
+        let weight_c = dot(direction, offset_cross) / det;
+        if !(0.0..=1.0 - weight_b).contains(&weight_c) {
             return None;
         }
-        let t = dot(ac, q) / det;
-        if !(0.0..=maximum).contains(&t) || !t.is_finite() {
+        let parameter = dot(ac, offset_cross) / det;
+        if !(0.0..=maximum).contains(&parameter) || !parameter.is_finite() {
             return None;
         }
         Some(Hit {
-            t,
+            t: parameter,
             triangle: self.ordinal,
-            barycentric: [1.0 - u - v, u, v],
+            barycentric: [1.0 - weight_b - weight_c, weight_b, weight_c],
             normal: cross(ab, ac),
         })
     }
@@ -114,7 +114,7 @@ impl MeshPicker {
             return Err(io::Error::other("invalid triangle mesh"));
         }
         let mut triangles = Vec::with_capacity(indices.len() / 3);
-        for (ordinal, triangle) in indices.chunks_exact(3).enumerate() {
+        for (ordinal, triangle) in indices.as_chunks::<3>().0.iter().enumerate() {
             let vertex = |i: u32| {
                 positions
                     .get(i as usize)
@@ -141,7 +141,7 @@ impl MeshPicker {
 
     /// Nearest intersection up to the supplied inclusive ray parameter.
     /// Origin and direction must be finite; direction must be nonzero.
-    #[must_use]
+    #[must_use = "Use the nearest hit to select geometry."]
     pub fn pick(
         &self,
         origin: [f64; 3],
@@ -150,7 +150,7 @@ impl MeshPicker {
         faces: Faces,
     ) -> Option<Hit> {
         if origin.into_iter().chain(direction).any(|x| !x.is_finite())
-            || direction == [0.0; 3]
+            || direction.iter().all(|component| *component == 0.0)
             || maximum.is_nan()
             || maximum < 0.0
         {
@@ -169,8 +169,12 @@ impl MeshPicker {
                 for triangle in &self.triangles[first..first + node.count as usize] {
                     if let Some(candidate) = triangle.hit(origin, direction, nearest, faces)
                         && hit.is_none_or(|old| {
-                            candidate.t < old.t
-                                || candidate.t == old.t && candidate.triangle < old.triangle
+                            candidate
+                                .t
+                                .partial_cmp(&old.t)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                                .then_with(|| candidate.triangle.cmp(&old.triangle))
+                                .is_lt()
                         })
                     {
                         nearest = candidate.t;
@@ -206,7 +210,9 @@ mod tests {
             .expect("hit");
         assert_eq!(hit.triangle, 19);
         assert!((hit.t - 5.5).abs() < 1e-12);
-        assert_eq!(hit.barycentric, [0.5, 0.25, 0.25]);
+        for (actual, expected) in hit.barycentric.into_iter().zip([0.5, 0.25, 0.25]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
         assert!(
             mesh.pick([0.25, 0.25, 30.], [0., 0., -2.], 5., Faces::Both)
                 .is_none()
