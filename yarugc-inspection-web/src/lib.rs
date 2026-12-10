@@ -6,6 +6,9 @@
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch = "wasm32")]
-mod reconstruction;
+mod controls;
 #[cfg(target_arch = "wasm32")]
 pub use browser::*;
+
+#[cfg(target_arch = "wasm32")]
+pub use controls::InspectionControls;

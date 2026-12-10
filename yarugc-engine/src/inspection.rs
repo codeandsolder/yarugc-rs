@@ -3,6 +3,12 @@
 
 //! Retained, selectable triangle geometry for engineering inspection viewports.
 
+mod comparison;
+pub use comparison::{
+    ComparisonLayout, ComparisonScene, ComparisonStyle, InspectionHit, PanelSelection,
+    PendingComparisonPick, PickOutcome, RecordedComparison,
+};
+
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use std::future::Future;
@@ -119,6 +125,21 @@ struct ViewUniform {
 }
 
 impl Camera {
+    /// Whether this camera defines a finite, positive-scale view.
+    #[must_use = "Reject invalid camera state before recording."]
+    pub fn is_valid(self) -> bool {
+        self.basis(1.).is_some()
+    }
+
+    /// Maximum framebuffer pixels per normalized model unit for this viewport.
+    /// Both axes use the very same f32 projection scale as the shader.
+    #[must_use = "Use this projection bound for screen-space error budgets."]
+    pub fn projected_extent(self, viewport: Viewport) -> Option<f64> {
+        let (_, _, _, [sx, sy]) = self.basis(viewport.aspect())?;
+        let [_, _, width, height] = viewport.rect();
+        Some((f64::from(sx) * f64::from(width)).max(f64::from(sy) * f64::from(height)) * 0.5)
+    }
+
     fn basis(self, aspect: f32) -> Option<(Vec3, Vec3, Vec3, [f32; 2])> {
         if !(aspect.is_finite()
             && aspect > 0.
@@ -136,8 +157,15 @@ impl Camera {
         let forward = [sy * cp, -cy * cp, -sp];
         let up = cross(forward, right);
         let fit = self.zoom * aspect.min(1.);
+        let scale = [fit / aspect, fit];
+        if !scale
+            .into_iter()
+            .all(|value| value.is_finite() && value > 0.)
+        {
+            return None;
+        }
         let [right, up, forward] = [right, up, forward].map(|v| self.orientation.inverse_vector(v));
-        Some((right, up, forward, [fit / aspect, fit]))
+        Some((right, up, forward, scale))
     }
 
     fn uniform(self, aspect: f32, color: [f32; 3], wireframe: bool) -> Option<ViewUniform> {

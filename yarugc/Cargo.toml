@@ -13,6 +13,7 @@ readme = "README.md"
 [features]
 default = []
 imaging_vello = ["yarugc_imaging/imaging_vello"]
+inspection = ["dep:num-traits", "dep:yarugc-engine"]
 web-input = ["dep:web-sys", "dep:num-traits"]
 readouts = ["dep:num-traits", "dep:skrifa", "yarugc_imaging/imaging_vello_hybrid"]
 settings = [
