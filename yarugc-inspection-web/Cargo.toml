@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 yarugc-engine = { path = "../yarugc-engine" }
 yarugc = { path = "../yarugc", features = ["settings", "readouts", "web-input"] }
 serde_json = "1"
+futures-channel = "0.3"
 wgpu = { workspace = true, features = ["webgpu"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
