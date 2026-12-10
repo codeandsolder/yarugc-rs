@@ -113,5 +113,32 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
             assert((await temporalViewport.pick(192,153))?.[1]===32,"temporal color pipeline broke ID picking");
         }finally{temporalViewport.free();}
     }finally{viewport.free();}
+    // Capture the real WebGPU devices for deterministic fault injection.
+    // The observer must deliver asynchronously even with no render scheduled.
+    const requestDevice=GPUAdapter.prototype.requestDevice;
+    let device;
+    GPUAdapter.prototype.requestDevice=async function(...args){
+        device=await requestDevice.apply(this,args);return device;
+    };
+    try{
+        for(const loss of [false,true]){
+            const faultCanvas=document.createElement("canvas");
+            faultCanvas.width=256;faultCanvas.height=256;
+            document.body.append(faultCanvas);
+            const faultViewport=await create_viewport(faultCanvas,1);
+            try{
+                const notification=faultViewport.wait_for_gpu_failure();
+                let duplicate=false;
+                try{faultViewport.wait_for_gpu_failure();}catch{duplicate=true;}
+                if(!duplicate)throw Error("GPU failure observer accepted a second subscriber");
+                if(loss)device.destroy();
+                else device.createBuffer({size:4,usage:0,label:"intentional validation error"});
+                const message=await notification;
+                if(!message.startsWith(loss?"WebGPU device lost":"Uncaptured WebGPU error")){
+                    throw Error("Unexpected GPU diagnostic: "+message);
+                }
+            }finally{faultViewport.free();faultCanvas.remove();}
+        }
+    }finally{GPUAdapter.prototype.requestDevice=requestDevice;}
 `});
 console.log("Inspection viewport: GPU ID/depth picking, stale-query cancellation, triangle group replacement and wireframe picking passed");
