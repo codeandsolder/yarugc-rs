@@ -183,6 +183,7 @@ struct ComparisonProbe<'a> {
     gpu: GpuContext<'a>,
     scene: ComparisonScene,
     target: wgpu::TextureView,
+    readback: TextureReadback,
 }
 
 impl<'a> ComparisonProbe<'a> {
@@ -199,10 +200,24 @@ impl<'a> ComparisonProbe<'a> {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
+        let readback = TextureReadback::new(
+            gpu.device,
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: 136, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: COMPARISON_EXTENT[0],
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        )?;
         let layout = ComparisonLayout::new(COMPARISON_EXTENT, 3, PanelSelection::All)?;
         let mut scene = ComparisonScene::new(
             gpu.device,
@@ -218,6 +233,7 @@ impl<'a> ComparisonProbe<'a> {
             gpu,
             scene,
             target: target.create_view(&wgpu::TextureViewDescriptor::default()),
+            readback,
         })
     }
 
@@ -235,7 +251,24 @@ impl<'a> ComparisonProbe<'a> {
             .scene
             .encode(self.gpu, &mut recording, &self.target, camera, false)?;
         let _ = recording.submit(self.gpu.queue)?;
-        Ok(frame.mark_presented(pickable)?)
+        frame.mark_presented(pickable).map_err(Into::into)
+    }
+
+    fn colors(&self) -> Result<[[u8; 4]; 3]> {
+        let mut recording = self.recording();
+        self.readback.record(recording.encoder());
+        let _ = recording.submit(self.gpu.queue)?;
+        let samples = self.readback.begin()?.wait(self.gpu.device, |rows| {
+            let row = rows.rows().next().ok_or("missing comparison row")?;
+            let pixel = |x: usize| -> std::result::Result<[u8; 4], &str> {
+                row.get(x * 4..x * 4 + 4)
+                    .ok_or("missing comparison pixel")?
+                    .try_into()
+                    .map_err(|_| "invalid comparison pixel")
+            };
+            Ok::<_, &str>([pixel(21)?, pixel(106)?, pixel(235)?])
+        })??;
+        Ok(samples)
     }
 
     fn request(&mut self, point: [f64; 2]) -> Result<PendingComparisonPick> {
@@ -302,6 +335,36 @@ fn comparison_native_partition_residency_and_selection() -> Result<()> {
     probe.expect_hit(LEFT_TRIANGLE, 0, 31)?;
     probe.expect_hit(MIDDLE_TRIANGLE, 1, 41)?;
     probe.expect_hit(RIGHT_TRIANGLE, 2, 52)?;
+    let base = probe.colors()?;
+    assert!(
+        base.iter().all(|pixel| pixel[3] == 255),
+        "each resident slot presents opaque geometry"
+    );
+    probe.scene.select(&queue, 1, &[41])?;
+    assert!(
+        !probe.present(camera, true)?,
+        "selection needs no settling in native mode"
+    );
+    let selected = probe.colors()?;
+    assert_eq!(
+        selected[0], base[0],
+        "selection does not modify first panel"
+    );
+    assert_ne!(
+        selected[1], base[1],
+        "selection is visible in the selected panel"
+    );
+    assert_eq!(selected[2], base[2], "selection does not modify last panel");
+    probe.scene.select(&queue, 1, &[])?;
+    assert!(
+        !probe.present(camera, true)?,
+        "selection removal needs no settling"
+    );
+    assert_eq!(
+        probe.colors()?,
+        base,
+        "cleared selection restores all panel colors"
+    );
     probe.expect_hit([84.99, 128.], 0, 0)?;
     probe.expect_hit([85., 128.], 1, 0)?;
     assert!(

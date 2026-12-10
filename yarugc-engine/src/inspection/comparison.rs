@@ -169,7 +169,7 @@ impl Default for ComparisonStyle {
             depth_format: wgpu::TextureFormat::Depth24Plus,
             tuning: TemporalTuning {
                 depth_relative_tolerance: 0.001,
-                ..Default::default()
+                ..TemporalTuning::default()
             },
         }
     }
