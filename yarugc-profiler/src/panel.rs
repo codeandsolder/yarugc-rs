@@ -1179,17 +1179,23 @@ impl ProfilerPanel {
         if self.view.extent.contains(&0) {
             return Ok(());
         }
-        let capture = self.capture.clone();
-        let traced = (mode == OverlayMode::Frame).then_some(&capture);
-        TraceCapture::encode_gpu(traced, "Profiler GPU preparation", encoder, |encoder| {
-            if self.uploads_open() {
-                return Ok(());
-            }
-            self.encode_trace_geometry(gpu, encoder)?;
-            self.encode_inspection(gpu, encoder)
-        })?;
+        {
+            let capture = self.capture.clone();
+            TraceCapture::encode_gpu(
+                (mode == OverlayMode::Frame).then_some(&capture),
+                "Profiler GPU preparation",
+                encoder,
+                |encoder| {
+                    if self.uploads_open() {
+                        return Ok(());
+                    }
+                    self.encode_trace_geometry(gpu, encoder)?;
+                    self.encode_inspection(gpu, encoder)
+                },
+            )?;
+        }
         if mode == OverlayMode::Frame {
-            capture.with_gpu_frame(|frame| {
+            self.capture.with_gpu_frame(|frame| {
                 let timestamp_writes = frame
                     .and_then(|frame| frame.pass_timestamps("Profiler overlay"))
                     .map(GpuPassTimestamps::render);

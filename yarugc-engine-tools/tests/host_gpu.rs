@@ -67,6 +67,7 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
     {
         let mut unused = ring.try_acquire()?.ok_or("empty ring")?;
         assert!(unused.append(&[0xff; SLOT_BYTES]), "fill discarded slot");
+        drop(unused);
     }
     let published = std::thread::scope(|scope| {
         scope

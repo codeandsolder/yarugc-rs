@@ -54,9 +54,11 @@ fn every_host_upload_path_is_counted_once() -> Result<()> {
         8,
         NonZeroUsize::MIN,
     )?;
-    let mut lease = ring.try_acquire()?.ok_or("no mapped lease")?;
-    assert!(lease.append(&[1, 2, 3, 4, 5]));
-    let lease = lease.publish().ok_or("failed publish")?;
+    let lease = {
+        let mut write = ring.try_acquire()?.ok_or("no mapped lease")?;
+        assert!(write.append(&[1, 2, 3, 4, 5]));
+        write.publish().ok_or("failed publish")?
+    };
     let output = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("test readback"),
         size: 32,

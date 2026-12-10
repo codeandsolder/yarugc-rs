@@ -90,6 +90,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
             Some(epoch),
             "viewer sees same CPU directory"
         );
+        drop(history);
         let gpu_history = viewer.gpu_history().ok_or("missing GPU history")?;
         let block = gpu_history
             .frames()
@@ -106,6 +107,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
             2 + regions,
             "two submissions and nested regions in one epoch"
         );
+        drop(gpu_history);
         assert!(
             capture.stats().allocated_bytes <= options.bytes.get() as u64,
             "physical budget"
@@ -114,6 +116,7 @@ fn host_and_overlay_share_direct_capture_epoch() -> Result<()> {
     device.poll(wgpu::PollType::wait_indefinitely())?;
     assert_eq!(capture.history().frames().len(), 3, "bounded frame count");
     verify_pause_resume(gpu, &capture, &viewer)?;
+    drop(viewer);
     verify_reconfiguration(gpu, &capture, options)
 }
 

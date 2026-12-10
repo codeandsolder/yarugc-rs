@@ -71,18 +71,21 @@ fn history(
             depth: 1,
         },
     ];
-    let mut lease = ring.try_acquire()?.ok_or("missing mapped slot")?;
-    assert!(
-        lease.append(bytemuck::cast_slice(&records)),
-        "fixed trace payload fits"
-    );
+    let lease = {
+        let mut write = ring.try_acquire()?.ok_or("missing mapped slot")?;
+        assert!(
+            write.append(bytemuck::cast_slice(&records)),
+            "fixed trace payload fits"
+        );
+        write.publish().ok_or("missing published trace")?
+    };
     let mut chunks = vec![TraceChunk {
         epoch: 0,
         lane: 0,
         max_depth: 1,
         bounds: [ORIGIN - 100, ORIGIN + 1500],
         records: 4,
-        lease: lease.publish().ok_or("missing published trace")?,
+        lease,
     }];
     let mut history = TraceHistory::new(
         gpu.device,
@@ -387,18 +390,21 @@ fn dense_history(
             per_frame + 1
         };
         let records = dense_records(epoch, count);
-        let mut lease = ring.try_acquire()?.ok_or("missing dense mapped slot")?;
-        assert!(
-            lease.append(bytemuck::cast_slice(&records)),
-            "dense payload fits"
-        );
+        let lease = {
+            let mut write = ring.try_acquire()?.ok_or("missing dense mapped slot")?;
+            assert!(
+                write.append(bytemuck::cast_slice(&records)),
+                "dense payload fits"
+            );
+            write.publish().ok_or("missing dense published trace")?
+        };
         let mut chunks = vec![TraceChunk {
             epoch: u64::from(epoch),
             lane: 0,
             max_depth: 1,
             bounds: [ORIGIN, ORIGIN + 1050],
             records: u32::try_from(records.len())?,
-            lease: lease.publish().ok_or("missing dense published trace")?,
+            lease,
         }];
         history.ingest(
             gpu.device,

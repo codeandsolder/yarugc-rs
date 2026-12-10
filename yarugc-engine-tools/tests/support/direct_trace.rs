@@ -308,6 +308,7 @@ fn exercise(device: &wgpu::Device, queue: &wgpu::Queue, placement: LeasePlacemen
         );
         assert_eq!(history.frames().len(), 2, "fixed retention");
     }
+    drop(recorder);
     let recycled = scope_id("recycled frame")?;
     let snapshot = snapshots(device, queue, &history)?;
     assert_eq!(snapshot.len(), 2, "two retained epochs of one lane");
@@ -389,6 +390,7 @@ fn exercise_batch(
             "timestamps preserve completion ordering"
         );
     }
+    drop(recorder);
     history.clear_after_submit();
     device.poll(wgpu::PollType::wait_indefinitely())?;
     Ok(())
