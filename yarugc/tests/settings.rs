@@ -450,7 +450,7 @@ fn exercise_overlay_keyboard(
 // Keep this in the settings GPU suite so CI exercises actual modal composition.
 #[cfg(all(feature = "inspection", not(target_arch = "wasm32")))]
 mod inspection_session {
-    use super::{editor, fonts, overlay_position};
+    use super::{click, editor, fonts, overlay_position};
     use std::num::NonZeroU32;
     use yarugc::{
         AlphaMode, Compositor, Surface,
@@ -527,7 +527,11 @@ mod inspection_session {
             overlay.resize(OUTPUT.extent, OUTPUT.scale);
             let origin = [137., 55.];
             let ssaa = overlay_position(&mut overlay, "SSAA", origin, OUTPUT.scale)?;
+            // Read the real retained layout in the staged state; the controls
+            // below SSAA may move when its scale options become visible.
+            click(overlay.window(), "SSAA")?;
             let apply = overlay_position(&mut overlay, "Apply", origin, OUTPUT.scale)?;
+            click(overlay.window(), "Revert")?;
             let mut session = InspectionSession::new(scene, overlay)?;
             session.set_mesh(&device, 0, &TRIANGLE, &[31], 64)?;
             let mut navigation = InspectionNavigation::new(NonZeroU32::MIN);
@@ -639,6 +643,12 @@ mod inspection_session {
     #[ignore = "requires a working wgpu adapter"]
     fn native_session_publication_modal_routing_and_settings() -> Result<()> {
         let mut probe = Probe::new()?;
+        exercise_publication(&mut probe)?;
+        exercise_modal_settings(&mut probe)?;
+        exercise_resize_and_orientation(&mut probe)
+    }
+
+    fn exercise_publication(probe: &mut Probe) -> Result<()> {
         assert_eq!(
             probe
                 .session
@@ -696,6 +706,10 @@ mod inspection_session {
             PickOutcome::Hit(InspectionHit { slot: 0, group: 31 }),
             "native session picks the rendered triangle"
         );
+        Ok(())
+    }
+
+    fn exercise_modal_settings(probe: &mut Probe) -> Result<()> {
         let pending = probe.pick(PIXEL)?.ok_or("pending geometry pick")?;
         assert!(
             probe.session.set_settings_open(&mut probe.navigation, true),
@@ -784,6 +798,40 @@ mod inspection_session {
             probe.click(PIXEL),
             NavigationEffect::Pick(PIXEL),
             "scene input resumes after presentation"
+        );
+        Ok(())
+    }
+
+    fn exercise_resize_and_orientation(probe: &mut Probe) -> Result<()> {
+        let _ = probe.pointer(PIXEL, true);
+        assert!(
+            probe.navigation.dragging(),
+            "a displayed scene captures the initial press"
+        );
+        let resized = InspectionOutput {
+            scale: 1.5,
+            ..OUTPUT
+        };
+        assert!(
+            probe
+                .session
+                .prepare(&probe.device, &mut probe.navigation, resized)?,
+            "valid scale change prepares"
+        );
+        assert!(
+            !probe.navigation.dragging(),
+            "changing DPI cancels a held scene gesture"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::None,
+            "release after a scale change cannot pick stale geometry"
+        );
+        probe.present(resized)?;
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "the new geometry accepts input only after presentation"
         );
         let pending = probe.pick(PIXEL)?.ok_or("restored geometry pick")?;
         let orientation = Orientation::from_rows([[-1., 0., 0.], [0., -1., 0.], [0., 0., 1.]])?;

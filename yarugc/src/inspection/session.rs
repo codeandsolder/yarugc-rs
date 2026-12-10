@@ -36,6 +36,8 @@ pub struct InspectionOutput {
     pub scale: f64,
 }
 
+impl Eq for InspectionOutput {}
+
 impl PartialEq for InspectionOutput {
     fn eq(&self, other: &Self) -> bool {
         self.extent == other.extent && self.scale.to_bits() == other.scale.to_bits()
@@ -78,6 +80,7 @@ impl InspectionSession {
     }
 
     /// Consume the initial snapshot and subsequently accepted updates.
+    #[must_use = "Persist accepted settings snapshots in the host."]
     pub const fn take_settings_update(&mut self) -> Option<Settings> {
         self.updated_settings.take()
     }
@@ -220,14 +223,16 @@ impl InspectionSession {
         let was_open = self.settings.is_open();
         let scene = &mut self.scene;
         let updated = &mut self.updated_settings;
+        let mut attempted = false;
         self.settings.apply_pending(|settings| {
+            attempted = true;
             scene
                 .configure(device, settings.graphics, layout)
                 .map_err(|error| error.to_string())?;
             *updated = Some(settings.clone());
             Ok(())
         });
-        if was_open != self.settings.is_open() {
+        if attempted || was_open != self.settings.is_open() {
             self.cancel_geometry(navigation);
         }
     }
