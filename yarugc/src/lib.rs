@@ -11,7 +11,7 @@
 mod action_panel;
 mod compositor;
 #[cfg(feature = "action-panel")]
-pub use action_panel::{ActionPanel, PanelContent, PanelLine};
+pub use action_panel::{ActionPanel, PanelContent, PanelLine, PanelSlider};
 mod geometry;
 mod input;
 #[cfg(feature = "readouts")]

@@ -694,6 +694,7 @@ fn retained_samples_pipeline(
 #[test]
 #[ignore = "requires a wgpu adapter"]
 fn reference_grid_resolves_lines_and_respects_scene_depth() -> TestResult {
+    const EXTENT: usize = 129;
     let instance = wgpu::Instance::default();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
@@ -738,7 +739,6 @@ fn reference_grid_resolves_lines_and_respects_scene_depth() -> TestResult {
         base_color: [1.0; 4],
         ..back
     };
-    const EXTENT: usize = 129;
     for samples in [1, 4] {
         let config = SceneConfig { samples, ..config };
         let mut scene = SceneTarget::<()>::new(
