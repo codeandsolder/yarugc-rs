@@ -487,9 +487,13 @@ impl<A: Clone> ActionPanel<A> {
 }
 
 #[cfg(test)]
+#[path = "../../yarugc_ui_testing/resources/fonts/context.rs"]
+mod font_fixture;
+
+#[cfg(test)]
 mod tests {
+    use super::font_fixture::test_font_context;
     use super::*;
-    use yarugc_ui_testing::test_font_context;
 
     #[test]
     fn header_remains_visible_and_fixed_when_body_scrolls() -> Result<()> {

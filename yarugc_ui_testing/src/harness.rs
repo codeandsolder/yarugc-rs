@@ -46,11 +46,7 @@ use yarugc_ui_core::core::{
 };
 use yarugc_ui_core::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use yarugc_ui_core::kurbo::{Affine, Point, Vec2};
-use yarugc_ui_core::parley::{
-    FontContext,
-    fontique::{FallbackKey, Script},
-};
-use yarugc_ui_core::peniko::{Blob, Color};
+use yarugc_ui_core::peniko::Color;
 use yarugc_ui_core::util::Duration;
 
 use crate::HarnessError;
@@ -333,26 +329,9 @@ impl TestHarnessParams {
     }
 }
 
-/// Roboto is our current test font.
-pub const ROBOTO: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/resources/fonts/roboto/Roboto-Regular.ttf"
-));
-
-/// Construct a deterministic font context with the bundled Roboto test font
-/// registered as the Latin-script fallback.
-#[must_use = "Pass the deterministic font context to the render root."]
-pub fn test_font_context() -> FontContext {
-    let mut context = yarugc_ui_core::app::empty_font_context();
-    let families = context
-        .collection
-        .register_fonts(Blob::new(Arc::new(ROBOTO)), None);
-    context.collection.append_fallbacks(
-        FallbackKey::new(Script::from_bytes(*b"Latn"), None),
-        families.iter().map(|(family, _)| *family),
-    );
-    context
-}
+#[path = "../resources/fonts/context.rs"]
+mod font_fixture;
+pub use font_fixture::{ROBOTO, test_font_context};
 
 impl<W: Widget> TestHarness<W> {
     // -- MARK: CREATE

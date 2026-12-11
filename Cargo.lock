@@ -6626,7 +6626,6 @@ dependencies = [
  "yarugc-upload",
  "yarugc_imaging",
  "yarugc_ui_core",
- "yarugc_ui_testing",
  "yarugc_views",
  "yarugc_widgets",
 ]
