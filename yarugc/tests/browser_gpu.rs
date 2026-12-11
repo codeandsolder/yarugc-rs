@@ -20,6 +20,10 @@ wasm_bindgen_test_configure!(run_in_browser);
 /// supplies only its generated wasm-bindgen transport and WebDriver lifecycle.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test]
+#[allow(
+    clippy::future_not_send,
+    reason = "WebGPU and DOM futures run on the browser event loop"
+)]
 async fn shared_browser_gpu_contract() -> Result<(), wasm_bindgen::JsValue> {
     use wasm_bindgen::JsCast;
     let document = web_sys::window()

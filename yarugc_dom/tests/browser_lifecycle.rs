@@ -4,6 +4,10 @@
 //! Real Chromium regression for retained DOM lifecycle and event handling.
 
 #![cfg(target_arch = "wasm32")]
+#![allow(
+    clippy::future_not_send,
+    reason = "Chromium DOM and JavaScript promises are confined to the browser event loop"
+)]
 
 use std::{
     cell::RefCell,
@@ -309,7 +313,7 @@ struct Geometry {
     rect: SvgRectElement,
 }
 
-fn length(actual: SvgAnimatedLength, expected: f32, message: &str) -> Result<(), JsValue> {
+fn length(actual: &SvgAnimatedLength, expected: f32, message: &str) -> Result<(), JsValue> {
     assert_eq!(
         actual.base_val().value()?.to_bits(),
         expected.to_bits(),
@@ -328,10 +332,10 @@ impl Geometry {
     }
 
     fn initial(&self) -> Result<(), JsValue> {
-        length(self.circle.r(), 3.0, "initial circle radius")?;
-        length(self.circle.cx(), 10.0, "initial circle center")?;
-        length(self.line.y1(), 2.0, "initial line y1")?;
-        length(self.line.x2(), 3.0, "initial line x2")?;
+        length(&self.circle.r(), 3.0, "initial circle radius")?;
+        length(&self.circle.cx(), 10.0, "initial circle center")?;
+        length(&self.line.y1(), 2.0, "initial line y1")?;
+        length(&self.line.x2(), 3.0, "initial line x2")?;
         assert_eq!(
             self.line.get_attribute("stroke-linecap").as_deref(),
             Some("round"),
@@ -342,8 +346,8 @@ impl Geometry {
             Some("round"),
             "initial join"
         );
-        length(self.rect.x(), 1.0, "initial rectangle x")?;
-        length(self.rect.width(), 5.0, "initial rectangle width")
+        length(&self.rect.x(), 1.0, "initial rectangle x")?;
+        length(&self.rect.width(), 5.0, "initial rectangle width")
     }
 
     fn retained(&self) -> Result<(), JsValue> {
@@ -359,14 +363,14 @@ impl Geometry {
             node::<Element>("rect").is_same_node(Some(&self.rect)),
             "rectangle must retain identity"
         );
-        length(self.circle.r(), 8.0, "retained circle radius")?;
-        length(self.circle.cx(), 15.0, "retained circle center")?;
+        length(&self.circle.r(), 8.0, "retained circle radius")?;
+        length(&self.circle.cx(), 15.0, "retained circle center")?;
         assert!(
             !self.circle.has_attribute("height"),
             "circle has no stale height attribute"
         );
-        length(self.line.y1(), 7.0, "retained line y1")?;
-        length(self.line.x2(), 8.0, "retained line x2")?;
+        length(&self.line.y1(), 7.0, "retained line y1")?;
+        length(&self.line.x2(), 8.0, "retained line x2")?;
         for (attr, expected) in [
             ("stroke-linecap", "square"),
             ("stroke-linejoin", "miter"),
@@ -381,8 +385,8 @@ impl Geometry {
                 "retained {attr}"
             );
         }
-        length(self.rect.x(), 6.0, "retained rectangle x")?;
-        length(self.rect.width(), 10.0, "retained rectangle width")
+        length(&self.rect.x(), 6.0, "retained rectangle x")?;
+        length(&self.rect.width(), 10.0, "retained rectangle width")
     }
 }
 

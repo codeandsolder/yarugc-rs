@@ -3,6 +3,11 @@
 
 //! Real WebGPU tests for the public browser viewport boundary.
 
+#![allow(
+    clippy::future_not_send,
+    reason = "WebGPU JavaScript promises and canvas state are confined to the browser event loop"
+)]
+
 use super::{InspectionControls, InspectionViewport, create_viewport};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{
