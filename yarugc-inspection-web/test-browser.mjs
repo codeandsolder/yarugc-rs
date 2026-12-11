@@ -205,13 +205,16 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
             faultCanvas.width=256;faultCanvas.height=256;
             document.body.append(faultCanvas);
             const faultViewport=await create_viewport(faultCanvas,1);
+            const faultControls=new InspectionControls(faultCanvas,1);
             try{
+                // Exercise a late subscriber after a real device loss as well
+                // as the ordinary subscription before an uncaptured error.
+                if(loss){device.destroy();await device.lost;}
                 const notification=faultViewport.wait_for_gpu_failure();
                 let duplicate=false;
                 try{faultViewport.wait_for_gpu_failure();}catch{duplicate=true;}
                 if(!duplicate)throw Error("GPU failure observer accepted a second subscriber");
-                if(loss)device.destroy();
-                else {
+                if(!loss){
                     const buffer=device.createBuffer({size:4,usage:GPUBufferUsage.VERTEX});
                     device.queue.writeBuffer(buffer,0,new Uint32Array([1]));
                     buffer.destroy();
@@ -223,7 +226,21 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
                 if(!message.startsWith(loss?"WebGPU device lost":"Uncaptured WebGPU error")){
                     throw Error("Unexpected GPU diagnostic: "+message);
                 }
-            }finally{faultViewport.free();faultCanvas.remove();}
+                // Failed devices cannot publish frames or start new picks.
+                for(const operation of [
+                    ()=>faultViewport.render(faultControls,256,256,1),
+                    ()=>faultViewport.pick(64,153),
+                    ()=>faultViewport.set_mesh(0,new Float32Array(),new Uint32Array(),0)
+                ]){
+                    let rejected=false;
+                    try{operation();}catch(failure){rejected=String(failure)===message;}
+                    if(!rejected)throw Error("GPU work did not reject with the original terminal diagnostic");
+                }
+                if(!loss){device.destroy();await device.lost;}
+                let retained=false;
+                try{faultViewport.render(faultControls,256,256,1);}catch(failure){retained=String(failure)===message;}
+                if(!retained)throw Error("subsequent device loss replaced the first terminal diagnostic");
+            }finally{faultViewport.free();faultControls.free();faultCanvas.remove();}
         }
     }finally{GPUAdapter.prototype.requestDevice=requestDevice;}
 `});

@@ -36,6 +36,17 @@ The inspection panel samples cumulative counters without resetting them.
 GPU copies and readback are deliberately excluded; counters measure supplied
 host payload, not bus bandwidth or third-party renderer internals.
 
+## Device incarnation health
+
+Install one `yarugc_upload::device_health::DeviceHealth` observer when
+creating a device. Cloned handles share the first typed terminal diagnostic.
+The observer publishes the diagnosis before waking the platform, once per
+incarnation, without requiring a scheduled frame. Winit observes device loss
+and retains native validation behavior; the WebGPU host treats uncaptured
+errors as terminal because submission does not report them synchronously.
+Scoped validation is not terminal. Known failed devices reject new browser
+GPU work and never publish another frame or pick.
+
 ## Platform presentation ownership
 
 The shared `yarugc_upload::swapchain::Swapchain` owns the physical surface,

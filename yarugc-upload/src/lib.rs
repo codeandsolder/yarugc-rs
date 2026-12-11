@@ -13,6 +13,9 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 /// Checked format-derived upload and readback layouts.
 pub mod texture;
 
+/// Device-incarnation failure observation for all hosts.
+pub mod device_health;
+
 /// Portable GPU surface acquisition and deferred swapchain configuration.
 pub mod swapchain;
 
