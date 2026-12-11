@@ -92,3 +92,7 @@ Browser regressions are Rust tests using the version-matched `wasm-bindgen-test`
 ## Portable pixel presentation
 
 The shared imaging `select_surface_alpha` negotiates the compositor's supported alpha representation; platform-specific fallback policy is supplied by the host. `TextureBlitter` encodes one-to-one presentation with explicit straight/premultiplied alpha conversion. Native windows reuse its source binding until their intermediate texture is reallocated. Browser and native GPU pixel-readback contracts verify the same conversion and rebinding. It is independent of window/canvas ownership and does not resample or color-manage textures.
+
+### Managed browser inspection host
+
+InspectionHost in yarugc-inspection-web owns the canvas, retained navigation, animation-frame coalescing, resize observation, input capture, modal routing, and the optional GPU viewport. Applications supply model data and chrome, persist settings, and consume typed CanvasEvent notifications (or the corresponding JavaScript callback). Callbacks run outside the retained-state borrow; asynchronous picks are qualified against the current frame and GPU incarnation. Terminal device loss retires only the renderer, preserving CPU projection and navigation. Dropping the host removes its DOM listeners, resize observer and scheduled animation frame. Manual inspection clients can use the lower-level viewport and typed pick API.
