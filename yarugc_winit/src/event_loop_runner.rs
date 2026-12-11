@@ -38,9 +38,8 @@ use crate::app::{
     winit_ime_to_ui,
 };
 use crate::app_driver::WindowId;
-use crate::vello_util::{
-    DeviceHandle, RenderContext, RenderSurface, RenderSurfaceError, SurfaceBlitter,
-};
+use crate::vello_util::{DeviceHandle, RenderContext, RenderSurface, RenderSurfaceError};
+use yarugc_imaging::texture_render::TextureBlitter;
 use yarugc_upload::swapchain::{Acquisition, SurfaceFrame, Swapchain};
 
 /// The custom event type that we inject into winit's [`EventLoop`](winit::event_loop::EventLoop).
@@ -1221,7 +1220,7 @@ impl NativeAppState {
     }
 
     fn present_surface(
-        blitter: &SurfaceBlitter,
+        blitter: &TextureBlitter,
         surface_texture: SurfaceFrame<'_>,
         window: &WindowHandle,
         handle: &DeviceHandle,
