@@ -7,18 +7,16 @@
 //! for transparent surfaces.
 
 use std::collections::BTreeMap;
-#[cfg(test)]
-use yarugc_upload::QueueUploadExt;
 
 use wgpu::{
-    self, CompositeAlphaMode, Device, Instance, MemoryBudgetThresholds, MemoryHints, PresentMode,
-    Surface, SurfaceConfiguration, Texture, TextureFormat, TextureUsages, TextureView,
+    self, Device, Instance, MemoryBudgetThresholds, MemoryHints, PresentMode, Surface,
+    SurfaceConfiguration, Texture, TextureFormat, TextureUsages, TextureView,
 };
 use winit::event_loop::OwnedDisplayHandle;
 
 use crate::app_driver::{GpuDeviceId, WgpuLimits};
 use crate::event_loop_runner::{EventLoopProxy, NativeUserEvent};
-use yarugc_imaging::texture_render::{Backend, Renderer};
+use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_surface_alpha};
 
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
@@ -187,9 +185,14 @@ impl RenderContext {
             .ok_or(RenderSurfaceError::UnsupportedSurfaceFormat)?;
 
         let source_alpha = self.backend.output_alpha();
-        let amd_windows = cfg!(windows) && device_handle.adapter.get_info().name.contains("AMD");
+        let fallback_alpha =
+            if cfg!(windows) && device_handle.adapter.get_info().name.contains("AMD") {
+                AlphaMode::Premultiplied
+            } else {
+                AlphaMode::Straight
+            };
         let (alpha_mode, target_alpha) =
-            select_surface_alpha(&capabilities.alpha_modes, source_alpha, amd_windows);
+            select_surface_alpha(&capabilities.alpha_modes, source_alpha, fallback_alpha);
 
         let config = SurfaceConfiguration {
             usage: TextureUsages::RENDER_ATTACHMENT,
@@ -204,7 +207,7 @@ impl RenderContext {
         };
         let (target_texture, target_view) = create_targets(width, height, &device_handle.device);
 
-        let blitter = SurfaceBlitter::new(
+        let blitter = TextureBlitter::new(
             &device_handle.device,
             format,
             &target_view,
@@ -231,9 +234,7 @@ impl RenderContext {
         // especially important on metal.
         surface.target_texture = texture;
         surface.target_view = view;
-        surface
-            .blitter
-            .set_source(&self.devices[&surface.dev_id].device, &surface.target_view);
+        surface.blitter.set_source(&surface.target_view);
         surface.swapchain.resize([width, height]);
         self.configure_surface(surface);
     }
@@ -383,137 +384,6 @@ impl RenderContext {
     }
 }
 
-// Prefer a representation the compositor accepts directly. The automatic
-// mode preserves the host's existing Windows/AMD premultiplication policy.
-fn select_surface_alpha(
-    supported: &[CompositeAlphaMode],
-    source: AlphaMode,
-    amd_windows: bool,
-) -> (CompositeAlphaMode, AlphaMode) {
-    let preferred = match source {
-        AlphaMode::Straight => CompositeAlphaMode::PostMultiplied,
-        AlphaMode::Premultiplied => CompositeAlphaMode::PreMultiplied,
-    };
-    if supported.contains(&preferred) {
-        (preferred, source)
-    } else if supported.contains(&CompositeAlphaMode::PostMultiplied) {
-        (CompositeAlphaMode::PostMultiplied, AlphaMode::Straight)
-    } else if supported.contains(&CompositeAlphaMode::PreMultiplied) {
-        (CompositeAlphaMode::PreMultiplied, AlphaMode::Premultiplied)
-    } else {
-        let target = if amd_windows {
-            AlphaMode::Premultiplied
-        } else {
-            AlphaMode::Straight
-        };
-        (CompositeAlphaMode::Auto, target)
-    }
-}
-
-/// One-to-one surface blit. Bind the intermediate texture once per allocation;
-/// source and destination dimensions are identical by construction.
-#[derive(Debug)]
-pub(crate) struct SurfaceBlitter {
-    layout: wgpu::BindGroupLayout,
-    binding: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
-}
-
-impl SurfaceBlitter {
-    fn new(
-        device: &Device,
-        format: TextureFormat,
-        source: &TextureView,
-        source_alpha: AlphaMode,
-        target_alpha: AlphaMode,
-    ) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Masonry surface source"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let binding = Self::bind_source(device, &layout, source);
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Masonry surface presentation layout"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let shader = device.create_shader_module(wgpu::include_wgsl!("surface_blit.wgsl"));
-        let entry_point = match (source_alpha, target_alpha) {
-            (AlphaMode::Straight, AlphaMode::Premultiplied) => "premultiply",
-            (AlphaMode::Premultiplied, AlphaMode::Straight) => "unpremultiply",
-            _ => "copy",
-        };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Masonry surface presentation"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        Self {
-            layout,
-            binding,
-            pipeline,
-        }
-    }
-
-    fn bind_source(
-        device: &Device,
-        layout: &wgpu::BindGroupLayout,
-        source: &TextureView,
-    ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Masonry surface source binding"),
-            layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(source),
-            }],
-        })
-    }
-
-    fn set_source(&mut self, device: &Device, source: &TextureView) {
-        self.binding = Self::bind_source(device, &self.layout, source);
-    }
-
-    pub(crate) fn copy(&self, encoder: &mut wgpu::CommandEncoder, target: &TextureView) {
-        yarugc_imaging::texture_render::fullscreen_pass(
-            encoder,
-            "Masonry surface presentation",
-            target,
-            &self.pipeline,
-            &self.binding,
-        );
-    }
-}
-
 fn supports_present_mode(supported: &[PresentMode], mode: PresentMode) -> bool {
     matches!(mode, PresentMode::AutoVsync | PresentMode::AutoNoVsync) || supported.contains(&mode)
 }
@@ -567,7 +437,7 @@ pub(crate) struct RenderSurface<'s> {
     pub requested_present_mode: PresentMode,
     pub target_texture: Texture,
     pub target_view: TextureView,
-    pub blitter: SurfaceBlitter,
+    pub blitter: TextureBlitter,
     pub resizing: bool,
 }
 
@@ -588,136 +458,6 @@ impl std::fmt::Debug for RenderSurface<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn presentation_alpha_prefers_matching_representation() {
-        use AlphaMode::{Premultiplied, Straight};
-        use CompositeAlphaMode::{Auto, PostMultiplied, PreMultiplied};
-        let both = [PostMultiplied, PreMultiplied];
-        assert_eq!(
-            select_surface_alpha(&both, Premultiplied, false),
-            (PreMultiplied, Premultiplied)
-        );
-        assert_eq!(
-            select_surface_alpha(&both, Straight, false),
-            (PostMultiplied, Straight)
-        );
-        assert_eq!(
-            select_surface_alpha(&[PostMultiplied], Premultiplied, false),
-            (PostMultiplied, Straight)
-        );
-        assert_eq!(
-            select_surface_alpha(&[PreMultiplied], Straight, false),
-            (PreMultiplied, Premultiplied)
-        );
-        assert_eq!(
-            select_surface_alpha(&[Auto], Premultiplied, true),
-            (Auto, Premultiplied)
-        );
-        assert_eq!(
-            select_surface_alpha(&[Auto], Premultiplied, false),
-            (Auto, Straight)
-        );
-    }
-
-    #[test]
-    #[ignore = "requires a working wgpu adapter"]
-    fn surface_alpha_conversion_gpu() -> std::io::Result<()> {
-        use AlphaMode::{Premultiplied, Straight};
-        let instance = Instance::default();
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
-        let size = wgpu::Extent3d {
-            width: 2,
-            height: 1,
-            depth_or_array_layers: 1,
-        };
-        let texture = |usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("alpha conversion test"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: TextureFormat::Rgba8Unorm,
-                usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        let source = texture(TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-        let target = texture(TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("alpha conversion readback"),
-            size: 8,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let straight = [200, 100, 50, 128, 180, 90, 45, 0];
-        let premultiplied = [100, 50, 25, 128, 0, 0, 0, 0];
-        let unpremultiplied = [199, 100, 50, 128, 0, 0, 0, 0];
-        for (src, dst, input, expected) in [
-            (Straight, Straight, straight, straight),
-            (Straight, Premultiplied, straight, premultiplied),
-            (Premultiplied, Premultiplied, premultiplied, premultiplied),
-            (Premultiplied, Straight, premultiplied, unpremultiplied),
-        ] {
-            queue.upload_texture(
-                source.as_image_copy(),
-                &input,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: None,
-                    rows_per_image: None,
-                },
-                size,
-            )?;
-            let blitter = SurfaceBlitter::new(
-                &device,
-                TextureFormat::Rgba8Unorm,
-                &source.create_view(&wgpu::TextureViewDescriptor::default()),
-                src,
-                dst,
-            );
-            let mut encoder =
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            blitter.copy(
-                &mut encoder,
-                &target.create_view(&wgpu::TextureViewDescriptor::default()),
-            );
-            encoder.copy_texture_to_buffer(
-                target.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: None,
-                        rows_per_image: None,
-                    },
-                },
-                size,
-            );
-            let _ = yarugc_upload::submit_commands(&queue, [encoder.finish()])?;
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            buffer
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            rx.recv().unwrap().unwrap();
-            let mapped = buffer.slice(..).get_mapped_range().unwrap();
-            assert!(
-                mapped.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
-                "{src:?} -> {dst:?}: {:?} != {expected:?}",
-                &*mapped
-            );
-            drop(mapped);
-            buffer.unmap();
-        }
-        Ok(())
-    }
 
     #[test]
     fn presentation_fallback_preserves_supported_preferences_and_tearing_policy() {

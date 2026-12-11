@@ -325,6 +325,7 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
             .await?;
         host_contract::exercise(&adapter, &device, &queue).await?;
         host_contract::exercise_sparse_composition(&device, &queue).await?;
+        host_contract::exercise_texture_blit(&device, &queue).await?;
         #[cfg(feature = "readouts")]
         {
             host_contract::exercise_readouts(&adapter, &device, &queue).await?;
@@ -349,13 +350,27 @@ fn present_window<'a>(
 ) -> host_contract::LocalFuture<'a> {
     Box::pin(async move {
         use yarugc::{
-            Compositor, Layer, Refresh,
+            AlphaMode, Compositor, Layer, Refresh,
             upload::swapchain::{Acquisition, Swapchain},
         };
-        use yarugc_imaging::texture_render::{Backend, Renderer};
-        let config = surface
+        use yarugc_imaging::texture_render::{Backend, Renderer, select_surface_alpha};
+        let mut config = surface
             .get_default_config(adapter, extent[0], extent[1])
             .ok_or("canvas configuration unavailable")?;
+        let (mode, alpha) = select_surface_alpha(
+            &surface.get_capabilities(adapter).alpha_modes,
+            Backend::Vello.output_alpha(),
+            AlphaMode::Straight,
+        );
+        assert_eq!(
+            (mode, alpha),
+            (
+                wgpu::CompositeAlphaMode::PreMultiplied,
+                AlphaMode::Premultiplied
+            ),
+            "WebGPU exposes premultiplied canvas compositing"
+        );
+        config.alpha_mode = mode;
         let compositor = Compositor::new(device, config.format);
         let mut renderer = Renderer::new(Backend::Vello)?;
         let mut window = host_contract::new_test_window();
@@ -412,6 +427,69 @@ fn present_window<'a>(
         let view = frame.view();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         host_contract::draw_over_host_scene(&mut encoder, &view, &compositor, &composition)?;
+        let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
+        frame.present(queue);
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        queue.on_submitted_work_done(move || {
+            let _ = sender.send(());
+        });
+        receiver.await?;
+        present_flat_window(
+            &mut swapchain,
+            &mut window,
+            &mut renderer,
+            &compositor,
+            (adapter, device, queue),
+            extent,
+        )
+        .await
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn present_flat_window<'a>(
+    swapchain: &'a mut yarugc::upload::swapchain::Swapchain<'static>,
+    window: &'a mut yarugc::CachedWindow,
+    renderer: &'a mut yarugc_imaging::texture_render::Renderer,
+    compositor: &'a yarugc::Compositor,
+    gpu: (&'a wgpu::Adapter, &'a wgpu::Device, &'a wgpu::Queue),
+    extent: [u32; 2],
+) -> host_contract::LocalFuture<'a> {
+    Box::pin(async move {
+        use yarugc::{AlphaMode, Refresh, upload::swapchain::Acquisition};
+        use yarugc_imaging::texture_render::TextureBlitter;
+        use yarugc_ui_core::{core::WindowEvent, dpi::PhysicalSize};
+        let (adapter, device, queue) = gpu;
+
+        // Use the identical retained paint -> alpha conversion -> swapchain
+        // path as Winit, including transparent pixels on a premultiplied canvas.
+        window
+            .root()
+            .handle_window_event(WindowEvent::Resize(PhysicalSize::new(extent[0], extent[1])));
+        assert!(
+            matches!(
+                window.refresh(compositor, renderer, adapter, device, queue)?,
+                Refresh::Painted {
+                    reallocated: true,
+                    ..
+                }
+            ),
+            "the flat window must be repainted at the full canvas extent"
+        );
+        let source = window.surface().ok_or("flat canvas source unavailable")?;
+        let blitter = TextureBlitter::new(
+            device,
+            swapchain.config().format,
+            source.view(),
+            source.alpha_mode(),
+            AlphaMode::Premultiplied,
+        );
+        let frame = match swapchain.acquire() {
+            Acquisition::Ready(frame) => frame,
+            other => return Err(format!("flat canvas acquisition failed: {other:?}").into()),
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        blitter.copy(&mut encoder, &frame.view());
         let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
         frame.present(queue);
         let (sender, receiver) = futures_channel::oneshot::channel();

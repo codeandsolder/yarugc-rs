@@ -90,6 +90,17 @@ fn device_health_latches_uncaptured_validation_not_scoped_errors() -> host_contr
 }
 
 #[test]
+#[ignore = "requires a working wgpu adapter"]
+fn shared_texture_blit_alpha_conversion_and_rebinding() -> host_contract::TestResult {
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    pollster::block_on(host_contract::exercise_texture_blit(&device, &queue))
+}
+
+#[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn cached_window_and_dynamic_layer_on_host_device() -> host_contract::TestResult {
     let instance = wgpu::Instance::default();
