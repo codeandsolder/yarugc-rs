@@ -237,7 +237,16 @@ impl InspectionSession {
         }
     }
 
-    /// Replace or clear one resident mesh slot.
+    // A held gesture must never finish against replacement geometry, even
+    // when the replacement is rendered before the next pointer event.
+    fn invalidate_geometry(&mut self) {
+        self.output = None;
+        self.displayed = None;
+        self.settings.cancel_pointers();
+    }
+
+    /// Replace or clear one resident mesh slot. Prepare the next frame before
+    /// encoding; held gestures cannot cross a successful mesh replacement.
     ///
     /// # Errors
     /// Invalid slot, mesh data or unfinished recording.
@@ -250,6 +259,7 @@ impl InspectionSession {
         groups: u32,
     ) -> Result<()> {
         self.scene.set_mesh(device, slot, stream, ids, groups)?;
+        self.invalidate_geometry();
         Ok(())
     }
 
@@ -259,6 +269,7 @@ impl InspectionSession {
     /// An earlier recording is unfinished.
     pub fn clear(&mut self) -> Result<()> {
         self.scene.clear()?;
+        self.invalidate_geometry();
         Ok(())
     }
 
@@ -285,6 +296,7 @@ impl InspectionSession {
         if navigation.camera().orientation != orientation {
             self.scene.invalidate()?;
             navigation.set_orientation(orientation);
+            self.invalidate_geometry();
         }
         Ok(())
     }

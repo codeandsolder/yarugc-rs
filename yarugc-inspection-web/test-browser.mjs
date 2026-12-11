@@ -100,7 +100,10 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         await hit(64,153,0,34,"frontmost ID independent of group numbering");
         viewport.set_mesh(0,stream,ids,64);
         render();
+        viewport.pointer(controls,pointEvent("pointerdown",64,153));
         viewport.set_mesh(0,stream,new Uint32Array([32,31]),64);
+        render();
+        assert(viewport.pointer(controls,pointEvent("pointerup",64,153,{buttons:0}))===undefined,"held contact survived model replacement");
         viewport.select(0,new Uint32Array([32]));
         controls.set_view(0);
         controls.set_camera(state);

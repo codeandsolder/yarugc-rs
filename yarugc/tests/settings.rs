@@ -646,7 +646,62 @@ mod inspection_session {
         let mut probe = Probe::new()?;
         exercise_publication(&mut probe)?;
         exercise_modal_settings(&mut probe)?;
+        exercise_mesh_replacement(&mut probe)?;
         exercise_resize_and_orientation(&mut probe)
+    }
+
+    fn exercise_mesh_replacement(probe: &mut Probe) -> Result<()> {
+        let _ = probe.pointer(PIXEL, true);
+        assert!(
+            probe.navigation.dragging(),
+            "visible model owns a pressed contact"
+        );
+        assert!(
+            probe
+                .session
+                .set_mesh(&probe.device, 0, &TRIANGLE, &[], 64)
+                .is_err(),
+            "invalid replacement is rejected transactionally"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::Pick(PIXEL),
+            "rejected replacement preserves the gesture"
+        );
+        let _ = probe.pointer(PIXEL, true);
+        let pending = probe.pick(PIXEL)?.ok_or("pending pick on original mesh")?;
+        probe
+            .session
+            .set_mesh(&probe.device, 0, &TRIANGLE, &[32], 64)?;
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Superseded,
+            "mesh replacement supersedes original picks"
+        );
+        // Even if the replacement has been presented before release, the
+        // old contact cannot select a group in the new model.
+        probe.present(OUTPUT)?;
+        assert!(
+            !probe.navigation.dragging(),
+            "replacement frame cancels captured gesture"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::None,
+            "original release cannot select replacement geometry"
+        );
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "a new gesture can select the replacement"
+        );
+        let pending = probe.pick(PIXEL)?.ok_or("replacement geometry pick")?;
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Hit(InspectionHit { slot: 0, group: 32 }),
+            "new gesture resolves the new group"
+        );
+        Ok(())
     }
 
     fn exercise_publication(probe: &mut Probe) -> Result<()> {
