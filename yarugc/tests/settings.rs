@@ -445,3 +445,466 @@ fn exercise_overlay_keyboard(
     assert!(!overlay.is_open(), "close button closes modal");
     Ok(())
 }
+
+// The native host uses exactly the same session API as the browser host.
+// Keep this in the settings GPU suite so CI exercises actual modal composition.
+#[cfg(all(feature = "inspection", not(target_arch = "wasm32")))]
+mod inspection_session {
+    use super::{click, editor, fonts, overlay_position};
+    use std::num::NonZeroU32;
+    use yarugc::{
+        AlphaMode, Compositor, Surface,
+        imaging::texture_render::Backend,
+        inspection::{InspectionNavigation, InspectionOutput, InspectionSession, NavigationEffect},
+        settings::{Code, SettingsOverlay, SettingsTheme},
+        ui::{
+            core::{
+                PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
+                PointerState, PointerType,
+                keyboard::{KeyState, KeyboardEvent},
+            },
+            dpi::PhysicalPosition,
+        },
+    };
+    use yarugc_engine::{
+        gpu_work::{GpuContext, Recording},
+        graphics::{GraphicsSettings, Reconstruction},
+        inspection::{
+            Camera, ComparisonLayout, ComparisonScene, ComparisonStyle, InspectionHit, Orientation,
+            PanelSelection, PendingComparisonPick, PickOutcome,
+        },
+    };
+
+    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    const OUTPUT: InspectionOutput = InspectionOutput {
+        extent: [1024, 960],
+        scale: 1.25,
+    };
+    const TRIANGLE: [f32; 18] = [
+        -0.85, 0., -0.55, 0., 1., 0., -0.15, 0., -0.55, 0., 1., 0., -0.5, 0., 0.55, 0., 1., 0.,
+    ];
+    const PIXEL: [f64; 2] = [272., 576.];
+
+    struct Probe {
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        target: Surface,
+        session: InspectionSession,
+        navigation: InspectionNavigation,
+        ssaa: PhysicalPosition<f64>,
+        apply: PhysicalPosition<f64>,
+    }
+
+    impl Probe {
+        fn new() -> Result<Self> {
+            let instance = wgpu::Instance::default();
+            let adapter = pollster::block_on(
+                instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
+            )?;
+            let (device, queue) =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+            let format = wgpu::TextureFormat::Rgba8Unorm;
+            let target = Compositor::new(&device, format)
+                .create_surface(OUTPUT.extent, AlphaMode::Premultiplied)
+                .ok_or("invalid inspection test target")?;
+            let layout = ComparisonLayout::new(OUTPUT.extent, 1, PanelSelection::All)?;
+            let scene = ComparisonScene::new(
+                &device,
+                format,
+                GraphicsSettings::default(),
+                layout,
+                ComparisonStyle::default(),
+            )?;
+            let mut overlay = SettingsOverlay::new(
+                &device,
+                format,
+                Backend::Vello,
+                editor(),
+                SettingsTheme::default(),
+                fonts(),
+            )?;
+            overlay.resize(OUTPUT.extent, OUTPUT.scale);
+            let origin = [137., 55.];
+            let ssaa = overlay_position(&mut overlay, "SSAA", origin, OUTPUT.scale)?;
+            // Read the real retained layout in the staged state; the controls
+            // below SSAA may move when its scale options become visible.
+            click(overlay.window(), "SSAA")?;
+            let apply = overlay_position(&mut overlay, "Apply", origin, OUTPUT.scale)?;
+            click(overlay.window(), "Revert")?;
+            let mut session = InspectionSession::new(scene, overlay)?;
+            session.set_mesh(&device, 0, &TRIANGLE, &[31], 64)?;
+            let mut navigation = InspectionNavigation::new(NonZeroU32::MIN);
+            navigation.set_camera(Camera {
+                yaw: 0.,
+                pitch: 0.,
+                zoom: 1.,
+                ..Camera::default()
+            })?;
+            Ok(Self {
+                adapter,
+                device,
+                queue,
+                target,
+                session,
+                navigation,
+                ssaa,
+                apply,
+            })
+        }
+
+        fn recording(&self) -> Recording {
+            Recording::new(
+                self.device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+            )
+        }
+
+        fn present(&mut self, output: InspectionOutput) -> Result<()> {
+            assert!(
+                self.session
+                    .prepare(&self.device, &mut self.navigation, output)?,
+                "valid host geometry must prepare"
+            );
+            let mut recording = self.recording();
+            let frame = self.session.encode(
+                &self.adapter,
+                GpuContext {
+                    device: &self.device,
+                    queue: &self.queue,
+                },
+                &self.navigation,
+                &mut recording,
+                self.target.view(),
+            )?;
+            let _ = recording.submit(&self.queue)?;
+            assert!(
+                !frame.mark_presented()?,
+                "native and supersampled modes do not settle"
+            );
+            Ok(())
+        }
+
+        fn pointer(&mut self, point: [f64; 2], pressed: bool) -> NavigationEffect {
+            let event = PointerButtonEvent {
+                pointer: PointerInfo {
+                    pointer_id: Some(PointerId::PRIMARY),
+                    pointer_type: PointerType::Mouse,
+                    persistent_device_id: None,
+                },
+                button: Some(PointerButton::Primary),
+                state: PointerState {
+                    position: PhysicalPosition::new(point[0], point[1]),
+                    scale_factor: OUTPUT.scale,
+                    count: 1,
+                    buttons: if pressed {
+                        PointerButton::Primary.into()
+                    } else {
+                        yarugc_ui_core::core::pointer::PointerButtons::new()
+                    },
+                    ..PointerState::default()
+                },
+            };
+            self.session.pointer(
+                &mut self.navigation,
+                OUTPUT.extent,
+                if pressed {
+                    PointerEvent::Down(event)
+                } else {
+                    PointerEvent::Up(event)
+                },
+            )
+        }
+
+        fn click(&mut self, point: [f64; 2]) -> NavigationEffect {
+            let _ = self.pointer(point, true);
+            self.pointer(point, false)
+        }
+
+        fn pick(&mut self, point: [f64; 2]) -> Result<Option<PendingComparisonPick>> {
+            self.session.request_pick(
+                GpuContext {
+                    device: &self.device,
+                    queue: &self.queue,
+                },
+                point,
+            )
+        }
+
+        fn finish(&self, mut pending: PendingComparisonPick) -> Result<PickOutcome> {
+            self.device.poll(wgpu::PollType::wait_indefinitely())?;
+            pending
+                .try_take()?
+                .ok_or_else(|| "GPU pick did not complete".into())
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a working wgpu adapter"]
+    fn native_session_publication_modal_routing_and_settings() -> Result<()> {
+        let mut probe = Probe::new()?;
+        exercise_publication(&mut probe)?;
+        exercise_modal_settings(&mut probe)?;
+        exercise_mesh_replacement(&mut probe)?;
+        exercise_resize_and_orientation(&mut probe)
+    }
+
+    fn exercise_mesh_replacement(probe: &mut Probe) -> Result<()> {
+        let _ = probe.pointer(PIXEL, true);
+        assert!(
+            probe.navigation.dragging(),
+            "visible model owns a pressed contact"
+        );
+        assert!(
+            probe
+                .session
+                .set_mesh(&probe.device, 0, &TRIANGLE, &[], 64)
+                .is_err(),
+            "invalid replacement is rejected transactionally"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::Pick(PIXEL),
+            "rejected replacement preserves the gesture"
+        );
+        let _ = probe.pointer(PIXEL, true);
+        let pending = probe.pick(PIXEL)?.ok_or("pending pick on original mesh")?;
+        probe
+            .session
+            .set_mesh(&probe.device, 0, &TRIANGLE, &[32], 64)?;
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Superseded,
+            "mesh replacement supersedes original picks"
+        );
+        // Even if the replacement has been presented before release, the
+        // old contact cannot select a group in the new model.
+        probe.present(OUTPUT)?;
+        assert!(
+            !probe.navigation.dragging(),
+            "replacement frame cancels captured gesture"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::None,
+            "original release cannot select replacement geometry"
+        );
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "a new gesture can select the replacement"
+        );
+        let pending = probe.pick(PIXEL)?.ok_or("replacement geometry pick")?;
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Hit(InspectionHit { slot: 0, group: 32 }),
+            "new gesture resolves the new group"
+        );
+        Ok(())
+    }
+
+    fn exercise_publication(probe: &mut Probe) -> Result<()> {
+        assert_eq!(
+            probe
+                .session
+                .take_settings_update()
+                .map(|settings| settings.graphics),
+            Some(GraphicsSettings::default()),
+            "initial settings snapshot is published exactly once"
+        );
+        assert!(
+            probe.session.take_settings_update().is_none(),
+            "initial snapshot is consumed"
+        );
+        assert!(
+            probe
+                .session
+                .prepare(&probe.device, &mut probe.navigation, OUTPUT)?,
+            "valid geometry prepares"
+        );
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::None,
+            "prepared but undisplayed geometry cannot accept a click"
+        );
+        let mut recording = probe.recording();
+        let frame = probe.session.encode(
+            &probe.adapter,
+            GpuContext {
+                device: &probe.device,
+                queue: &probe.queue,
+            },
+            &probe.navigation,
+            &mut recording,
+            probe.target.view(),
+        )?;
+        assert!(
+            frame.mark_presented().is_err(),
+            "an unsubmitted frame cannot publish input geometry"
+        );
+        drop(recording);
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::None,
+            "abandoned recording must not enable picking"
+        );
+
+        probe.present(OUTPUT)?;
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "displayed triangle is clickable"
+        );
+        let pending = probe.pick(PIXEL)?.ok_or("displayed triangle pick")?;
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Hit(InspectionHit { slot: 0, group: 31 }),
+            "native session picks the rendered triangle"
+        );
+        Ok(())
+    }
+
+    fn exercise_modal_settings(probe: &mut Probe) -> Result<()> {
+        let pending = probe.pick(PIXEL)?.ok_or("pending geometry pick")?;
+        assert!(
+            probe.session.set_settings_open(&mut probe.navigation, true),
+            "opening modal changes input owner"
+        );
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Superseded,
+            "modal supersedes outstanding scene query"
+        );
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::None,
+            "undisplayed modal cannot receive clicks"
+        );
+
+        probe.present(OUTPUT)?;
+        assert!(
+            probe.pick(PIXEL)?.is_none(),
+            "modal publication is not scene-pickable"
+        );
+        let camera = probe.navigation.camera();
+        let ssaa = [probe.ssaa.x, probe.ssaa.y];
+        let apply = [probe.apply.x, probe.apply.y];
+        assert_eq!(
+            probe.click(ssaa),
+            NavigationEffect::Redraw,
+            "settings consumes pointer events"
+        );
+        assert_eq!(
+            probe.navigation.camera(),
+            camera,
+            "settings cannot orbit the model"
+        );
+        assert!(
+            probe.session.take_settings_update().is_none(),
+            "staging a choice does not publish settings"
+        );
+        let _ = probe.click(apply);
+        probe.present(OUTPUT)?;
+        assert_eq!(
+            probe.session.graphics().reconstruction,
+            Reconstruction::Supersample,
+            "real modal Apply reconfigures comparison renderer"
+        );
+        assert_eq!(
+            probe
+                .session
+                .take_settings_update()
+                .map(|settings| settings.graphics.reconstruction),
+            Some(Reconstruction::Supersample),
+            "accepted settings are published"
+        );
+
+        let key = KeyboardEvent {
+            code: Code::Escape,
+            state: KeyState::Down,
+            repeat: true,
+            ..KeyboardEvent::default()
+        };
+        assert!(
+            probe.session.keyboard(&mut probe.navigation, key).is_none(),
+            "modal consumes repeat"
+        );
+        assert!(
+            probe.session.settings_open(),
+            "repeat Escape cannot close modal"
+        );
+        let key = KeyboardEvent {
+            code: Code::Escape,
+            state: KeyState::Down,
+            ..KeyboardEvent::default()
+        };
+        assert!(
+            probe.session.keyboard(&mut probe.navigation, key).is_none(),
+            "dismissal does not leak a shortcut"
+        );
+        assert!(!probe.session.settings_open(), "fresh Escape closes modal");
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::None,
+            "closing modal cannot click through before scene presentation"
+        );
+        probe.present(OUTPUT)?;
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "scene input resumes after presentation"
+        );
+        Ok(())
+    }
+
+    fn exercise_resize_and_orientation(probe: &mut Probe) -> Result<()> {
+        let _ = probe.pointer(PIXEL, true);
+        assert!(
+            probe.navigation.dragging(),
+            "a displayed scene captures the initial press"
+        );
+        let resized = InspectionOutput {
+            scale: 1.5,
+            ..OUTPUT
+        };
+        assert!(
+            probe
+                .session
+                .prepare(&probe.device, &mut probe.navigation, resized)?,
+            "valid scale change prepares"
+        );
+        assert!(
+            !probe.navigation.dragging(),
+            "changing DPI cancels a held scene gesture"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::None,
+            "release after a scale change cannot pick stale geometry"
+        );
+        probe.present(resized)?;
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "the new geometry accepts input only after presentation"
+        );
+        let pending = probe.pick(PIXEL)?.ok_or("restored geometry pick")?;
+        let orientation = Orientation::from_rows([[-1., 0., 0.], [0., -1., 0.], [0., 0., 1.]])?;
+        probe
+            .session
+            .set_orientation(&mut probe.navigation, orientation)?;
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Superseded,
+            "model orientation change supersedes pick"
+        );
+        probe.navigation.fit();
+        assert_eq!(
+            probe.navigation.camera().orientation,
+            orientation,
+            "fit preserves shared model coordinate frame"
+        );
+        Ok(())
+    }
+}

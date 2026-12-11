@@ -5,8 +5,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use yarugc_engine::graphics::{
-    DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, MOTION_FORMAT,
-    Reconstruction, SceneTarget, TemporalTuning,
+    DepthMotion, DepthMotionParams, FrameReconstruction, GraphicsSettings, GridPlane, GridRenderer,
+    GridTarget, MOTION_FORMAT, Reconstruction, SceneTarget, TemporalTuning,
 };
 use yarugc_engine::upload::QueueUploadExt;
 
@@ -689,4 +689,109 @@ fn retained_samples_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn reference_grid_resolves_lines_and_respects_scene_depth() -> TestResult {
+    const EXTENT: usize = 129;
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    let config = SceneConfig {
+        color: wgpu::TextureFormat::Rgba8Unorm,
+        depth: wgpu::TextureFormat::Depth32Float,
+        samples: 1,
+        clear_color: wgpu::Color::BLACK,
+        clear_depth: 0.0,
+        retain_depth: false,
+        postprocess_color: false,
+    };
+    let transform = |depth: f32, flip: f32| {
+        [
+            [flip, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, depth, 1.0],
+        ]
+    };
+    let back = GridPlane {
+        plane_to_scene: transform(0.3, 1.0),
+        half_extent: [1.0; 2],
+        minor_step: 0.25,
+        major_step: 1.0,
+        base_color: [0.05, 0.05, 0.05, 1.0],
+        minor_color: [0.0, 1.0, 0.0, 1.0],
+        major_color: [1.0, 0.0, 0.0, 1.0],
+    };
+    let front = GridPlane {
+        plane_to_scene: transform(0.6, 1.0),
+        half_extent: [0.5; 2],
+        base_color: [0.0, 0.0, 0.8, 1.0],
+        minor_color: [0.0; 4],
+        major_color: [0.0; 4],
+        ..back
+    };
+    let reversed = GridPlane {
+        plane_to_scene: transform(0.9, -1.0),
+        base_color: [1.0; 4],
+        ..back
+    };
+    for samples in [1, 4] {
+        let config = SceneConfig { samples, ..config };
+        let mut scene = SceneTarget::<()>::new(
+            &device,
+            [u32::try_from(EXTENT)?; 2],
+            GraphicsSettings {
+                samples,
+                ..Default::default()
+            },
+            config,
+            TemporalTuning::default(),
+        )?;
+        let target = GridTarget {
+            color: config.color,
+            depth: config.depth,
+            samples,
+            compare: wgpu::CompareFunction::Greater,
+        };
+        let renderers = std::array::from_fn::<_, 3, _>(|_| GridRenderer::new(&device, target));
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        for (renderer, plane) in renderers.iter().zip([front, back, reversed]) {
+            renderer.prepare(&device, &mut recording, transform(0.0, 1.0), plane)?;
+        }
+        {
+            let mut pass = scene.begin(recording.encoder(), None);
+            // Draw the rear plane AFTER the front. Depth, not painter order,
+            // must keep the central foreground visible. Cull the third plane.
+            for renderer in &renderers {
+                renderer.draw(&mut pass);
+            }
+        }
+        scene.encode(&device, &mut recording, ())?;
+        let output = scene.reconstruction().output_texture(Some(&recording))?;
+        let pixels = readback(&device, &queue, recording, output, 4)?;
+        let at = |x: usize, y: usize| &pixels[(y * EXTENT + x) * 4..][..4];
+        let center = at(64, 64);
+        assert!(
+            center[2] >= 200 && center[0] <= 2 && center[1] <= 2,
+            "front plane: {center:?}"
+        );
+        let major = at(64, 8);
+        assert!(major[0] > 170 && major[1] < 60, "major line: {major:?}");
+        let minor = at(16, 8);
+        assert!(minor[1] > 100 && minor[0] < 60, "minor line: {minor:?}");
+        let background = at(8, 8);
+        assert!(
+            background[..3]
+                .iter()
+                .all(|value| (10..=16).contains(value)),
+            "base: {background:?}"
+        );
+    }
+    Ok(())
 }

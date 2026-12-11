@@ -1458,7 +1458,7 @@ impl NativeAppState {
             .render_cx
             .devices
             .get(&dev_id)
-            .is_some_and(crate::vello_util::DeviceHandle::is_lost)
+            .is_some_and(DeviceHandle::is_lost)
         {
             return;
         }

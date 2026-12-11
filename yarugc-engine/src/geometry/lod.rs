@@ -56,20 +56,10 @@ impl LodThresholds {
     }
 }
 
-fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0].mul_add(right[0], left[1].mul_add(right[1], left[2] * right[2]))
-}
+use super::{cross, dot};
 
 fn norm(vector: [f64; 3]) -> f64 {
     dot(vector, vector).sqrt()
-}
-
-fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| {
-        let j = (i + 1) % 3;
-        let k = (i + 2) % 3;
-        left[j].mul_add(right[k], -left[k] * right[j])
-    })
 }
 
 /// Projection data shared by every geometry error query in one camera view.

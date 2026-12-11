@@ -18,3 +18,13 @@ See [GPU vegetation](docs/vegetation/gpu.md),
 [impostor rendering](docs/vegetation/impostors.md) and
 [procedural foliage modules](docs/vegetation/foliage-module-renderer.md).
 The native compaction and rendering probes belong to `yarugc-engine-tools`.
+
+## Inspection comparison
+
+`inspection::ComparisonScene` owns resident triangle streams, exact physical
+panel partitions, reconstruction resources, temporal history and revocable
+GPU group-ID picking. Native and browser hosts supply the target and
+`Recording`; publish a `RecordedComparison` only after successful submission
+and presentation. The scene does not depend on a window or event loop.
+`ComparisonLayout` and the orthographic camera also compute the same
+screen-space projection used by the renderer for LOD selection.

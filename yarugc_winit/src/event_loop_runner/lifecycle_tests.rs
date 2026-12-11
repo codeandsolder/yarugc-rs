@@ -93,18 +93,15 @@ impl Lifecycle {
     }
 
     fn exercise_native_swapchain(&mut self, id: WindowId, device_id: GpuDeviceId) {
-        let handle_id = self
-            .state
-            .handle_id(id)
-            .expect("native swapchain probe window");
+        let Some(handle_id) = self.state.handle_id(id) else {
+            unreachable!("native swapchain probe window");
+        };
         let window = &self.state.windows[&handle_id].handle;
         let handle = &self.state.render_cx.devices[&device_id];
-        let swapchain = &mut self
-            .state
-            .surfaces
-            .get_mut(&handle_id)
-            .expect("native swapchain probe surface")
-            .swapchain;
+        let Some(surface) = self.state.surfaces.get_mut(&handle_id) else {
+            unreachable!("native swapchain probe surface");
+        };
+        let swapchain = &mut surface.swapchain;
         let extent = [swapchain.config().width, swapchain.config().height];
         // A minimized extent must be suppressed without configuring WGPU.
         swapchain.resize([0, extent[1]]);
@@ -146,14 +143,19 @@ impl Lifecycle {
                 ..wgpu::RenderPassDescriptor::default()
             });
         }
-        let _ = yarugc_upload::submit_commands(&handle.queue, [encoder.finish()])
-            .expect("native swapchain submission must succeed");
+        assert!(
+            yarugc_upload::submit_commands(&handle.queue, [encoder.finish()]).is_ok(),
+            "native swapchain submission must succeed"
+        );
         window.pre_present_notify();
         frame.present(&handle.queue);
-        handle
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("native swapchain presentation must complete");
+        assert!(
+            handle
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .is_ok(),
+            "native swapchain presentation must complete"
+        );
     }
 
     fn exercise_gpu_recovery(
