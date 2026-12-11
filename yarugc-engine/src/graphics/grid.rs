@@ -61,6 +61,22 @@ impl GridPlane {
                 && self.major_step >= self.minor_step,
             "invalid grid plane"
         );
+        let [u, v, normal, origin] = self.plane_to_scene;
+        let axis = |column: [f32; 4]| {
+            nalgebra::Vector3::new(
+                f64::from(column[0]),
+                f64::from(column[1]),
+                f64::from(column[2]),
+            )
+        };
+        ensure!(
+            u[3].abs().to_bits() == 0
+                && v[3].abs().to_bits() == 0
+                && normal[3].abs().to_bits() == 0
+                && origin[3].to_bits() == 1.0_f32.to_bits()
+                && axis(u).cross(&axis(v)).norm_squared() > 0.0,
+            "grid requires a nondegenerate affine plane"
+        );
         ensure!(
             [self.base_color, self.minor_color, self.major_color]
                 .iter()
@@ -191,6 +207,7 @@ impl GridRenderer {
                 plane,
             }),
         )?;
+        self.params.reserve_read(recording)?;
         Ok(())
     }
 
@@ -240,6 +257,9 @@ mod tests {
         assert!(plane.validate().is_err());
         plane.half_extent[0] = 10.0;
         plane.major_color[3] = 1.1;
+        assert!(plane.validate().is_err());
+        plane.major_color[3] = 1.0;
+        plane.plane_to_scene[1] = plane.plane_to_scene[0];
         assert!(plane.validate().is_err());
         Ok(())
     }
