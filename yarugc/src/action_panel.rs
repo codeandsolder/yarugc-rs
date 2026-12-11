@@ -553,13 +553,19 @@ mod tests {
         // Pressing a track changes the real slider immediately, but the
         // host must not receive an edit until release.
         press(&mut window, 0.4, true);
-        assert!(actions.borrow_mut().take(&mut commands, false).is_empty());
+        assert_eq!(
+            actions.borrow_mut().take(&mut commands, false),
+            [] as [f64; 0]
+        );
         press(&mut window, 0.8, false);
         let committed = actions.borrow_mut().take(&mut commands, true);
         assert_eq!(committed.len(), 1);
         assert!((70.0..90.0).contains(&committed[0]));
         press(&mut window, 0.1, true);
-        assert!(actions.borrow_mut().take(&mut commands, false).is_empty());
+        assert_eq!(
+            actions.borrow_mut().take(&mut commands, false),
+            [] as [f64; 0]
+        );
         window
             .root()
             .handle_pointer_event(&PointerEvent::Cancel(MOUSE));
@@ -570,7 +576,10 @@ mod tests {
             .and_then(|widget| widget.downcast::<Slider>())
             .ok_or("slider")?;
         assert_eq!(slider.value().to_bits(), committed[0].to_bits());
-        assert!(actions.borrow_mut().take(&mut commands, true).is_empty());
+        assert_eq!(
+            actions.borrow_mut().take(&mut commands, true),
+            [] as [f64; 0]
+        );
         Ok(())
     }
 }
