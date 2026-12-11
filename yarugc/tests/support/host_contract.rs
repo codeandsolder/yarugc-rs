@@ -1145,8 +1145,7 @@ struct ReadoutScene<'a> {
 }
 #[cfg(feature = "readouts")]
 impl ReadoutScene<'_> {
-    #[cfg(not(target_arch = "wasm32"))]
-    fn read(&self) -> std::future::Ready<TestResult<Vec<u8>>> {
+    fn read(&self) -> LocalFuture<'_, Vec<u8>> {
         read_composition(
             self.gpu.device,
             self.gpu.queue,
@@ -1154,19 +1153,6 @@ impl ReadoutScene<'_> {
             &self.composition,
             self.target,
         )
-    }
-    #[cfg(target_arch = "wasm32")]
-    fn read(&self) -> LocalFuture<'_, Vec<u8>> {
-        Box::pin(async move {
-            read_composition(
-                self.gpu.device,
-                self.gpu.queue,
-                self.gpu.compositor,
-                &self.composition,
-                self.target,
-            )
-            .await
-        })
     }
 }
 #[cfg(feature = "readouts")]
