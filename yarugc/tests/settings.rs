@@ -732,30 +732,78 @@ mod inspection_session {
         probe
             .session
             .set_mesh(&probe.device, 0, &TRIANGLE, &[31], 64)?;
-        assert_eq!(probe.scroll(PIXEL, 120.), NavigationEffect::Redraw);
-        assert!(probe.navigation.camera().zoom > initial.zoom);
-        assert!(!probe.navigation.dragging());
-        assert_eq!(probe.pointer(PIXEL, false), NavigationEffect::None);
-        assert!(probe.pick(PIXEL)?.is_none());
-        assert_eq!(probe.finish(pending)?, PickOutcome::Superseded);
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::Redraw,
+            "scroll navigates while replacement is unpublished"
+        );
+        assert!(
+            probe.navigation.camera().zoom > initial.zoom,
+            "zoom increases before replacement presentation"
+        );
+        assert!(
+            !probe.navigation.dragging(),
+            "mesh replacement cancels drag capture"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::None,
+            "stale release cannot pick replacement"
+        );
+        assert!(
+            probe.pick(PIXEL)?.is_none(),
+            "unpublished mesh cannot be picked"
+        );
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Superseded,
+            "pending original pick is superseded"
+        );
         let zoomed = probe.navigation.camera();
         probe
             .session
             .set_mesh(&probe.device, 0, &TRIANGLE, &[32], 64)?;
-        assert_eq!(probe.scroll(PIXEL, 120.), NavigationEffect::Redraw);
-        assert!(probe.navigation.camera().zoom > zoomed.zoom);
-        assert_eq!(probe.scroll([-1., 0.], 120.), NavigationEffect::None);
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::Redraw,
+            "scroll navigates across repeated replacements"
+        );
+        assert!(
+            probe.navigation.camera().zoom > zoomed.zoom,
+            "second unpublished replacement still accepts zoom"
+        );
+        assert_eq!(
+            probe.scroll([-1., 0.], 120.),
+            NavigationEffect::None,
+            "outside viewport scroll is ignored"
+        );
         let _ = probe.session.set_settings_open(&mut probe.navigation, true);
         let before = probe.navigation.camera();
-        assert_eq!(probe.scroll(PIXEL, 120.), NavigationEffect::None);
-        assert_eq!(probe.navigation.camera(), before);
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::None,
+            "unpresented modal blocks navigation"
+        );
+        assert_eq!(
+            probe.navigation.camera(),
+            before,
+            "modal routing leaves camera unchanged"
+        );
         let _ = probe
             .session
             .set_settings_open(&mut probe.navigation, false);
-        assert_eq!(probe.scroll(PIXEL, 120.), NavigationEffect::None);
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::None,
+            "dismissed modal requires a new presentation"
+        );
         probe.navigation.set_camera(initial)?;
         probe.present(OUTPUT)?;
-        assert_eq!(probe.click(PIXEL), NavigationEffect::Pick(PIXEL));
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "fresh presentation restores picking"
+        );
         Ok(())
     }
 
