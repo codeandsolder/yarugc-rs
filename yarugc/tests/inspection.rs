@@ -41,7 +41,7 @@ fn state(point: [f64; 2], scale: f64, modifiers: Modifiers) -> PointerState {
     }
 }
 
-fn edge(
+const fn edge(
     pointer: PointerInfo,
     state: PointerState,
     button: PointerButton,
@@ -59,7 +59,7 @@ fn edge(
     }
 }
 
-fn motion(pointer: PointerInfo, state: PointerState) -> PointerEvent {
+const fn motion(pointer: PointerInfo, state: PointerState) -> PointerEvent {
     PointerEvent::Move(PointerUpdate {
         pointer,
         current: state,
