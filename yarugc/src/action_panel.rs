@@ -489,10 +489,11 @@ impl<A: Clone> ActionPanel<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yarugc_ui_testing::test_font_context;
 
     #[test]
     fn header_remains_visible_and_fixed_when_body_scrolls() -> Result<()> {
-        let fonts = FontContext::new();
+        let fonts = test_font_context();
         let model = PanelContent {
             header: vec![PanelLine::Buttons(vec![("Header".into(), 0)])],
             body: (1..=30)
@@ -543,7 +544,7 @@ mod tests {
                 model,
                 [260, 400],
                 1.0,
-                &FontContext::new(),
+                &test_font_context(),
                 Rc::new(RefCell::new(PendingActions::default())),
             );
             let marker = commands
@@ -560,8 +561,14 @@ mod tests {
             "Short".into(),
         )?;
         let button = marker_position("One line".into(), "A particularly long part name".into())?;
-        assert!(paragraph > short + 20.0);
-        assert!(button > short + 5.0);
+        assert!(
+            paragraph > short + 20.0,
+            "wrapped text: {paragraph}, baseline: {short}"
+        );
+        assert!(
+            button > short + 5.0,
+            "wrapped button: {button}, baseline: {short}"
+        );
         Ok(())
     }
 
@@ -578,8 +585,13 @@ mod tests {
                 |value| value,
             )?)],
         };
-        let (mut window, mut commands, _) =
-            build(model, [360, 240], 1.0, &FontContext::new(), actions.clone());
+        let (mut window, mut commands, _) = build(
+            model,
+            [360, 240],
+            1.0,
+            &test_font_context(),
+            actions.clone(),
+        );
         let id = *commands.keys().next().ok_or("slider")?;
         let _ = window.root().redraw_visual();
         let geometry = window.slot(id).ok_or("slider not visible")?;
