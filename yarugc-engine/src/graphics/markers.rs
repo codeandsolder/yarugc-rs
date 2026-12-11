@@ -17,7 +17,7 @@ pub struct ScreenMarker {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct Instance {
     center: [f32; 2],
     radii: [f32; 2],
@@ -62,6 +62,7 @@ impl Instance {
 }
 
 /// Retained instanced renderer for screen-space handles and selection markers.
+#[derive(Debug)]
 pub struct MarkerRenderer {
     pipeline: wgpu::RenderPipeline,
     buffer: Option<wgpu::Buffer>,

@@ -97,6 +97,7 @@ struct Parameters {
 
 /// Retained six-vertex renderer, depth-tested within the host's existing
 /// color pass. No geometry buffers or extra render targets are necessary.
+#[derive(Debug)]
 pub struct GridRenderer {
     target: GridTarget,
     pipeline: wgpu::RenderPipeline,
