@@ -115,9 +115,8 @@ fn dom_events() -> Result<web_sys::js_sys::Array, wasm_bindgen::JsValue> {
     init.set_shift_key(true);
     init.set_repeat(true);
     init.set_is_composing(true);
-    events.push(&KeyboardEvent::new_with_keyboard_event_init_dict(
-        "keydown", &init,
-    )?);
+    let keyboard = KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)?;
+    events.push(keyboard.as_ref());
     for (kind, buttons, x) in [
         ("pointerup", 0, 80),
         ("pointerdown", 1, 30),
