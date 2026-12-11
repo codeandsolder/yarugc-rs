@@ -7,8 +7,6 @@
 //! for transparent surfaces.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use yarugc_upload::QueueUploadExt;
 
@@ -23,7 +21,10 @@ use crate::event_loop_runner::{EventLoopProxy, NativeUserEvent};
 use yarugc_imaging::texture_render::{Backend, Renderer};
 
 use yarugc_imaging::AlphaMode;
-use yarugc_upload::swapchain::Swapchain;
+use yarugc_upload::{
+    device_health::{DeviceHealth, UncapturedErrors},
+    swapchain::Swapchain,
+};
 
 #[derive(Debug)]
 pub(crate) enum RenderSurfaceError {
@@ -75,14 +76,14 @@ pub(crate) struct DeviceHandle {
     pub(crate) adapter: wgpu::Adapter,
     pub device: Device,
     pub queue: wgpu::Queue,
-    lost: Arc<AtomicBool>,
+    pub(crate) health: DeviceHealth,
     pub ready_notified: bool,
     pub renderer: Renderer,
 }
 
 impl DeviceHandle {
     pub(crate) fn is_lost(&self) -> bool {
-        self.lost.load(Ordering::Acquire)
+        self.health.failure().is_some()
     }
 }
 
@@ -362,20 +363,17 @@ impl RenderContext {
         }))
         .map_err(RenderSurfaceError::RequestDevice)?;
         let dev_id = GpuDeviceId::next();
-        let lost = Arc::new(AtomicBool::new(false));
-        let callback_lost = lost.clone();
         let proxy = self.event_loop_proxy.clone();
-        device.set_device_lost_callback(move |reason, message| {
-            tracing::warn!(?reason, %message, ?dev_id, "Masonry GPU device lost");
-            if !callback_lost.swap(true, Ordering::AcqRel) {
+        let health =
+            DeviceHealth::observe(&device, UncapturedErrors::DefaultHandler, move |failure| {
+                tracing::warn!(%failure, ?dev_id, "Masonry GPU device lost");
                 let _ = proxy.send_event(NativeUserEvent::GpuDeviceLost(dev_id));
-            }
-        });
+            });
         let device_handle = DeviceHandle {
             adapter,
             device,
             queue,
-            lost,
+            health,
             ready_notified: false,
             renderer,
         };

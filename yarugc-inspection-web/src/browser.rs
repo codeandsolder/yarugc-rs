@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use futures_channel::oneshot;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{
     future_to_promise,
@@ -24,7 +24,10 @@ use yarugc_engine::{
 };
 
 use crate::{InspectionControls, controls::orientation_from_rows, surface::BrowserSurface};
-use yarugc::upload::swapchain::Acquisition;
+use yarugc::upload::{
+    device_health::{DeviceHealth, UncapturedErrors},
+    swapchain::Acquisition,
+};
 
 pub(crate) fn error(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
@@ -39,6 +42,7 @@ pub struct InspectionViewport {
     device: wgpu::Device,
     queue: wgpu::Queue,
     session: InspectionSession,
+    health: DeviceHealth,
     gpu_failure: Option<oneshot::Receiver<String>>,
 }
 
@@ -66,32 +70,10 @@ fn default_settings(capabilities: &GraphicsCapabilities) -> Settings {
     Settings { graphics, bindings }
 }
 
-fn observe_gpu_failure(device: &wgpu::Device) -> oneshot::Receiver<String> {
-    // Browser device loss and uncaptured validation errors are asynchronous:
-    // queue submission may have returned normally before the failure arrives.
-    // The host can observe the first failure even when no frame is scheduled.
-    let (failure_tx, failure_rx) = oneshot::channel();
-    let failure_tx = Arc::new(Mutex::new(Some(failure_tx)));
-    let notify = {
-        let failure_tx = Arc::clone(&failure_tx);
-        move |message: String| {
-            let sender = failure_tx
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            if let Some(sender) = sender {
-                let _ = sender.send(message);
-            }
-        }
-    };
-    let notify_loss = notify.clone();
-    device.set_device_lost_callback(move |reason, message| {
-        notify_loss(format!("WebGPU device lost ({reason:?}): {message}"));
-    });
-    device.on_uncaptured_error(Arc::new(move |failure| {
-        notify(format!("Uncaptured WebGPU error: {failure}"));
-    }));
-    failure_rx
+fn check_gpu(health: &DeviceHealth) -> Result<(), JsValue> {
+    health
+        .check()
+        .map_err(|failure| error(failure.diagnostic("WebGPU")))
 }
 
 /// Create a WebGPU-backed comparison viewport with shared GPU settings.
@@ -128,7 +110,10 @@ pub async fn create_viewport(
         .open(&adapter)
         .await
         .map_err(error)?;
-    let failure_rx = observe_gpu_failure(&device);
+    let (failure_tx, failure_rx) = oneshot::channel();
+    let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, move |failure| {
+        let _ = failure_tx.send(failure.diagnostic("WebGPU"));
+    });
     let config = surface
         .get_default_config(&adapter, extent[0], extent[1])
         .ok_or_else(|| error("no surface configuration"))?;
@@ -178,12 +163,14 @@ pub async fn create_viewport(
         fonts,
     )
     .map_err(error)?;
+    check_gpu(&health)?;
     Ok(InspectionViewport {
         surface: BrowserSurface::new(instance, canvas, surface, config, &device),
         adapter,
         device,
         queue,
         session: InspectionSession::new(scene, settings).map_err(error)?,
+        health,
         gpu_failure: Some(failure_rx),
     })
 }
@@ -213,6 +200,7 @@ impl InspectionViewport {
         ids: &[u32],
         groups: u32,
     ) -> Result<(), JsValue> {
+        check_gpu(&self.health)?;
         self.session
             .set_mesh(&self.device, panel, stream, ids, groups)
             .map_err(error)
@@ -229,6 +217,7 @@ impl InspectionViewport {
     /// # Errors
     /// Invalid panel or unfinished recording.
     pub fn select(&mut self, panel: u32, groups: &[u32]) -> Result<(), JsValue> {
+        check_gpu(&self.health)?;
         self.session
             .select(&self.queue, panel, groups)
             .map_err(error)
@@ -243,6 +232,7 @@ impl InspectionViewport {
     /// # Errors
     /// Reports GPU query setup or mapping failure.
     pub fn pick(&mut self, x: f64, y: f64) -> Result<Promise, JsValue> {
+        check_gpu(&self.health)?;
         let pending = self
             .session
             .request_pick(
@@ -256,8 +246,11 @@ impl InspectionViewport {
         let Some(pending) = pending else {
             return Ok(Promise::resolve(&JsValue::UNDEFINED));
         };
+        let health = self.health.clone();
         Ok(future_to_promise(async move {
-            match pending.read().await.map_err(error)? {
+            let outcome = pending.read().await;
+            check_gpu(&health)?;
+            match outcome.map_err(error)? {
                 PickOutcome::Superseded => Ok(JsValue::UNDEFINED),
                 PickOutcome::Hit(hit) => {
                     Ok(Array::of2(&JsValue::from(hit.slot), &JsValue::from(hit.group)).into())
@@ -380,6 +373,7 @@ impl InspectionViewport {
         height: u32,
         scale: f64,
     ) -> Result<bool, JsValue> {
+        check_gpu(&self.health)?;
         let output = InspectionOutput {
             extent: [width, height],
             scale,
@@ -441,6 +435,7 @@ impl InspectionViewport {
             )
             .map_err(error)?;
         let _ = recording.submit(&self.queue).map_err(error)?;
+        check_gpu(&self.health)?;
         frame.present(&self.queue);
         self.surface.presented();
         scene_frame.mark_presented().map_err(error)

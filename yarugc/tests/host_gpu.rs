@@ -26,6 +26,70 @@ fn shared_composited_window_input() {
 }
 
 #[test]
+#[ignore = "requires a working wgpu adapter"]
+fn device_health_latches_uncaptured_validation_not_scoped_errors() -> host_contract::TestResult {
+    use std::{sync::mpsc, time::Duration};
+    use yarugc::upload::device_health::{DeviceFailure, DeviceHealth, ErrorKind, UncapturedErrors};
+
+    let instance = wgpu::Instance::default();
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, _) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    let (notify, notified) = mpsc::channel();
+    let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, move |failure| {
+        let _ = notify.send(failure.clone());
+    });
+    let clone = health.clone();
+    let invalid_buffer = wgpu::BufferDescriptor {
+        label: Some("intentional validation error"),
+        size: 4,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    };
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let _invalid = device.create_buffer(&invalid_buffer);
+    assert!(
+        matches!(
+            pollster::block_on(scope.pop()),
+            Some(wgpu::Error::Validation { .. })
+        ),
+        "the explicit error scope must intercept the invalid descriptor"
+    );
+    assert!(health.check().is_ok(), "handled validation is not terminal");
+    let _invalid = device.create_buffer(&invalid_buffer);
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let first = notified.recv_timeout(Duration::from_secs(2))?;
+    assert!(
+        matches!(
+            first,
+            DeviceFailure::Uncaptured {
+                kind: ErrorKind::Validation,
+                ..
+            }
+        ),
+        "uncaptured validation must preserve its typed diagnostic"
+    );
+    assert_eq!(
+        clone.check(),
+        Err(first.clone()),
+        "notification follows publication of the first diagnostic"
+    );
+    device.destroy();
+    let _ = instance.poll_all(true);
+    assert_eq!(
+        health.failure(),
+        Some(&first),
+        "subsequent destruction cannot replace the original diagnostic"
+    );
+    assert!(
+        notified.try_recv().is_err(),
+        "only one terminal notification is emitted"
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires a working wgpu adapter; run explicitly on GPU hosts"]
 fn cached_window_and_dynamic_layer_on_host_device() -> host_contract::TestResult {
     let instance = wgpu::Instance::default();

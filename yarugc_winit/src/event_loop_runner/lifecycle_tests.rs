@@ -197,6 +197,16 @@ impl Lifecycle {
             self.state.render_cx.devices[&old].is_lost(),
             "destroying the GPU device must trigger its loss callback"
         );
+        assert!(
+            matches!(
+                self.state.render_cx.devices[&old].health.failure(),
+                Some(yarugc_upload::device_health::DeviceFailure::Lost {
+                    reason: wgpu::DeviceLostReason::Destroyed,
+                    ..
+                })
+            ),
+            "the failed native incarnation retains the typed destruction reason"
+        );
         self.state.handle_user_event(
             event_loop,
             NativeUserEvent::GpuDeviceLost(old),
