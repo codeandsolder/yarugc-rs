@@ -44,13 +44,20 @@ impl PartialEq for InspectionOutput {
     }
 }
 
+/// The last physically displayed output, independently of mesh pick validity.
+#[derive(Clone, Copy, Debug)]
+struct DisplayedOutput {
+    output: InspectionOutput,
+    mesh_current: bool,
+}
+
 /// A complete inspection scene and modal on one device incarnation.
 #[derive(Debug)]
 pub struct InspectionSession {
     scene: ComparisonScene,
     settings: SettingsOverlay,
     output: Option<InspectionOutput>,
-    displayed: Option<InspectionOutput>,
+    displayed: Option<DisplayedOutput>,
     updated_settings: Option<Settings>,
 }
 
@@ -152,17 +159,32 @@ impl InspectionSession {
     ///
     /// Events for geometry that has not been displayed are suppressed instead
     /// of targeting a stale panel or a modal at its previous position.
+    /// Scroll and pinch do not depend on mesh identity: they keep using the
+    /// last displayed panel during a resident mesh replacement.
     pub fn pointer(
         &mut self,
         navigation: &mut InspectionNavigation,
         extent: [u32; 2],
         event: PointerEvent,
     ) -> NavigationEffect {
-        if self.displayed.is_none_or(|output| output.extent != extent)
-            || navigation.layout(extent) != Some(self.scene.layout())
-        {
+        let Some(displayed) = self
+            .displayed
+            .filter(|frame| frame.output.extent == extent)
+            .filter(|_| navigation.layout(extent) == Some(self.scene.layout()))
+        else {
             self.cancel_geometry(navigation);
             return NavigationEffect::None;
+        };
+        if !displayed.mesh_current {
+            // A press/release must never select geometry that was replaced.
+            // Keep the displayed viewport for independent camera-only input.
+            navigation.cancel();
+            self.settings.cancel_pointers();
+            if self.settings.is_open()
+                || !matches!(event, PointerEvent::Scroll(_) | PointerEvent::Gesture(_))
+            {
+                return NavigationEffect::None;
+            }
         }
         if self.settings.is_open() {
             self.settings.pointer_event(event);
@@ -259,7 +281,11 @@ impl InspectionSession {
         groups: u32,
     ) -> Result<()> {
         self.scene.set_mesh(device, slot, stream, ids, groups)?;
-        self.invalidate_geometry();
+        self.output = None;
+        if let Some(frame) = &mut self.displayed {
+            frame.mesh_current = false;
+        }
+        self.settings.cancel_pointers();
         Ok(())
     }
 
@@ -358,7 +384,7 @@ impl InspectionSession {
 pub struct RecordedInspection<'a> {
     scene: RecordedComparison<'a>,
     pickable: bool,
-    displayed: &'a mut Option<InspectionOutput>,
+    displayed: &'a mut Option<DisplayedOutput>,
     output: InspectionOutput,
 }
 
@@ -370,7 +396,10 @@ impl RecordedInspection<'_> {
     /// Its own recording has not entered the queue.
     pub fn mark_presented(self) -> Result<bool> {
         let settling = self.scene.mark_presented(self.pickable)?;
-        *self.displayed = Some(self.output);
+        *self.displayed = Some(DisplayedOutput {
+            output: self.output,
+            mesh_current: true,
+        });
         Ok(settling)
     }
 }

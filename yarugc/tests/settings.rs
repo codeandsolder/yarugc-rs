@@ -460,7 +460,7 @@ mod inspection_session {
         ui::{
             core::{
                 PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
-                PointerState, PointerType,
+                PointerScrollEvent, PointerState, PointerType, ScrollDelta,
                 keyboard::{KeyState, KeyboardEvent},
             },
             dpi::PhysicalPosition,
@@ -617,6 +617,26 @@ mod inspection_session {
             )
         }
 
+        fn scroll(&mut self, point: [f64; 2], delta: f64) -> NavigationEffect {
+            self.session.pointer(
+                &mut self.navigation,
+                OUTPUT.extent,
+                PointerEvent::Scroll(PointerScrollEvent {
+                    pointer: PointerInfo {
+                        pointer_id: Some(PointerId::PRIMARY),
+                        pointer_type: PointerType::Mouse,
+                        persistent_device_id: None,
+                    },
+                    state: PointerState {
+                        position: PhysicalPosition::new(point[0], point[1]),
+                        scale_factor: OUTPUT.scale,
+                        ..PointerState::default()
+                    },
+                    delta: ScrollDelta::PixelDelta(PhysicalPosition::new(0., delta)),
+                }),
+            )
+        }
+
         fn click(&mut self, point: [f64; 2]) -> NavigationEffect {
             let _ = self.pointer(point, true);
             self.pointer(point, false)
@@ -647,6 +667,7 @@ mod inspection_session {
         exercise_publication(&mut probe)?;
         exercise_modal_settings(&mut probe)?;
         exercise_mesh_replacement(&mut probe)?;
+        exercise_navigation_during_replacement(&mut probe)?;
         exercise_resize_and_orientation(&mut probe)
     }
 
@@ -700,6 +721,88 @@ mod inspection_session {
             probe.finish(pending)?,
             PickOutcome::Hit(InspectionHit { slot: 0, group: 32 }),
             "new gesture resolves the new group"
+        );
+        Ok(())
+    }
+
+    fn exercise_navigation_during_replacement(probe: &mut Probe) -> Result<()> {
+        let initial = probe.navigation.camera();
+        let _ = probe.pointer(PIXEL, true);
+        let pending = probe.pick(PIXEL)?.ok_or("pending pick on original mesh")?;
+        probe
+            .session
+            .set_mesh(&probe.device, 0, &TRIANGLE, &[31], 64)?;
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::Redraw,
+            "scroll navigates while replacement is unpublished"
+        );
+        assert!(
+            probe.navigation.camera().zoom > initial.zoom,
+            "zoom increases before replacement presentation"
+        );
+        assert!(
+            !probe.navigation.dragging(),
+            "mesh replacement cancels drag capture"
+        );
+        assert_eq!(
+            probe.pointer(PIXEL, false),
+            NavigationEffect::None,
+            "stale release cannot pick replacement"
+        );
+        assert!(
+            probe.pick(PIXEL)?.is_none(),
+            "unpublished mesh cannot be picked"
+        );
+        assert_eq!(
+            probe.finish(pending)?,
+            PickOutcome::Superseded,
+            "pending original pick is superseded"
+        );
+        let zoomed = probe.navigation.camera();
+        probe
+            .session
+            .set_mesh(&probe.device, 0, &TRIANGLE, &[32], 64)?;
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::Redraw,
+            "scroll navigates across repeated replacements"
+        );
+        assert!(
+            probe.navigation.camera().zoom > zoomed.zoom,
+            "second unpublished replacement still accepts zoom"
+        );
+        assert_eq!(
+            probe.scroll([-1., 0.], 120.),
+            NavigationEffect::None,
+            "outside viewport scroll is ignored"
+        );
+        let _ = probe.session.set_settings_open(&mut probe.navigation, true);
+        let before = probe.navigation.camera();
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::None,
+            "unpresented modal blocks navigation"
+        );
+        assert_eq!(
+            probe.navigation.camera(),
+            before,
+            "modal routing leaves camera unchanged"
+        );
+        let _ = probe
+            .session
+            .set_settings_open(&mut probe.navigation, false);
+        assert_eq!(
+            probe.scroll(PIXEL, 120.),
+            NavigationEffect::None,
+            "dismissed modal requires a new presentation"
+        );
+        probe.navigation.set_camera(initial)?;
+        probe.present(OUTPUT)?;
+        assert_eq!(
+            probe.click(PIXEL),
+            NavigationEffect::Pick(PIXEL),
+            "fresh presentation restores picking"
         );
         Ok(())
     }
