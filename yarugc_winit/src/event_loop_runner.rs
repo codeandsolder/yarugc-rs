@@ -1110,6 +1110,7 @@ impl NativeAppState {
                 adapter: &device_handle.adapter,
                 device: &device_handle.device,
                 queue: &device_handle.queue,
+                health: &device_handle.health,
             });
         }
         Some(surface)
@@ -1158,16 +1159,16 @@ impl NativeAppState {
                 backend = handle.renderer.backend().name(),
                 "Couldn't render Masonry content into target texture: {err}"
             );
-            return FrameOutcome::Skipped;
+            return if handle.is_lost() {
+                FrameOutcome::SurfaceLost
+            } else {
+                FrameOutcome::Skipped
+            };
         }
-        if let Err(error) = Self::present_surface(
-            &surface.blitter,
-            surface_texture,
-            &window.handle,
-            device,
-            queue,
-        ) {
-            tracing::error!(%error, "Surface blit submission failed");
+        if let Err(error) =
+            Self::present_surface(&surface.blitter, surface_texture, &window.handle, handle)
+        {
+            tracing::error!(%error, "Surface presentation failed");
             if handle.is_lost() {
                 return FrameOutcome::SurfaceLost;
             }
@@ -1182,10 +1183,17 @@ impl NativeAppState {
         window: &Window,
         handle: &DeviceHandle,
     ) -> Result<SurfaceFrame<'a>, FrameOutcome> {
+        if handle.is_lost() {
+            return Err(FrameOutcome::SurfaceLost);
+        }
         if swapchain.needs_reconfigure() {
             RenderContext::configure_swapchain(handle, swapchain, requested_mode);
         }
-        match swapchain.acquire() {
+        let acquisition = swapchain.acquire();
+        if handle.is_lost() {
+            return Err(FrameOutcome::SurfaceLost);
+        }
+        match acquisition {
             Acquisition::Ready(frame) => Ok(frame),
             Acquisition::Outdated { retry } => {
                 let size = window_size(&window.handle);
@@ -1216,24 +1224,26 @@ impl NativeAppState {
         blitter: &SurfaceBlitter,
         surface_texture: SurfaceFrame<'_>,
         window: &WindowHandle,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        handle: &DeviceHandle,
     ) -> std::io::Result<()> {
-        // Copy the new surface content to the surface.
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Surface Blit"),
-        });
+        let check = || handle.health.check().map_err(std::io::Error::other);
+        check()?;
+        let mut encoder = handle
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Surface Blit"),
+            });
         blitter.copy(&mut encoder, &surface_texture.view());
-        let _ = yarugc_upload::submit_commands(queue, [encoder.finish()])?;
+        let submitted = yarugc_upload::submit_commands(&handle.queue, [encoder.finish()]);
+        check()?;
+        let _ = submitted?;
         window.pre_present_notify();
-        surface_texture.present(queue);
-        {
-            let _render_poll_span =
-                tracing::info_span!("Waiting for GPU to finish rendering").entered();
-            if let Err(err) = device.poll(wgpu::PollType::wait_indefinitely()) {
-                tracing::error!(?err, "GPU polling failed");
-            }
-        }
+        surface_texture.present(&handle.queue);
+        let _render_poll_span =
+            tracing::info_span!("Waiting for GPU to finish rendering").entered();
+        let polled = handle.device.poll(wgpu::PollType::wait_indefinitely());
+        check()?;
+        polled.map_err(std::io::Error::other)?;
         Ok(())
     }
 
@@ -1476,8 +1486,9 @@ impl NativeAppState {
         });
         if let Some(device) = self.render_cx.devices.remove(&dev_id)
             && device.ready_notified
+            && let Some(failure) = device.health.failure()
         {
-            app_driver.on_wgpu_lost(dev_id);
+            app_driver.on_wgpu_lost(dev_id, failure);
         }
     }
 

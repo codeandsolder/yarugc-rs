@@ -3,6 +3,7 @@
 
 use super::*;
 use winit::platform::x11::EventLoopBuilderExtX11;
+use yarugc_upload::device_health::{DeviceFailure, DeviceHealth};
 use yarugc_widgets::{properties::ContentColor, widgets::Label};
 
 #[derive(Default)]
@@ -11,6 +12,8 @@ struct Driver {
     created: Vec<WindowId>,
     actions: Vec<(WindowId, u32)>,
     devices: Vec<wgpu::Device>,
+    health: Vec<DeviceHealth>,
+    failures: Vec<DeviceFailure>,
     lost_devices: Vec<GpuDeviceId>,
 }
 
@@ -27,10 +30,12 @@ impl AppDriver for Driver {
 
     fn on_wgpu_ready(&mut self, wgpu: &WgpuContext<'_>) {
         self.devices.push(wgpu.device.clone());
+        self.health.push(wgpu.health.clone());
     }
 
-    fn on_wgpu_lost(&mut self, id: GpuDeviceId) {
+    fn on_wgpu_lost(&mut self, id: GpuDeviceId, failure: &DeviceFailure) {
         self.lost_devices.push(id);
+        self.failures.push(failure.clone());
     }
 
     fn on_async_action(&mut self, id: WindowId, ctx: &mut DriverCtx<'_>, action: ErasedAction) {
@@ -200,7 +205,7 @@ impl Lifecycle {
         assert!(
             matches!(
                 self.state.render_cx.devices[&old].health.failure(),
-                Some(yarugc_upload::device_health::DeviceFailure::Lost {
+                Some(DeviceFailure::Lost {
                     reason: wgpu::DeviceLostReason::Destroyed,
                     ..
                 })
@@ -235,11 +240,17 @@ impl Lifecycle {
             [old],
             "driver must receive exactly one loss notification for the old device"
         );
+        assert_eq!(self.driver.failures.len(), 1, "one typed terminal failure");
         assert!(
             !self.state.add_wgpu_features(wgpu::Features::empty()),
             "device configuration must stay frozen after initial allocation"
         );
 
+        assert_eq!(
+            self.driver.health[0].failure(),
+            self.driver.failures.first(),
+            "a consumer retains the exact delivered failure after the host removes its device"
+        );
         self.exercise_replacement_device(event_loop, first, second, old, &device);
     }
 
@@ -272,6 +283,15 @@ impl Lifecycle {
             &self.driver.devices[1], device,
             "replacement must use a distinct WGPU device"
         );
+        assert!(
+            self.driver.health[1].check().is_ok(),
+            "replacement health is independent"
+        );
+        assert_eq!(
+            self.driver.health[0].failure(),
+            self.driver.failures.first(),
+            "old failure survives replacement"
+        );
         // Late duplicate loss notification cannot discard replacement surfaces.
         self.state.handle_user_event(
             event_loop,
@@ -288,6 +308,7 @@ impl Lifecycle {
             [old],
             "driver must receive exactly one loss notification for the old device"
         );
+        assert_eq!(self.driver.failures.len(), 1, "one typed terminal failure");
         assert_eq!(
             self.state.render_cx.devices.len(),
             1,

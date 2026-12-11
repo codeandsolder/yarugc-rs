@@ -45,7 +45,10 @@ incarnation, without requiring a scheduled frame. Winit observes device loss
 and retains native validation behavior; the WebGPU host treats uncaptured
 errors as terminal because submission does not report them synchronously.
 Scoped validation is not terminal. Known failed devices reject new browser
-GPU work and never publish another frame or pick.
+GPU work and never publish another frame or pick. Winit exposes the shared
+health handle at device announcement and delivers the typed failure when
+retiring that incarnation. The profiler receives the host's health handle,
+rejecting work on failed devices without replacing the owner's callback.
 
 ## Platform presentation ownership
 
