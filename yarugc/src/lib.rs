@@ -14,6 +14,12 @@ mod input;
 mod readout;
 mod window;
 
+#[cfg(feature = "inspection")]
+pub mod inspection;
+
+#[cfg(all(feature = "web-input", target_arch = "wasm32"))]
+pub mod web_input;
+
 pub use compositor::{Composition, CompositionError, Compositor, Layer, Surface};
 pub use geometry::{Placement, SlotGeometry};
 pub use input::{InputRouter, PlacedWindow};
