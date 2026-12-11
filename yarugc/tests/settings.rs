@@ -507,7 +507,8 @@ mod inspection_session {
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
             let format = wgpu::TextureFormat::Rgba8Unorm;
             let target = Compositor::new(&device, format)
-                .create_surface(OUTPUT.extent, AlphaMode::Premultiplied)?;
+                .create_surface(OUTPUT.extent, AlphaMode::Premultiplied)
+                .ok_or("invalid inspection test target")?;
             let layout = ComparisonLayout::new(OUTPUT.extent, 1, PanelSelection::All)?;
             let scene = ComparisonScene::new(
                 &device,
