@@ -84,3 +84,7 @@ The UI core and declarative view system originated in Linebender's
 [widget architecture](yarugc_widgets/ARCHITECTURE.md) and
 [reactive view architecture](yarugc_app/ARCHITECTURE.md) for lower-level
 details. The original contributor history and Apache-2.0 license are preserved.
+
+## Portable pixel presentation
+
+The shared imaging `TextureBlitter` encodes one-to-one presentation with explicit straight/premultiplied alpha conversion. Native windows reuse its source binding until their intermediate texture is reallocated. Browser and native GPU pixel-readback contracts verify the same conversion and rebinding. It is independent of window/canvas ownership and does not resample or color-manage textures.
