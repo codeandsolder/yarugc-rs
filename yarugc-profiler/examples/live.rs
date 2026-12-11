@@ -18,10 +18,11 @@ use anyhow::{Context, Result};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     window::{Window, WindowId},
 };
 use yarugc::imaging::texture_render::{Backend, Renderer};
+use yarugc::upload::device_health::{DeviceHealth, UncapturedErrors};
 #[path = "support/adapter.rs"]
 mod adapter;
 mod support;
@@ -37,13 +38,14 @@ const FRAME: Duration = Duration::from_millis(33);
 
 struct GpuWork {
     device: wgpu::Device,
+    health: DeviceHealth,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     binding: wgpu::BindGroup,
 }
 
 impl GpuWork {
-    fn new(gpu: GpuContext<'_>) -> Self {
+    fn new(gpu: GpuContext<'_>, health: &DeviceHealth) -> Self {
         let device = gpu.device;
         let queue = gpu.queue;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -74,6 +76,7 @@ impl GpuWork {
         });
         Self {
             device: device.clone(),
+            health: health.clone(),
             queue: queue.clone(),
             pipeline,
             binding,
@@ -81,6 +84,7 @@ impl GpuWork {
     }
 
     fn tick(&self, capture: &TraceCapture) -> Result<()> {
+        self.health.check()?;
         trace_scope!("Host compute dispatch");
         let mut encoder = self
             .device
@@ -96,7 +100,9 @@ impl GpuWork {
             pass.set_bind_group(0, &self.binding, &[]);
             pass.dispatch_workgroups(256, 1, 1);
         });
-        let _ = yarugc_engine::upload::submit_commands(&self.queue, [encoder.finish()])?;
+        let submitted = yarugc_engine::upload::submit_commands(&self.queue, [encoder.finish()]);
+        self.health.check()?;
+        let _ = submitted?;
         Ok(())
     }
 }
@@ -110,6 +116,7 @@ struct App {
     next_frame: Instant,
     error: Option<anyhow::Error>,
     smoke_remaining: Option<NonZeroU32>,
+    proxy: EventLoopProxy<()>,
 }
 
 impl App {
@@ -139,6 +146,10 @@ impl App {
                 },
                 ..Default::default()
             }))?;
+        let proxy = self.proxy.clone();
+        let health = DeviceHealth::observe(&device, UncapturedErrors::DefaultHandler, move |_| {
+            let _ = proxy.send_event(());
+        });
         let gpu = GpuContext {
             device: &device,
             queue: &queue,
@@ -157,10 +168,11 @@ impl App {
                     capture.prepare_current_thread(),
                     "cannot prepare main trace lane"
                 );
-                self.gpu = Some(GpuWork::new(gpu));
+                self.gpu = Some(GpuWork::new(gpu, &health));
                 self.window = Some(ProfilerWindow::new(
                     target,
                     gpu,
+                    &health,
                     &mut imaging,
                     &font,
                     capture.clone(),
@@ -234,12 +246,26 @@ impl App {
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
-        self.error = Some(error);
+        if self.error.is_none() {
+            self.error = Some(
+                self.gpu
+                    .as_ref()
+                    .and_then(|gpu| gpu.health.check().err())
+                    .map_or(error, Into::into),
+            );
+        }
         event_loop.exit();
     }
 }
 
 impl ApplicationHandler for App {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
+        if let Some(gpu) = &self.gpu
+            && let Err(error) = gpu.health.check()
+        {
+            self.fail(event_loop, error.into());
+        }
+    }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none()
             && let Err(error) = self.initialize(event_loop)
@@ -259,6 +285,9 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.error.is_some() {
+            return;
+        }
         let now = Instant::now();
         if now >= self.next_frame && self.window.is_some() {
             self.next_frame = now + FRAME;
@@ -327,7 +356,7 @@ fn options() -> Result<(CaptureOptions, Option<NonZeroU32>, Option<String>)> {
 }
 
 fn main() -> Result<()> {
-    let event_loop = EventLoop::new()?;
+    let event_loop = EventLoop::<()>::with_user_event().build()?;
     let (limits, smoke_remaining, adapter_name) = options()?;
     let running = Arc::new(AtomicBool::new(true));
     let mut workers = Vec::new();
@@ -363,6 +392,7 @@ fn main() -> Result<()> {
         next_frame: Instant::now(),
         error: None,
         smoke_remaining,
+        proxy: event_loop.create_proxy(),
     };
     let result = event_loop.run_app(&mut app);
     running.store(false, Ordering::Relaxed);

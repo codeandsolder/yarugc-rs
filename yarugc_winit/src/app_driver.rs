@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZeroU64;
 use yarugc_ui_core::util::IdAllocator;
+use yarugc_upload::device_health::{DeviceFailure, DeviceHealth};
 
 use tracing::field::DisplayValue;
 use winit::event_loop::ActiveEventLoop;
@@ -79,6 +80,8 @@ pub struct WgpuContext<'a> {
     pub device: &'a wgpu::Device,
     /// The shared WGPU queue.
     pub queue: &'a wgpu::Queue,
+    /// Health of this exact device incarnation, shared with secondary consumers.
+    pub health: &'a DeviceHealth,
 }
 
 /// Strategy for selecting `wgpu::Limits` when requesting the WGPU device.
@@ -150,7 +153,7 @@ pub trait AppDriver {
 
     /// Called once when a previously announced GPU device is lost.
     /// Release application-owned resources associated with this identity.
-    fn on_wgpu_lost(&mut self, _id: GpuDeviceId) {}
+    fn on_wgpu_lost(&mut self, _id: GpuDeviceId, _failure: &DeviceFailure) {}
 }
 
 impl DriverCtx<'_> {
