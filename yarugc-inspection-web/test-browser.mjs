@@ -100,7 +100,12 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         await hit(64,153,0,34,"frontmost ID independent of group numbering");
         viewport.set_mesh(0,stream,ids,64);
         render();
+        viewport.pointer(controls,pointEvent("pointerdown",64,153));
+        assert(controls.dragging(),"original mesh did not capture contact");
         viewport.set_mesh(0,stream,new Uint32Array([32,31]),64);
+        viewport.render(controls,canvas.width,canvas.height,1);
+        assert(!controls.dragging(),"replacement frame did not cancel captured contact");
+        assert(viewport.pointer(controls,pointEvent("pointerup",64,153,{buttons:0}))===undefined,"held contact survived model replacement");
         viewport.select(0,new Uint32Array([32]));
         controls.set_view(0);
         controls.set_camera(state);
@@ -147,8 +152,23 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         viewport.keyboard(controls,key("Escape"));
         assert(!viewport.settings_open(),"ordinary Escape failed to dismiss modal");
         assert(viewport.keyboard(controls,key("KeyW"))==="wire","closed modal intercepted a shortcut");
+        // A modal transition is not published until a new frame is submitted.
+        viewport.pointer(controls,pointEvent("pointerdown",64,153));
+        assert(viewport.pointer(controls,pointEvent("pointerup",64,153,{buttons:0}))===undefined,"modal dismissal clicked through stale geometry");
         render(2);
         await hit(64,153,2,33,"closing settings restored scene picking");
+        const orientationPick=viewport.pick(64,153);
+        const rotated=new Float32Array([-1,0,0,0,-1,0,0,0,1]);
+        viewport.set_orientation(controls,rotated);
+        assert(await orientationPick===undefined,"orientation change leaked stale pick");
+        render(2);
+        await hit(192,153,2,33,"shared model orientation rotates the selected triangle");
+        controls.fit();
+        controls.set_camera(state);
+        viewport.render(controls,canvas.width,canvas.height,1);
+        await hit(192,153,2,33,"fitting the camera preserves model orientation");
+        viewport.set_orientation(controls,new Float32Array([1,0,0,0,1,0,0,0,1]));
+        render(2);
         const oldFramePick=viewport.pick(64,153);
         viewport.render(controls,0,0,1);
         assert(await oldFramePick===undefined,"empty frame did not supersede pick");

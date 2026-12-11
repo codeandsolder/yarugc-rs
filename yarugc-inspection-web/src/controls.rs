@@ -10,9 +10,16 @@ use yarugc::{
     ui::core::{PointerEvent, pointer_event_state},
     web_input::BrowserInput,
 };
-use yarugc_engine::inspection::{Camera, PanelSelection};
+use yarugc_engine::inspection::{Camera, Orientation, PanelSelection};
 
 use crate::browser::error;
+
+pub(crate) fn orientation_from_rows(rows: &[f32]) -> Result<Orientation, JsValue> {
+    let ([first, second, third], []) = rows.as_chunks::<3>() else {
+        return Err(error("expected nine orientation values"));
+    };
+    Orientation::from_rows([*first, *second, *third]).map_err(error)
+}
 
 /// Device-independent navigation, retained even if the WebGPU device fails.
 /// Native hosts use the same Rust controller with their translated input.
@@ -124,6 +131,16 @@ impl InspectionControls {
                 ..self.navigation.camera()
             })
             .map_err(error)
+    }
+
+    /// Orient the model when the GPU viewport is unavailable.
+    ///
+    /// # Errors
+    /// The nine row-major floats must describe a finite proper rotation.
+    pub fn set_orientation(&mut self, rows: &[f32]) -> Result<(), JsValue> {
+        self.navigation
+            .set_orientation(orientation_from_rows(rows)?);
+        Ok(())
     }
 
     /// Reset to the fitted camera.

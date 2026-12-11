@@ -146,3 +146,28 @@ Regression tests: `cargo test -p yarugc --locked --features settings --lib`,
 `cargo test -p yarugc --locked --features settings --test settings`, and
 `cargo test -p yarugc-engine-tools --locked --test reconstruction_gpu -- --ignored`
 (the last requires a working GPU adapter).
+
+## Inspection sessions
+
+Enable `inspection` for the device-independent `InspectionNavigation`
+controller. With `settings`, `InspectionSession` combines the shared
+comparison renderer with the retained settings overlay. A native or browser
+host:
+
+1. Constructs a `ComparisonScene` and `SettingsOverlay` with the same accepted
+   graphics settings. Keep the navigation controller outside the GPU session
+   so it survives device replacement.
+2. Translates platform events into core pointer and keyboard events and routes
+   them through the session. Modal transitions, focus loss and stale drawable
+   geometry cancel captured interaction. Handle the returned navigation effect
+   or application-specific shortcut.
+3. Calls `prepare` with physical framebuffer dimensions and logical UI scale
+   before acquisition, applies accepted presentation policy to its own
+   surface, and encodes the session into the acquired target. Submit and
+   present the recording before calling `RecordedInspection::mark_presented`.
+   Modal visibility and input geometry are published by that frame token.
+4. Consumes accepted settings snapshots for persistence and polls or awaits
+   pending picks without retaining a mutable session borrow.
+
+The browser adapter owns DOM translation, surface acquisition and asynchronous
+device-failure notification; it does not duplicate scene or modal policy.
