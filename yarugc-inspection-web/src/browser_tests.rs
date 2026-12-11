@@ -3,7 +3,7 @@
 
 //! Real WebGPU tests for the public browser viewport boundary.
 
-#![allow(
+#![expect(
     clippy::future_not_send,
     reason = "WebGPU JavaScript promises and canvas state are confined to the browser event loop"
 )]

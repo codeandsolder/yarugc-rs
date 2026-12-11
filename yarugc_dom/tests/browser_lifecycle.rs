@@ -4,7 +4,7 @@
 //! Real Chromium regression for retained DOM lifecycle and event handling.
 
 #![cfg(target_arch = "wasm32")]
-#![allow(
+#![expect(
     clippy::future_not_send,
     reason = "Chromium DOM and JavaScript promises are confined to the browser event loop"
 )]

@@ -20,7 +20,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 /// supplies only its generated wasm-bindgen transport and WebDriver lifecycle.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test]
-#[allow(
+#[expect(
     clippy::future_not_send,
     reason = "WebGPU and DOM futures run on the browser event loop"
 )]
