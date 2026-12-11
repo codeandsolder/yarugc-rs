@@ -17,7 +17,7 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 wasm_bindgen_test_configure!(run_in_browser);
 
 /// Run real browser GPU and retained-widget tests from Rust. The test runner
-/// supplies only its generated wasm-bindgen transport and WebDriver lifecycle.
+/// supplies only its generated wasm-bindgen transport and `WebDriver` lifecycle.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test]
 #[expect(

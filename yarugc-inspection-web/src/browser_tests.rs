@@ -238,7 +238,7 @@ async fn supersession_and_depth(browser: &mut Browser) -> Result<(), JsValue> {
     let mut layered = Vec::new();
     for y in [3.0, -1.0, 1.0, -3.0] {
         let mut triangle = STREAM[..18].to_vec();
-        for vertex in triangle.chunks_exact_mut(6) {
+        for vertex in triangle.as_chunks_mut::<6>().0 {
             vertex[1] = y;
         }
         layered.extend(triangle);
@@ -335,7 +335,7 @@ async fn comparison_panels(browser: &mut Browser) -> Result<(), JsValue> {
         .await
 }
 
-async fn modal_and_orientation(browser: &mut Browser) -> Result<(), JsValue> {
+async fn modal_routing(browser: &mut Browser) -> Result<(), JsValue> {
     let pending = browser.viewport.pick(64.0, 153.0)?;
     browser
         .viewport
@@ -398,7 +398,10 @@ async fn modal_and_orientation(browser: &mut Browser) -> Result<(), JsValue> {
             33,
             "closing settings restored scene picking",
         )
-        .await?;
+        .await
+}
+
+async fn orientation_and_empty_frame(browser: &mut Browser) -> Result<(), JsValue> {
     let pending = browser.viewport.pick(64.0, 153.0)?;
     browser.viewport.set_orientation(
         &mut browser.controls,
@@ -485,7 +488,8 @@ async fn inspection_picking_and_navigation() -> Result<(), JsValue> {
     navigation_and_identity(&mut browser).await?;
     supersession_and_depth(&mut browser).await?;
     comparison_panels(&mut browser).await?;
-    modal_and_orientation(&mut browser).await?;
+    modal_routing(&mut browser).await?;
+    orientation_and_empty_frame(&mut browser).await?;
     temporal_picking(&mut browser).await
 }
 
