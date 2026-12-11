@@ -23,7 +23,9 @@ pub const fn pointer_event_state(event: &PointerEvent) -> (PointerInfo, Option<&
     }
 }
 
-pub(crate) fn same_pointer(first: PointerInfo, second: PointerInfo) -> bool {
+/// Match a contact across samples, using its transient pointer ID when present.
+#[must_use = "Only the initiating contact may release its captured interaction."]
+pub fn same_pointer(first: PointerInfo, second: PointerInfo) -> bool {
     first
         .pointer_id
         .map_or(first == second, |id| second.pointer_id == Some(id))

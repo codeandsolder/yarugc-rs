@@ -9,14 +9,14 @@ use std::sync::Arc;
 use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use yarugc_ui_core::core::{
-    Handled, PointerEvent, PointerId, PointerInfo, PointerScrollEvent, PointerState, PointerType,
-    PointerUpdate, ScrollDelta, TextEvent, WindowEvent,
+    Handled, PointerEvent, PointerInfo, PointerType, TextEvent, WindowEvent,
+    keyboard::KeyboardEvent,
 };
-use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
+use yarugc_ui_core::dpi::PhysicalSize;
 use yarugc_ui_core::kurbo::Rect;
 use yarugc_ui_core::parley::FontContext;
 
-use super::{SettingsEditor, SettingsTheme, SettingsWindow};
+use super::{Settings, SettingsEditor, SettingsTheme, SettingsWindow};
 use crate::{Composition, Compositor, InputRouter, Layer, PlacedWindow, Placement, Refresh};
 
 // A finite positive scale can still overflow when multiplied by the
@@ -32,21 +32,15 @@ fn overlay_extent(viewport: [u32; 2], scale: f64) -> [u32; 2] {
     })
 }
 
-const POINTER: PointerInfo = PointerInfo {
-    pointer_id: Some(PointerId::PRIMARY),
-    persistent_device_id: None,
-    pointer_type: PointerType::Mouse,
-};
-
 /// Shared modal input and cached rendering for settings. The host still owns
-/// visibility, device lifetime, settings application and the presentation loop.
+/// device lifetime, actual settings application and the presentation loop.
 pub struct SettingsOverlay {
     window: SettingsWindow,
+    open: bool,
     compositor: Compositor,
     rasterizer: Renderer,
     composition: Option<Composition>,
     router: InputRouter,
-    pointer: PointerState,
     extent: [u32; 2],
     viewport: [u32; 2],
     origin: [f64; 2],
@@ -90,11 +84,11 @@ impl SettingsOverlay {
         );
         Ok(Self {
             window,
+            open: false,
             compositor: Compositor::new(device, format),
             rasterizer: Renderer::new(backend)?,
             composition: None,
             router: InputRouter::default(),
-            pointer: PointerState::default(),
             extent: [1, 1],
             viewport: [1, 1],
             origin: [0.0; 2],
@@ -105,6 +99,64 @@ impl SettingsOverlay {
     /// Access the editor and transactional application API.
     pub const fn window(&mut self) -> &mut SettingsWindow {
         &mut self.window
+    }
+
+    /// Current accepted settings, available while the modal is closed.
+    pub const fn applied(&self) -> &Settings {
+        self.window.editor().applied()
+    }
+
+    /// Whether the modal owns host input and should be composited.
+    #[must_use = "Route modal input and presentation according to visibility."]
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Show or hide the modal, transferring focus and cancelling held input.
+    pub fn set_open(&mut self, open: bool) {
+        if self.open == open {
+            return;
+        }
+        self.open = open;
+        if open {
+            self.focus();
+        } else {
+            self.cancel();
+        }
+    }
+
+    /// Forward host focus changes without changing modal visibility.
+    pub fn host_focus(&mut self, focused: bool) {
+        if self.open {
+            if focused {
+                self.focus();
+            } else {
+                self.cancel();
+            }
+        }
+    }
+
+    /// Route a translated keyboard event while the modal owns input.
+    /// Escape cancels an active shortcut capture before it can close the modal.
+    pub fn keyboard(&mut self, event: KeyboardEvent) {
+        if !self.open {
+            return;
+        }
+        self.window.modal_keyboard(event);
+        self.consume_close_request();
+    }
+
+    /// Apply a pending settings snapshot and consume any close request.
+    /// The callback owns actual GPU reconfiguration and persistence.
+    pub fn apply_pending(&mut self, apply: impl FnOnce(&Settings) -> Result<(), String>) {
+        self.window.apply_pending(apply);
+        self.consume_close_request();
+    }
+
+    fn consume_close_request(&mut self) {
+        if self.window.take_close_request() {
+            self.set_open(false);
+        }
     }
 
     /// Update geometry in physical pixels and maintain a centered, DPI-aware panel.
@@ -130,7 +182,6 @@ impl SettingsOverlay {
         self.viewport = viewport;
         self.extent = extent;
         self.scale = scale;
-        self.pointer.scale_factor = scale;
         self.composition = None;
     }
 
@@ -158,37 +209,13 @@ impl SettingsOverlay {
     /// Deliver a platform-translated pointer event, retaining its original
     /// device identity, click count, modifier state and touch geometry.
     pub fn pointer_event(&mut self, event: PointerEvent) {
-        self.dispatch(event);
-    }
-
-    /// Move the pointer in physical host coordinates.
-    pub fn cursor(&mut self, x: f64, y: f64) {
-        self.pointer.position = PhysicalPosition::new(x, y);
-        self.dispatch(PointerEvent::Move(PointerUpdate {
-            pointer: POINTER,
-            current: self.pointer.clone(),
-            coalesced: Vec::new(),
-            predicted: Vec::new(),
-        }));
-    }
-
-    /// Deliver primary-button presses and releases.
-    pub fn click(&mut self, pressed: bool) {
-        let event = crate::input::primary_button(&mut self.pointer, POINTER, pressed);
-        self.dispatch(event);
-    }
-
-    /// Scroll the settings panel with the platform's scroll units.
-    pub fn scroll(&mut self, delta: ScrollDelta) {
-        self.dispatch(PointerEvent::Scroll(PointerScrollEvent {
-            pointer: POINTER,
-            delta,
-            state: self.pointer.clone(),
-        }));
+        if self.open {
+            self.dispatch(event);
+        }
     }
 
     /// Capture shortcuts before normal focused-widget keyboard handling.
-    pub fn text(&mut self, event: &TextEvent) -> Handled {
+    fn text(&mut self, event: &TextEvent) -> Handled {
         let captured = self.window.capture_text(event);
         if captured.is_handled() {
             return captured;
@@ -200,17 +227,22 @@ impl SettingsOverlay {
 
     /// Cancel all held pointer contacts without clearing keyboard focus.
     pub fn cancel_pointers(&mut self) {
+        if self.open {
+            self.reset_pointers();
+        }
+    }
+
+    fn reset_pointers(&mut self) {
         self.dispatch(PointerEvent::Cancel(PointerInfo {
             pointer_id: None,
-            ..POINTER
+            persistent_device_id: None,
+            pointer_type: PointerType::Unknown,
         }));
-        self.pointer.buttons = yarugc_ui_core::core::pointer::PointerButtons::default();
-        self.pointer.pressure = 0.0;
     }
 
     /// Reset capture when closing the modal or losing host focus.
-    pub fn cancel(&mut self) {
-        self.cancel_pointers();
+    fn cancel(&mut self) {
+        self.reset_pointers();
         self.text(&TextEvent::WindowFocusChange(false));
         let placement = self.placement();
         self.router.focus(
@@ -223,7 +255,7 @@ impl SettingsOverlay {
     }
 
     /// Restore keyboard focus when opening the modal.
-    pub fn focus(&mut self) {
+    fn focus(&mut self) {
         let placement = self.placement();
         let root = self.window.window().root();
         let id = root.root_id();
@@ -248,6 +280,9 @@ impl SettingsOverlay {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.open {
+            return Ok(());
+        }
         let window = self.window.window();
         let refresh = window.refresh(
             &self.compositor,

@@ -7,7 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use yarugc_ui_core::app::{RenderRootOptions, RenderRootSignal};
-use yarugc_ui_core::core::{ErasedAction, Handled, TextEvent, WidgetId};
+use yarugc_ui_core::core::{
+    ErasedAction, Handled, TextEvent, WidgetId,
+    keyboard::{Code, KeyState, KeyboardEvent},
+};
 use yarugc_views::core::{
     DynMessage, MessageCtx, MessageResult, ProxyError, RawProxy, SendMessage, View, ViewId,
     ViewPathTracker,
@@ -168,6 +171,26 @@ impl SettingsWindow {
             self.rebuild();
         }
         result
+    }
+
+    /// Handle a keyboard event addressed to the modal settings window.
+    /// Capture takes precedence over Escape dismissal, including key releases.
+    /// The host consumes the close request before routing another event.
+    pub fn modal_keyboard(&mut self, event: KeyboardEvent) {
+        let dismiss = event.code == Code::Escape
+            && event.state == KeyState::Down
+            && !event.repeat
+            && !event.is_composing;
+        let event = TextEvent::Keyboard(event);
+        if self.capture_text(&event).is_handled() {
+            return;
+        }
+        if dismiss {
+            self.editor.request_close();
+        } else {
+            self.window.root().handle_text_event(&event);
+            self.sync_actions();
+        }
     }
 
     /// Apply a pending snapshot atomically at the host's frame boundary.

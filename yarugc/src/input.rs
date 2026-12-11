@@ -11,7 +11,7 @@ use yarugc_ui_core::kurbo::{Affine, Point, Vec2};
 use crate::Placement;
 
 /// Update synthetic primary-button state and produce its matching event.
-#[cfg(any(feature = "settings", feature = "action-panel"))]
+#[cfg(feature = "action-panel")]
 pub(crate) fn primary_button(
     state: &mut PointerState,
     pointer: yarugc_ui_core::core::PointerInfo,
