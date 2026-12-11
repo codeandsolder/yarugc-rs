@@ -38,7 +38,10 @@ use crate::app::{
     winit_ime_to_ui,
 };
 use crate::app_driver::WindowId;
-use crate::vello_util::{RenderContext, RenderSurface, RenderSurfaceError};
+use crate::vello_util::{
+    DeviceHandle, RenderContext, RenderSurface, RenderSurfaceError, SurfaceBlitter,
+};
+use yarugc_upload::swapchain::{Acquisition, SurfaceFrame, Swapchain};
 
 /// The custom event type that we inject into winit's [`EventLoop`](winit::event_loop::EventLoop).
 ///
@@ -1075,7 +1078,9 @@ impl NativeAppState {
         let surface = match surfaces.entry(id) {
             Entry::Occupied(entry) => {
                 let surface = entry.into_mut();
-                if surface.config.width != size.width || surface.config.height != size.height {
+                if surface.swapchain.config().width != size.width
+                    || surface.swapchain.config().height != size.height
+                {
                     render_cx.resize_surface(surface, size.width, size.height);
                 }
                 surface
@@ -1117,17 +1122,21 @@ impl NativeAppState {
         frame: PreparedFrame<'_>,
         render_cx: &mut RenderContext,
     ) -> FrameOutcome {
-        let surface_texture = match Self::acquire_surface_texture(surface, window, render_cx) {
-            Ok(texture) => texture,
-            Err(outcome) => return outcome,
-        };
-
         let Some(handle) = render_cx.devices.get_mut(&surface.dev_id) else {
             return FrameOutcome::SurfaceLost;
         };
         if handle.is_lost() {
             return FrameOutcome::SurfaceLost;
         }
+        let surface_texture = match Self::acquire_surface_texture(
+            &mut surface.swapchain,
+            surface.requested_present_mode,
+            window,
+            handle,
+        ) {
+            Ok(texture) => texture,
+            Err(outcome) => return outcome,
+        };
         let device = &handle.device;
         let queue = &handle.queue;
         let _render_span = tracing::info_span!(
@@ -1151,9 +1160,13 @@ impl NativeAppState {
             );
             return FrameOutcome::Skipped;
         }
-        if let Err(error) =
-            Self::present_surface(surface, surface_texture, &window.handle, device, queue)
-        {
+        if let Err(error) = Self::present_surface(
+            &surface.blitter,
+            surface_texture,
+            &window.handle,
+            device,
+            queue,
+        ) {
             tracing::error!(%error, "Surface blit submission failed");
             if handle.is_lost() {
                 return FrameOutcome::SurfaceLost;
@@ -1163,51 +1176,45 @@ impl NativeAppState {
         FrameOutcome::Presented
     }
 
-    fn acquire_surface_texture(
-        surface: &mut RenderSurface<'_>,
+    fn acquire_surface_texture<'a>(
+        swapchain: &'a mut Swapchain<'_>,
+        requested_mode: wgpu::PresentMode,
         window: &Window,
-        render_cx: &RenderContext,
-    ) -> Result<wgpu::SurfaceTexture, FrameOutcome> {
-        use wgpu::CurrentSurfaceTexture;
-
-        if surface.needs_reconfigure {
-            render_cx.configure_surface(surface);
+        handle: &DeviceHandle,
+    ) -> Result<SurfaceFrame<'a>, FrameOutcome> {
+        if swapchain.needs_reconfigure() {
+            RenderContext::configure_swapchain(handle, swapchain, requested_mode);
         }
-        let mut reconfigured = false;
-        loop {
-            match surface.surface.get_current_texture() {
-                CurrentSurfaceTexture::Success(texture) => return Ok(texture),
-                CurrentSurfaceTexture::Suboptimal(texture) => {
-                    // Reconfigure only once the acquired texture is no longer alive.
-                    surface.needs_reconfigure = true;
-                    return Ok(texture);
+        match swapchain.acquire(&handle.device) {
+            Acquisition::Ready(frame) => Ok(frame),
+            Acquisition::Outdated { retry } => {
+                let size = window_size(&window.handle);
+                if size.width == 0 || size.height == 0 || size != window.render_root.size() {
+                    return Err(FrameOutcome::Resize(size));
                 }
-                CurrentSurfaceTexture::Outdated if !reconfigured => {
-                    let size = window_size(&window.handle);
-                    if size.width == 0 || size.height == 0 || size != window.render_root.size() {
-                        return Err(FrameOutcome::Resize(size));
-                    }
-                    // Same dimensions: reconfigure without allocating an intermediate texture.
-                    render_cx.configure_surface(surface);
-                    reconfigured = true;
-                }
-                CurrentSurfaceTexture::Timeout => {
+                if retry {
                     window.handle.request_redraw();
-                    return Err(FrameOutcome::Skipped);
+                } else {
+                    tracing::warn!("Swapchain remains outdated after reconfiguration");
                 }
-                CurrentSurfaceTexture::Occluded => return Err(FrameOutcome::Skipped),
-                CurrentSurfaceTexture::Lost => return Err(FrameOutcome::SurfaceLost),
-                other => {
-                    tracing::error!(?other, reconfigured, "Couldn't acquire swap chain texture");
-                    return Err(FrameOutcome::Skipped);
-                }
+                Err(FrameOutcome::Skipped)
+            }
+            Acquisition::Timeout => {
+                window.handle.request_redraw();
+                Err(FrameOutcome::Skipped)
+            }
+            Acquisition::Hidden => Err(FrameOutcome::Skipped),
+            Acquisition::Lost => Err(FrameOutcome::SurfaceLost),
+            Acquisition::Validation => {
+                tracing::error!("Swapchain acquisition failed validation");
+                Err(FrameOutcome::Skipped)
             }
         }
     }
 
     fn present_surface(
-        surface: &RenderSurface<'_>,
-        surface_texture: wgpu::SurfaceTexture,
+        blitter: &SurfaceBlitter,
+        surface_texture: SurfaceFrame<'_>,
         window: &WindowHandle,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1216,15 +1223,10 @@ impl NativeAppState {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Surface Blit"),
         });
-        surface.blitter.copy(
-            &mut encoder,
-            &surface_texture
-                .texture
-                .create_view(&wgpu::TextureViewDescriptor::default()),
-        );
+        blitter.copy(&mut encoder, &surface_texture.view());
         let _ = yarugc_upload::submit_commands(queue, [encoder.finish()])?;
         window.pre_present_notify();
-        queue.present(surface_texture);
+        surface_texture.present(queue);
         {
             let _render_poll_span =
                 tracing::info_span!("Waiting for GPU to finish rendering").entered();
@@ -1681,7 +1683,7 @@ impl NativeAppState {
     pub fn present_mode(&self, window_id: WindowId) -> Option<wgpu::PresentMode> {
         let surface = self.surfaces.get(&self.handle_id(window_id)?)?;
         self.gpu_device_id(window_id)?;
-        Some(surface.config.present_mode)
+        Some(surface.swapchain.config().present_mode)
     }
 
     /// Sets how frames are presented to the user.
