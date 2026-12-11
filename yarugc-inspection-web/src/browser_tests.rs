@@ -14,6 +14,7 @@ use web_sys::{
     HtmlCanvasElement, KeyboardEvent, KeyboardEventInit, PointerEvent, PointerEventInit,
     WheelEvent, WheelEventInit,
 };
+use yarugc::upload::QueueUploadExt;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -534,7 +535,7 @@ async fn fault_case(loss: bool) -> Result<(), JsValue> {
         browser
             .viewport
             .queue
-            .write_buffer(&buffer, 0, &[1, 0, 0, 0]);
+            .upload_buffer(&buffer, 0, &[1, 0, 0, 0]);
         buffer.destroy();
     }
     let message = JsFuture::from(notification).await?;
