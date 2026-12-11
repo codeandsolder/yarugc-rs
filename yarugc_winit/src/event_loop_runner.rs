@@ -1168,7 +1168,7 @@ impl NativeAppState {
         if let Err(error) =
             Self::present_surface(&surface.blitter, surface_texture, &window.handle, handle)
         {
-            tracing::error!(%error, "Surface blit submission failed");
+            tracing::error!(%error, "Surface presentation failed");
             if handle.is_lost() {
                 return FrameOutcome::SurfaceLost;
             }
@@ -1183,10 +1183,17 @@ impl NativeAppState {
         window: &Window,
         handle: &DeviceHandle,
     ) -> Result<SurfaceFrame<'a>, FrameOutcome> {
+        if handle.is_lost() {
+            return Err(FrameOutcome::SurfaceLost);
+        }
         if swapchain.needs_reconfigure() {
             RenderContext::configure_swapchain(handle, swapchain, requested_mode);
         }
-        match swapchain.acquire() {
+        let acquisition = swapchain.acquire();
+        if handle.is_lost() {
+            return Err(FrameOutcome::SurfaceLost);
+        }
+        match acquisition {
             Acquisition::Ready(frame) => Ok(frame),
             Acquisition::Outdated { retry } => {
                 let size = window_size(&window.handle);

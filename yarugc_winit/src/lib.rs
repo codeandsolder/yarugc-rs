@@ -104,6 +104,7 @@ pub mod app {
         NativeUserEvent, NewWindow, RunError, Window, WindowCreationError, run, run_with,
     };
     pub use yarugc_imaging::texture_render::Backend;
+    pub use yarugc_upload::device_health::{DeviceFailure, DeviceHealth};
 
     pub(crate) use super::convert_winit_event::{ui_resize_direction_to_winit, winit_ime_to_ui};
 }

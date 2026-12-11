@@ -431,6 +431,7 @@ impl ProfilerWindow {
     /// Reports capture, resource preparation or surface failures.
     pub fn finish_host_frame(&mut self) -> Result<()> {
         if !self.redraw(OverlayMode::Frame)? {
+            self.health.check()?;
             let finished = self.panel.capture().finish_frame();
             self.health.check()?;
             finished?;
@@ -653,10 +654,15 @@ mod tests {
                 .handle_event(&WindowEvent::RedrawRequested)
                 .err()
                 .context("failed device accepted inspection redraw")?;
-            assert_eq!(rejected.downcast_ref::<DeviceFailure>(), Some(failure));
+            assert_eq!(
+                rejected.downcast_ref::<DeviceFailure>(),
+                Some(failure),
+                "inspection redraw returns the original failure"
+            );
             assert_eq!(
                 profiler.handle_event(&WindowEvent::CloseRequested)?,
-                WindowAction::Close
+                WindowAction::Close,
+                "terminal failure never prevents closing the window"
             );
             Ok(())
         }
