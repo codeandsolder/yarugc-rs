@@ -6728,6 +6728,7 @@ version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-channel",
+ "num-traits",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
