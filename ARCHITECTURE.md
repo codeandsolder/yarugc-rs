@@ -84,3 +84,7 @@ The UI core and declarative view system originated in Linebender's
 [widget architecture](yarugc_widgets/ARCHITECTURE.md) and
 [reactive view architecture](yarugc_app/ARCHITECTURE.md) for lower-level
 details. The original contributor history and Apache-2.0 license are preserved.
+
+## Browser qualification
+
+Browser regressions are Rust tests using the version-matched `wasm-bindgen-test` runner and real Chromium/WebDriver. GPU tests explicitly select SwiftShader or Vulkan; DOM tests use typed web-sys event constructors and inspect retained nodes directly. Only generated wasm-bindgen runtime/test glue is JavaScript; there are no handwritten JavaScript sources.

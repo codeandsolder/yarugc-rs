@@ -11,19 +11,122 @@ mod host_contract;
 #[path = "support/input_contract.rs"]
 mod input_contract;
 
-/// Run the shared GPU pixel and retained-widget regressions.
-///
-/// The returned promise rejects if GPU setup, rendering or readback fails.
-/// Contract assertion failures trap the test.
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) -> wasm_bindgen_futures::js_sys::Promise {
-    wasm_bindgen_futures::future_to_promise(async move {
-        run_contract(canvas)
-            .await
-            .map(|()| wasm_bindgen::JsValue::UNDEFINED)
-            .map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
-    })
+use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test_configure!(run_in_browser);
+
+/// Run real browser GPU and retained-widget tests from Rust. The test runner
+/// supplies only its generated wasm-bindgen transport and WebDriver lifecycle.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+async fn shared_browser_gpu_contract() -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast;
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or("missing browser document")?;
+    let body = document.body().ok_or("missing browser body")?;
+    #[cfg(feature = "web-input")]
+    {
+        let input = document
+            .create_element("canvas")?
+            .dyn_into::<web_sys::HtmlCanvasElement>()?;
+        input.set_width(300);
+        input.set_height(200);
+        input.set_attribute(
+            "style",
+            "position:absolute;left:10.25px;top:20.5px;width:200px;height:100px",
+        )?;
+        body.append_child(&input)?;
+        exercise_dom_input(&input, &dom_events()?)?;
+        input.remove();
+    }
+    let canvas = document
+        .create_element("canvas")?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    canvas.set_width(64);
+    canvas.set_height(16);
+    body.append_child(&canvas)?;
+    let result = run_contract(canvas.clone()).await;
+    canvas.remove();
+    result.map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+fn dom_events() -> Result<web_sys::js_sys::Array, wasm_bindgen::JsValue> {
+    use web_sys::{
+        KeyboardEvent, KeyboardEventInit, PointerEvent, PointerEventInit, WheelEvent,
+        WheelEventInit,
+    };
+    let events = web_sys::js_sys::Array::new();
+    let pointer = |kind,
+                   id,
+                   device,
+                   button,
+                   buttons,
+                   x,
+                   pressure|
+     -> Result<PointerEvent, wasm_bindgen::JsValue> {
+        let init = PointerEventInit::new();
+        init.set_client_x(x);
+        init.set_client_y(41);
+        init.set_button(button);
+        init.set_buttons(buttons);
+        init.set_is_primary(true);
+        init.set_pointer_id(id);
+        init.set_pointer_type(device);
+        if device == "pen" {
+            init.set_width(3);
+            init.set_height(5);
+            init.set_pressure(pressure);
+            init.set_shift_key(true);
+        }
+        PointerEvent::new_with_event_init_dict(kind, &init)
+    };
+    for (kind, id, device, button, buttons, x, pressure) in [
+        ("pointerdown", 8, "pen", 0, 1, 30, 0.75),
+        ("pointerdown", 9, "touch", 0, 1, 30, 0.0),
+        ("pointercancel", 9, "touch", 0, 0, 30, 0.0),
+        ("pointermove", 8, "pen", -1, 1, 30, 0.75),
+        ("pointerup", 8, "pen", 0, 0, 30, 0.0),
+        ("pointerdown", 1, "mouse", 0, 1, 30, 0.0),
+        ("pointermove", 1, "mouse", 2, 3, 30, 0.0),
+        ("pointermove", 1, "mouse", 2, 1, 30, 0.0),
+        ("pointerup", 1, "mouse", 0, 0, 30, 0.0),
+        ("pointerdown", 1, "mouse", 0, 1, 30, 0.0),
+    ] {
+        events.push(pointer(kind, id, device, button, buttons, x, pressure)?.as_ref());
+    }
+    for mode in [0, 1, 2] {
+        let init = WheelEventInit::new();
+        init.set_client_x(30);
+        init.set_client_y(41);
+        init.set_button(0);
+        init.set_buttons(1);
+        init.set_delta_x(3.0);
+        init.set_delta_y(-4.0);
+        init.set_delta_mode(mode);
+        events.push(WheelEvent::new_with_event_init_dict("wheel", &init)?.as_ref());
+    }
+    let init = KeyboardEventInit::new();
+    init.set_code("ShiftRight");
+    init.set_key("Shift");
+    init.set_location(2);
+    init.set_shift_key(true);
+    init.set_repeat(true);
+    init.set_is_composing(true);
+    events.push(&KeyboardEvent::new_with_keyboard_event_init_dict(
+        "keydown", &init,
+    )?);
+    for (kind, buttons, x) in [
+        ("pointerup", 0, 80),
+        ("pointerdown", 1, 30),
+        ("pointerup", 0, 30),
+        ("pointerdown", 1, 30),
+    ] {
+        events.push(pointer(kind, 1, "mouse", 0, buttons, x, 0.0)?.as_ref());
+    }
+    Ok(events)
 }
 
 /// Verify real browser event conversion using DOM events created by the test
@@ -34,8 +137,7 @@ pub fn exercise_gpu(canvas: web_sys::HtmlCanvasElement) -> wasm_bindgen_futures:
 /// # Panics
 /// A browser event violates the shared input contract.
 #[cfg(all(target_arch = "wasm32", feature = "web-input"))]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn exercise_dom_input(
+fn exercise_dom_input(
     canvas: &web_sys::HtmlCanvasElement,
     events: &web_sys::js_sys::Array,
 ) -> Result<(), wasm_bindgen::JsValue> {
@@ -422,5 +524,3 @@ fn present_window<'a>(
         Ok(())
     })
 }
-
-fn main() {}
