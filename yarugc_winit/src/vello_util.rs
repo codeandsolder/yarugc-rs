@@ -9,14 +9,14 @@
 use std::collections::BTreeMap;
 
 use wgpu::{
-    self, CompositeAlphaMode, Device, Instance, MemoryBudgetThresholds, MemoryHints, PresentMode,
-    Surface, SurfaceConfiguration, Texture, TextureFormat, TextureUsages, TextureView,
+    self, Device, Instance, MemoryBudgetThresholds, MemoryHints, PresentMode, Surface,
+    SurfaceConfiguration, Texture, TextureFormat, TextureUsages, TextureView,
 };
 use winit::event_loop::OwnedDisplayHandle;
 
 use crate::app_driver::{GpuDeviceId, WgpuLimits};
 use crate::event_loop_runner::{EventLoopProxy, NativeUserEvent};
-use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter};
+use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_surface_alpha};
 
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
@@ -185,9 +185,14 @@ impl RenderContext {
             .ok_or(RenderSurfaceError::UnsupportedSurfaceFormat)?;
 
         let source_alpha = self.backend.output_alpha();
-        let amd_windows = cfg!(windows) && device_handle.adapter.get_info().name.contains("AMD");
+        let fallback_alpha =
+            if cfg!(windows) && device_handle.adapter.get_info().name.contains("AMD") {
+                AlphaMode::Premultiplied
+            } else {
+                AlphaMode::Straight
+            };
         let (alpha_mode, target_alpha) =
-            select_surface_alpha(&capabilities.alpha_modes, source_alpha, amd_windows);
+            select_surface_alpha(&capabilities.alpha_modes, source_alpha, fallback_alpha);
 
         let config = SurfaceConfiguration {
             usage: TextureUsages::RENDER_ATTACHMENT,
@@ -379,33 +384,6 @@ impl RenderContext {
     }
 }
 
-// Prefer a representation the compositor accepts directly. The automatic
-// mode preserves the host's existing Windows/AMD premultiplication policy.
-fn select_surface_alpha(
-    supported: &[CompositeAlphaMode],
-    source: AlphaMode,
-    amd_windows: bool,
-) -> (CompositeAlphaMode, AlphaMode) {
-    let preferred = match source {
-        AlphaMode::Straight => CompositeAlphaMode::PostMultiplied,
-        AlphaMode::Premultiplied => CompositeAlphaMode::PreMultiplied,
-    };
-    if supported.contains(&preferred) {
-        (preferred, source)
-    } else if supported.contains(&CompositeAlphaMode::PostMultiplied) {
-        (CompositeAlphaMode::PostMultiplied, AlphaMode::Straight)
-    } else if supported.contains(&CompositeAlphaMode::PreMultiplied) {
-        (CompositeAlphaMode::PreMultiplied, AlphaMode::Premultiplied)
-    } else {
-        let target = if amd_windows {
-            AlphaMode::Premultiplied
-        } else {
-            AlphaMode::Straight
-        };
-        (CompositeAlphaMode::Auto, target)
-    }
-}
-
 fn supports_present_mode(supported: &[PresentMode], mode: PresentMode) -> bool {
     matches!(mode, PresentMode::AutoVsync | PresentMode::AutoNoVsync) || supported.contains(&mode)
 }
@@ -480,37 +458,6 @@ impl std::fmt::Debug for RenderSurface<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn presentation_alpha_prefers_matching_representation() {
-        use AlphaMode::{Premultiplied, Straight};
-        use CompositeAlphaMode::{Auto, PostMultiplied, PreMultiplied};
-        let both = [PostMultiplied, PreMultiplied];
-        assert_eq!(
-            select_surface_alpha(&both, Premultiplied, false),
-            (PreMultiplied, Premultiplied)
-        );
-        assert_eq!(
-            select_surface_alpha(&both, Straight, false),
-            (PostMultiplied, Straight)
-        );
-        assert_eq!(
-            select_surface_alpha(&[PostMultiplied], Premultiplied, false),
-            (PostMultiplied, Straight)
-        );
-        assert_eq!(
-            select_surface_alpha(&[PreMultiplied], Straight, false),
-            (PreMultiplied, Premultiplied)
-        );
-        assert_eq!(
-            select_surface_alpha(&[Auto], Premultiplied, true),
-            (Auto, Premultiplied)
-        );
-        assert_eq!(
-            select_surface_alpha(&[Auto], Premultiplied, false),
-            (Auto, Straight)
-        );
-    }
 
     #[test]
     fn presentation_fallback_preserves_supported_preferences_and_tearing_policy() {

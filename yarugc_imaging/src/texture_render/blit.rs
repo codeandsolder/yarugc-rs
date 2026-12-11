@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::AlphaMode;
-use wgpu::{Device, TextureFormat, TextureView};
+use wgpu::{CompositeAlphaMode, Device, TextureFormat, TextureView};
 
 /// One-to-one texture presentation with explicit alpha conversion.
 ///
@@ -117,6 +117,75 @@ impl TextureBlitter {
             target,
             &self.pipeline,
             &self.binding,
+        );
+    }
+}
+/// Choose a surface's alpha mode and the corresponding pixel representation.
+///
+/// Prefer preserving the renderer's representation when the compositor supports
+/// it; otherwise select the available explicit alpha mode. If the surface
+/// only supports automatic/opaque/inherited compositing, the host supplies
+/// the representation required by its platform. Pass the capabilities of a
+/// compatible surface (WGPU guarantees opaque or inherited fallback support).
+#[must_use = "Use both the selected surface mode and the output pixel representation."]
+pub fn select_surface_alpha(
+    supported: &[CompositeAlphaMode],
+    source: AlphaMode,
+    fallback: AlphaMode,
+) -> (CompositeAlphaMode, AlphaMode) {
+    let preferred = match source {
+        AlphaMode::Straight => CompositeAlphaMode::PostMultiplied,
+        AlphaMode::Premultiplied => CompositeAlphaMode::PreMultiplied,
+    };
+    if supported.contains(&preferred) {
+        (preferred, source)
+    } else if supported.contains(&CompositeAlphaMode::PostMultiplied) {
+        (CompositeAlphaMode::PostMultiplied, AlphaMode::Straight)
+    } else if supported.contains(&CompositeAlphaMode::PreMultiplied) {
+        (CompositeAlphaMode::PreMultiplied, AlphaMode::Premultiplied)
+    } else {
+        (CompositeAlphaMode::Auto, fallback)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presentation_alpha_prefers_matching_representation() {
+        use AlphaMode::{Premultiplied, Straight};
+        use CompositeAlphaMode::{Auto, Inherit, Opaque, PostMultiplied, PreMultiplied};
+        let both = [PostMultiplied, PreMultiplied];
+        assert_eq!(
+            select_surface_alpha(&both, Premultiplied, Straight),
+            (PreMultiplied, Premultiplied),
+            "premultiplied pixels can be presented without conversion"
+        );
+        assert_eq!(
+            select_surface_alpha(&both, Straight, Straight),
+            (PostMultiplied, Straight),
+            "straight pixels can be presented without conversion"
+        );
+        assert_eq!(
+            select_surface_alpha(&[PostMultiplied], Premultiplied, Straight),
+            (PostMultiplied, Straight),
+            "a straight-only compositor requires unpremultiplication"
+        );
+        assert_eq!(
+            select_surface_alpha(&[PreMultiplied], Straight, Straight),
+            (PreMultiplied, Premultiplied),
+            "a premultiplied-only compositor requires premultiplication"
+        );
+        assert_eq!(
+            select_surface_alpha(&[Inherit], Premultiplied, Premultiplied),
+            (Auto, Premultiplied),
+            "inherit mode uses the host-specified representation"
+        );
+        assert_eq!(
+            select_surface_alpha(&[Opaque], Premultiplied, Straight),
+            (Auto, Straight),
+            "opaque fallback uses the host-specified representation"
         );
     }
 }

@@ -350,14 +350,27 @@ fn present_window<'a>(
 ) -> host_contract::LocalFuture<'a> {
     Box::pin(async move {
         use yarugc::{
-            Compositor, Layer, Refresh,
+            AlphaMode, Compositor, Layer, Refresh,
             upload::swapchain::{Acquisition, Swapchain},
         };
-        use yarugc_imaging::texture_render::{Backend, Renderer};
+        use yarugc_imaging::texture_render::{Backend, Renderer, select_surface_alpha};
         let mut config = surface
             .get_default_config(adapter, extent[0], extent[1])
             .ok_or("canvas configuration unavailable")?;
-        config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
+        let (mode, alpha) = select_surface_alpha(
+            &surface.get_capabilities(adapter).alpha_modes,
+            Backend::Vello.output_alpha(),
+            AlphaMode::Straight,
+        );
+        assert_eq!(
+            (mode, alpha),
+            (
+                wgpu::CompositeAlphaMode::PreMultiplied,
+                AlphaMode::Premultiplied
+            ),
+            "WebGPU exposes premultiplied canvas compositing"
+        );
+        config.alpha_mode = mode;
         let compositor = Compositor::new(device, config.format);
         let mut renderer = Renderer::new(Backend::Vello)?;
         let mut window = host_contract::new_test_window();

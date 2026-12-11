@@ -13,7 +13,7 @@ use yarugc_ui_core::app::PreparedFrame;
 use crate::AlphaMode;
 
 mod blit;
-pub use blit::TextureBlitter;
+pub use blit::{TextureBlitter, select_surface_alpha};
 
 #[cfg(any(
     feature = "imaging_vello",
