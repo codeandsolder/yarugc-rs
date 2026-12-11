@@ -8,6 +8,8 @@ pub use target::SceneTarget;
 
 mod depth_motion;
 pub use depth_motion::{DepthMotion, DepthMotionParams};
+mod grid;
+pub use grid::{GridPlane, GridRenderer, GridTarget};
 mod markers;
 pub use markers::{MarkerRenderer, ScreenMarker};
 mod present;
