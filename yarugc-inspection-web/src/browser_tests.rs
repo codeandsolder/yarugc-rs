@@ -296,6 +296,74 @@ async fn supersession_and_depth(browser: &mut Browser) -> Result<(), JsValue> {
         .await
 }
 
+fn wheel(browser: &mut Browser, x: i32, y: i32, delta: f64) -> Result<(), JsValue> {
+    let init = WheelEventInit::new();
+    init.set_client_x(x);
+    init.set_client_y(y);
+    init.set_delta_y(delta);
+    browser.viewport.wheel(
+        &mut browser.controls,
+        &WheelEvent::new_with_event_init_dict("wheel", &init)?,
+    );
+    Ok(())
+}
+
+async fn zoom_during_mesh_replacement(browser: &mut Browser) -> Result<(), JsValue> {
+    let _ = browser.render(0, &CAMERA)?;
+    let pending = browser.viewport.pick(64.0, 153.0)?;
+    let _ = browser.point("pointerdown", 64, 153, 0, 1)?;
+    browser.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    wheel(browser, 64, 153, -120.)?;
+    let first = browser.controls.camera_state();
+    assert!(
+        first[2] > CAMERA[2],
+        "wheel during mesh replacement was dropped"
+    );
+    assert!(!browser.controls.dragging());
+    assert!(browser.point("pointerup", 64, 153, 0, 0)?.is_none());
+    expect_missing(pending, "zoom leaked superseded pick").await?;
+    expect_missing(
+        browser.viewport.pick(64.0, 153.0)?,
+        "unpresented mesh became pickable",
+    )
+    .await?;
+    browser.viewport.set_mesh(0, &STREAM, &[32, 31], 64)?;
+    wheel(browser, 64, 153, -120.)?;
+    let second = browser.controls.camera_state();
+    assert!(
+        second[2] > first[2],
+        "repeated mesh replacement dropped a wheel event"
+    );
+    wheel(browser, -1, 153, -120.)?;
+    same_camera(
+        &browser.controls.camera_state(),
+        &second,
+        "outside displayed viewport zoomed",
+    );
+    browser
+        .viewport
+        .set_settings_open(&mut browser.controls, true);
+    wheel(browser, 64, 153, -120.)?;
+    same_camera(
+        &browser.controls.camera_state(),
+        &second,
+        "unpresented modal leaked zoom",
+    );
+    browser
+        .viewport
+        .set_settings_open(&mut browser.controls, false);
+    wheel(browser, 64, 153, -120.)?;
+    same_camera(
+        &browser.controls.camera_state(),
+        &second,
+        "unpresented modal dismissal leaked zoom",
+    );
+    let _ = browser.render(0, &CAMERA)?;
+    browser
+        .hit(64.0, 153.0, 0, 32, "replacement frame restores picking")
+        .await
+}
+
 async fn comparison_panels(browser: &mut Browser) -> Result<(), JsValue> {
     browser.canvas.set_width(257);
     browser.viewport.set_mesh(1, &STREAM, &IDS, 64)?;
@@ -487,6 +555,7 @@ async fn inspection_picking_and_navigation() -> Result<(), JsValue> {
     let mut browser = Browser::new(3, None).await?;
     navigation_and_identity(&mut browser).await?;
     supersession_and_depth(&mut browser).await?;
+    zoom_during_mesh_replacement(&mut browser).await?;
     comparison_panels(&mut browser).await?;
     modal_routing(&mut browser).await?;
     orientation_and_empty_frame(&mut browser).await?;
