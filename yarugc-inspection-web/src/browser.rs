@@ -16,13 +16,10 @@ use yarugc::imaging::texture_render::Backend;
 use yarugc::settings::{
     Binding, Settings, SettingsEditor, SettingsOverlay, SettingsTheme, Shortcut,
 };
-use yarugc::ui::core::{
-    ScrollDelta, TextEvent,
-    keyboard::{Code, Key, KeyState, KeyboardEvent, Modifiers},
-};
-use yarugc::ui::dpi::PhysicalPosition;
+use yarugc::ui::core::keyboard::{Code, KeyState, Modifiers};
 use yarugc::ui::parley::fontique::{FallbackKey, Script};
 use yarugc::ui::peniko::Blob;
+use yarugc::web_input::{self, BrowserInput};
 use yarugc_engine::{
     gpu_work::{GpuContext, Recording},
     graphics::{COLOR_FORMAT, GraphicsCapabilities, GraphicsSettings, ScenePresenter},
@@ -222,7 +219,8 @@ pub struct InspectionViewport {
     meshes: Vec<Option<InspectionMesh>>,
     orientation: Orientation,
     settings: SettingsOverlay,
-    settings_open: bool,
+    canvas: web_sys::HtmlCanvasElement,
+    input: BrowserInput,
     updated_settings: Option<String>,
     gpu_failure: Option<oneshot::Receiver<String>>,
     selection_epoch: Rc<Cell<u64>>,
@@ -366,7 +364,7 @@ pub async fn create_viewport(
     let extent = [canvas.width().max(panels), canvas.height().max(1)];
     let instance = wgpu::Instance::default();
     let surface = instance
-        .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+        .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
         .map_err(error)?;
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
@@ -436,7 +434,8 @@ pub async fn create_viewport(
         meshes,
         orientation: Orientation::IDENTITY,
         settings,
-        settings_open: false,
+        canvas,
+        input: BrowserInput::default(),
         updated_settings,
         gpu_failure: Some(failure_rx),
         selection_epoch: Rc::new(Cell::new(0)),
@@ -449,7 +448,8 @@ impl InspectionViewport {
         let scene = &mut self.scene;
         let device = &self.device;
         let updated = &mut self.updated_settings;
-        self.settings.window().apply_pending(|settings| {
+        let was_open = self.settings.is_open();
+        self.settings.apply_pending(|settings| {
             let serialized = serde_json::to_string(settings).map_err(|e| e.to_string())?;
             if settings.graphics != scene.graphics {
                 scene
@@ -462,8 +462,9 @@ impl InspectionViewport {
             *updated = Some(serialized);
             Ok(())
         });
-        if self.settings.window().take_close_request() {
-            self.set_settings_open(false);
+        if was_open != self.settings.is_open() {
+            self.input.reset();
+            self.invalidate_frame();
         }
     }
 
@@ -487,7 +488,7 @@ impl InspectionViewport {
         if self.presented.as_ref() != Some(&presented) {
             self.invalidate_pick();
         }
-        self.presented = (!self.settings_open).then_some(presented);
+        self.presented = (!self.settings.is_open()).then_some(presented);
         self.scene.previous_state = Some(state_bits);
         self.scene.previous_wireframe = wireframe;
         self.scene.settle = self.scene.settle.saturating_sub(1);
@@ -575,7 +576,7 @@ impl InspectionViewport {
     /// Reports GPU query setup or mapping failure.
     pub fn pick(&self, x: f64, y: f64) -> Result<Promise, JsValue> {
         self.invalidate_pick();
-        if self.settings_open {
+        if self.settings.is_open() {
             return Ok(Promise::resolve(&JsValue::UNDEFINED));
         }
         let Some((frame, panel, query)) = self.presented.as_ref().and_then(|frame| {
@@ -635,12 +636,10 @@ impl InspectionViewport {
 
     /// Show or hide the shared modal settings window.
     pub fn set_settings_open(&mut self, open: bool) {
-        self.settings_open = open;
-        self.invalidate_frame();
-        if open {
-            self.settings.focus();
-        } else {
-            self.settings.cancel();
+        if self.settings.is_open() != open {
+            self.settings.set_open(open);
+            self.input.reset();
+            self.invalidate_frame();
         }
     }
 
@@ -651,7 +650,7 @@ impl InspectionViewport {
         reason = "wasm-bindgen rejects const exported methods."
     )]
     pub fn settings_open(&self) -> bool {
-        self.settings_open
+        self.settings.is_open()
     }
 
     /// Return the normalized startup snapshot and each subsequently accepted configuration.
@@ -663,102 +662,48 @@ impl InspectionViewport {
         self.updated_settings.take()
     }
 
-    /// Forward mouse motion in canvas physical pixels.
-    pub fn settings_cursor(&mut self, x: f64, y: f64) {
-        if self.settings_open {
-            self.settings.cursor(x, y);
+    /// Deliver the original DOM pointer event to the shared retained input router.
+    /// The host owns DOM listener registration and pointer capture.
+    pub fn settings_pointer(&mut self, event: &web_sys::PointerEvent) {
+        if self.settings.is_open()
+            && let Some(event) = self.input.pointer(&self.canvas, event)
+        {
+            self.settings.pointer_event(event);
         }
     }
 
-    /// Forward primary clicks while the settings modal is open.
-    pub fn settings_click(&mut self, pressed: bool) {
-        if self.settings_open {
-            self.settings.click(pressed);
-        }
-    }
-
-    /// Forward scroll in physical pixels.
-    pub fn settings_scroll(&mut self, x: f64, y: f64) {
-        if self.settings_open {
-            self.settings
-                .scroll(ScrollDelta::PixelDelta(PhysicalPosition::new(x, y)));
-        }
-    }
-
-    /// Cancel held pointer contacts without blurring the settings window.
-    pub fn settings_cancel_pointers(&mut self) {
-        if self.settings_open {
-            self.settings.cancel_pointers();
+    /// Deliver a DOM wheel event with its original scroll units and position.
+    pub fn settings_wheel(&mut self, event: &web_sys::WheelEvent) {
+        if self.settings.is_open()
+            && let Some(event) = BrowserInput::wheel(&self.canvas, event)
+        {
+            self.settings.pointer_event(event);
         }
     }
 
     /// Forward host focus changes independently of modal visibility.
     pub fn settings_focus(&mut self, focused: bool) {
-        if self.settings_open {
-            if focused {
-                self.settings.focus();
-            } else {
-                self.settings.cancel();
-            }
+        self.settings.host_focus(focused);
+        if !focused {
+            self.input.reset();
         }
     }
 
-    /// Dispatch an ordinary DOM keyboard event to the native settings overlay,
-    /// or return the host action ID for a bound shortcut. Modifier bits are
-    /// Shift=1, Control=2, Alt=4, Meta=8, AltGraph=16.
-    pub fn keyboard(
-        &mut self,
-        code: &str,
-        key: &str,
-        pressed: bool,
-        repeat: bool,
-        modifiers: u8,
-    ) -> Option<String> {
-        let code = code.parse::<Code>().ok()?;
-        let mut flags = Modifiers::empty();
-        for (bit, flag) in [
-            (1, Modifiers::SHIFT),
-            (2, Modifiers::CONTROL),
-            (4, Modifiers::ALT),
-            (8, Modifiers::META),
-            (16, Modifiers::ALT_GRAPH),
-        ] {
-            if modifiers & bit != 0 {
-                flags.insert(flag);
-            }
-        }
-        let event = KeyboardEvent {
-            code,
-            key: key.parse::<Key>().unwrap_or(Key::Named(
-                yarugc::ui::core::keyboard::NamedKey::Unidentified,
-            )),
-            state: if pressed {
-                KeyState::Down
-            } else {
-                KeyState::Up
-            },
-            modifiers: flags,
-            repeat,
-            ..Default::default()
-        };
-        if self.settings_open {
-            if code == Code::Escape
-                && pressed
-                && !repeat
-                && !self.settings.window().editor().capturing()
-            {
-                self.set_settings_open(false);
-            } else {
-                self.settings.text(&TextEvent::Keyboard(event));
+    /// Route a DOM keyboard event to the shared modal or resolve a host shortcut.
+    pub fn keyboard(&mut self, event: &web_sys::KeyboardEvent) -> Option<String> {
+        let event = web_input::keyboard(event)?;
+        if self.settings.is_open() {
+            self.settings.keyboard(event);
+            if !self.settings.is_open() {
+                self.input.reset();
+                self.invalidate_frame();
             }
             return None;
         }
-        if !pressed || repeat {
+        if event.state != KeyState::Down || event.repeat {
             return None;
         }
         self.settings
-            .window()
-            .editor()
             .applied()
             .action_for(&event)
             .map(str::to_owned)
@@ -853,7 +798,7 @@ impl InspectionViewport {
                 start,
             },
         )?;
-        if self.settings_open {
+        if self.settings.is_open() {
             self.settings.resize(output, scale);
             self.settings
                 .draw(

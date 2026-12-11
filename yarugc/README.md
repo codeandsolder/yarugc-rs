@@ -97,19 +97,29 @@ The alternate renderer and glyph-cell experiments live in [renderer-comparisons]
 
 ## Settings and scene reconstruction
 
-Enable the `settings` feature for a native, retained `SettingsWindow` using
-the same cached-window compositor and input router as other engine windows.
+Enable the `settings` feature for a retained `SettingsOverlay` shared by native
+and browser hosts, using the same cached-window compositor and input router
+as other engine windows.
 The host supplies the initial/default settings, stable action IDs, supported
 graphics capabilities, font context and theme. Settings-specific typography,
 spacing and colors can be changed without replacing the editor. The host's
 Masonry default properties style the interactive widgets.
 
-- Use the window's cached surface in the usual composition. Dispatch events
-  through the existing input router and call `sync_actions` afterwards.
-  Give focused keyboard events to `capture_text` first; dispatch only
-  unhandled events. Clear the host's held gameplay keys when opening a modal
-  settings menu.
-- Call `apply_pending` at a frame boundary. Its callback should prepare all
+- Use `SettingsOverlay::set_open` and `is_open` as the single source of modal
+  visibility. Forward translated pointer events, keyboard events and host focus
+  changes to the overlay. It owns capture precedence, Escape dismissal,
+  input cancellation and closed-state input gating; the host suppresses scene
+  interaction and clears held gameplay actions while the overlay is open.
+  Call `resize` and `draw` at output resolution. The closed overlay does not draw.
+  For a custom composition, `SettingsWindow` exposes the lower-level window and
+  modal keyboard policy.
+  Browser hosts enable `web-input` and use `web_input::BrowserInput` to translate
+  the original DOM pointer and wheel events to the same `PointerEvent` path,
+  preserving contact identity, button edges, pressure, contact geometry and
+  scroll units. The host owns DOM listener registration and pointer capture;
+  `web_input::keyboard` translates the actual DOM keyboard event.
+- Call the overlay's `apply_pending` at a frame boundary, including close
+  requests originating from its widgets. Its callback should prepare all
   new render targets/pipelines and input mappings before committing them.
   Persist the accepted settings in the host's configuration, keyed by stable
   action ID (physical key code and modifiers). A failed callback keeps the

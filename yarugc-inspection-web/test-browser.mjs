@@ -89,7 +89,15 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         render(2);
         assert(await modalPick===undefined,"opening settings did not cancel pending pick");
         assert(await viewport.pick(64,153)===undefined,"settings modal allowed a scene pick");
-        viewport.set_settings_open(false);
+        // Real DOM keyboard events retain repeat and composition semantics.
+        const key=(code,options={})=>new KeyboardEvent("keydown",{code,key:code==="Escape"?"Escape":"w",...options});
+        assert(viewport.keyboard(key("KeyW"))===undefined,"modal leaked a shortcut");
+        viewport.keyboard(key("Escape",{repeat:true}));
+        viewport.keyboard(key("Escape",{isComposing:true}));
+        assert(viewport.settings_open(),"repeat or composition dismissed the modal");
+        viewport.keyboard(key("Escape"));
+        assert(!viewport.settings_open(),"ordinary Escape failed to dismiss modal");
+        assert(viewport.keyboard(key("KeyW"))==="wire","closed modal intercepted a shortcut");
         render(2);
         await hit(64,153,2,33,"closing settings restored scene picking");
         const oldFramePick=viewport.pick(64,153);
