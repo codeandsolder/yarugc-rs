@@ -601,7 +601,7 @@ mod inspection_session {
                     buttons: if pressed {
                         PointerButton::Primary.into()
                     } else {
-                        Default::default()
+                        yarugc_ui_core::core::pointer::PointerButtons::new()
                     },
                     ..PointerState::default()
                 },
