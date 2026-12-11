@@ -335,7 +335,6 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a cargo test -p yarugc_winit --locked --profile ci --lib native_window_lifecycle_and_gpu_recovery -- --ignored
-          cargo test -p yarugc_winit --locked --profile ci --lib surface_alpha_conversion_gpu -- --ignored
           xvfb-run -a cargo test -p yarugc-profiler --locked --profile ci --lib failed_profiler_device_rejects_visible_and_trace_only_frames -- --ignored
 
       - name: Run retained GPU integration tests

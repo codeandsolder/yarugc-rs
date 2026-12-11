@@ -88,3 +88,7 @@ details. The original contributor history and Apache-2.0 license are preserved.
 ## Browser qualification
 
 Browser regressions are Rust tests using the version-matched `wasm-bindgen-test` runner and real Chromium/WebDriver. GPU tests explicitly select SwiftShader or Vulkan; DOM tests use typed web-sys event constructors and inspect retained nodes directly. Only generated wasm-bindgen runtime/test glue is JavaScript; there are no handwritten JavaScript sources.
+
+## Portable pixel presentation
+
+The shared imaging `select_surface_alpha` negotiates the compositor's supported alpha representation; platform-specific fallback policy is supplied by the host. `TextureBlitter` encodes one-to-one presentation with explicit straight/premultiplied alpha conversion. Native windows reuse its source binding until their intermediate texture is reallocated. Browser and native GPU pixel-readback contracts verify the same conversion and rebinding. It is independent of window/canvas ownership and does not resample or color-manage textures.

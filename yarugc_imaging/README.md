@@ -14,3 +14,10 @@ and enable its Cargo feature. No concrete renderer is enabled by default.
 CPU image rendering and headless device initialization are not responsibilities
 of this adapter. Native tests requiring image readback use the upstream CPU
 renderer or the host's own GPU readback.
+
+For flat window or canvas presentation, use `texture_render::select_surface_alpha`
+to choose the surface compositor mode and matching pixel representation, then
+`TextureBlitter` to copy or convert the already-rendered texture. The host
+provides any platform-specific fallback alpha representation; the shader,
+pipeline and cached binding are shared. Source and target have equal extents,
+and the pass neither blends nor resamples.

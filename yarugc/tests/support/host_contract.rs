@@ -32,14 +32,13 @@ struct PendingReadback {
     completion: futures_channel::oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
-fn begin_read_composition(
+fn begin_read_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    compositor: &Compositor,
-    composition: &Composition,
-    target: &Surface,
+    target: &wgpu::Texture,
+    encode: impl FnOnce(&mut wgpu::CommandEncoder) -> TestResult,
 ) -> TestResult<PendingReadback> {
-    let extent = target.size();
+    let extent = [target.width(), target.height()];
     assert_eq!(extent[0] * 4 % 256, 0, "readback rows must be aligned");
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("host readback"),
@@ -48,9 +47,9 @@ fn begin_read_composition(
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    draw_over_host_scene(&mut encoder, target.view(), compositor, composition)?;
+    encode(&mut encoder)?;
     encoder.copy_texture_to_buffer(
-        target.texture().as_image_copy(),
+        target.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
@@ -59,7 +58,7 @@ fn begin_read_composition(
                 rows_per_image: Some(extent[1]),
             },
         },
-        target.texture().size(),
+        target.size(),
     );
     let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
     let (tx, rx) = futures_channel::oneshot::channel();
@@ -80,24 +79,24 @@ fn finish_read(buffer: &wgpu::Buffer) -> TestResult<Vec<u8>> {
     Ok(bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn read_composition(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    compositor: &Compositor,
-    composition: &Composition,
-    target: &Surface,
-) -> std::future::Ready<TestResult<Vec<u8>>> {
-    std::future::ready((|| -> TestResult<Vec<u8>> {
+fn read_texture<'a>(
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    target: &'a wgpu::Texture,
+    encode: impl FnOnce(&mut wgpu::CommandEncoder) -> TestResult + 'a,
+) -> LocalFuture<'a, Vec<u8>> {
+    Box::pin(async move {
         let PendingReadback { buffer, completion } =
-            begin_read_composition(device, queue, compositor, composition, target)?;
+            begin_read_texture(device, queue, target, encode)?;
+        // Native WGPU requires a polling driver; browser callbacks progress
+        // through its event loop while this future is suspended.
+        #[cfg(not(target_arch = "wasm32"))]
         device.poll(wgpu::PollType::wait_indefinitely())?;
-        pollster::block_on(completion)??;
+        completion.await??;
         finish_read(&buffer)
-    })())
+    })
 }
 
-#[cfg(target_arch = "wasm32")]
 fn read_composition<'a>(
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
@@ -105,11 +104,81 @@ fn read_composition<'a>(
     composition: &'a Composition,
     target: &'a Surface,
 ) -> LocalFuture<'a, Vec<u8>> {
+    read_texture(device, queue, target.texture(), |encoder| {
+        draw_over_host_scene(encoder, target.view(), compositor, composition)
+    })
+}
+
+/// The real alpha-conversion pipeline used for native window presentation
+/// must behave identically on native WGPU and browser WebGPU.
+pub(super) fn exercise_texture_blit<'a>(
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+) -> LocalFuture<'a> {
     Box::pin(async move {
-        let PendingReadback { buffer, completion } =
-            begin_read_composition(device, queue, compositor, composition, target)?;
-        completion.await??;
-        finish_read(&buffer)
+        use AlphaMode::{Premultiplied, Straight};
+        use yarugc_imaging::texture_render::TextureBlitter;
+        let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+        let extent = [64, 1];
+        let straight = [200, 100, 50, 128, 180, 90, 45, 0];
+        let premultiplied = [100, 50, 25, 128, 0, 0, 0, 0];
+        let unpremultiplied = [199, 100, 50, 128, 0, 0, 0, 0];
+        for (src, dst, input, expected) in [
+            (Straight, Straight, straight, straight),
+            (Straight, Premultiplied, straight, premultiplied),
+            (Premultiplied, Premultiplied, premultiplied, premultiplied),
+            (Premultiplied, Straight, premultiplied, unpremultiplied),
+        ] {
+            let target = compositor
+                .create_surface(extent, dst)
+                .ok_or("blit target")?;
+            let first = compositor
+                .create_surface(extent, src)
+                .ok_or("blit source")?;
+            let replacement = compositor
+                .create_surface(extent, src)
+                .ok_or("replacement blit source")?;
+            let mut blitter = TextureBlitter::new(
+                device,
+                wgpu::TextureFormat::Rgba8Unorm,
+                first.view(),
+                src,
+                dst,
+            );
+            for (index, source) in [&first, &replacement].into_iter().enumerate() {
+                let mut pixels = input;
+                let mut expected = expected;
+                if index == 1 {
+                    pixels.rotate_left(4);
+                    expected.rotate_left(4);
+                    blitter.set_source(source.view());
+                }
+                queue.upload_texture(
+                    source.texture().as_image_copy(),
+                    &pixels.repeat(32),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(extent[0] * 4),
+                        rows_per_image: Some(1),
+                    },
+                    source.texture().size(),
+                )?;
+                let actual = read_texture(device, queue, target.texture(), |encoder| {
+                    blitter.copy(encoder, target.view());
+                    Ok(())
+                })
+                .await?;
+                assert_eq!(actual.len(), 256, "complete physical row read back");
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected.into_iter().cycle())
+                        .all(|(a, b)| a.abs_diff(b) <= 1),
+                    "{src:?} -> {dst:?}, allocation {index}: {actual:?} != repeated {expected:?}"
+                );
+            }
+        }
+        Ok(())
     })
 }
 
@@ -1076,8 +1145,7 @@ struct ReadoutScene<'a> {
 }
 #[cfg(feature = "readouts")]
 impl ReadoutScene<'_> {
-    #[cfg(not(target_arch = "wasm32"))]
-    fn read(&self) -> std::future::Ready<TestResult<Vec<u8>>> {
+    fn read(&self) -> LocalFuture<'_, Vec<u8>> {
         read_composition(
             self.gpu.device,
             self.gpu.queue,
@@ -1085,19 +1153,6 @@ impl ReadoutScene<'_> {
             &self.composition,
             self.target,
         )
-    }
-    #[cfg(target_arch = "wasm32")]
-    fn read(&self) -> LocalFuture<'_, Vec<u8>> {
-        Box::pin(async move {
-            read_composition(
-                self.gpu.device,
-                self.gpu.queue,
-                self.gpu.compositor,
-                &self.composition,
-                self.target,
-            )
-            .await
-        })
     }
 }
 #[cfg(feature = "readouts")]
