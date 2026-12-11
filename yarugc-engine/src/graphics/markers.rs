@@ -206,8 +206,8 @@ mod tests {
         )?;
         assert!((instance.center[0] + 0.5).abs() < 1e-6);
         assert!(instance.center[1].abs() < 1e-6);
-        assert!((instance.radii[0] * 400.0 - 16.0).abs() < 1e-5);
-        assert!((instance.radii[1] * 100.0 - 16.0).abs() < 1e-5);
+        assert!((instance.radii[0].mul_add(400.0, -16.0)).abs() < 1e-5);
+        assert!((instance.radii[1].mul_add(100.0, -16.0)).abs() < 1e-5);
         Ok(())
     }
 }
