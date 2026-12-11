@@ -1,0 +1,195 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//! DOM boundary for the device-independent inspection navigation state.
+
+use std::num::NonZeroU32;
+use wasm_bindgen::prelude::*;
+use yarugc::{
+    inspection::{InspectionNavigation, NavigationEffect},
+    ui::core::{PointerEvent, pointer_event_state},
+    web_input::BrowserInput,
+};
+use yarugc_engine::inspection::{Camera, PanelSelection};
+
+use crate::browser::error;
+
+/// Device-independent navigation, retained even if the WebGPU device fails.
+/// Native hosts use the same Rust controller with their translated input.
+#[wasm_bindgen]
+#[derive(Debug)]
+pub struct InspectionControls {
+    pub(crate) navigation: InspectionNavigation,
+    canvas: web_sys::HtmlCanvasElement,
+    input: BrowserInput,
+    extent: [u32; 2],
+}
+
+impl InspectionControls {
+    pub(crate) fn sync_extent(&mut self, extent: [u32; 2]) {
+        if self.extent != extent {
+            self.extent = extent;
+            self.reset();
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.navigation.cancel();
+        self.input.reset();
+    }
+
+    pub(crate) fn translate_pointer(
+        &mut self,
+        event: &web_sys::PointerEvent,
+    ) -> Option<PointerEvent> {
+        self.sync_extent([self.canvas.width(), self.canvas.height()]);
+        self.input.pointer(&self.canvas, event)
+    }
+
+    pub(crate) fn translate_wheel(&mut self, event: &web_sys::WheelEvent) -> Option<PointerEvent> {
+        self.sync_extent([self.canvas.width(), self.canvas.height()]);
+        BrowserInput::wheel(&self.canvas, event)
+    }
+
+    pub(crate) fn extent(&self) -> [u32; 2] {
+        [self.canvas.width(), self.canvas.height()]
+    }
+
+    fn dispatch_without_gpu(&mut self, event: &PointerEvent) -> NavigationEffect {
+        let viewport = pointer_event_state(event).1.and_then(|state| {
+            self.navigation
+                .layout(self.extent)?
+                .panel_at([state.position.x, state.position.y])
+                .map(|(_, view)| view)
+        });
+        self.navigation.pointer(event, viewport)
+    }
+}
+
+#[wasm_bindgen]
+impl InspectionControls {
+    /// Construct controls without allocating or requesting a GPU device.
+    ///
+    /// # Errors
+    /// Invalid resident model count.
+    #[wasm_bindgen(constructor)]
+    pub fn new(canvas: web_sys::HtmlCanvasElement, panels: u32) -> Result<Self, JsValue> {
+        let slots = NonZeroU32::new(panels)
+            .filter(|slots| slots.get() <= 16)
+            .ok_or_else(|| error("invalid panel count"))?;
+        Ok(Self {
+            navigation: InspectionNavigation::new(slots),
+            extent: [canvas.width(), canvas.height()],
+            canvas,
+            input: BrowserInput::default(),
+        })
+    }
+
+    /// Show all panels for a negative index or one resident model otherwise.
+    ///
+    /// # Errors
+    /// Invalid active panel.
+    pub fn set_view(&mut self, active: i32) -> Result<(), JsValue> {
+        let selection = u32::try_from(active).map_or(PanelSelection::All, PanelSelection::Single);
+        self.navigation.set_selection(selection).map_err(error)
+    }
+
+    /// Current camera as yaw, pitch, zoom and normalized-device pan.
+    #[must_use = "Use this snapshot for external camera controls."]
+    pub fn camera_state(&self) -> Vec<f32> {
+        let camera = self.navigation.camera();
+        vec![
+            camera.yaw,
+            camera.pitch,
+            camera.zoom,
+            camera.pan[0],
+            camera.pan[1],
+        ]
+    }
+
+    /// Set a camera programmatically instead of using pointer controls.
+    ///
+    /// # Errors
+    /// Invalid camera coordinates or component count.
+    pub fn set_camera(&mut self, state: &[f32]) -> Result<(), JsValue> {
+        let &[yaw, pitch, zoom, x, y] = state else {
+            return Err(error("expected five camera values"));
+        };
+        self.navigation
+            .set_camera(Camera {
+                yaw,
+                pitch,
+                zoom,
+                pan: [x, y],
+                ..self.navigation.camera()
+            })
+            .map_err(error)
+    }
+
+    /// Reset to the fitted camera.
+    pub fn fit(&mut self) {
+        self.navigation.fit();
+    }
+
+    /// Change camera magnification.
+    pub fn zoom(&mut self, factor: f64) {
+        let _ = self.navigation.zoom(factor);
+    }
+
+    /// Current wireframe setting.
+    #[must_use = "Synchronize the host toggle with the scene."]
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exported methods."
+    )]
+    pub fn wireframe(&self) -> bool {
+        self.navigation.wireframe()
+    }
+
+    /// Toggle wireframe presentation.
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exported methods."
+    )]
+    pub fn set_wireframe(&mut self, enabled: bool) {
+        self.navigation.set_wireframe(enabled);
+    }
+
+    /// Whether a contact owns the scene camera.
+    #[must_use = "Update the host cursor for the current gesture."]
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "wasm-bindgen rejects const exported methods."
+    )]
+    pub fn dragging(&self) -> bool {
+        self.navigation.dragging()
+    }
+
+    /// Shared output-pixel projection bound for live LOD, independent of GPU
+    /// availability or internal reconstruction scale.
+    #[must_use = "Use the same projection as the inspection renderer."]
+    pub fn projected_extent(&self, width: u32, height: u32) -> Option<f64> {
+        self.navigation.projected_extent([width, height])
+    }
+
+    /// Dispatch an original pointer event when no GPU viewport is available.
+    pub fn pointer(&mut self, event: &web_sys::PointerEvent) {
+        if let Some(event) = self.translate_pointer(event) {
+            let _ = self.dispatch_without_gpu(&event);
+        }
+    }
+
+    /// Dispatch an original wheel event when no GPU viewport is available.
+    pub fn wheel(&mut self, event: &web_sys::WheelEvent) {
+        if let Some(event) = self.translate_wheel(event) {
+            let _ = self.dispatch_without_gpu(&event);
+        }
+    }
+
+    /// Cancel held contacts when the host loses focus.
+    pub fn focus(&mut self, focused: bool) {
+        if !focused {
+            self.reset();
+        }
+    }
+}
