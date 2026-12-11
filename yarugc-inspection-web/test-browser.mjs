@@ -101,8 +101,10 @@ await runBrowserTest({directory,chromium,webgpu:"vulkan",script:`
         viewport.set_mesh(0,stream,ids,64);
         render();
         viewport.pointer(controls,pointEvent("pointerdown",64,153));
+        assert(controls.dragging(),"original mesh did not capture contact");
         viewport.set_mesh(0,stream,new Uint32Array([32,31]),64);
-        render();
+        viewport.render(controls,canvas.width,canvas.height,1);
+        assert(!controls.dragging(),"replacement frame did not cancel captured contact");
         assert(viewport.pointer(controls,pointEvent("pointerup",64,153,{buttons:0}))===undefined,"held contact survived model replacement");
         viewport.select(0,new Uint32Array([32]));
         controls.set_view(0);
