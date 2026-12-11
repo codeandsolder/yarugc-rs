@@ -92,6 +92,70 @@ impl Lifecycle {
         surface.dev_id
     }
 
+    fn exercise_native_swapchain(&mut self, id: WindowId, device_id: GpuDeviceId) {
+        let handle_id = self
+            .state
+            .handle_id(id)
+            .expect("native swapchain probe window");
+        let window = &self.state.windows[&handle_id].handle;
+        let handle = &self.state.render_cx.devices[&device_id];
+        let swapchain = &mut self
+            .state
+            .surfaces
+            .get_mut(&handle_id)
+            .expect("native swapchain probe surface")
+            .swapchain;
+        let extent = [swapchain.config().width, swapchain.config().height];
+        // A minimized extent must be suppressed without configuring WGPU.
+        swapchain.resize([0, extent[1]]);
+        assert!(
+            matches!(swapchain.acquire(), Acquisition::Hidden),
+            "zero-size native swapchain must not acquire a frame"
+        );
+        swapchain.resize(extent);
+        let Acquisition::Ready(frame) = swapchain.acquire() else {
+            unreachable!("restored visible X11 swapchain must acquire a frame");
+        };
+        assert_eq!(
+            [frame.texture().width(), frame.texture().height()],
+            extent,
+            "restored native surface must have the requested extent"
+        );
+        // Discard the frame before explicitly reconfiguring the same surface.
+        drop(frame);
+        swapchain.request_reconfigure();
+        let Acquisition::Ready(frame) = swapchain.acquire() else {
+            unreachable!("native swapchain must acquire after a discarded frame");
+        };
+        let view = frame.view();
+        let mut encoder = handle
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("native swapchain regression"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..wgpu::RenderPassDescriptor::default()
+            });
+        }
+        let _ = yarugc_upload::submit_commands(&handle.queue, [encoder.finish()])
+            .expect("native swapchain submission must succeed");
+        window.pre_present_notify();
+        frame.present(&handle.queue);
+        handle
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("native swapchain presentation must complete");
+    }
+
     fn exercise_gpu_recovery(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -120,6 +184,8 @@ impl Lifecycle {
             "initial shared device must be announced only once"
         );
         let device = self.driver.devices[0].clone();
+
+        self.exercise_native_swapchain(first, old);
 
         // Explicit destruction follows the same WGPU callback path as a lost
         // physical device. Poll to drain callbacks before delivering the event.
@@ -381,7 +447,14 @@ fn native_window_lifecycle_and_gpu_recovery() {
         .with_any_thread(true)
         .build()
         .unwrap();
-    let initial = hidden_window();
+    let initial = NewWindow::new(
+        WindowAttributes::default()
+            .with_visible(true)
+            .with_inner_size(PhysicalSize::new(320, 240)),
+        Label::new("lifecycle and swapchain test")
+            .prepare()
+            .erased(),
+    );
     let initial_id = initial.id;
     let mut properties = DefaultProperties::new();
     let _ = properties.insert::<Label, _>(ContentColor::new(Color::BLACK));

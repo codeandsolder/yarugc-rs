@@ -18,16 +18,17 @@ pub(crate) struct BrowserSurface {
 }
 
 impl BrowserSurface {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         instance: wgpu::Instance,
         canvas: web_sys::HtmlCanvasElement,
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
+        device: &wgpu::Device,
     ) -> Self {
         Self {
             instance,
             canvas,
-            swapchain: Swapchain::new(surface, config),
+            swapchain: Swapchain::new(surface, config, device),
             recovery_attempted: false,
         }
     }
@@ -36,11 +37,7 @@ impl BrowserSurface {
         self.swapchain.resize(extent);
     }
 
-    pub(crate) fn acquire(
-        &mut self,
-        adapter: &wgpu::Adapter,
-        device: &wgpu::Device,
-    ) -> Result<Acquisition<'_>, JsValue> {
+    pub(crate) fn acquire(&mut self, adapter: &wgpu::Adapter) -> Result<Acquisition<'_>, JsValue> {
         if self.swapchain.is_lost() {
             if self.recovery_attempted {
                 return Err(error("canvas surface remains lost after recreation"));
@@ -50,25 +47,12 @@ impl BrowserSurface {
                 .instance
                 .create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))
                 .map_err(error)?;
-            let config = self.swapchain.config();
-            let capabilities = surface.get_capabilities(adapter);
-            if !capabilities.formats.contains(&config.format)
-                || !capabilities.alpha_modes.contains(&config.alpha_mode)
-                || !capabilities.usages.contains(config.usage)
-                || !(capabilities.present_modes.contains(&config.present_mode)
-                    || matches!(
-                        config.present_mode,
-                        wgpu::PresentMode::AutoVsync | wgpu::PresentMode::AutoNoVsync
-                    ))
-            {
-                return Err(error(
-                    "replacement canvas surface is incompatible with the current renderer",
-                ));
-            }
-            self.swapchain.replace_surface(surface);
+            self.swapchain
+                .replace_surface(surface, adapter)
+                .map_err(error)?;
         }
         let attempted = self.recovery_attempted;
-        match self.swapchain.acquire(device) {
+        match self.swapchain.acquire() {
             Acquisition::Lost if attempted => {
                 Err(error("canvas surface remains lost after recreation"))
             }

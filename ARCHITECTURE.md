@@ -39,7 +39,8 @@ host payload, not bus bandwidth or third-party renderer internals.
 ## Platform presentation ownership
 
 The shared `yarugc_upload::swapchain::Swapchain` owns the physical surface,
-configuration and acquisition state without owning an event loop or device.
+configuration and acquisition state for one retained device incarnation,
+without owning an event loop or selecting the device.
 A frame lease borrows it until presentation or discard, preventing surface
 reconfiguration while an acquired image remains live. Zero extents suppress
 acquisition; suboptimal frames are usable and defer reconfiguration; outdated

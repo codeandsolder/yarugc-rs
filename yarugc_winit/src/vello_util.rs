@@ -211,7 +211,7 @@ impl RenderContext {
             target_alpha,
         );
         let mut surface = RenderSurface {
-            swapchain: Swapchain::new(surface, config),
+            swapchain: Swapchain::new(surface, config, &device_handle.device),
             dev_id,
             requested_present_mode: present_mode,
             target_texture,
@@ -317,7 +317,7 @@ impl RenderContext {
             tracing::warn!(requested = ?requested_mode, effective = ?mode, "Presentation mode no longer supported");
         }
         swapchain.set_present_mode(mode);
-        swapchain.configure(&handle.device);
+        swapchain.configure();
     }
 
     /// Finds or creates a compatible device handle id.

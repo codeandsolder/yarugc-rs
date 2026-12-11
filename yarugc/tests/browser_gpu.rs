@@ -330,12 +330,16 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
             host_contract::exercise_readouts(&adapter, &device, &queue).await?;
             host_contract::exercise_text_runs(&device, &queue).await?;
         }
-        present_window(&adapter, &device, &queue, surface, canvas, extent).await
+        present_window(
+            &instance, &adapter, &device, &queue, surface, canvas, extent,
+        )
+        .await
     })
 }
 
 #[cfg(target_arch = "wasm32")]
 fn present_window<'a>(
+    instance: &'a wgpu::Instance,
     adapter: &'a wgpu::Adapter,
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
@@ -371,15 +375,15 @@ fn present_window<'a>(
                 [4.0, 4.0],
             )],
         )?;
-        let mut swapchain = Swapchain::new(surface, config);
+        let mut swapchain = Swapchain::new(surface, config, device);
         swapchain.resize([0, extent[1]]);
         assert!(
-            matches!(swapchain.acquire(device), Acquisition::Hidden),
+            matches!(swapchain.acquire(), Acquisition::Hidden),
             "zero drawable extent must not configure or acquire the canvas"
         );
         canvas.set_width(extent[0] + 1);
         swapchain.resize([canvas.width(), canvas.height()]);
-        let resized = match swapchain.acquire(device) {
+        let resized = match swapchain.acquire() {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("resized canvas acquisition failed: {other:?}").into()),
         };
@@ -392,7 +396,11 @@ fn present_window<'a>(
         drop(resized);
         canvas.set_width(extent[0]);
         swapchain.resize(extent);
-        let frame = match swapchain.acquire(device) {
+        // Recreate a compatible canvas surface on the same device without
+        // rebuilding the retained widget renderer or compositor.
+        let replacement = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
+        swapchain.replace_surface(replacement, adapter)?;
+        let frame = match swapchain.acquire() {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("restored canvas acquisition failed: {other:?}").into()),
         };

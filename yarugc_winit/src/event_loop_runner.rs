@@ -1185,7 +1185,7 @@ impl NativeAppState {
         if swapchain.needs_reconfigure() {
             RenderContext::configure_swapchain(handle, swapchain, requested_mode);
         }
-        match swapchain.acquire(&handle.device) {
+        match swapchain.acquire() {
             Acquisition::Ready(frame) => Ok(frame),
             Acquisition::Outdated { retry } => {
                 let size = window_size(&window.handle);

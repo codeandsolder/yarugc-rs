@@ -190,7 +190,7 @@ pub async fn create_viewport(
     )
     .map_err(error)?;
     Ok(InspectionViewport {
-        surface: BrowserSurface::new(instance, canvas, surface, config),
+        surface: BrowserSurface::new(instance, canvas, surface, config, &device),
         adapter,
         device,
         queue,
@@ -459,7 +459,7 @@ impl InspectionViewport {
             .configure(&self.device, self.scene.graphics(), layout)
             .map_err(error)?;
         self.apply_pending_settings(controls, layout);
-        let frame = match self.surface.acquire(&self.adapter, &self.device)? {
+        let frame = match self.surface.acquire(&self.adapter)? {
             Acquisition::Ready(frame) => frame,
             Acquisition::Timeout => return Ok(true),
             Acquisition::Hidden => {

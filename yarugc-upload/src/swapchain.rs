@@ -8,7 +8,10 @@
 //! frame until it is presented or discarded.
 
 use std::marker::PhantomData;
-use wgpu::{CurrentSurfaceTexture, Device, PresentMode, Queue, Surface, SurfaceConfiguration};
+use wgpu::{
+    Adapter, CompositeAlphaMode, CurrentSurfaceTexture, Device, PresentMode, Queue, Surface,
+    SurfaceCapabilities, SurfaceConfiguration,
+};
 
 /// A configured or temporarily unavailable presentation surface.
 ///
@@ -18,6 +21,7 @@ use wgpu::{CurrentSurfaceTexture, Device, PresentMode, Queue, Surface, SurfaceCo
 #[derive(Debug)]
 pub struct Swapchain<'window> {
     surface: Surface<'window>,
+    device: Device,
     config: SurfaceConfiguration,
     state: Recovery,
 }
@@ -131,11 +135,13 @@ impl SurfaceFrame<'_> {
 
 impl<'window> Swapchain<'window> {
     /// Adopt a surface and a compatible host-selected configuration.
+    /// The device incarnation remains fixed for the swapchain's lifetime.
     /// The surface will be configured before its first acquisition.
     #[must_use = "Retain the swapchain for acquisition and configuration."]
-    pub const fn new(surface: Surface<'window>, config: SurfaceConfiguration) -> Self {
+    pub fn new(surface: Surface<'window>, config: SurfaceConfiguration, device: &Device) -> Self {
         Self {
             surface,
+            device: device.clone(),
             config,
             state: Recovery::new(),
         }
@@ -189,41 +195,144 @@ impl<'window> Swapchain<'window> {
     }
 
     /// Configure immediately when needed, without touching a hidden or lost surface.
-    pub fn configure(&mut self, device: &Device) {
+    pub fn configure(&mut self) {
         if self.needs_reconfigure() && self.config.width != 0 && self.config.height != 0 {
-            self.surface.configure(device, &self.config);
+            self.surface.configure(&self.device, &self.config);
             self.state.dirty = false;
         }
     }
 
-    /// Replace a lost surface, retaining the compatible configuration.
-    /// The caller checks adapter support and recreates the entire swapchain
-    /// instead if the format or device must change.
-    pub fn replace_surface(&mut self, surface: Surface<'window>) {
+    /// Replace a surface, retaining its compatible configuration and device.
+    /// The renderer does not need rebuilding if the existing format and
+    /// presentation requirements are supported by the replacement.
+    ///
+    /// # Errors
+    /// The replacement is incompatible; the original surface and its state
+    /// are retained. The host may negotiate a different configuration and
+    /// recreate its rendering resources.
+    pub fn replace_surface(
+        &mut self,
+        surface: Surface<'window>,
+        adapter: &Adapter,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            configuration_supported(&self.config, &surface.get_capabilities(adapter)),
+            "replacement surface does not support the existing configuration"
+        );
         self.surface = surface;
         self.state = Recovery::new();
+        Ok(())
     }
 
     /// Acquire a frame, configuring pending changes first.
     ///
     /// Surface loss is sticky until replacement. Suboptimal acquisition
     /// defers reconfiguration until the next frame lease has ended.
-    pub fn acquire(&mut self, device: &Device) -> Acquisition<'_> {
+    pub fn acquire(&mut self) -> Acquisition<'_> {
         if self.state.lost {
             return Acquisition::Lost;
         }
         if self.config.width == 0 || self.config.height == 0 {
             return Acquisition::Hidden;
         }
-        self.configure(device);
+        self.configure();
         self.state.observe(self.surface.get_current_texture())
     }
 }
 
+// The previous configuration was already validated by WGPU on this device.
+// Test the capabilities that can change with the surface, including the
+// automatic modes which are not themselves advertised by backends.
+fn configuration_supported(config: &SurfaceConfiguration, caps: &SurfaceCapabilities) -> bool {
+    let format = config.color_space.to_color_spaces().map_or_else(
+        || caps.formats.contains(&config.format),
+        |space| caps.color_spaces(config.format).contains(space),
+    );
+    let alpha = caps.alpha_modes.contains(&config.alpha_mode)
+        || (config.alpha_mode == CompositeAlphaMode::Auto
+            && caps.alpha_modes.iter().any(|mode| {
+                matches!(
+                    mode,
+                    CompositeAlphaMode::Opaque | CompositeAlphaMode::Inherit
+                )
+            }));
+    let present = caps.present_modes.contains(&config.present_mode)
+        || match config.present_mode {
+            PresentMode::AutoVsync => [PresentMode::FifoRelaxed, PresentMode::Fifo]
+                .iter()
+                .any(|mode| caps.present_modes.contains(mode)),
+            PresentMode::AutoNoVsync => [
+                PresentMode::Immediate,
+                PresentMode::Mailbox,
+                PresentMode::Fifo,
+            ]
+            .iter()
+            .any(|mode| caps.present_modes.contains(mode)),
+            _ => false,
+        };
+    format && alpha && present && caps.usages.contains(config.usage)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Acquisition, Recovery};
+    use super::{Acquisition, Recovery, configuration_supported};
     use wgpu::CurrentSurfaceTexture;
+
+    #[test]
+    fn replacement_accepts_automatic_modes_and_checks_explicit_requirements() {
+        use wgpu::{
+            CompositeAlphaMode, PresentMode, SurfaceCapabilities, SurfaceColorSpace,
+            SurfaceColorSpaces, SurfaceFormatCapabilities, TextureFormat, TextureUsages,
+        };
+        let format = TextureFormat::Bgra8Unorm;
+        let caps = SurfaceCapabilities {
+            formats: vec![format],
+            format_capabilities: vec![SurfaceFormatCapabilities {
+                format,
+                color_spaces: SurfaceColorSpaces::SRGB,
+            }],
+            present_modes: vec![PresentMode::Fifo],
+            alpha_modes: vec![CompositeAlphaMode::Opaque],
+            usages: TextureUsages::RENDER_ATTACHMENT,
+        };
+        let mut config = wgpu::SurfaceConfiguration {
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: SurfaceColorSpace::Auto,
+            width: 64,
+            height: 32,
+            present_mode: PresentMode::AutoNoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+        };
+        assert!(
+            configuration_supported(&config, &caps),
+            "the ordinary automatic defaults remain compatible with a replacement"
+        );
+        config.present_mode = PresentMode::Immediate;
+        assert!(
+            !configuration_supported(&config, &caps),
+            "an explicitly required unavailable presentation mode is rejected"
+        );
+        config.present_mode = PresentMode::Fifo;
+        config.alpha_mode = CompositeAlphaMode::PreMultiplied;
+        assert!(
+            !configuration_supported(&config, &caps),
+            "an explicit unsupported alpha representation is rejected"
+        );
+        config.alpha_mode = CompositeAlphaMode::Opaque;
+        config.color_space = SurfaceColorSpace::DisplayP3;
+        assert!(
+            !configuration_supported(&config, &caps),
+            "an explicitly requested unsupported color space is rejected"
+        );
+        config.color_space = SurfaceColorSpace::Srgb;
+        assert!(
+            configuration_supported(&config, &caps),
+            "explicit compatible settings survive surface replacement"
+        );
+    }
 
     #[test]
     fn outdated_retries_are_bounded_until_geometry_changes() {
