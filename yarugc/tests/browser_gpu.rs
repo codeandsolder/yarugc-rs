@@ -308,7 +308,7 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
         input_contract::exercise_input();
         let instance = wgpu::Instance::default();
         let extent = [canvas.width(), canvas.height()];
-        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 compatible_surface: Some(&surface),
@@ -330,25 +330,32 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
             host_contract::exercise_readouts(&adapter, &device, &queue).await?;
             host_contract::exercise_text_runs(&device, &queue).await?;
         }
-        present_window(&adapter, &device, &queue, &surface, extent).await
+        present_window(
+            &instance, &adapter, &device, &queue, surface, canvas, extent,
+        )
+        .await
     })
 }
 
 #[cfg(target_arch = "wasm32")]
 fn present_window<'a>(
+    instance: &'a wgpu::Instance,
     adapter: &'a wgpu::Adapter,
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
-    surface: &'a wgpu::Surface<'_>,
+    surface: wgpu::Surface<'static>,
+    canvas: web_sys::HtmlCanvasElement,
     extent: [u32; 2],
 ) -> host_contract::LocalFuture<'a> {
     Box::pin(async move {
-        use yarugc::{Compositor, Layer, Refresh};
+        use yarugc::{
+            Compositor, Layer, Refresh,
+            upload::swapchain::{Acquisition, Swapchain},
+        };
         use yarugc_imaging::texture_render::{Backend, Renderer};
         let config = surface
             .get_default_config(adapter, extent[0], extent[1])
             .ok_or("canvas configuration unavailable")?;
-        surface.configure(device, &config);
         let compositor = Compositor::new(device, config.format);
         let mut renderer = Renderer::new(Backend::Vello)?;
         let mut window = host_contract::new_test_window();
@@ -368,18 +375,45 @@ fn present_window<'a>(
                 [4.0, 4.0],
             )],
         )?;
-        let frame = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            other => return Err(format!("browser canvas acquisition failed: {other:?}").into()),
+        let mut swapchain = Swapchain::new(surface, config, device);
+        swapchain.resize([0, extent[1]]);
+        assert!(
+            matches!(swapchain.acquire(), Acquisition::Hidden),
+            "zero drawable extent must not configure or acquire the canvas"
+        );
+        canvas.set_width(extent[0] + 1);
+        swapchain.resize([canvas.width(), canvas.height()]);
+        let resized = match swapchain.acquire() {
+            Acquisition::Ready(frame) => frame,
+            other => return Err(format!("resized canvas acquisition failed: {other:?}").into()),
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        assert_eq!(
+            resized.texture().width(),
+            canvas.width(),
+            "the first acquired frame uses the actual resized canvas"
+        );
+        // Abandon an acquired frame, then reconfigure the same surface.
+        drop(resized);
+        canvas.set_width(extent[0]);
+        swapchain.resize(extent);
+        // Recreate a compatible canvas surface on the same device without
+        // rebuilding the retained widget renderer or compositor.
+        let replacement = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
+        swapchain.replace_surface(replacement, adapter)?;
+        let frame = match swapchain.acquire() {
+            Acquisition::Ready(frame) => frame,
+            other => return Err(format!("restored canvas acquisition failed: {other:?}").into()),
+        };
+        assert_eq!(
+            [frame.texture().width(), frame.texture().height()],
+            extent,
+            "restoring the canvas extent allocates a new correctly sized frame"
+        );
+        let view = frame.view();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         host_contract::draw_over_host_scene(&mut encoder, &view, &compositor, &composition)?;
         let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
-        queue.present(frame);
+        frame.present(queue);
         let (sender, receiver) = futures_channel::oneshot::channel();
         queue.on_submitted_work_done(move || {
             let _ = sender.send(());

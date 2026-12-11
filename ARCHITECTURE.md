@@ -36,6 +36,19 @@ The inspection panel samples cumulative counters without resetting them.
 GPU copies and readback are deliberately excluded; counters measure supplied
 host payload, not bus bandwidth or third-party renderer internals.
 
+## Platform presentation ownership
+
+The shared `yarugc_upload::swapchain::Swapchain` owns the physical surface,
+configuration and acquisition state for one retained device incarnation,
+without owning an event loop or selecting the device.
+A frame lease borrows it until presentation or discard, preventing surface
+reconfiguration while an acquired image remains live. Zero extents suppress
+acquisition; suboptimal frames are usable and defer reconfiguration; outdated
+configurations request one immediate retry; lost surfaces require replacement.
+Native Winit, profiler and WebGPU inspection hosts consume the same contract.
+The platform retains responsibility for selecting surface capabilities,
+scheduling frames and recreating lost surfaces or devices.
+
 ## GPU resource ownership
 
 Tracked GPU stages take a single mutable Recording, which owns both the

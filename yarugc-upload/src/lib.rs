@@ -13,6 +13,9 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 /// Checked format-derived upload and readback layouts.
 pub mod texture;
 
+/// Portable GPU surface acquisition and deferred swapchain configuration.
+pub mod swapchain;
+
 /// Submit GPU commands without publishing host-side state after native rejection.
 ///
 /// WebGPU does not expose a submission index; its asynchronous validation is

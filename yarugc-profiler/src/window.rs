@@ -9,13 +9,13 @@ use std::{
 
 use anyhow::{Context, Result};
 use peniko::FontData;
-use wgpu::CurrentSurfaceTexture;
 use winit::{
     event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
 };
 use yarugc::imaging::texture_render::Renderer;
+use yarugc::upload::swapchain::{Acquisition, Swapchain};
 use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
@@ -117,7 +117,8 @@ fn display_interval(window: &Window) -> Duration {
 /// The host controls the event loop and redraw cadence.
 #[derive(Debug)]
 pub struct ProfilerWindow {
-    target: WindowTarget,
+    window: Arc<Window>,
+    swapchain: Swapchain<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     panel: ProfilerPanel,
@@ -125,7 +126,6 @@ pub struct ProfilerWindow {
     drag: Option<([u32; 2], bool)>,
     modifiers: ModifiersState,
     occluded: bool,
-    configure: bool,
     cadence: FrameCadence,
     displayed: Option<(u64, bool)>,
 }
@@ -148,7 +148,8 @@ impl ProfilerWindow {
         let panel = ProfilerPanel::new(gpu, imaging, font, target.config.format, capture, options)?;
         let cadence = FrameCadence::new(display_interval(&target.window));
         Ok(Self {
-            target,
+            window: target.window,
+            swapchain: Swapchain::new(target.surface, target.config, gpu.device),
             device: gpu.device.clone(),
             queue: gpu.queue.clone(),
             panel,
@@ -156,7 +157,6 @@ impl ProfilerWindow {
             drag: None,
             modifiers: ModifiersState::empty(),
             occluded: false,
-            configure: true,
             cadence,
             displayed: None,
         })
@@ -165,13 +165,13 @@ impl ProfilerWindow {
     /// The window ID used for event routing.
     #[must_use = "Use the id result."]
     pub fn id(&self) -> WindowId {
-        self.target.window.id()
+        self.window.id()
     }
 
     /// Native window handle.
     #[must_use = "Use the window result."]
     pub fn window(&self) -> &Window {
-        &self.target.window
+        &self.window
     }
 
     /// Access the reusable profiler panel.
@@ -188,7 +188,7 @@ impl ProfilerWindow {
     /// Schedule a redraw when the window is visible.
     pub fn request_redraw(&self) {
         if !self.occluded && !self.panel.view().extent.contains(&0) {
-            self.target.window.request_redraw();
+            self.window.request_redraw();
         }
     }
 
@@ -202,7 +202,7 @@ impl ProfilerWindow {
             return None;
         }
         let upload = self.panel.upload_deadline();
-        if !self.configure && !self.panel.inspection_pending() {
+        if !self.swapchain.needs_reconfigure() && !self.panel.inspection_pending() {
             if let Some(deadline) = upload {
                 if deadline > now {
                     return Some(deadline);
@@ -226,7 +226,7 @@ impl ProfilerWindow {
     }
 
     fn refresh_cadence(&mut self) {
-        let interval = display_interval(&self.target.window);
+        let interval = display_interval(&self.window);
         if self.cadence.interval != interval {
             self.cadence = FrameCadence::new(interval);
         }
@@ -240,11 +240,7 @@ impl ProfilerWindow {
         {
             self.clear_pointer();
         }
-        if width != 0 && height != 0 {
-            self.target.config.width = width;
-            self.target.config.height = height;
-            self.configure = true;
-        }
+        self.swapchain.resize([width, height]);
     }
 
     /// Process one event routed to this window by the application.
@@ -262,7 +258,7 @@ impl ProfilerWindow {
             WindowEvent::Moved(_) => self.refresh_cadence(),
             WindowEvent::ScaleFactorChanged { .. } => {
                 self.refresh_cadence();
-                let size = self.target.window.inner_size();
+                let size = self.window.inner_size();
                 self.resize(size.width, size.height);
             }
             WindowEvent::Occluded(value) => self.occluded = *value,
@@ -436,7 +432,9 @@ impl ProfilerWindow {
         );
         if mode == OverlayMode::Frame
             && (!self.cadence.due(now)
-                || (!self.configure && unchanged && !self.panel.inspection_pending()))
+                || (!self.swapchain.needs_reconfigure()
+                    && unchanged
+                    && !self.panel.inspection_pending()))
         {
             return Ok(false);
         }
@@ -445,36 +443,20 @@ impl ProfilerWindow {
         } else {
             None
         };
-        if self.configure {
-            self.target
-                .surface
-                .configure(&self.device, &self.target.config);
-            self.configure = false;
-        }
-        let frame = match self.target.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(frame) => frame,
-            CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.configure = true;
-                frame
-            }
-            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
+        let frame = match self.swapchain.acquire() {
+            Acquisition::Ready(frame) => frame,
+            Acquisition::Timeout | Acquisition::Hidden | Acquisition::Outdated { .. } => {
                 self.cadence.defer(Instant::now());
                 return Ok(false);
             }
-            CurrentSurfaceTexture::Outdated => {
-                self.configure = true;
-                self.cadence.defer(Instant::now());
-                return Ok(false);
-            }
-            other => anyhow::bail!("profiler swapchain failed: {other:?}"),
+            Acquisition::Lost => anyhow::bail!("profiler swapchain was lost"),
+            Acquisition::Validation => anyhow::bail!("profiler swapchain failed validation"),
         };
         let gpu = GpuContext {
             device: &self.device,
             queue: &self.queue,
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame.view();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -501,8 +483,8 @@ impl ProfilerWindow {
             let _ = yarugc_engine::upload::submit_commands(&self.queue, [encoder.finish()])?;
         }
         self.panel.after_submit()?;
-        self.target.window.pre_present_notify();
-        self.queue.present(frame);
+        self.window.pre_present_notify();
+        frame.present(&self.queue);
         self.displayed = Some(snapshot);
         self.cadence.presented(now, mode);
         Ok(true)

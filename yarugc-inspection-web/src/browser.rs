@@ -23,7 +23,8 @@ use yarugc_engine::{
     inspection::{ComparisonLayout, ComparisonScene, ComparisonStyle, PanelSelection, PickOutcome},
 };
 
-use crate::{InspectionControls, controls::orientation_from_rows};
+use crate::{InspectionControls, controls::orientation_from_rows, surface::BrowserSurface};
+use yarugc::upload::swapchain::Acquisition;
 
 pub(crate) fn error(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
@@ -33,11 +34,10 @@ pub(crate) fn error(e: impl std::fmt::Display) -> JsValue {
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct InspectionViewport {
-    surface: wgpu::Surface<'static>,
+    surface: BrowserSurface,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
     session: InspectionSession,
     gpu_failure: Option<oneshot::Receiver<String>>,
 }
@@ -115,7 +115,7 @@ pub async fn create_viewport(
     let extent = [canvas.width().max(panels), canvas.height().max(1)];
     let instance = wgpu::Instance::default();
     let surface = instance
-        .create_surface(wgpu::SurfaceTarget::Canvas(canvas))
+        .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
         .map_err(error)?;
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
@@ -132,7 +132,6 @@ pub async fn create_viewport(
     let config = surface
         .get_default_config(&adapter, extent[0], extent[1])
         .ok_or_else(|| error("no surface configuration"))?;
-    surface.configure(&device, &config);
     let mut capabilities = GraphicsCapabilities::from_adapter(
         &adapter,
         &device,
@@ -180,11 +179,10 @@ pub async fn create_viewport(
     )
     .map_err(error)?;
     Ok(InspectionViewport {
-        surface,
+        surface: BrowserSurface::new(instance, canvas, surface, config, &device),
         adapter,
         device,
         queue,
-        config,
         session: InspectionSession::new(scene, settings).map_err(error)?,
         gpu_failure: Some(failure_rx),
     })
@@ -371,7 +369,7 @@ impl InspectionViewport {
     }
 
     /// Present the current panel selection and shared camera.
-    /// Returns true while temporal history is still settling.
+    /// Returns true while temporal history is settling or acquisition needs a retry.
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
     #[must_use = "Request another frame while temporal history settles."]
@@ -386,6 +384,7 @@ impl InspectionViewport {
             extent: [width, height],
             scale,
         };
+        self.surface.resize(output.extent);
         controls.sync_extent(output.extent);
         let was_open = self.session.settings_open();
         let drawable = self
@@ -398,19 +397,32 @@ impl InspectionViewport {
         if !drawable {
             return Ok(false);
         }
-        if width != self.config.width || height != self.config.height {
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
-        }
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            other => return Err(error(format!("surface acquisition: {other:?}"))),
+        let frame = match self.surface.acquire(&self.adapter)? {
+            Acquisition::Ready(frame) => frame,
+            Acquisition::Timeout => return Ok(true),
+            Acquisition::Hidden => {
+                self.session.hide(&mut controls.navigation);
+                controls.reset();
+                return Ok(false);
+            }
+            Acquisition::Outdated { retry } => {
+                self.session.hide(&mut controls.navigation);
+                controls.reset();
+                if retry {
+                    return Ok(true);
+                }
+                return Err(error(
+                    "canvas surface remains outdated after reconfiguration",
+                ));
+            }
+            Acquisition::Lost => {
+                self.session.hide(&mut controls.navigation);
+                controls.reset();
+                return Ok(true);
+            }
+            Acquisition::Validation => return Err(error("canvas acquisition failed validation")),
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame.view();
         let mut recording = Recording::new(
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
@@ -429,7 +441,8 @@ impl InspectionViewport {
             )
             .map_err(error)?;
         let _ = recording.submit(&self.queue).map_err(error)?;
-        self.queue.present(frame);
+        frame.present(&self.queue);
+        self.surface.presented();
         scene_frame.mark_presented().map_err(error)
     }
 }

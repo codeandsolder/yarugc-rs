@@ -23,6 +23,7 @@ use crate::event_loop_runner::{EventLoopProxy, NativeUserEvent};
 use yarugc_imaging::texture_render::{Backend, Renderer};
 
 use yarugc_imaging::AlphaMode;
+use yarugc_upload::swapchain::Swapchain;
 
 #[derive(Debug)]
 pub(crate) enum RenderSurfaceError {
@@ -210,16 +211,13 @@ impl RenderContext {
             target_alpha,
         );
         let mut surface = RenderSurface {
-            surface,
-            config,
+            swapchain: Swapchain::new(surface, config, &device_handle.device),
             dev_id,
             requested_present_mode: present_mode,
-            format,
             target_texture,
             target_view,
             blitter,
             resizing: false,
-            needs_reconfigure: false,
         };
         self.configure_surface(&mut surface);
         Ok(surface)
@@ -235,8 +233,7 @@ impl RenderContext {
         surface
             .blitter
             .set_source(&self.devices[&surface.dev_id].device, &surface.target_view);
-        surface.config.width = width;
-        surface.config.height = height;
+        surface.swapchain.resize([width, height]);
         self.configure_surface(surface);
     }
 
@@ -260,13 +257,18 @@ impl RenderContext {
         )]
         // SAFETY: The HAL surface is borrowed from its owning wgpu surface and the Metal layer is locked before modification.
         unsafe {
-            if let Some(hal_surface) = surface.surface.as_hal::<::wgpu::hal::api::Metal>() {
+            if let Some(hal_surface) = surface
+                .swapchain
+                .surface()
+                .as_hal::<::wgpu::hal::api::Metal>()
+            {
                 let guard = hal_surface.render_layer().lock();
                 guard.setPresentsWithTransaction(resizing);
             }
         }
 
         // The flag affects presentation behavior and must be applied via reconfigure.
+        surface.swapchain.request_reconfigure();
         self.configure_surface(surface);
 
         surface.resizing = resizing;
@@ -278,31 +280,44 @@ impl RenderContext {
         present_mode: PresentMode,
     ) -> bool {
         let capabilities = surface
-            .surface
+            .swapchain
+            .surface()
             .get_capabilities(&self.devices[&surface.dev_id].adapter);
         if !supports_present_mode(&capabilities.present_modes, present_mode) {
             return false;
         }
         surface.requested_present_mode = present_mode;
-        if surface.config.present_mode != present_mode || surface.needs_reconfigure {
+        if surface.swapchain.config().present_mode != present_mode
+            || surface.swapchain.needs_reconfigure()
+        {
             self.configure_surface(surface);
         }
         true
     }
 
     pub(crate) fn configure_surface(&self, surface: &mut RenderSurface<'_>) {
-        let handle = &self.devices[&surface.dev_id];
-        let supported = surface
-            .surface
+        Self::configure_swapchain(
+            &self.devices[&surface.dev_id],
+            &mut surface.swapchain,
+            surface.requested_present_mode,
+        );
+    }
+
+    pub(crate) fn configure_swapchain(
+        handle: &DeviceHandle,
+        swapchain: &mut Swapchain<'_>,
+        requested_mode: PresentMode,
+    ) {
+        let supported = swapchain
+            .surface()
             .get_capabilities(&handle.adapter)
             .present_modes;
-        let mode = select_present_mode(&supported, surface.requested_present_mode);
-        if mode != surface.config.present_mode && mode != surface.requested_present_mode {
-            tracing::warn!(requested = ?surface.requested_present_mode, effective = ?mode, "Presentation mode no longer supported");
+        let mode = select_present_mode(&supported, requested_mode);
+        if mode != swapchain.config().present_mode && mode != requested_mode {
+            tracing::warn!(requested = ?requested_mode, effective = ?mode, "Presentation mode no longer supported");
         }
-        surface.config.present_mode = mode;
-        surface.surface.configure(&handle.device, &surface.config);
-        surface.needs_reconfigure = false;
+        swapchain.set_present_mode(mode);
+        swapchain.configure();
     }
 
     /// Finds or creates a compatible device handle id.
@@ -549,31 +564,25 @@ fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, Texture
 
 /// Combination of surface and its configuration.
 pub(crate) struct RenderSurface<'s> {
-    pub surface: Surface<'s>,
-    pub config: SurfaceConfiguration,
+    pub swapchain: Swapchain<'s>,
     pub dev_id: GpuDeviceId,
     pub requested_present_mode: PresentMode,
-    pub format: TextureFormat,
     pub target_texture: Texture,
     pub target_view: TextureView,
     pub blitter: SurfaceBlitter,
     pub resizing: bool,
-    pub needs_reconfigure: bool,
 }
 
 impl std::fmt::Debug for RenderSurface<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RenderSurface")
-            .field("surface", &self.surface)
-            .field("config", &self.config)
+            .field("swapchain", &self.swapchain)
             .field("dev_id", &self.dev_id)
             .field("requested_present_mode", &self.requested_present_mode)
-            .field("format", &self.format)
             .field("target_texture", &self.target_texture)
             .field("target_view", &self.target_view)
             .field("blitter", &"(Not Debug)")
             .field("resizing", &self.resizing)
-            .field("needs_reconfigure", &self.needs_reconfigure)
             .finish()
     }
 }
