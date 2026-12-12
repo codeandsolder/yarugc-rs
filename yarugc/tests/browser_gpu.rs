@@ -267,10 +267,13 @@ fn exercise_capture_lifecycle(
     let Some(PointerEvent::Down(first)) = send("pointerdown", 31, "touch", 0, 1)? else {
         return Err("first touch down".into());
     };
-    assert!(matches!(
-        send("pointerup", 31, "touch", 0, 0)?,
-        Some(PointerEvent::Up(_))
-    ));
+    assert!(
+        matches!(
+            send("pointerup", 31, "touch", 0, 0)?,
+            Some(PointerEvent::Up(_))
+        ),
+        "active contact releases normally"
+    );
     assert!(
         send("lostpointercapture", 31, "touch", -1, 0)?.is_none(),
         "implicit release must not erase completed tap"
@@ -290,7 +293,10 @@ fn exercise_capture_lifecycle(
         second.state.count, 2,
         "tap series survives normal capture loss"
     );
-    assert_ne!(second.pointer, first.pointer);
+    assert_ne!(
+        second.pointer, first.pointer,
+        "sequential touch IDs stay distinct"
+    );
     let Some(PointerEvent::Cancel(cancel)) = send("lostpointercapture", 32, "", -1, 0)? else {
         return Err("active capture lost".into());
     };
@@ -302,7 +308,10 @@ fn exercise_capture_lifecycle(
         send("pointermove", 32, "touch", 0, 1)?.is_none(),
         "orphan chord cannot start a new gesture"
     );
-    assert!(send("pointerup", 32, "touch", 0, 0)?.is_none());
+    assert!(
+        send("pointerup", 32, "touch", 0, 0)?.is_none(),
+        "late release after actual cancellation is ignored"
+    );
     let Some(PointerEvent::Down(third)) = send("pointerdown", 33, "touch", 0, 1)? else {
         return Err("fresh touch down".into());
     };
@@ -314,12 +323,14 @@ fn exercise_capture_lifecycle(
     assert!(
         input
             .pointer(canvas, &raw("pointerup", 33, "touch", 0, 0)?)
-            .is_none()
+            .is_none(),
+        "host reset retires the logical contact"
     );
     assert!(
         input
             .pointer(canvas, &raw("lostpointercapture", 33, "touch", -1, 0)?)
-            .is_none()
+            .is_none(),
+        "physical capture loss after host reset is redundant"
     );
     Ok(())
 }
