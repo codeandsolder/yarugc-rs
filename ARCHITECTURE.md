@@ -96,6 +96,15 @@ The UI core and declarative view system originated in Linebender's
 [reactive view architecture](yarugc_app/ARCHITECTURE.md) for lower-level
 details. The original contributor history and Apache-2.0 license are preserved.
 
+## Platform input translation
+
+Native Winit and DOM adapters translate platform event data into the same
+`ui_events` pointer and keyboard types. The published event family owns the
+single tap-series recognizer. Button and pointing-device identities, contact
+overlap, actual coalesced motion, logical-pixel distance, timestamps and
+cancellation determine counts independently of platform click hints.
+Platform hosts retain focus, capture and event-loop ownership.
+
 ## Browser qualification
 
 Browser regressions are Rust tests using the version-matched `wasm-bindgen-test` runner and real Chromium/WebDriver. GPU tests explicitly select SwiftShader or Vulkan; DOM tests use typed web-sys event constructors and inspect retained nodes directly. Only generated wasm-bindgen runtime/test glue is JavaScript; there are no handwritten JavaScript sources.

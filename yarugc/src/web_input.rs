@@ -12,9 +12,9 @@ use yarugc_ui_core::core::{
     PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerScrollEvent,
     PointerState, PointerType, PointerUpdate, ScrollDelta,
     keyboard::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers},
-    pointer::{PointerButtons, PointerOrientation},
+    pointer::{PointerButtons, PointerOrientation, TapCounter},
 };
-use yarugc_ui_core::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
+use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
 
 const MOUSE: PointerInfo = PointerInfo {
     pointer_id: Some(PointerId::PRIMARY),
@@ -150,10 +150,6 @@ impl CanvasCoordinates {
         .then_some(Self { origin, scale })
     }
 
-    fn logical_position(self, position: PhysicalPosition<f64>) -> LogicalPosition<f64> {
-        LogicalPosition::new(position.x / self.scale[0], position.y / self.scale[1])
-    }
-
     fn mouse_state(self, event: &web_sys::MouseEvent) -> Option<PointerState> {
         let x = (number(event.as_ref(), "clientX")? - self.origin[0]) * self.scale[0];
         let y = (number(event.as_ref(), "clientY")? - self.origin[1]) * self.scale[1];
@@ -168,7 +164,6 @@ impl CanvasCoordinates {
             position: PhysicalPosition::new(x, y),
             buttons,
             modifiers: modifiers(|name| event.get_modifier_state(name)),
-            count: u8::try_from(event.detail()).unwrap_or_default(),
             scale_factor: self.scale[0],
             pressure: if buttons.is_empty() { 0.0 } else { 0.5 },
             ..Default::default()
@@ -214,94 +209,22 @@ impl CanvasCoordinates {
     }
 }
 
-#[derive(Debug)]
-struct Tap {
-    pointer: PointerInfo,
-    primary: bool,
-    button: Option<PointerButton>,
-    position: LogicalPosition<f64>,
-    up: Option<u64>,
-    count: u8,
-}
-
-const TAP_INTERVAL_NS: u64 = 500_000_000;
-
-fn tap_slop(pointer: PointerType) -> f64 {
-    let pixels = match pointer {
-        PointerType::Touch => 12.0,
-        PointerType::Pen => 6.0,
-        _ => 2.0,
-    };
-    pixels * std::f64::consts::SQRT_2
-}
-
-fn distance(first: LogicalPosition<f64>, second: LogicalPosition<f64>) -> f64 {
-    (first.x - second.x).hypot(first.y - second.y)
-}
-
 /// Translates the browser's real pointer stream, including per-contact
 /// cancellation, button chords, and click counts for retained text widgets.
 #[derive(Debug, Default)]
 pub struct BrowserInput {
-    taps: Vec<Tap>,
+    taps: TapCounter,
 }
 
 impl BrowserInput {
     /// Clear interaction history when the host loses focus or closes a modal.
     pub fn reset(&mut self) {
-        self.taps.clear();
-    }
-
-    fn down(&mut self, press: &mut PointerButtonEvent, primary: bool, coords: CanvasCoordinates) {
-        let state = &mut press.state;
-        let position = coords.logical_position(state.position);
-        let slop = tap_slop(press.pointer.pointer_type);
-        self.taps.retain(|tap| {
-            tap.up
-                .is_none_or(|up| state.time.saturating_sub(up) < TAP_INTERVAL_NS)
-        });
-        let previous = self.taps.iter().position(|tap| {
-            tap.button == press.button
-                && tap.pointer.pointer_type == press.pointer.pointer_type
-                && (tap.pointer == press.pointer || (tap.primary && primary))
-                && tap.up.is_some_and(|up| up <= state.time)
-                && distance(tap.position, position) < slop
-        });
-        let count = previous.map_or(1, |index| {
-            self.taps.swap_remove(index).count.saturating_add(1)
-        });
-        self.taps
-            .retain(|tap| tap.pointer != press.pointer || tap.button != press.button);
-        state.count = state.count.max(count);
-        self.taps.push(Tap {
-            pointer: press.pointer,
-            primary,
-            button: press.button,
-            position,
-            up: None,
-            count: state.count,
-        });
-    }
-
-    fn up(&mut self, release: &mut PointerButtonEvent, coords: CanvasCoordinates) {
-        let Some(index) = self.taps.iter().position(|tap| {
-            tap.pointer == release.pointer && tap.button == release.button && tap.up.is_none()
-        }) else {
-            return;
-        };
-        let tap = &mut self.taps[index];
-        release.state.count = tap.count;
-        let position = coords.logical_position(release.state.position);
-        if distance(tap.position, position) < tap_slop(release.pointer.pointer_type) {
-            tap.up = Some(release.state.time);
-        } else {
-            self.taps.swap_remove(index);
-        }
+        self.taps.reset();
     }
 
     fn cancel(&mut self, pointer: PointerInfo) -> PointerEvent {
-        self.taps.retain(|tap| tap.pointer != pointer);
-        PointerEvent::Cancel(pointer)
+        self.taps
+            .attach_count(PointerEvent::Cancel(pointer), [1.0; 2], None)
     }
 
     /// Convert a DOM pointer event to the host's framebuffer coordinates.
@@ -320,10 +243,15 @@ impl BrowserInput {
                 return Some(self.cancel(pointer));
             }
             "pointerenter" => return Some(PointerEvent::Enter(pointer)),
-            "pointerleave" => return Some(PointerEvent::Leave(pointer)),
+            "pointerleave" => {
+                return Some(
+                    self.taps
+                        .attach_count(PointerEvent::Leave(pointer), [1.0; 2], None),
+                );
+            }
             _ => {}
         }
-        let Some((coords, mut state)) = CanvasCoordinates::new(canvas)
+        let Some((coords, state)) = CanvasCoordinates::new(canvas)
             .and_then(|coords| coords.pointer_state(event).map(|state| (coords, state)))
         else {
             // A hidden canvas cannot map the release position. Cancel the
@@ -338,41 +266,31 @@ impl BrowserInput {
             || (kind == "pointermove"
                 && changed.is_some_and(|button| state.buttons.contains(button)));
         let up = kind == "pointerup" || (kind == "pointermove" && changed.is_some() && !down);
-        if down || up {
-            let mut edge = PointerButtonEvent {
+        let translated = if down || up {
+            let edge = PointerButtonEvent {
                 button: Some(changed?),
                 pointer,
                 state,
             };
-            return Some(if down {
-                self.down(&mut edge, event.is_primary(), coords);
+            if down {
                 PointerEvent::Down(edge)
             } else {
-                self.up(&mut edge, coords);
                 PointerEvent::Up(edge)
-            });
-        }
-        if kind != "pointermove" {
+            }
+        } else if kind == "pointermove" {
+            PointerEvent::Move(PointerUpdate {
+                pointer,
+                current: state,
+                coalesced: coords.samples(event, "getCoalescedEvents"),
+                predicted: coords.samples(event, "getPredictedEvents"),
+            })
+        } else {
             return None;
-        }
-        if let Some(tap) = self
-            .taps
-            .iter()
-            .find(|tap| tap.pointer == pointer && tap.up.is_none())
-        {
-            state.count = tap.count;
-        }
-        let mut coalesced = coords.samples(event, "getCoalescedEvents");
-        let mut predicted = coords.samples(event, "getPredictedEvents");
-        for sample in coalesced.iter_mut().chain(&mut predicted) {
-            sample.count = state.count;
-        }
-        Some(PointerEvent::Move(PointerUpdate {
-            pointer,
-            current: state,
-            coalesced,
-            predicted,
-        }))
+        };
+        Some(
+            self.taps
+                .attach_count(translated, coords.scale, Some(event.is_primary())),
+        )
     }
 
     /// Translate wheel events without flattening line and page units into pixels.
