@@ -9,17 +9,18 @@
 use std::collections::BTreeMap;
 
 use wgpu::{
-    self, Device, Instance, MemoryBudgetThresholds, MemoryHints, PresentMode, Surface,
-    SurfaceConfiguration, Texture, TextureFormat, TextureUsages, TextureView,
+    self, Device, Instance, MemoryBudgetThresholds, PresentMode, Surface, SurfaceConfiguration,
+    Texture, TextureFormat, TextureUsages, TextureView,
 };
 use winit::event_loop::OwnedDisplayHandle;
 
-use crate::app_driver::{GpuDeviceId, WgpuLimits};
+use crate::app_driver::GpuDeviceId;
 use crate::event_loop_runner::{EventLoopProxy, NativeUserEvent};
 use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_surface_alpha};
 
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
+    device::DeviceRequest,
     device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
     swapchain::{Swapchain, supports_present_mode},
 };
@@ -28,7 +29,7 @@ use yarugc_upload::{
 pub(crate) enum RenderSurfaceError {
     CreateSurface(wgpu::CreateSurfaceError),
     RequestAdapter(wgpu::RequestAdapterError),
-    RequestDevice(wgpu::RequestDeviceError),
+    RequestDevice(Box<dyn std::error::Error + Send + Sync>),
     UnsupportedSurfaceFormat,
     DeviceFailed(DeviceFailure),
     Renderer(yarugc_imaging::texture_render::Error),
@@ -52,7 +53,7 @@ impl std::error::Error for RenderSurfaceError {
         match self {
             Self::CreateSurface(err) => Some(err),
             Self::RequestAdapter(err) => Some(err),
-            Self::RequestDevice(err) => Some(err),
+            Self::RequestDevice(err) => Some(err.as_ref()),
             Self::UnsupportedSurfaceFormat => None,
             Self::DeviceFailed(err) => Some(err),
             Self::Renderer(err) => Some(err),
@@ -68,8 +69,7 @@ pub(crate) struct RenderContext {
     pub devices: BTreeMap<GpuDeviceId, DeviceHandle>,
     device_options_locked: bool,
     backend: Backend,
-    requested_features: wgpu::Features,
-    requested_limits: WgpuLimits,
+    device_request: DeviceRequest<'static>,
     event_loop_proxy: EventLoopProxy,
 }
 
@@ -112,38 +112,16 @@ impl RenderContext {
             devices: BTreeMap::new(),
             device_options_locked: false,
             backend,
-            requested_features: wgpu::Features::empty(),
-            requested_limits: WgpuLimits::Default,
+            device_request: DeviceRequest::default(),
             event_loop_proxy,
         }
     }
 
-    pub(crate) fn set_wgpu_device_options(
-        &mut self,
-        features: wgpu::Features,
-        limits: WgpuLimits,
-    ) -> bool {
+    pub(crate) fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
         if self.device_options_locked {
             return false;
         }
-        self.requested_features = features;
-        self.requested_limits = limits;
-        true
-    }
-
-    pub(crate) fn add_wgpu_features(&mut self, features: wgpu::Features) -> bool {
-        if self.device_options_locked {
-            return false;
-        }
-        self.requested_features |= features;
-        true
-    }
-
-    pub(crate) fn set_wgpu_limits(&mut self, limits: WgpuLimits) -> bool {
-        if self.device_options_locked {
-            return false;
-        }
-        self.requested_limits = limits;
+        self.device_request = request;
         true
     }
 
@@ -336,26 +314,12 @@ impl RenderContext {
         ))
         .map_err(RenderSurfaceError::RequestAdapter)?;
         let renderer = Renderer::new(self.backend).map_err(RenderSurfaceError::Renderer)?;
-        let supported_features = adapter.features();
-        let required_limits = match &self.requested_limits {
-            WgpuLimits::Default => wgpu::Limits::default(),
-            WgpuLimits::Adapter => adapter.limits(),
-            WgpuLimits::Custom(limits) => *limits.clone(),
-        };
-
-        let requested_features = wgpu::Features::CLEAR_TEXTURE | self.requested_features;
-        let required_features = supported_features & requested_features;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: None,
-            required_features,
-            required_limits,
-            memory_hints: MemoryHints::default(),
-            default_queue: wgpu::QueueDescriptor::default(),
-            trace: wgpu::Trace::Off,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        }))
-        .map_err(RenderSurfaceError::RequestDevice)?;
+        let mut request = self.device_request.clone();
+        // The retained renderer can benefit from CLEAR_TEXTURE, but it is
+        // not an application requirement on devices without the feature.
+        request.optional_features |= wgpu::Features::CLEAR_TEXTURE;
+        let (device, queue) = pollster::block_on(request.open(&adapter))
+            .map_err(|error| RenderSurfaceError::RequestDevice(error.into()))?;
         let dev_id = GpuDeviceId::next();
         let proxy = self.event_loop_proxy.clone();
         let health =
@@ -481,15 +445,5 @@ mod tests {
             select_present_mode(&supported, PresentMode::FifoRelaxed),
             PresentMode::Fifo
         );
-    }
-
-    #[test]
-    fn requested_features_are_intersected_with_adapter_features() {
-        let supported = wgpu::Features::CLEAR_TEXTURE;
-        let options_features = wgpu::Features::TIMESTAMP_QUERY;
-
-        let requested_features = wgpu::Features::CLEAR_TEXTURE | options_features;
-        let required_features = supported & requested_features;
-        assert_eq!(required_features, wgpu::Features::CLEAR_TEXTURE);
     }
 }

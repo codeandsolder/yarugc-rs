@@ -554,6 +554,49 @@ fn exercise_wheel_and_key(
 }
 
 #[cfg(target_arch = "wasm32")]
+fn open_browser_device(
+    adapter: &wgpu::Adapter,
+) -> host_contract::LocalFuture<'_, (wgpu::Device, wgpu::Queue)> {
+    Box::pin(async move {
+        use yarugc::upload::device::{DeviceRequest, ENCODER_TIMESTAMPS, LimitPolicy};
+        let optional = wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let (device, queue) = DeviceRequest {
+            optional_features: optional,
+            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            limit_policy: LimitPolicy::BufferCapacity,
+            ..Default::default()
+        }
+        .open(adapter)
+        .await?;
+        assert_eq!(
+            device.features() & optional,
+            adapter.features() & optional,
+            "WebGPU enables independently supported optional features"
+        );
+        assert_eq!(
+            device.features() & ENCODER_TIMESTAMPS,
+            if adapter.features().contains(ENCODER_TIMESTAMPS) {
+                ENCODER_TIMESTAMPS
+            } else {
+                wgpu::Features::empty()
+            },
+            "WebGPU cannot enable only part of an optional feature group"
+        );
+        assert_eq!(
+            device.limits().max_buffer_size,
+            adapter.limits().max_buffer_size,
+            "WebGPU uses the same buffer capacity policy as the native host"
+        );
+        assert_eq!(
+            device.limits().max_storage_buffer_binding_size,
+            adapter.limits().max_storage_buffer_binding_size,
+            "WebGPU uses the same storage binding policy"
+        );
+        Ok((device, queue))
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
 fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFuture<'static> {
     Box::pin(async move {
         use yarugc::upload::device_health::{DeviceHealth, UncapturedErrors};
@@ -573,9 +616,7 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
             wgpu::Backend::BrowserWebGpu,
             "browser regression must use WebGPU"
         );
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await?;
+        let (device, queue) = open_browser_device(&adapter).await?;
         let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, |_| {});
         let check = |stage| {
             health

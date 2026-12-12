@@ -34,7 +34,7 @@ use yarugc_widgets::widgets::{
 };
 
 use crate::app::{
-    AppDriver, DriverCtx, GpuDeviceId, WgpuContext, WgpuLimits, ui_resize_direction_to_winit,
+    AppDriver, DeviceRequest, DriverCtx, GpuDeviceId, WgpuContext, ui_resize_direction_to_winit,
     winit_ime_to_ui,
 };
 use crate::app_driver::WindowId;
@@ -758,44 +758,16 @@ impl NativeAppState {
         })
     }
 
-    /// Configure how Masonry requests the WGPU device (features and limits).
+    /// Configure the shared device negotiation before the first GPU incarnation.
     ///
-    /// This must be called before the first surface/device is created (i.e. before the first
-    /// redraw). A good place is [`AppDriver::on_start`].
+    /// The request uses the same required features, independent optional
+    /// features, indivisible optional groups and limit policy as engine and
+    /// WebGPU clients. The retained renderer additionally requests optional
+    /// CLEAR_TEXTURE. The request remains frozen across device replacement.
     ///
-    /// `features` is best-effort: Masonry intersects it with `adapter.features()`, so unsupported
-    /// feature bits are ignored.
-    ///
-    /// This method will return `false` if it was called too late and a device had already been
-    /// created.
-    pub fn set_wgpu_device_options(
-        &mut self,
-        features: wgpu::Features,
-        limits: WgpuLimits,
-    ) -> bool {
-        self.render_cx.set_wgpu_device_options(features, limits)
-    }
-
-    /// Add extra WGPU features to request when creating the device.
-    ///
-    /// This must be called before the first surface/device is created (i.e. before the first
-    /// redraw). A good place is [`AppDriver::on_start`].
-    ///
-    /// This method will return `false` if it was called too late and a device had already been
-    /// created.
-    pub fn add_wgpu_features(&mut self, features: wgpu::Features) -> bool {
-        self.render_cx.add_wgpu_features(features)
-    }
-
-    /// Configure the WGPU limits strategy used when requesting the device.
-    ///
-    /// This must be called before the first surface/device is created (i.e. before the first
-    /// redraw). A good place is [`AppDriver::on_start`].
-    ///
-    /// This method will return `false` if it was called too late and a device had already been
-    /// created.
-    pub fn set_wgpu_limits(&mut self, limits: WgpuLimits) -> bool {
-        self.render_cx.set_wgpu_limits(limits)
+    /// Returns false if a device has already been created.
+    pub fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
+        self.render_cx.set_device_request(request)
     }
 
     // --- MARK: RESUMED

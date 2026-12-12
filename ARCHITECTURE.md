@@ -41,6 +41,18 @@ allocation path; empty and zero-only allocations do not upload payloads.
 A recorded staging copy is prepared before tracked resource reservations,
 so mapping failure cannot publish an initialized destination.
 
+## Device negotiation
+
+The shared GPU boundary owns `DeviceRequest`, independent of the retained
+UI and simulation engine. Native Winit, headless engine tools and WebGPU use
+the same explicit requirements, independently optional features, indivisible
+optional feature groups and limit expansion policy. Required limits are
+validated before expansion; requesting maximum buffer capacity or all adapter
+limits cannot conceal an unmet minimum. Winit freezes the application request
+on first creation, reuses it across device incarnations and adds only its own
+optional renderer capability. Platform adapter selection and event-loop
+ownership remain host policy.
+
 ## Device incarnation health
 
 Install one `yarugc_upload::device_health::DeviceHealth` observer when

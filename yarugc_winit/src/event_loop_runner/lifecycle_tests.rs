@@ -3,7 +3,10 @@
 
 use super::*;
 use winit::platform::x11::EventLoopBuilderExtX11;
-use yarugc_upload::device_health::{DeviceFailure, DeviceHealth};
+use yarugc_upload::{
+    device::{ENCODER_TIMESTAMPS, LimitPolicy},
+    device_health::{DeviceFailure, DeviceHealth},
+};
 use yarugc_widgets::{properties::ContentColor, widgets::Label};
 
 #[derive(Default)]
@@ -20,8 +23,16 @@ struct Driver {
 impl AppDriver for Driver {
     fn on_action(&mut self, _: WindowId, _: &mut DriverCtx<'_>, _: WidgetId, _: ErasedAction) {}
 
-    fn on_start(&mut self, _: &mut NativeAppState) {
+    fn on_start(&mut self, state: &mut NativeAppState) {
         self.starts += 1;
+        assert!(
+            state.set_device_request(DeviceRequest {
+                optional_feature_groups: &[ENCODER_TIMESTAMPS],
+                limit_policy: LimitPolicy::BufferCapacity,
+                ..Default::default()
+            }),
+            "the initial window must use the shared application device request"
+        );
     }
 
     fn on_window_created(&mut self, id: WindowId, _: &mut Window) {
@@ -29,6 +40,32 @@ impl AppDriver for Driver {
     }
 
     fn on_wgpu_ready(&mut self, wgpu: &WgpuContext<'_>) {
+        assert_eq!(
+            wgpu.device.limits().max_buffer_size,
+            wgpu.adapter.limits().max_buffer_size,
+            "initial and replacement Winit devices preserve the buffer policy"
+        );
+        assert_eq!(
+            wgpu.device.limits().max_storage_buffer_binding_size,
+            wgpu.adapter.limits().max_storage_buffer_binding_size,
+            "initial and replacement devices use the full binding capacity"
+        );
+        let supported = wgpu.adapter.features();
+        let enabled = wgpu.device.features();
+        assert_eq!(
+            enabled & ENCODER_TIMESTAMPS,
+            if supported.contains(ENCODER_TIMESTAMPS) {
+                ENCODER_TIMESTAMPS
+            } else {
+                wgpu::Features::empty()
+            },
+            "both incarnations negotiate the optional timestamp group atomically"
+        );
+        assert_eq!(
+            enabled.contains(wgpu::Features::CLEAR_TEXTURE),
+            supported.contains(wgpu::Features::CLEAR_TEXTURE),
+            "the retained backend adds its independent optional feature"
+        );
         self.devices.push(wgpu.device.clone());
         self.health.push(wgpu.health.clone());
     }
@@ -253,7 +290,7 @@ impl Lifecycle {
         );
         assert_eq!(self.driver.failures.len(), 1, "one typed terminal failure");
         assert!(
-            !self.state.add_wgpu_features(wgpu::Features::empty()),
+            !self.state.set_device_request(Default::default()),
             "device configuration must stay frozen after initial allocation"
         );
 
