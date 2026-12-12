@@ -28,7 +28,7 @@ use yarugc_engine::{
 
 use crate::{InspectionControls, controls::orientation_from_rows, surface::BrowserSurface};
 use yarugc::upload::{
-    device_health::{DeviceHealth, UncapturedErrors},
+    device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
     swapchain::Acquisition,
 };
 
@@ -73,10 +73,12 @@ fn default_settings(capabilities: &GraphicsCapabilities) -> Settings {
     Settings { graphics, bindings }
 }
 
+pub(crate) fn gpu_error(failure: DeviceFailure) -> JsValue {
+    error(failure.diagnostic("WebGPU"))
+}
+
 fn check_gpu(health: &DeviceHealth) -> Result<(), JsValue> {
-    health
-        .check()
-        .map_err(|failure| error(failure.diagnostic("WebGPU")))
+    health.check().map_err(gpu_error)
 }
 
 /// A typed, independently owned readback. The renderer is never borrowed
@@ -261,7 +263,7 @@ pub async fn create_viewport(
     .map_err(error)?;
     check_gpu(&health)?;
     Ok(InspectionViewport {
-        surface: BrowserSurface::new(instance, canvas, surface, config, &device),
+        surface: BrowserSurface::new(instance, canvas, surface, config, &device, &health),
         adapter,
         device,
         queue,
@@ -500,10 +502,10 @@ impl InspectionViewport {
                 &view,
             )
             .map_err(error)?;
-        let _ = recording.submit(&self.queue).map_err(error)?;
+        let submitted = recording.submit(&self.queue);
         check_gpu(&self.health)?;
-        frame.present(&self.queue);
-        check_gpu(&self.health)?;
+        let _ = submitted.map_err(error)?;
+        frame.present(&self.queue).map_err(gpu_error)?;
         scene_frame.mark_presented().map_err(error)
     }
 }

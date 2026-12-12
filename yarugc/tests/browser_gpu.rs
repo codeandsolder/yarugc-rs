@@ -456,7 +456,10 @@ fn present_window<'a>(
     Box::pin(async move {
         use yarugc::{
             AlphaMode, Compositor, Layer, Refresh,
-            upload::swapchain::{Acquisition, Swapchain},
+            upload::{
+                device_health::{DeviceHealth, UncapturedErrors},
+                swapchain::{Acquisition, Swapchain},
+            },
         };
         use yarugc_imaging::texture_render::{Backend, Renderer, select_surface_alpha};
         let mut config = surface
@@ -495,19 +498,23 @@ fn present_window<'a>(
                 [4.0, 4.0],
             )],
         )?;
-        let mut swapchain = Swapchain::new(surface, config, device);
+        let (lost_tx, lost_rx) = futures_channel::oneshot::channel();
+        let health = DeviceHealth::observe(device, UncapturedErrors::Terminal, move |_| {
+            let _ = lost_tx.send(());
+        });
+        let mut swapchain = Swapchain::new(surface, config, device, &health);
         swapchain.recover_lost(adapter, || {
             Err(std::io::Error::other("healthy canvas must not recreate its surface").into())
         })?;
 
         swapchain.resize([0, extent[1]]);
         assert!(
-            matches!(swapchain.acquire(), Acquisition::Hidden),
+            matches!(swapchain.acquire()?, Acquisition::Hidden),
             "zero drawable extent must not configure or acquire the canvas"
         );
         canvas.set_width(extent[0] + 1);
         swapchain.resize([canvas.width(), canvas.height()]);
-        let resized = match swapchain.acquire() {
+        let resized = match swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("resized canvas acquisition failed: {other:?}").into()),
         };
@@ -524,7 +531,7 @@ fn present_window<'a>(
         // rebuilding the retained widget renderer or compositor.
         let replacement = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
         swapchain.replace_surface(replacement, adapter)?;
-        let frame = match swapchain.acquire() {
+        let frame = match swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("restored canvas acquisition failed: {other:?}").into()),
         };
@@ -537,7 +544,7 @@ fn present_window<'a>(
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         host_contract::draw_over_host_scene(&mut encoder, &view, &compositor, &composition)?;
         let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
-        frame.present(queue);
+        frame.present(queue)?;
         let (sender, receiver) = futures_channel::oneshot::channel();
         queue.on_submitted_work_done(move || {
             let _ = sender.send(());
@@ -551,7 +558,53 @@ fn present_window<'a>(
             (adapter, device, queue),
             extent,
         )
-        .await
+        .await?;
+        verify_failed_swapchain(&mut swapchain, device, queue, &health, lost_rx).await
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn verify_failed_swapchain<'a>(
+    swapchain: &'a mut yarugc::upload::swapchain::Swapchain<'static>,
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    health: &'a yarugc::upload::device_health::DeviceHealth,
+    lost_rx: futures_channel::oneshot::Receiver<()>,
+) -> host_contract::LocalFuture<'a> {
+    Box::pin(async move {
+        use yarugc::upload::{device_health::DeviceFailure, swapchain::Acquisition};
+        let frame = match swapchain.acquire()? {
+            Acquisition::Ready(frame) => frame,
+            other => return Err(format!("device loss probe acquisition failed: {other:?}").into()),
+        };
+        device.destroy();
+        lost_rx.await?;
+        assert!(
+            matches!(
+                health.failure(),
+                Some(DeviceFailure::Lost {
+                    reason: wgpu::DeviceLostReason::Destroyed,
+                    ..
+                })
+            ),
+            "the first failure must be explicit device destruction"
+        );
+        assert_eq!(
+            frame.present(queue).err().as_ref(),
+            health.failure(),
+            "a previously acquired lease must reject presentation on a failed device"
+        );
+        assert_eq!(
+            swapchain.acquire().err().as_ref(),
+            health.failure(),
+            "the failed incarnation cannot acquire another frame"
+        );
+        assert_eq!(
+            swapchain.configure().err().as_ref(),
+            health.failure(),
+            "the failed incarnation cannot reconfigure"
+        );
+        Ok(())
     })
 }
 
@@ -593,14 +646,14 @@ fn present_flat_window<'a>(
             source.alpha_mode(),
             AlphaMode::Premultiplied,
         );
-        let frame = match swapchain.acquire() {
+        let frame = match swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("flat canvas acquisition failed: {other:?}").into()),
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         blitter.copy(&mut encoder, &frame.view());
         let _ = yarugc::upload::submit_commands(queue, [encoder.finish()])?;
-        frame.present(queue);
+        frame.present(queue)?;
         let (sender, receiver) = futures_channel::oneshot::channel();
         queue.on_submitted_work_done(move || {
             let _ = sender.send(());

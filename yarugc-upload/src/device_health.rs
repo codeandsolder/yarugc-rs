@@ -123,6 +123,12 @@ impl<F: FnOnce(&DeviceFailure)> Observer<F> {
 }
 
 impl DeviceHealth {
+    pub(crate) fn new() -> Self {
+        Self {
+            failure: Arc::new(OnceLock::new()),
+        }
+    }
+
     /// Install the sole observer for a newly created device. It records
     /// failure before notifying the host, even if no frame is scheduled.
     ///
@@ -135,9 +141,7 @@ impl DeviceHealth {
         uncaptured: UncapturedErrors,
         notify: impl FnOnce(&DeviceFailure) + Send + 'static,
     ) -> Self {
-        let health = Self {
-            failure: Arc::new(OnceLock::new()),
-        };
+        let health = Self::new();
         let observer = Arc::new(Observer {
             health: health.clone(),
             notify: Mutex::new(Some(notify)),

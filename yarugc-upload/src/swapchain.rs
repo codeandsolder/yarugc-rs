@@ -12,6 +12,8 @@ use wgpu::{
     SurfaceCapabilities, SurfaceConfiguration,
 };
 
+use crate::device_health::{DeviceFailure, DeviceHealth};
+
 /// A configured or temporarily unavailable presentation surface.
 ///
 /// Configuration is deferred until acquisition unless the host explicitly
@@ -21,6 +23,7 @@ use wgpu::{
 pub struct Swapchain<'window> {
     surface: Surface<'window>,
     device: Device,
+    health: DeviceHealth,
     config: SurfaceConfiguration,
     state: Recovery,
 }
@@ -43,12 +46,17 @@ impl Recovery {
         }
     }
 
-    fn observe(&mut self, status: CurrentSurfaceTexture) -> Acquisition<'_> {
+    fn observe<'a>(
+        &'a mut self,
+        status: CurrentSurfaceTexture,
+        health: &'a DeviceHealth,
+    ) -> Acquisition<'a> {
         match status {
             CurrentSurfaceTexture::Success(texture) => {
                 self.outdated = false;
                 Acquisition::Ready(SurfaceFrame {
                     texture,
+                    health,
                     replacement: &mut self.replacement,
                 })
             }
@@ -57,6 +65,7 @@ impl Recovery {
                 self.outdated = false;
                 Acquisition::Ready(SurfaceFrame {
                     texture,
+                    health,
                     replacement: &mut self.replacement,
                 })
             }
@@ -140,6 +149,7 @@ pub enum Acquisition<'a> {
 #[must_use = "Submit work and present this frame, or explicitly discard it."]
 pub struct SurfaceFrame<'a> {
     texture: wgpu::SurfaceTexture,
+    health: &'a DeviceHealth,
     replacement: &'a mut SurfaceRecovery,
 }
 
@@ -158,9 +168,18 @@ impl SurfaceFrame<'_> {
     }
 
     /// Present after the frame's commands have been submitted.
-    pub fn present(self, queue: &Queue) {
+    ///
+    /// The recovery allowance is renewed only after a presentation with no
+    /// observed terminal device failure.
+    ///
+    /// # Errors
+    /// The device incarnation has failed before or during presentation.
+    pub fn present(self, queue: &Queue) -> Result<(), DeviceFailure> {
+        self.health.check()?;
         queue.present(self.texture);
+        self.health.check()?;
         self.replacement.reset();
+        Ok(())
     }
 }
 
@@ -199,13 +218,21 @@ impl SurfaceRecovery {
 
 impl<'window> Swapchain<'window> {
     /// Adopt a surface and a compatible host-selected configuration.
-    /// The device incarnation remains fixed for the swapchain's lifetime.
+    ///
+    /// Pass the health observer already installed for this device incarnation.
+    /// The device and its health remain fixed for the swapchain's lifetime.
     /// The surface will be configured before its first acquisition.
     #[must_use = "Retain the swapchain for acquisition and configuration."]
-    pub fn new(surface: Surface<'window>, config: SurfaceConfiguration, device: &Device) -> Self {
+    pub fn new(
+        surface: Surface<'window>,
+        config: SurfaceConfiguration,
+        device: &Device,
+        health: &DeviceHealth,
+    ) -> Self {
         Self {
             surface,
             device: device.clone(),
+            health: health.clone(),
             config,
             state: Recovery::new(),
         }
@@ -278,11 +305,17 @@ impl<'window> Swapchain<'window> {
     }
 
     /// Configure immediately when needed, without touching a hidden or lost surface.
-    pub fn configure(&mut self) {
+    ///
+    /// # Errors
+    /// The device incarnation has failed before or during configuration.
+    pub fn configure(&mut self) -> Result<(), DeviceFailure> {
+        self.health.check()?;
         if self.needs_reconfigure() && self.config.width != 0 && self.config.height != 0 {
             self.surface.configure(&self.device, &self.config);
+            self.health.check()?;
             self.state.dirty = false;
         }
+        Ok(())
     }
 
     /// Replace a surface, retaining its compatible configuration and device.
@@ -298,7 +331,10 @@ impl<'window> Swapchain<'window> {
         surface: Surface<'window>,
         adapter: &Adapter,
     ) -> anyhow::Result<()> {
-        install_surface(&mut self.surface, surface, &self.config, adapter)?;
+        self.health.check()?;
+        let installed = install_surface(&mut self.surface, surface, &self.config, adapter);
+        self.health.check()?;
+        installed?;
         self.state.replaced();
         Ok(())
     }
@@ -316,27 +352,36 @@ impl<'window> Swapchain<'window> {
         adapter: &Adapter,
         create: impl FnOnce() -> anyhow::Result<Surface<'window>>,
     ) -> anyhow::Result<()> {
+        self.health.check()?;
         let drawable = self.config.width != 0 && self.config.height != 0;
-        self.state.recover(drawable, || {
+        let recovered = self.state.recover(drawable, || {
             install_surface(&mut self.surface, create()?, &self.config, adapter)
-        })
+        });
+        self.health.check()?;
+        recovered
     }
 
     /// Acquire a frame, configuring pending changes first.
     ///
     /// Surface loss is sticky until replacement. Suboptimal acquisition
     /// defers reconfiguration until the next frame lease has ended.
-    pub fn acquire(&mut self) -> Acquisition<'_> {
+    ///
+    /// # Errors
+    /// The device incarnation has failed before or during acquisition.
+    pub fn acquire(&mut self) -> Result<Acquisition<'_>, DeviceFailure> {
+        self.health.check()?;
         if self.config.width == 0 || self.config.height == 0 {
-            return Acquisition::Hidden;
+            return Ok(Acquisition::Hidden);
         }
         if self.state.lost {
-            return Acquisition::Lost {
+            return Ok(Acquisition::Lost {
                 retry: !self.state.replacement.exhausted(),
-            };
+            });
         }
-        self.configure();
-        self.state.observe(self.surface.get_current_texture())
+        self.configure()?;
+        let status = self.surface.get_current_texture();
+        self.health.check()?;
+        Ok(self.state.observe(status, &self.health))
     }
 }
 
@@ -396,7 +441,7 @@ fn configuration_supported(config: &SurfaceConfiguration, caps: &SurfaceCapabili
 
 #[cfg(test)]
 mod tests {
-    use super::{Acquisition, Recovery, configuration_supported};
+    use super::{Acquisition, DeviceHealth, Recovery, configuration_supported};
     use wgpu::CurrentSurfaceTexture;
 
     #[test]
@@ -485,17 +530,18 @@ mod tests {
 
     #[test]
     fn outdated_retries_are_bounded_until_geometry_changes() {
+        let health = DeviceHealth::new();
         let mut recovery = Recovery::new();
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Outdated),
+                recovery.observe(CurrentSurfaceTexture::Outdated, &health),
                 Acquisition::Outdated { retry: true }
             ),
             "the first outdated result requests a retry"
         );
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Outdated),
+                recovery.observe(CurrentSurfaceTexture::Outdated, &health),
                 Acquisition::Outdated { retry: false }
             ),
             "repeated outdated acquisition must not create an immediate retry loop"
@@ -503,7 +549,7 @@ mod tests {
         recovery.configuration_changed();
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Outdated),
+                recovery.observe(CurrentSurfaceTexture::Outdated, &health),
                 Acquisition::Outdated { retry: true }
             ),
             "a genuine configuration change permits another recovery attempt"
@@ -512,6 +558,7 @@ mod tests {
 
     #[test]
     fn replacement_is_bounded_until_a_new_recovery_episode() -> anyhow::Result<()> {
+        let health = DeviceHealth::new();
         let mut recovery = Recovery::new();
         let mut creations = 0;
         let mut create = || {
@@ -521,7 +568,7 @@ mod tests {
         recovery.recover(true, &mut create)?;
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Lost),
+                recovery.observe(CurrentSurfaceTexture::Lost, &health),
                 Acquisition::Lost { retry: true }
             ),
             "initial loss requests a replacement"
@@ -534,7 +581,7 @@ mod tests {
         recovery.configuration_changed();
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Lost),
+                recovery.observe(CurrentSurfaceTexture::Lost, &health),
                 Acquisition::Lost { retry: false }
             ),
             "loss after replacement must stop automatic retries"
@@ -554,10 +601,11 @@ mod tests {
 
     #[test]
     fn failed_platform_replacement_is_not_retried() {
+        let health = DeviceHealth::new();
         let mut recovery = Recovery::new();
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Lost),
+                recovery.observe(CurrentSurfaceTexture::Lost, &health),
                 Acquisition::Lost { retry: true }
             ),
             "the initial loss requests a replacement"
@@ -581,24 +629,25 @@ mod tests {
 
     #[test]
     fn only_surface_loss_requires_replacement() {
+        let health = DeviceHealth::new();
         let mut recovery = Recovery::new();
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Timeout),
+                recovery.observe(CurrentSurfaceTexture::Timeout, &health),
                 Acquisition::Timeout
             ),
             "timeouts remain retryable without recreation"
         );
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Occluded),
+                recovery.observe(CurrentSurfaceTexture::Occluded, &health),
                 Acquisition::Hidden
             ),
             "occluded windows wait for visibility"
         );
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Validation),
+                recovery.observe(CurrentSurfaceTexture::Validation, &health),
                 Acquisition::Validation
             ),
             "validation is distinguishable from surface loss"
@@ -609,7 +658,7 @@ mod tests {
         );
         assert!(
             matches!(
-                recovery.observe(CurrentSurfaceTexture::Lost),
+                recovery.observe(CurrentSurfaceTexture::Lost, &health),
                 Acquisition::Lost { retry: true }
             ),
             "a lost surface is explicitly reported"

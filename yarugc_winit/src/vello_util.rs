@@ -20,7 +20,7 @@ use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_s
 
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
-    device_health::{DeviceHealth, UncapturedErrors},
+    device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
     swapchain::{Swapchain, supports_present_mode},
 };
 
@@ -30,6 +30,7 @@ pub(crate) enum RenderSurfaceError {
     RequestAdapter(wgpu::RequestAdapterError),
     RequestDevice(wgpu::RequestDeviceError),
     UnsupportedSurfaceFormat,
+    DeviceFailed(DeviceFailure),
     Renderer(yarugc_imaging::texture_render::Error),
 }
 
@@ -40,6 +41,7 @@ impl core::fmt::Display for RenderSurfaceError {
             Self::RequestAdapter(err) => write!(f, "requesting WGPU adapter failed: {err}"),
             Self::RequestDevice(err) => write!(f, "requesting WGPU device failed: {err}"),
             Self::UnsupportedSurfaceFormat => write!(f, "unsupported surface format"),
+            Self::DeviceFailed(err) => err.fmt(f),
             Self::Renderer(err) => err.fmt(f),
         }
     }
@@ -52,6 +54,7 @@ impl std::error::Error for RenderSurfaceError {
             Self::RequestAdapter(err) => Some(err),
             Self::RequestDevice(err) => Some(err),
             Self::UnsupportedSurfaceFormat => None,
+            Self::DeviceFailed(err) => Some(err),
             Self::Renderer(err) => Some(err),
         }
     }
@@ -215,7 +218,12 @@ impl RenderContext {
             target_alpha,
         );
         let mut surface = RenderSurface {
-            swapchain: Swapchain::new(surface, config, &device_handle.device),
+            swapchain: Swapchain::new(
+                surface,
+                config,
+                &device_handle.device,
+                &device_handle.health,
+            ),
             dev_id,
             requested_present_mode: present_mode,
             target_texture,
@@ -223,7 +231,8 @@ impl RenderContext {
             blitter,
             resizing: false,
         };
-        self.configure_surface(&mut surface);
+        Self::configure_swapchain(device_handle, &mut surface.swapchain, present_mode)
+            .map_err(RenderSurfaceError::DeviceFailed)?;
         Ok(surface)
     }
 
@@ -282,25 +291,28 @@ impl RenderContext {
     }
 
     pub(crate) fn configure_surface(&self, surface: &mut RenderSurface<'_>) {
-        Self::configure_swapchain(
+        if let Err(error) = Self::configure_swapchain(
             &self.devices[&surface.dev_id],
             &mut surface.swapchain,
             surface.requested_present_mode,
-        );
+        ) {
+            tracing::warn!(%error, "Cannot configure a failed device's surface");
+        }
     }
 
     pub(crate) fn configure_swapchain(
         handle: &DeviceHandle,
         swapchain: &mut Swapchain<'_>,
         requested_mode: PresentMode,
-    ) {
+    ) -> Result<(), DeviceFailure> {
+        handle.health.check()?;
         let supported = swapchain.capabilities(&handle.adapter).present_modes;
         let mode = select_present_mode(&supported, requested_mode);
         if mode != swapchain.config().present_mode && mode != requested_mode {
             tracing::warn!(requested = ?requested_mode, effective = ?mode, "Presentation mode no longer supported");
         }
         swapchain.set_present_mode(mode);
-        swapchain.configure();
+        swapchain.configure()
     }
 
     /// Finds or creates a compatible device handle id.

@@ -4,9 +4,12 @@
 //! Browser-specific surface recreation; ordinary acquisition is shared.
 
 use wasm_bindgen::JsValue;
-use yarugc::upload::swapchain::{Acquisition, Swapchain};
+use yarugc::upload::{
+    device_health::{DeviceFailure, DeviceHealth},
+    swapchain::{Acquisition, Swapchain},
+};
 
-use crate::browser::error;
+use crate::browser::{error, gpu_error};
 
 /// Canvas and instance needed to replace a lost surface without losing meshes.
 #[derive(Debug)]
@@ -23,11 +26,12 @@ impl BrowserSurface {
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
         device: &wgpu::Device,
+        health: &DeviceHealth,
     ) -> Self {
         Self {
             instance,
             canvas,
-            swapchain: Swapchain::new(surface, config, device),
+            swapchain: Swapchain::new(surface, config, device, health),
         }
     }
 
@@ -42,7 +46,11 @@ impl BrowserSurface {
                     .instance
                     .create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))?)
             })
-            .map_err(error)?;
-        Ok(self.swapchain.acquire())
+            .map_err(|failure| {
+                failure
+                    .downcast::<DeviceFailure>()
+                    .map_or_else(error, gpu_error)
+            })?;
+        self.swapchain.acquire().map_err(gpu_error)
     }
 }
