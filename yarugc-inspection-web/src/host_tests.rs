@@ -237,7 +237,7 @@ async fn qualify_projection_and_loss(fixture: &Fixture) -> Result<(), JsValue> {
     host.zoom(2.)?;
     host.zoom(1.5)?;
     host.invalidate()?;
-    until("coalesced projection", || fixture.has(|event| matches!(event, CanvasEvent::Projection(Some(value)) if (*value-before*3.).abs()<0.01))).await?;
+    until("coalesced projection", || fixture.has(|event| matches!(event, CanvasEvent::Projection(Some(value)) if before.mul_add(-3., *value).abs()<0.01))).await?;
     assert_eq!(
         fixture
             .events
@@ -293,7 +293,7 @@ async fn qualify_projection_and_loss(fixture: &Fixture) -> Result<(), JsValue> {
         .projected_extent()
         .ok_or_else(|| error("CPU-only projection unavailable"))?;
     host.zoom(1.5)?;
-    until("CPU projection after actual GPU loss", || fixture.has(|event| matches!(event, CanvasEvent::Projection(Some(value)) if (*value-before*1.5).abs()<0.01))).await?;
+    until("CPU projection after actual GPU loss", || fixture.has(|event| matches!(event, CanvasEvent::Projection(Some(value)) if before.mul_add(-1.5, *value).abs()<0.01))).await?;
     Ok(())
 }
 

@@ -205,7 +205,7 @@ impl Runtime {
             }
         })?);
         listeners.push(Listener::new(canvas, "contextmenu", false, |event| {
-            event.prevent_default()
+            event.prevent_default();
         })?);
         let window: &EventTarget = self.window.as_ref();
         for name in ["keydown", "keyup"] {

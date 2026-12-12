@@ -67,6 +67,7 @@ impl CanvasEvent {
 }
 
 /// A retained, event-driven WebGPU inspection host with CPU navigation.
+///
 /// Dropping the owner unregisters DOM listeners, disconnects resize
 /// observation, cancels the queued frame and retires its GPU incarnation.
 #[wasm_bindgen]
@@ -118,7 +119,7 @@ impl InspectionHost {
         callback: Function,
     ) -> Result<Self, JsValue> {
         Self::attach(canvas, panels, saved_settings, move |event| {
-            event.deliver_js(&callback)
+            event.deliver_js(&callback);
         })
     }
 
