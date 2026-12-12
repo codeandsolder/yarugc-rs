@@ -22,6 +22,11 @@ use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 
+// Secondary diagnostics prefer non-tearing low latency without adding
+// a second mandatory FIFO barrier to the application's render loop.
+const PRESENT_MODES: [wgpu::PresentMode; 2] =
+    [wgpu::PresentMode::Mailbox, wgpu::PresentMode::AutoNoVsync];
+
 /// Surface and window created by the application's event loop.
 #[derive(Debug)]
 pub struct WindowTarget {
@@ -44,20 +49,9 @@ impl WindowTarget {
         adapter: &wgpu::Adapter,
     ) -> Result<Self> {
         let size = window.inner_size();
-        let mut config = surface
+        let config = surface
             .get_default_config(adapter, size.width.max(1), size.height.max(1))
             .context("profiler surface is incompatible with the application adapter")?;
-        // A secondary diagnostic surface should not add another FIFO/vsync
-        // barrier to the application's render loop. Prefer tear-free mailbox.
-        config.present_mode = if surface
-            .get_capabilities(adapter)
-            .present_modes
-            .contains(&wgpu::PresentMode::Mailbox)
-        {
-            wgpu::PresentMode::Mailbox
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
         Ok(Self {
             window,
             surface,
@@ -159,9 +153,20 @@ impl ProfilerWindow {
         let panel = ProfilerPanel::new(gpu, imaging, font, target.config.format, capture, options)?;
         health.check()?;
         let cadence = FrameCadence::new(display_interval(&target.window));
+        let mut swapchain = Swapchain::new(
+            target.surface,
+            target.config,
+            &target.adapter,
+            gpu.device,
+            health,
+        );
+        anyhow::ensure!(
+            swapchain.set_present_modes(&PRESENT_MODES),
+            "no compatible profiler presentation mode"
+        );
         Ok(Self {
             window: target.window,
-            swapchain: Swapchain::new(target.surface, target.config, gpu.device, health),
+            swapchain,
             instance: target.instance,
             adapter: target.adapter,
             device: gpu.device.clone(),
@@ -348,9 +353,8 @@ impl ProfilerWindow {
         } else {
             None
         };
-        self.swapchain.recover_lost(&self.adapter, || {
-            Ok(self.instance.create_surface(Arc::clone(&self.window))?)
-        })?;
+        self.swapchain
+            .recover_lost(|| Ok(self.instance.create_surface(Arc::clone(&self.window))?))?;
         let frame = match self.swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             Acquisition::Timeout | Acquisition::Hidden | Acquisition::Outdated { .. } => {

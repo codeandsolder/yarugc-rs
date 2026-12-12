@@ -763,10 +763,10 @@ impl NativeAppState {
     /// The request uses the same required features, independent optional
     /// features, indivisible optional groups and limit policy as engine and
     /// WebGPU clients. The retained renderer additionally requests optional
-    /// CLEAR_TEXTURE. The request remains frozen across device replacement.
+    /// `CLEAR_TEXTURE`. The request remains frozen across device replacement.
     ///
     /// Returns false if a device has already been created.
-    pub fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
+    pub const fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
         self.render_cx.set_device_request(request)
     }
 
@@ -992,7 +992,7 @@ impl NativeAppState {
 
         #[cfg(target_os = "macos")]
         if self.resized_window == Some(handle_id) {
-            self.render_cx.on_window_resize_state_change(surface, true);
+            RenderContext::on_window_resize_state_change(surface, true);
         }
 
         let (visual_layers, tree_update) = window.render_root.redraw();
@@ -1100,15 +1100,11 @@ impl NativeAppState {
         if handle.is_lost() {
             return FrameOutcome::SurfaceLost;
         }
-        let surface_texture = match Self::acquire_surface_texture(
-            &mut surface.swapchain,
-            surface.requested_present_mode,
-            window,
-            handle,
-        ) {
-            Ok(texture) => texture,
-            Err(outcome) => return outcome,
-        };
+        let surface_texture =
+            match Self::acquire_surface_texture(&mut surface.swapchain, window, handle) {
+                Ok(texture) => texture,
+                Err(outcome) => return outcome,
+            };
         let device = &handle.device;
         let queue = &handle.queue;
         let _render_span = tracing::info_span!(
@@ -1150,16 +1146,11 @@ impl NativeAppState {
 
     fn acquire_surface_texture<'a>(
         swapchain: &'a mut Swapchain<'_>,
-        requested_mode: wgpu::PresentMode,
         window: &Window,
         handle: &DeviceHandle,
     ) -> Result<SurfaceFrame<'a>, FrameOutcome> {
         if handle.is_lost() {
             return Err(FrameOutcome::SurfaceLost);
-        }
-        if swapchain.needs_reconfigure() {
-            RenderContext::configure_swapchain(handle, swapchain, requested_mode)
-                .map_err(|_| FrameOutcome::SurfaceLost)?;
         }
         match swapchain.acquire().map_err(|_| FrameOutcome::SurfaceLost)? {
             Acquisition::Ready(frame) => Ok(frame),
@@ -1267,7 +1258,7 @@ impl NativeAppState {
                     .take()
                     .and_then(|id| self.surfaces.get_mut(&id))
                 {
-                    self.render_cx.on_window_resize_state_change(surface, false);
+                    RenderContext::on_window_resize_state_change(surface, false);
                 }
             }
         }
@@ -1292,10 +1283,10 @@ impl NativeAppState {
                         && previous != handle_id
                         && let Some(surface) = self.surfaces.get_mut(&previous)
                     {
-                        self.render_cx.on_window_resize_state_change(surface, false);
+                        RenderContext::on_window_resize_state_change(surface, false);
                     }
                     if let Some(surface) = self.surfaces.get_mut(&handle_id) {
-                        self.render_cx.on_window_resize_state_change(surface, true);
+                        RenderContext::on_window_resize_state_change(surface, true);
                     }
                 }
 
@@ -1686,7 +1677,7 @@ impl NativeAppState {
         };
         if let Some(surface) = self.surfaces.get_mut(&handle_id)
             && !self.render_cx.devices[&surface.dev_id].is_lost()
-            && !self.render_cx.set_present_mode(surface, present_mode)
+            && !RenderContext::set_present_mode(surface, present_mode)
         {
             return false;
         }

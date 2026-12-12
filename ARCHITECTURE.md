@@ -81,6 +81,11 @@ surfaces defer recovery without spending the attempt. Native Winit, profiler
 and WebGPU inspection hosts consume the same recovery allowance; Winit retains
 it across whole-swapchain destruction. Platform hosts create the actual surface,
 select capabilities, schedule frames and own device-incarnation recovery.
+The swapchain retains ordered presentation preferences, reselects a compatible
+mode on surface replacement, and preserves the exact renderer configuration.
+Winit validates explicit live requests before retaining their fallback policy;
+the profiler prefers Mailbox then AutoNoVsync, allowing a changed display to
+recover without unnecessarily replacing the renderer.
 Every swapchain and acquired frame retains the device's existing health
 observer. Configuration, acquisition and presentation return the original
 typed terminal failure instead of continuing on a known failed incarnation.

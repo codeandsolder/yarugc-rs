@@ -31,6 +31,7 @@ pub(crate) enum RenderSurfaceError {
     RequestAdapter(wgpu::RequestAdapterError),
     RequestDevice(Box<dyn std::error::Error + Send + Sync>),
     UnsupportedSurfaceFormat,
+    UnsupportedPresentationMode,
     DeviceFailed(DeviceFailure),
     Renderer(yarugc_imaging::texture_render::Error),
 }
@@ -42,6 +43,7 @@ impl core::fmt::Display for RenderSurfaceError {
             Self::RequestAdapter(err) => write!(f, "requesting WGPU adapter failed: {err}"),
             Self::RequestDevice(err) => write!(f, "requesting WGPU device failed: {err}"),
             Self::UnsupportedSurfaceFormat => write!(f, "unsupported surface format"),
+            Self::UnsupportedPresentationMode => write!(f, "no compatible presentation mode"),
             Self::DeviceFailed(err) => err.fmt(f),
             Self::Renderer(err) => err.fmt(f),
         }
@@ -54,7 +56,7 @@ impl std::error::Error for RenderSurfaceError {
             Self::CreateSurface(err) => Some(err),
             Self::RequestAdapter(err) => Some(err),
             Self::RequestDevice(err) => Some(err.as_ref()),
-            Self::UnsupportedSurfaceFormat => None,
+            Self::UnsupportedSurfaceFormat | Self::UnsupportedPresentationMode => None,
             Self::DeviceFailed(err) => Some(err),
             Self::Renderer(err) => Some(err),
         }
@@ -117,7 +119,7 @@ impl RenderContext {
         }
     }
 
-    pub(crate) fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
+    pub(crate) const fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
         if self.device_options_locked {
             return false;
         }
@@ -155,10 +157,6 @@ impl RenderContext {
 
         let device_handle = &self.devices[&dev_id];
         let capabilities = surface.get_capabilities(&device_handle.adapter);
-        let effective_present_mode = select_present_mode(&capabilities.present_modes, present_mode);
-        if effective_present_mode != present_mode {
-            tracing::warn!(requested = ?present_mode, effective = ?effective_present_mode, "Requested presentation mode unavailable on new surface");
-        }
         let format = capabilities
             .formats
             .into_iter()
@@ -180,7 +178,7 @@ impl RenderContext {
             format,
             width,
             height,
-            present_mode: effective_present_mode,
+            present_mode,
             desired_maximum_frame_latency: 2,
             alpha_mode,
             view_formats: vec![],
@@ -199,17 +197,29 @@ impl RenderContext {
             swapchain: Swapchain::new(
                 surface,
                 config,
+                &device_handle.adapter,
                 &device_handle.device,
                 &device_handle.health,
             ),
             dev_id,
-            requested_present_mode: present_mode,
             target_texture,
             target_view,
             blitter,
             resizing: false,
         };
-        Self::configure_swapchain(device_handle, &mut surface.swapchain, present_mode)
+        if !surface
+            .swapchain
+            .set_present_modes(&preferred_modes(present_mode))
+        {
+            return Err(RenderSurfaceError::UnsupportedPresentationMode);
+        }
+        let effective = surface.swapchain.config().present_mode;
+        if effective != present_mode {
+            tracing::warn!(requested = ?present_mode, ?effective, "Requested presentation mode unavailable on new surface");
+        }
+        surface
+            .swapchain
+            .configure()
             .map_err(RenderSurfaceError::DeviceFailed)?;
         Ok(surface)
     }
@@ -223,7 +233,7 @@ impl RenderContext {
         surface.target_view = view;
         surface.blitter.set_source(&surface.target_view);
         surface.swapchain.resize([width, height]);
-        self.configure_surface(surface);
+        Self::configure_surface(surface);
     }
 
     /// Handles changes of the window resizing state for a surface.
@@ -231,11 +241,7 @@ impl RenderContext {
     /// On macOS/Metal, interactive window resizing is driven by `CoreAnimation` transactions. During
     /// that phase, enabling `present_with_transaction` avoids visible jitter.
     #[cfg(target_os = "macos")]
-    pub(crate) fn on_window_resize_state_change(
-        &self,
-        surface: &mut RenderSurface<'_>,
-        resizing: bool,
-    ) {
+    pub(crate) fn on_window_resize_state_change(surface: &mut RenderSurface<'_>, resizing: bool) {
         if surface.resizing == resizing {
             return;
         }
@@ -243,54 +249,33 @@ impl RenderContext {
         surface
             .swapchain
             .set_metal_transaction_presentation(resizing);
-        self.configure_surface(surface);
+        Self::configure_surface(surface);
 
         surface.resizing = resizing;
     }
 
     pub(crate) fn set_present_mode(
-        &self,
         surface: &mut RenderSurface<'_>,
         present_mode: PresentMode,
     ) -> bool {
-        let capabilities = surface
-            .swapchain
-            .capabilities(&self.devices[&surface.dev_id].adapter);
+        let capabilities = surface.swapchain.capabilities();
         if !supports_present_mode(&capabilities.present_modes, present_mode) {
             return false;
         }
-        surface.requested_present_mode = present_mode;
-        if surface.swapchain.config().present_mode != present_mode
-            || surface.swapchain.needs_reconfigure()
+        if !surface
+            .swapchain
+            .set_present_modes(&preferred_modes(present_mode))
         {
-            self.configure_surface(surface);
+            return false;
         }
+        Self::configure_surface(surface);
         true
     }
 
-    pub(crate) fn configure_surface(&self, surface: &mut RenderSurface<'_>) {
-        if let Err(error) = Self::configure_swapchain(
-            &self.devices[&surface.dev_id],
-            &mut surface.swapchain,
-            surface.requested_present_mode,
-        ) {
-            tracing::warn!(%error, "Cannot configure a failed device's surface");
+    fn configure_surface(surface: &mut RenderSurface<'_>) {
+        if let Err(error) = surface.swapchain.configure() {
+            tracing::warn!(%error, "Cannot configure the surface");
         }
-    }
-
-    pub(crate) fn configure_swapchain(
-        handle: &DeviceHandle,
-        swapchain: &mut Swapchain<'_>,
-        requested_mode: PresentMode,
-    ) -> Result<(), DeviceFailure> {
-        handle.health.check()?;
-        let supported = swapchain.capabilities(&handle.adapter).present_modes;
-        let mode = select_present_mode(&supported, requested_mode);
-        if mode != swapchain.config().present_mode && mode != requested_mode {
-            tracing::warn!(requested = ?requested_mode, effective = ?mode, "Presentation mode no longer supported");
-        }
-        swapchain.set_present_mode(mode);
-        swapchain.configure()
     }
 
     /// Finds or creates a compatible device handle id.
@@ -341,17 +326,18 @@ impl RenderContext {
     }
 }
 
-// Explicit live-surface requests are validated, but an existing preference
-// must not prevent a new or recovered surface from rendering.
-fn select_present_mode(supported: &[PresentMode], requested: PresentMode) -> PresentMode {
-    if supports_present_mode(supported, requested) {
-        requested
-    } else if requested == PresentMode::Immediate {
-        PresentMode::AutoNoVsync
-    } else {
-        // Mailbox is non-tearing, so prefer a non-tearing fallback.
-        PresentMode::Fifo
-    }
+// A retained preference may fall back on a new/recovered surface; an
+// explicit live request is validated before replacing that preference.
+const fn preferred_modes(requested: PresentMode) -> [PresentMode; 2] {
+    [
+        requested,
+        if matches!(requested, PresentMode::Immediate) {
+            PresentMode::AutoNoVsync
+        } else {
+            // Mailbox is non-tearing, so prefer a non-tearing fallback.
+            PresentMode::Fifo
+        },
+    ]
 }
 
 /// Masonry renders into an intermediate texture because surface textures are not suitable for all
@@ -387,7 +373,6 @@ fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, Texture
 pub(crate) struct RenderSurface<'s> {
     pub swapchain: Swapchain<'s>,
     pub dev_id: GpuDeviceId,
-    pub requested_present_mode: PresentMode,
     pub target_texture: Texture,
     pub target_view: TextureView,
     pub blitter: TextureBlitter,
@@ -399,7 +384,6 @@ impl std::fmt::Debug for RenderSurface<'_> {
         f.debug_struct("RenderSurface")
             .field("swapchain", &self.swapchain)
             .field("dev_id", &self.dev_id)
-            .field("requested_present_mode", &self.requested_present_mode)
             .field("target_texture", &self.target_texture)
             .field("target_view", &self.target_view)
             .field("blitter", &"(Not Debug)")
@@ -414,6 +398,10 @@ mod tests {
 
     #[test]
     fn presentation_fallback_preserves_supported_preferences_and_tearing_policy() {
+        use yarugc_upload::swapchain::select_present_mode;
+        let select = |supported: &[PresentMode], requested| {
+            select_present_mode(supported, &preferred_modes(requested))
+        };
         let all = [
             PresentMode::AutoVsync,
             PresentMode::AutoNoVsync,
@@ -423,7 +411,7 @@ mod tests {
             PresentMode::Mailbox,
         ];
         for requested in all {
-            assert_eq!(select_present_mode(&all, requested), requested);
+            assert_eq!(select(&all, requested), Some(requested));
         }
         let supported = [PresentMode::Fifo];
         for requested in [
@@ -431,19 +419,19 @@ mod tests {
             PresentMode::AutoNoVsync,
             PresentMode::Fifo,
         ] {
-            assert_eq!(select_present_mode(&supported, requested), requested);
+            assert_eq!(select(&supported, requested), Some(requested));
         }
         assert_eq!(
-            select_present_mode(&supported, PresentMode::Immediate),
-            PresentMode::AutoNoVsync
+            select(&supported, PresentMode::Immediate),
+            Some(PresentMode::AutoNoVsync)
         );
         assert_eq!(
-            select_present_mode(&supported, PresentMode::Mailbox),
-            PresentMode::Fifo
+            select(&supported, PresentMode::Mailbox),
+            Some(PresentMode::Fifo)
         );
         assert_eq!(
-            select_present_mode(&supported, PresentMode::FifoRelaxed),
-            PresentMode::Fifo
+            select(&supported, PresentMode::FifoRelaxed),
+            Some(PresentMode::Fifo)
         );
     }
 }

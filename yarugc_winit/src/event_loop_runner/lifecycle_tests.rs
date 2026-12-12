@@ -290,7 +290,7 @@ impl Lifecycle {
         );
         assert_eq!(self.driver.failures.len(), 1, "one typed terminal failure");
         assert!(
-            !self.state.set_device_request(Default::default()),
+            !self.state.set_device_request(DeviceRequest::default()),
             "device configuration must stay frozen after initial allocation"
         );
 

@@ -29,7 +29,7 @@ use yarugc_engine::{
 use crate::{InspectionControls, controls::orientation_from_rows, surface::BrowserSurface};
 use yarugc::upload::{
     device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
-    swapchain::Acquisition,
+    swapchain::{Acquisition, Swapchain},
 };
 
 pub(crate) fn error(e: impl std::fmt::Display) -> JsValue {
@@ -263,7 +263,11 @@ pub async fn create_viewport(
     .map_err(error)?;
     check_gpu(&health)?;
     Ok(InspectionViewport {
-        surface: BrowserSurface::new(instance, canvas, surface, config, &device, &health),
+        surface: BrowserSurface::new(
+            instance,
+            canvas,
+            Swapchain::new(surface, config, &adapter, &device, &health),
+        ),
         adapter,
         device,
         queue,
@@ -456,7 +460,7 @@ impl InspectionViewport {
         if !drawable {
             return Ok(false);
         }
-        let frame = match self.surface.acquire(&self.adapter)? {
+        let frame = match self.surface.acquire()? {
             Acquisition::Ready(frame) => frame,
             Acquisition::Timeout => return Ok(true),
             Acquisition::Hidden => {

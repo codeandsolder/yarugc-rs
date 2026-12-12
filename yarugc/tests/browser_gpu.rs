@@ -709,8 +709,8 @@ fn present_window<'a>(
                 [4.0, 4.0],
             )],
         )?;
-        let mut swapchain = Swapchain::new(surface, config, device, health);
-        resize_and_replace(&mut swapchain, instance, adapter, &canvas, extent)?;
+        let mut swapchain = Swapchain::new(surface, config, adapter, device, health);
+        resize_and_replace(&mut swapchain, instance, &canvas, extent)?;
         let frame = match swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("restored canvas acquisition failed: {other:?}").into()),
@@ -748,15 +748,27 @@ fn present_window<'a>(
 fn resize_and_replace(
     swapchain: &mut yarugc::upload::swapchain::Swapchain<'static>,
     instance: &wgpu::Instance,
-    adapter: &wgpu::Adapter,
     canvas: &web_sys::HtmlCanvasElement,
     extent: [u32; 2],
 ) -> host_contract::TestResult {
     use yarugc::upload::swapchain::Acquisition;
-    swapchain.recover_lost(adapter, || {
+    swapchain.recover_lost(|| {
         Err(std::io::Error::other("healthy canvas must not recreate its surface").into())
     })?;
 
+    assert!(
+        swapchain.set_present_modes(&[wgpu::PresentMode::Immediate, wgpu::PresentMode::AutoVsync]),
+        "browser must select a synchronized fallback from an ordered preference"
+    );
+    assert_eq!(
+        swapchain.config().present_mode,
+        wgpu::PresentMode::AutoVsync,
+        "WebGPU does not advertise Immediate presentation"
+    );
+    assert!(
+        !swapchain.set_present_modes(&[wgpu::PresentMode::Immediate]),
+        "an incompatible explicit request leaves the previous preference intact"
+    );
     swapchain.resize([0, extent[1]]);
     assert!(
         matches!(swapchain.acquire()?, Acquisition::Hidden),
@@ -780,7 +792,12 @@ fn resize_and_replace(
     // Recreate a compatible canvas surface on the same device without
     // rebuilding the retained widget renderer or compositor.
     let replacement = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
-    swapchain.replace_surface(replacement, adapter)?;
+    swapchain.replace_surface(replacement)?;
+    assert_eq!(
+        swapchain.config().present_mode,
+        wgpu::PresentMode::AutoVsync,
+        "replacement uses the retained browser-compatible fallback"
+    );
     Ok(())
 }
 
@@ -829,7 +846,7 @@ fn verify_failed_swapchain(
         };
         let instance = wgpu::Instance::default();
         let extent = [canvas.width(), canvas.height()];
-        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 compatible_surface: Some(&surface),
@@ -848,10 +865,22 @@ fn verify_failed_swapchain(
         let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, move |failure| {
             let _ = lost_tx.send(failure.clone());
         });
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, extent[0], extent[1])
             .ok_or("canvas configuration unavailable")?;
-        let mut swapchain = Swapchain::new(surface, config, &device, &health);
+        config.present_mode = wgpu::PresentMode::Immediate;
+        let mut swapchain = Swapchain::new(surface, config, &adapter, &device, &health);
+        assert!(
+            matches!(swapchain.acquire()?, Acquisition::Lost { retry: true }),
+            "an unsupported canvas configuration is a recoverable surface loss"
+        );
+        health.check()?;
+        assert!(
+            swapchain.set_present_modes(&[wgpu::PresentMode::AutoVsync]),
+            "the caller can negotiate a supported replacement policy"
+        );
+        swapchain
+            .recover_lost(|| Ok(instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?))?;
         let frame = match swapchain
             .acquire()
             .map_err(|failure| format!("initial loss-probe acquisition: {failure}"))?

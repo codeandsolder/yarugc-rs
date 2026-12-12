@@ -22,9 +22,11 @@ use crate::device_health::{DeviceFailure, DeviceHealth};
 #[derive(Debug)]
 pub struct Swapchain<'window> {
     surface: Surface<'window>,
+    adapter: Adapter,
     device: Device,
     health: DeviceHealth,
     config: SurfaceConfiguration,
+    preferred_modes: Vec<PresentMode>,
     state: Recovery,
 }
 
@@ -222,19 +224,22 @@ impl<'window> Swapchain<'window> {
     /// Adopt a surface and a compatible host-selected configuration.
     ///
     /// Pass the health observer already installed for this device incarnation.
-    /// The device and its health remain fixed for the swapchain's lifetime.
+    /// The adapter, device and health remain fixed for the swapchain's lifetime.
     /// The surface will be configured before its first acquisition.
     #[must_use = "Retain the swapchain for acquisition and configuration."]
     pub fn new(
         surface: Surface<'window>,
         config: SurfaceConfiguration,
+        adapter: &Adapter,
         device: &Device,
         health: &DeviceHealth,
     ) -> Self {
         Self {
             surface,
+            adapter: adapter.clone(),
             device: device.clone(),
             health: health.clone(),
+            preferred_modes: vec![config.present_mode],
             config,
             state: Recovery::new(),
         }
@@ -242,8 +247,8 @@ impl<'window> Swapchain<'window> {
 
     /// Query the currently owned surface without escaping its frame lease.
     #[must_use = "Use current capabilities to select the presentation configuration."]
-    pub fn capabilities(&self, adapter: &Adapter) -> SurfaceCapabilities {
-        self.surface.get_capabilities(adapter)
+    pub fn capabilities(&self) -> SurfaceCapabilities {
+        self.surface.get_capabilities(&self.adapter)
     }
 
     /// During macOS interactive resizing, align Metal presentation with
@@ -293,8 +298,22 @@ impl<'window> Swapchain<'window> {
         }
     }
 
-    /// Change presentation mode selected from current surface capabilities.
-    pub fn set_present_mode(&mut self, mode: PresentMode) {
+    /// Select and retain an ordered presentation preference for this surface
+    /// and compatible replacements. A rejected request leaves both the
+    /// effective configuration and its previous preference unchanged.
+    #[must_use = "Check that the requested presentation policy is supported."]
+    pub fn set_present_modes(&mut self, preferred: &[PresentMode]) -> bool {
+        let supported = self.capabilities().present_modes;
+        let Some(mode) = select_present_mode(&supported, preferred) else {
+            return false;
+        };
+        self.preferred_modes.clear();
+        self.preferred_modes.extend_from_slice(preferred);
+        self.apply_present_mode(mode);
+        true
+    }
+
+    fn apply_present_mode(&mut self, mode: PresentMode) {
         if self.config.present_mode != mode {
             self.config.present_mode = mode;
             self.state.configuration_changed();
@@ -307,12 +326,25 @@ impl<'window> Swapchain<'window> {
     }
 
     /// Configure immediately when needed, without touching a hidden or lost surface.
+    /// If current capabilities cannot satisfy the retained configuration, latch
+    /// surface loss instead of sending unsupported configuration to WGPU.
     ///
     /// # Errors
     /// The device incarnation has failed before or during configuration.
     pub fn configure(&mut self) -> Result<(), DeviceFailure> {
         self.health.check()?;
         if self.needs_reconfigure() && self.config.width != 0 && self.config.height != 0 {
+            let caps = self.capabilities();
+            self.health.check()?;
+            let Some(candidate) =
+                replacement_configuration(&self.config, &self.preferred_modes, &caps)
+            else {
+                // A changed display/adapter compatibility is a surface loss,
+                // not a terminal failure of the GPU device.
+                self.state.lost = true;
+                return Ok(());
+            };
+            self.apply_present_mode(candidate.present_mode);
             self.surface.configure(&self.device, &self.config);
             self.health.check()?;
             self.state.dirty = false;
@@ -320,21 +352,23 @@ impl<'window> Swapchain<'window> {
         Ok(())
     }
 
-    /// Replace a surface, retaining its compatible configuration and device.
-    /// The renderer does not need rebuilding if the existing format and
-    /// presentation requirements are supported by the replacement.
+    /// Replace a surface, retaining compatible renderer configuration and device.
+    /// Presentation is reselected from the retained preference list, without
+    /// changing format, alpha, color space, usage or dimensions.
     ///
     /// # Errors
     /// The replacement is incompatible; the original surface and its state
     /// are retained. The host may negotiate a different configuration and
     /// recreate its rendering resources.
-    pub fn replace_surface(
-        &mut self,
-        surface: Surface<'window>,
-        adapter: &Adapter,
-    ) -> anyhow::Result<()> {
+    pub fn replace_surface(&mut self, surface: Surface<'window>) -> anyhow::Result<()> {
         self.health.check()?;
-        let installed = install_surface(&mut self.surface, surface, &self.config, adapter);
+        let installed = install_surface(
+            &mut self.surface,
+            surface,
+            &mut self.config,
+            &self.preferred_modes,
+            &self.adapter,
+        );
         self.health.check()?;
         installed?;
         self.state.replaced();
@@ -351,13 +385,18 @@ impl<'window> Swapchain<'window> {
     /// is incompatible. The original lost surface remains latched.
     pub fn recover_lost(
         &mut self,
-        adapter: &Adapter,
         create: impl FnOnce() -> anyhow::Result<Surface<'window>>,
     ) -> anyhow::Result<()> {
         self.health.check()?;
         let drawable = self.config.width != 0 && self.config.height != 0;
         let recovered = self.state.recover(drawable, || {
-            install_surface(&mut self.surface, create()?, &self.config, adapter)
+            install_surface(
+                &mut self.surface,
+                create()?,
+                &mut self.config,
+                &self.preferred_modes,
+                &self.adapter,
+            )
         });
         self.health.check()?;
         recovered
@@ -375,12 +414,12 @@ impl<'window> Swapchain<'window> {
         if self.config.width == 0 || self.config.height == 0 {
             return Ok(Acquisition::Hidden);
         }
+        self.configure()?;
         if self.state.lost {
             return Ok(Acquisition::Lost {
                 retry: !self.state.replacement.exhausted(),
             });
         }
-        self.configure()?;
         let status = self.surface.get_current_texture();
         self.health.check()?;
         Ok(self.state.observe(status, &self.health))
@@ -390,15 +429,41 @@ impl<'window> Swapchain<'window> {
 fn install_surface<'window>(
     current: &mut Surface<'window>,
     replacement: Surface<'window>,
-    config: &SurfaceConfiguration,
+    config: &mut SurfaceConfiguration,
+    preferred_modes: &[PresentMode],
     adapter: &Adapter,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        configuration_supported(config, &replacement.get_capabilities(adapter)),
-        "replacement surface does not support the existing configuration"
-    );
+    let candidate = replacement_configuration(
+        config,
+        preferred_modes,
+        &replacement.get_capabilities(adapter),
+    ).ok_or_else(|| anyhow::anyhow!("replacement surface does not support the existing configuration and presentation preferences"))?;
     *current = replacement;
+    *config = candidate;
     Ok(())
+}
+
+/// Choose the first compatible mode without weakening the caller's policy.
+/// Automatic modes keep their WGPU fallback semantics.
+#[must_use = "Use an advertised or supported automatic presentation mode."]
+pub fn select_present_mode(
+    supported: &[PresentMode],
+    preferred: &[PresentMode],
+) -> Option<PresentMode> {
+    preferred
+        .iter()
+        .copied()
+        .find(|mode| supports_present_mode(supported, *mode))
+}
+
+fn replacement_configuration(
+    config: &SurfaceConfiguration,
+    preferred_modes: &[PresentMode],
+    caps: &SurfaceCapabilities,
+) -> Option<SurfaceConfiguration> {
+    let mut candidate = config.clone();
+    candidate.present_mode = select_present_mode(&caps.present_modes, preferred_modes)?;
+    configuration_supported(&candidate, caps).then_some(candidate)
 }
 
 /// Check explicit and automatic WGPU presentation modes against the same
@@ -505,6 +570,43 @@ mod tests {
         assert!(
             configuration_supported(&config, &caps),
             "the ordinary automatic defaults remain compatible with a replacement"
+        );
+        // A replacement may expose different presentation capabilities, without
+        // requiring a different renderer format or compositing representation.
+        let mut mailbox_caps = caps.clone();
+        mailbox_caps.present_modes.insert(0, PresentMode::Mailbox);
+        let preference = [PresentMode::Mailbox, PresentMode::AutoNoVsync];
+        let mailbox = super::replacement_configuration(&config, &preference, &mailbox_caps)
+            .expect("mailbox is compatible with the original display");
+        assert_eq!(
+            mailbox.present_mode,
+            PresentMode::Mailbox,
+            "prefer mailbox when supported"
+        );
+        let fallback = super::replacement_configuration(&mailbox, &preference, &caps)
+            .expect("FIFO-only replacement supports the retained automatic fallback");
+        assert_eq!(
+            fallback.present_mode,
+            PresentMode::AutoNoVsync,
+            "lost mailbox must not force renderer recreation"
+        );
+        assert_eq!(
+            fallback.format, mailbox.format,
+            "renderer format remains unchanged"
+        );
+        assert_eq!(
+            fallback.alpha_mode, mailbox.alpha_mode,
+            "alpha contract remains unchanged"
+        );
+        assert_eq!(
+            super::replacement_configuration(&fallback, &preference, &mailbox_caps)
+                .map(|config| config.present_mode),
+            Some(PresentMode::Mailbox),
+            "restoring compatible capabilities reselects the preferred mode"
+        );
+        assert!(
+            super::replacement_configuration(&mailbox, &[PresentMode::Mailbox], &caps).is_none(),
+            "a strict presentation request must not be silently weakened"
         );
         config.present_mode = PresentMode::Immediate;
         assert!(
