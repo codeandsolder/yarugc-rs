@@ -43,6 +43,7 @@ async fn shared_browser_gpu_contract() -> Result<(), wasm_bindgen::JsValue> {
         )?;
         body.append_child(&input)?;
         exercise_dom_input(&input, &dom_events()?)?;
+        exercise_shared_tap_series(&input)?;
         input.remove();
     }
     let canvas = document
@@ -185,6 +186,55 @@ fn exercise_dom_input(
         return Err(wasm_bindgen::JsValue::from_str("click after cancellation"));
     };
     assert_eq!(after_cancel.state.count, 1, "cancel resets click series");
+    Ok(())
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+fn exercise_shared_tap_series(
+    canvas: &web_sys::HtmlCanvasElement,
+) -> Result<(), wasm_bindgen::JsValue> {
+    use web_sys::{PointerEvent as DomPointerEvent, PointerEventInit};
+    use yarugc::ui::core::PointerEvent;
+    use yarugc::web_input::BrowserInput;
+
+    let mut input = BrowserInput::default();
+    let mut event = |kind: &str, id: i32, primary: bool, x: i32| {
+        let init = PointerEventInit::new();
+        init.set_client_x(x);
+        init.set_client_y(41);
+        init.set_pointer_id(id);
+        init.set_pointer_type("touch");
+        init.set_is_primary(primary);
+        init.set_detail(99);
+        init.set_button(if kind == "pointermove" { -1 } else { 0 });
+        init.set_buttons(u16::from(matches!(kind, "pointerdown" | "pointermove")));
+        let raw = DomPointerEvent::new_with_event_init_dict(kind, &init)?;
+        input
+            .pointer(canvas, &raw)
+            .ok_or_else(|| wasm_bindgen::JsValue::from_str("missing translated tap"))
+    };
+    for (kind, id, primary, x, expected) in [
+        ("pointerdown", 11, true, 30, Some(1)),
+        ("pointerup", 11, true, 30, Some(1)),
+        ("pointerleave", 11, true, 30, None),
+        ("pointerdown", 12, true, 30, Some(2)),
+        ("pointermove", 12, true, 80, Some(2)),
+        ("pointermove", 12, true, 30, Some(2)),
+        ("pointerup", 12, true, 30, Some(2)),
+        ("pointerdown", 13, true, 30, Some(1)),
+        ("pointerdown", 14, false, 30, Some(1)),
+        ("pointerup", 13, true, 30, Some(1)),
+        ("pointerup", 14, false, 30, Some(1)),
+        ("pointerdown", 15, true, 30, Some(1)),
+    ] {
+        let actual = match event(kind, id, primary, x)? {
+            PointerEvent::Down(edge) | PointerEvent::Up(edge) => Some(edge.state.count),
+            PointerEvent::Move(update) => Some(update.current.count),
+            PointerEvent::Leave(_) => None,
+            _ => return Err(wasm_bindgen::JsValue::from_str("unexpected tap event")),
+        };
+        assert_eq!(actual, expected, "{kind} contact {id}");
+    }
     Ok(())
 }
 

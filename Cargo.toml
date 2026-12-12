@@ -166,6 +166,7 @@ debug-assertions = true # Keep always on for dependencies for cache reuse.
 vello = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 glifo = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
 vello_gpu = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/imaging-glyph-atlas" }
+ui-events = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
 ui-events-winit = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
 winit = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
 wayland-backend = { git = "https://github.com/codeandsolder/cargo-patches.git", branch = "generated/wayland-modernization" }
