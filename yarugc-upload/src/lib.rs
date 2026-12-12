@@ -294,7 +294,7 @@ impl<'a> PreparedBufferCopy<'a> {
     }
 
     /// Whether this copy initializes the entire destination allocation.
-    #[must_use]
+    #[must_use = "Choose the correct tracked storage access"]
     pub fn replaces_destination(&self) -> bool {
         self.offset == 0 && self.size == self.destination.size()
     }
