@@ -204,7 +204,7 @@ impl<A: Clone> PanelControls<A> {
         });
         let root = self.window.root();
         let captured = root.captures_pointer(&pointer);
-        let had_capture = root.pointer_capture_target().is_some();
+        let initial_capture = root.pointer_capture_target().is_some();
         let visible = root.has_pointer_position_for(pointer);
         // Unknown native buttons are not keyboard/accessibility activation.
         if matches!(&event, PointerEvent::Down(edge) | PointerEvent::Up(edge) if edge.button.is_none())
@@ -224,12 +224,14 @@ impl<A: Clone> PanelControls<A> {
                 event,
             )
             .is_handled();
-        let has_capture = self.window.root().pointer_capture_target().is_some();
+        let remaining_capture = self.window.root().pointer_capture_target().is_some();
         let mut pending = self.actions.borrow_mut();
-        if (had_capture && !has_capture && !(captured && release)) || (cancel && !has_capture) {
+        if (initial_capture && !remaining_capture && !(captured && release))
+            || (cancel && !remaining_capture)
+        {
             pending.cancel(&mut self.window, &self.commands);
         }
-        let actions = pending.take(&mut self.commands, !has_capture);
+        let actions = pending.take(&mut self.commands, !remaining_capture);
         drop(pending);
         (
             inside || captured || handled || (cancel && visible),
@@ -243,7 +245,7 @@ impl<A: Clone> PanelControls<A> {
             return (true, Vec::new());
         }
         let placement = self.placement();
-        let had_capture = self.window.root().pointer_capture_target().is_some();
+        let initial_capture = self.window.root().pointer_capture_target().is_some();
         let handled = self
             .router
             .text(
@@ -254,12 +256,12 @@ impl<A: Clone> PanelControls<A> {
                 event,
             )
             .is_handled();
-        let has_capture = self.window.root().pointer_capture_target().is_some();
+        let remaining_capture = self.window.root().pointer_capture_target().is_some();
         let mut pending = self.actions.borrow_mut();
-        if had_capture && !has_capture {
+        if initial_capture && !remaining_capture {
             pending.cancel(&mut self.window, &self.commands);
         }
-        let actions = pending.take(&mut self.commands, !has_capture);
+        let actions = pending.take(&mut self.commands, !remaining_capture);
         (handled, actions)
     }
 
@@ -690,11 +692,9 @@ mod tests {
         assert_eq!(committed.len(), 1);
         assert!((70.0..90.0).contains(&committed[0]));
         let _ = controls.pointer_event(edge(4, 0.1, true, primary));
-        assert!(
-            controls
-                .pointer_event(PointerEvent::Cancel(pointer(5)))
-                .1
-                .is_empty()
+        assert_eq!(
+            controls.pointer_event(PointerEvent::Cancel(pointer(5))).1,
+            [] as [f64; 0]
         );
         assert!(controls.window.root().captures_pointer(&pointer(4)));
         controls.cancel();
@@ -746,24 +746,22 @@ mod tests {
                     ..Default::default()
                 },
             };
-            assert!(
-                controls
-                    .pointer_event(PointerEvent::Down(edge.clone()))
-                    .1
-                    .is_empty()
+            assert_eq!(
+                controls.pointer_event(PointerEvent::Down(edge.clone())).1,
+                [] as [i32; 0]
             );
             let actions = controls.pointer_event(PointerEvent::Up(edge)).1;
             if button == Some(PointerButton::Primary) {
                 assert_eq!(actions, [7]);
             } else {
-                assert!(actions.is_empty());
+                assert_eq!(actions, [] as [i32; 0]);
             }
         }
-        assert!(
+        assert_eq!(
             controls
                 .text_event(&TextEvent::key_down(Key::Character(" ".into())))
-                .1
-                .is_empty()
+                .1,
+            [] as [i32; 0]
         );
         assert_eq!(
             controls
@@ -772,11 +770,11 @@ mod tests {
             [7]
         );
         controls.cancel();
-        assert!(
+        assert_eq!(
             controls
                 .text_event(&TextEvent::key_up(Key::Character(" ".into())))
-                .1
-                .is_empty()
+                .1,
+            [] as [i32; 0]
         );
         Ok(())
     }
