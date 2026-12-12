@@ -1077,7 +1077,7 @@ impl NativeAppState {
             device_handle.ready_notified = true;
             app_driver.on_wgpu_ready(&WgpuContext {
                 id: surface.dev_id,
-                instance: &render_cx.instance,
+                instance: render_cx.instance.instance(),
                 adapter: &device_handle.adapter,
                 device: &device_handle.device,
                 queue: &device_handle.queue,

@@ -54,8 +54,8 @@ needs to independently negotiate trace features and limits. Required limits are
 validated before expansion; requesting maximum buffer capacity or all adapter
 limits cannot conceal an unmet minimum. Winit freezes the application request
 on first creation, reuses it across device incarnations and adds only its own
-optional renderer capability. Native adapter selection uses the same request as creation, including required
-limits and capability profiles; an explicit adapter name/type never weakens
+optional renderer capability. Native adapter selection, including Winit's display-backed instance, uses the same
+request as creation, including required limits and capability profiles; an explicit adapter name/type never weakens
 requirements. Event-loop and surface ownership remain host policy.
 
 ## Device incarnation health

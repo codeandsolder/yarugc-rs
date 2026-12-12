@@ -237,7 +237,7 @@ impl Lifecycle {
         // Explicit destruction follows the same WGPU callback path as a lost
         // physical device. Poll to drain callbacks before delivering the event.
         device.destroy();
-        let _ = self.state.render_cx.instance.poll_all(true);
+        let _ = self.state.render_cx.instance.instance().poll_all(true);
         assert!(
             self.state.render_cx.devices[&old].is_lost(),
             "destroying the GPU device must trigger its loss callback"

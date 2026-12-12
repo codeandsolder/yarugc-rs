@@ -182,7 +182,7 @@ impl<'a> DeviceRequest<'a> {
 pub enum AdapterSelection<'a> {
     /// Prefer the platform-selected adapter, otherwise rank eligible devices by power preference.
     Power(wgpu::PowerPreference),
-    /// Require a matching adapter name substring.
+    /// Require a matching adapter name substring, ignoring case.
     Name(&'a str),
     /// Require a particular physical device type.
     RequiredType(wgpu::DeviceType),
@@ -206,6 +206,14 @@ impl NativeInstance {
     pub fn new(backends: wgpu::Backends) -> Self {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = backends;
+        Self::from_descriptor(descriptor)
+    }
+
+    /// Create a native instance from a host's full descriptor, including a
+    /// display connection when the selected backend requires one.
+    #[must_use = "Use this instance for adapter selection and surface creation."]
+    pub fn from_descriptor(descriptor: wgpu::InstanceDescriptor) -> Self {
+        let backends = descriptor.backends;
         Self {
             instance: wgpu::Instance::new(descriptor),
             backends,
@@ -290,7 +298,10 @@ fn selection_rank(
                 _ => 2,
             },
         }),
-        AdapterSelection::Name(pattern) => name.contains(pattern).then_some(0),
+        AdapterSelection::Name(pattern) => name
+            .to_lowercase()
+            .contains(&pattern.to_lowercase())
+            .then_some(0),
         AdapterSelection::RequiredType(kind) => (device_type == kind).then_some(0),
         AdapterSelection::PreferredType(kind) => Some(u8::from(device_type != kind)),
     }
@@ -330,7 +341,7 @@ mod tests {
         );
         assert_eq!(
             selection_rank(
-                AdapterSelection::Name("Radeon"),
+                AdapterSelection::Name("radeon"),
                 "AMD Radeon",
                 IntegratedGpu
             ),
