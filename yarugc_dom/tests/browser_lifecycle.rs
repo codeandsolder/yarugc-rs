@@ -133,6 +133,29 @@ fn form_fixture(phase: usize) -> impl DomFragment<State> {
     )
 }
 
+fn record_pointer(state: &mut State, event: SharedPointerEvent) {
+    use std::fmt::Write as _;
+    let (kind, pointer, buttons) = match event {
+        SharedPointerEvent::Down(edge) => ("D", edge.pointer, edge.state.buttons),
+        SharedPointerEvent::Move(update) => ("M", update.pointer, update.current.buttons),
+        SharedPointerEvent::Up(edge) => ("U", edge.pointer, edge.state.buttons),
+        SharedPointerEvent::Cancel(pointer) => ("C", pointer, PointerButtons::new()),
+        _ => return,
+    };
+    let Some(id) = pointer.pointer_id else {
+        return;
+    };
+    let label = if let Some(index) = state.pointer_ids.iter().position(|known| *known == id) {
+        index + 1
+    } else {
+        state.pointer_ids.push(id);
+        state.pointer_ids.len()
+    };
+    let mask = u8::from(buttons.contains(PointerButton::Primary))
+        | (u8::from(buttons.contains(PointerButton::Secondary)) << 1);
+    let _ = write!(state.pointer_events, "{kind}{label}:{mask};");
+}
+
 fn view(state: &mut State) -> impl DomFragment<State> + use<> {
     let tag = if state.phase == 0 { "button" } else { "span" };
     let event = if state.phase == 2 {
@@ -191,36 +214,9 @@ fn view(state: &mut State) -> impl DomFragment<State> + use<> {
             html::div(state.output.clone()).id("request-output"),
             geometry_fixture(state.phase),
             form_fixture(state.phase),
-            custom_element(tag, "pointer").id("pointer-target").pointer(
-                |state: &mut State, event| {
-                    use std::fmt::Write as _;
-                    let (kind, pointer, buttons) = match event {
-                        SharedPointerEvent::Down(edge) => ("D", edge.pointer, edge.state.buttons),
-                        SharedPointerEvent::Move(update) => {
-                            ("M", update.pointer, update.current.buttons)
-                        }
-                        SharedPointerEvent::Up(edge) => ("U", edge.pointer, edge.state.buttons),
-                        SharedPointerEvent::Cancel(pointer) => {
-                            ("C", pointer, PointerButtons::new())
-                        }
-                        _ => return,
-                    };
-                    let Some(id) = pointer.pointer_id else {
-                        return;
-                    };
-                    let label = if let Some(index) =
-                        state.pointer_ids.iter().position(|known| *known == id)
-                    {
-                        index + 1
-                    } else {
-                        state.pointer_ids.push(id);
-                        state.pointer_ids.len()
-                    };
-                    let mask = u8::from(buttons.contains(PointerButton::Primary))
-                        | (u8::from(buttons.contains(PointerButton::Secondary)) << 1);
-                    let _ = write!(state.pointer_events, "{kind}{label}:{mask};");
-                },
-            ),
+            custom_element(tag, "pointer")
+                .id("pointer-target")
+                .pointer(record_pointer),
             html::div(state.pointer_events.clone()).id("pointer-events"),
         )),
         memoized_await(
