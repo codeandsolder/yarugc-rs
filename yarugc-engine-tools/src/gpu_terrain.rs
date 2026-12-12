@@ -42,7 +42,7 @@ fn device(name: Option<&str>) -> Result<(wgpu::Device, wgpu::Queue)> {
     };
     let adapter = pollster::block_on(instance.select(selection, None, &request))?;
     println!("GPU_TERRAIN adapter={}", adapter.get_info().name);
-    pollster::block_on(request.open(&adapter))
+    Ok(pollster::block_on(request.open(&adapter))?)
 }
 
 fn synthetic() -> io::Result<Region> {
