@@ -36,6 +36,10 @@ web-sys = { version = "0.3.107", features = [
 console_error_panic_hook.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+imaging.workspace = true
+imaging_vello_hybrid.workspace = true
+kurbo.workspace = true
+peniko.workspace = true
 wasm-bindgen-test = "=0.3.80"
 web-sys = { version = "0.3.107", features = [
     "Document",

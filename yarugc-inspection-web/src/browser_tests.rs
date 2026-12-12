@@ -641,3 +641,61 @@ async fn terminal_device_failures_are_reported_without_redraw() -> Result<(), Js
     fault_case(false).await?;
     fault_case(true).await
 }
+
+// Exercise the renderer synchronously after a real WebGPU destruction, before
+// the browser can deliver the device-loss promise. Testing only the host's
+// health check misses this interval.
+#[wasm_bindgen_test]
+async fn rendering_before_device_loss_notification_is_fallible() -> Result<(), JsValue> {
+    use imaging::{Painter, record::Scene};
+    use imaging_vello_hybrid::{Error, VelloHybridRenderer};
+    use kurbo::Rect;
+    use peniko::Color;
+
+    let browser = Browser::new(1, None).await?;
+    let device = &browser.viewport.device;
+    let mut renderer = VelloHybridRenderer::new(device.clone(), browser.viewport.queue.clone());
+    let mut source = Scene::new();
+    Painter::new(&mut source).fill_rect(Rect::new(1., 1., 31., 31.), Color::BLACK);
+    let scene = renderer
+        .encode_scene(&source, 32, 32)
+        .map_err(super::error)?;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("pre-notification device-loss target"),
+        size: wgpu::Extent3d {
+            width: 32,
+            height: 32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer
+        .render_to_texture_view(&scene, &view, 32, 32)
+        .map_err(super::error)?;
+    device.destroy();
+    let first = renderer
+        .render_to_texture_view(&scene, &view, 32, 32)
+        .err()
+        .ok_or("destroyed renderer accepted a frame")?;
+    assert!(
+        matches!(first, Error::Render(_)),
+        "unexpected rendering error: {first:?}"
+    );
+    let second = renderer
+        .render_to_texture_view(&scene, &view, 32, 32)
+        .err()
+        .ok_or("retired renderer accepted another frame")?;
+    assert_eq!(
+        first.to_string(),
+        second.to_string(),
+        "renderer retained its first error"
+    );
+    Ok(())
+}
