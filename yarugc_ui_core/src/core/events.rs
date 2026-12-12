@@ -6,7 +6,7 @@
 use kurbo::Rect;
 use ui_events::keyboard::{Code, Key, KeyState, KeyboardEvent};
 
-use crate::core::{PointerEvent, PointerInfo, PointerState, WidgetId};
+use crate::core::{PointerEvent, PointerInfo, PointerState, PointerUpdate, WidgetId};
 
 /// Identify the pointer and current sample carried by an event.
 /// Enter, leave and cancellation have no positional sample.
@@ -21,6 +21,15 @@ pub const fn pointer_event_state(event: &PointerEvent) -> (PointerInfo, Option<&
             (*info, None)
         }
     }
+}
+
+/// Actual movement samples in dispatch order, excluding predictions.
+#[must_use = "Process actual motion without committing predicted samples."]
+pub fn actual_pointer_samples(update: &PointerUpdate) -> impl Iterator<Item = &PointerState> {
+    update
+        .coalesced
+        .iter()
+        .chain(core::iter::once(&update.current))
 }
 
 /// Match a contact across samples, using its transient pointer ID when present.

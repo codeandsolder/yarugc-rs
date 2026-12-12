@@ -6,6 +6,7 @@
 pub(crate) mod class_set;
 mod contexts;
 mod default_properties;
+mod drag;
 mod events;
 mod layer;
 mod paint_layer;
@@ -30,6 +31,7 @@ mod widget_tag;
 
 pub use contexts::*;
 pub use default_properties::*;
+pub use drag::DragTracker;
 pub use events::*;
 pub use layer::*;
 pub use paint_layer::*;
