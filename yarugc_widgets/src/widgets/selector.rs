@@ -255,7 +255,7 @@ impl Widget for Selector {
         if matches!(
             event,
             PointerEvent::Down(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 ..
             })
         ) && let Some(id) = ctx.get_attached_layer::<SelectorMenu>()
@@ -640,7 +640,9 @@ mod tests {
             Flex::column().with_fixed(selector).prepare(),
             (200, 200),
         );
-        harness.mouse_click_on(id, None).unwrap();
+        harness
+            .mouse_click_on(id, Some(PointerButton::Primary))
+            .unwrap();
         let menu = attached(&harness, id).unwrap();
         let items = harness
             .get_widget_with_id(menu)
@@ -651,7 +653,7 @@ mod tests {
             .collect::<Vec<_>>();
         // A different contact cannot finish the menu's captured press.
         harness.mouse_move_to(items[0]).unwrap();
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         assert_eq!(harness.pointer_capture_target_id(), Some(menu));
         let position = harness
             .get_widget_with_id(items[0])
@@ -665,7 +667,7 @@ mod tests {
                 persistent_device_id: None,
                 pointer_type: PointerType::Touch,
             },
-            button: None,
+            button: Some(PointerButton::Primary),
             state: PointerState {
                 position: PhysicalPosition::new(position.x, position.y),
                 ..Default::default()
@@ -674,17 +676,19 @@ mod tests {
         assert_eq!(harness.pointer_capture_target_id(), Some(menu));
         assert!(harness.pop_action_erased().is_none());
         harness.mouse_move_to(items[1]).unwrap();
-        harness.mouse_button_release(None);
+        harness.mouse_button_release(Some(PointerButton::Primary));
         assert!(harness.pop_action_erased().is_none());
 
         harness.mouse_move_to(items[0]).unwrap();
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         harness.mouse_move_to(items[1]).unwrap();
-        harness.mouse_button_release(None);
+        harness.mouse_button_release(Some(PointerButton::Primary));
         assert!(harness.pop_action_erased().is_none());
         assert_eq!(attached(&harness, id), Some(menu));
 
-        harness.mouse_click_on(items[1], None).unwrap();
+        harness
+            .mouse_click_on(items[1], Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(
             harness.pop_action::<SelectionChanged>().unwrap(),
             Some((
@@ -697,9 +701,13 @@ mod tests {
         );
         assert_eq!(attached(&harness, id), None);
 
-        harness.mouse_click_on(id, None).unwrap();
+        harness
+            .mouse_click_on(id, Some(PointerButton::Primary))
+            .unwrap();
         assert!(attached(&harness, id).is_some());
-        harness.mouse_click_on(id, None).unwrap();
+        harness
+            .mouse_click_on(id, Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(attached(&harness, id), None);
     }
 
@@ -762,8 +770,8 @@ mod tests {
             .ctx()
             .local_to_window(Point::new(box_rect.center().x, box_rect.y1 - 1.0));
         harness.mouse_move(end);
-        harness.mouse_button_press(None);
-        harness.mouse_button_release(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_button_release(Some(PointerButton::Primary));
         assert_eq!(harness.focused_widget_id(), Some(id));
         assert_eq!(attached(&harness, id), Some(menu));
         assert!(harness.pop_action_erased().is_none());
@@ -819,7 +827,9 @@ mod tests {
             .transform_rect_bbox(popup.ctx().border_box());
         assert!(bounds.x1 <= 160.0 && bounds.y1 <= 100.0);
         harness.mouse_move_to(last_item).unwrap();
-        harness.mouse_click_on(last_item, None).unwrap();
+        harness
+            .mouse_click_on(last_item, Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(
             harness.pop_action::<SelectionChanged>().unwrap(),
             Some((

@@ -206,11 +206,6 @@ impl<A: Clone> PanelControls<A> {
         let captured = root.captures_pointer(&pointer);
         let initial_capture = root.pointer_capture_target().is_some();
         let visible = root.has_pointer_position_for(pointer);
-        // Unknown native buttons are not keyboard/accessibility activation.
-        if matches!(&event, PointerEvent::Down(edge) | PointerEvent::Up(edge) if edge.button.is_none())
-        {
-            return (inside || captured, Vec::new());
-        }
         let release = matches!(&event, PointerEvent::Up(_));
         let cancel = matches!(&event, PointerEvent::Cancel(_));
         let placement = self.placement();

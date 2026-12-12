@@ -310,6 +310,7 @@ impl Widget for Switch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::PointerButton;
     use crate::core::{TextEvent, keyboard::Key};
     use crate::properties::types::{CrossAxisAlignment, MainAxisAlignment};
     use crate::testing::{TestHarness, assert_render_snapshot};
@@ -368,7 +369,9 @@ mod tests {
         assert!(harness.pop_action_erased().is_none());
 
         // Click on switch (off -> wants to be on)
-        harness.mouse_click_on(switch_id, None).unwrap();
+        harness
+            .mouse_click_on(switch_id, Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(harness.focused_widget().map(|w| w.id()), Some(switch_id));
         assert_eq!(
             harness.pop_action::<SwitchToggled>().unwrap(),
@@ -381,7 +384,9 @@ mod tests {
             .unwrap();
 
         // Click again (on -> wants to be off)
-        harness.mouse_click_on(switch_id, None).unwrap();
+        harness
+            .mouse_click_on(switch_id, Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(
             harness.pop_action::<SwitchToggled>().unwrap(),
             Some((SwitchToggled(false), switch_id))
@@ -497,7 +502,9 @@ mod tests {
         assert_render_snapshot!(harness, "switch_off_hovered");
 
         // Now click to switch
-        harness.mouse_click_on(switch_id, None).unwrap();
+        harness
+            .mouse_click_on(switch_id, Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(
             harness.pop_action::<SwitchToggled>().unwrap(),
             Some((SwitchToggled(true), switch_id))

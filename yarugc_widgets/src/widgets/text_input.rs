@@ -210,7 +210,7 @@ impl Widget for TextInput {
         if matches!(
             event,
             PointerEvent::Down(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 ..
             })
         ) {

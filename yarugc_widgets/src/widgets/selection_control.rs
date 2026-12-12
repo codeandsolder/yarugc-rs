@@ -55,8 +55,9 @@ impl Activation {
         buttons: ActivationButtons,
     ) -> Option<&'e PointerButtonEvent> {
         let accepts = |event: &PointerButtonEvent| {
-            matches!(buttons, ActivationButtons::Any)
-                || matches!(event.button, None | Some(PointerButton::Primary))
+            event.button.is_some()
+                && (matches!(buttons, ActivationButtons::Any)
+                    || event.button == Some(PointerButton::Primary))
         };
         match event {
             PointerEvent::Down(event) if accepts(event) => {

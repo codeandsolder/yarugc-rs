@@ -5,6 +5,7 @@
 
 use core::f64::consts::PI;
 
+use crate::core::PointerButton;
 use crate::core::{NewWidget, PropertySet, Widget, WidgetTag};
 use crate::kurbo::{Affine, Point, Vec2};
 use crate::layout::{AsUnit, SizeDef, UnitPoint};
@@ -64,7 +65,7 @@ fn transforms_pointer_events() {
     let mut harness = TestHarness::create(test_property_set(), widget);
 
     harness.mouse_move((300.0, 280.0)); // Should hit the "O" of the button text
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
 
     assert_render_snapshot!(harness, "transforms_pointer_events");
 }

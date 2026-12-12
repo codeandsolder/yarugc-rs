@@ -223,7 +223,7 @@ impl Widget for SelectorMenu {
     ) {
         match event {
             PointerEvent::Down(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 ..
             }) => {
                 self.pressed = self.target_index(ctx);
@@ -234,7 +234,7 @@ impl Widget for SelectorMenu {
                 ctx.set_handled();
             }
             PointerEvent::Up(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) => {

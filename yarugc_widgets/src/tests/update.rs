@@ -5,6 +5,7 @@ use std::sync::mpsc;
 
 use std::assert_matches;
 
+use crate::core::PointerButton;
 use crate::core::pointer::PointerEvent;
 use crate::core::{
     CursorIcon, Ime, NewWidget, PropertySet, TextEvent, Update, Widget, WidgetId, WidgetPod,
@@ -120,7 +121,9 @@ fn disabled_widget_gets_no_event() {
         ]
     );
 
-    harness.mouse_click_on(button_id, None).unwrap();
+    harness
+        .mouse_click_on(button_id, Some(PointerButton::Primary))
+        .unwrap();
     assert_matches!(harness.take_records_of(button_tag).unwrap()[..], []);
 
     assert_matches!(harness.focused_widget_id(), None);
@@ -744,14 +747,14 @@ fn pointer_capture_affects_pointer_icon() {
     let label_id = harness.get_widget(label_tag).unwrap().id();
 
     harness.mouse_move_to(icon_id).unwrap();
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
     assert_eq!(harness.cursor_icon(), CursorIcon::Crosshair);
 
     // We keep the Crosshair icon as long as the pointer stays captured.
     harness.mouse_move_to(label_id).unwrap();
     assert_eq!(harness.cursor_icon(), CursorIcon::Crosshair);
 
-    harness.mouse_button_release(None);
+    harness.mouse_button_release(Some(PointerButton::Primary));
     assert_eq!(harness.cursor_icon(), CursorIcon::Default);
 }
 
@@ -894,7 +897,7 @@ fn status_flag_update_order() {
     assert!(harness.get_widget(parent1_tag).unwrap().ctx().is_hovered());
     assert!(harness.get_widget(parent1_tag).unwrap().ctx().has_hovered());
 
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
     let events: Vec<_> = receiver.try_iter().collect();
     assert_eq!(
         events,
@@ -908,7 +911,7 @@ fn status_flag_update_order() {
     assert!(harness.get_widget(parent1_tag).unwrap().ctx().is_active());
     assert!(harness.get_widget(parent1_tag).unwrap().ctx().has_active());
 
-    harness.mouse_button_release(None);
+    harness.mouse_button_release(Some(PointerButton::Primary));
     let events: Vec<_> = receiver.try_iter().collect();
     assert_eq!(
         events,
