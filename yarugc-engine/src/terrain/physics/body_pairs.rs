@@ -92,7 +92,7 @@ impl ParallelPairs {
                 label: Some("body pair sweep parameters"),
                 contents: bytemuck::cast_slice(&[restitution, 0, 0, 0]),
                 usage: wgpu::BufferUsages::UNIFORM,
-            });
+            })?;
             let mut count_buffers = vec![input, colliders, &degrees];
             count_buffers.extend(collision_groups);
             let mut solve_buffers = count_buffers.clone();
@@ -156,7 +156,7 @@ impl BodyPairs {
                     label: Some("body collision groups"),
                     contents: bytemuck::cast_slice(&groups),
                     usage: wgpu::BufferUsages::STORAGE,
-                }))
+                })?)
             };
             Ok(Self::Parallel(Box::new(ParallelPairs::new(
                 device,

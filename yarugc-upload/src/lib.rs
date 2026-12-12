@@ -196,21 +196,29 @@ pub fn record(source: UploadSource, bytes: u64, label: Option<&str>) {
 }
 
 /// Initialize a buffer with explicit producer attribution (also used for staging).
-#[must_use = "Use the initialized GPU buffer"]
+/// # Errors
+/// Invalid extent/usage or unavailable mapped GPU storage.
 pub fn initialize_at(
     device: &wgpu::Device,
     descriptor: &BufferInitDescriptor<'_>,
     source: UploadSource,
-) -> wgpu::Buffer {
-    let buffer = DeviceExt::create_buffer_init(device, descriptor);
-    record(source, descriptor.contents.len() as u64, descriptor.label);
-    buffer
+) -> std::io::Result<wgpu::Buffer> {
+    init::initialize_chunks_at(
+        device,
+        descriptor.label,
+        descriptor.usage,
+        descriptor.contents.len(),
+        std::iter::once(descriptor.contents),
+        source,
+    )
 }
 
 /// Encode a host-to-buffer copy inside the caller's command recording.
 ///
 /// Unlike a queue write, this cannot overwrite an earlier pass's inputs.
 /// Counts the host staging bytes even if the commands are later discarded.
+/// # Errors
+/// Invalid destination range or unavailable mapped staging storage.
 #[track_caller]
 pub fn record_buffer(
     device: &wgpu::Device,
@@ -218,48 +226,93 @@ pub fn record_buffer(
     destination: &wgpu::Buffer,
     offset: u64,
     data: &[u8],
-) {
-    record_buffer_at(
+) -> std::io::Result<()> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    PreparedBufferCopy::new(
         device,
-        encoder,
         destination,
         offset,
         data,
         UploadSource::at(Location::caller(), UploadKind::RecordedBuffer),
-    );
+    )?
+    .encode(encoder);
+    Ok(())
 }
 
-/// Encode a staging copy with explicit producer attribution. The caller
-/// must supply a valid copy-aligned destination range and usage.
-pub fn record_buffer_at(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    destination: &wgpu::Buffer,
+/// A checked, initialized staging copy. Prepare before reserving recording
+/// hazards, then encode without another fallible allocation.
+#[derive(Debug)]
+pub struct PreparedBufferCopy<'a> {
+    staging: wgpu::Buffer,
+    destination: &'a wgpu::Buffer,
     offset: u64,
-    data: &[u8],
-    source: UploadSource,
-) {
-    if data.is_empty() {
-        return;
+    size: u64,
+}
+
+impl<'a> PreparedBufferCopy<'a> {
+    /// Allocate the staging payload without altering the destination.
+    /// # Errors
+    /// Empty or invalid copy range, usage or unavailable mapped storage.
+    pub fn new(
+        device: &wgpu::Device,
+        destination: &'a wgpu::Buffer,
+        offset: u64,
+        data: &[u8],
+        source: UploadSource,
+    ) -> std::io::Result<Self> {
+        let size = u64::try_from(data.len()).map_err(std::io::Error::other)?;
+        if size == 0
+            || !size.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+            || !offset.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+            || offset
+                .checked_add(size)
+                .is_none_or(|end| end > destination.size())
+            || !destination.usage().contains(wgpu::BufferUsages::COPY_DST)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid GPU upload destination",
+            ));
+        }
+        let staging = initialize_at(
+            device,
+            &BufferInitDescriptor {
+                label: Some("recorded host upload"),
+                contents: data,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            },
+            source,
+        )?;
+        Ok(Self {
+            staging,
+            destination,
+            offset,
+            size,
+        })
     }
-    let staging = initialize_at(
-        device,
-        &BufferInitDescriptor {
-            label: Some("recorded host upload"),
-            contents: data,
-            usage: wgpu::BufferUsages::COPY_SRC,
-        },
-        source,
-    );
-    encoder.copy_buffer_to_buffer(&staging, 0, destination, offset, data.len() as u64);
+
+    /// Whether this copy initializes the entire destination allocation.
+    #[must_use = "Choose the correct tracked storage access"]
+    pub fn replaces_destination(&self) -> bool {
+        self.offset == 0 && self.size == self.destination.size()
+    }
+
+    /// Consume the checked staging payload in the caller's recording.
+    pub fn encode(self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.copy_buffer_to_buffer(&self.staging, 0, self.destination, self.offset, self.size);
+    }
 }
 
 /// Initialized resources on an existing device. Names deliberately differ from
 /// raw wgpu APIs, so uninstrumented calls can be audited mechanically.
 pub trait DeviceUploadExt {
     /// Initialize buffer contents and attribute bytes to the caller.
+    /// # Errors
+    /// Invalid extent/usage or unavailable mapped GPU storage.
     #[track_caller]
-    fn init_buffer(&self, descriptor: &BufferInitDescriptor<'_>) -> wgpu::Buffer;
+    fn init_buffer(&self, descriptor: &BufferInitDescriptor<'_>) -> std::io::Result<wgpu::Buffer>;
 
     /// Initialize a complete texture, including mipmaps.
     #[track_caller]
@@ -273,7 +326,7 @@ pub trait DeviceUploadExt {
 }
 
 impl DeviceUploadExt for wgpu::Device {
-    fn init_buffer(&self, descriptor: &BufferInitDescriptor<'_>) -> wgpu::Buffer {
+    fn init_buffer(&self, descriptor: &BufferInitDescriptor<'_>) -> std::io::Result<wgpu::Buffer> {
         initialize_at(
             self,
             descriptor,

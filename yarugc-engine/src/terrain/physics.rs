@@ -378,7 +378,7 @@ impl PhysicsGpu {
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::VERTEX,
-        });
+        })?;
         #[expect(
             clippy::cast_precision_loss,
             reason = "The validated frequency is at most 100 kHz, exactly representable in f32."
@@ -660,7 +660,7 @@ impl PhysicsGpu {
             label: Some("physics batch parameters"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
+        })?;
         let buffers = [
             &self.terrain,
             self.bodies.buffer(),

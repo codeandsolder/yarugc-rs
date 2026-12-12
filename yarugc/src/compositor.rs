@@ -83,12 +83,14 @@ pub struct Composition {
 }
 
 /// A failure to prepare or draw a retained composition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompositionError {
     /// A visible layer or total vertex buffer exceeds the host device's limits.
     InvalidExtent,
     /// A surface or prepared composition belongs to a different WGPU device.
     DifferentDevice,
+    /// GPU upload allocation or mapping failed.
+    Upload(String),
 }
 
 impl std::fmt::Display for CompositionError {
@@ -96,6 +98,7 @@ impl std::fmt::Display for CompositionError {
         f.write_str(match self {
             Self::InvalidExtent => "composition exceeds device limits",
             Self::DifferentDevice => "composition resource belongs to a different device",
+            Self::Upload(error) => return write!(f, "GPU upload: {error}"),
         })
     }
 }
@@ -342,7 +345,9 @@ impl Compositor {
                 first = end;
             }
         }
-        let buffers = (!vertices.is_empty()).then(|| {
+        let buffers = if vertices.is_empty() {
+            None
+        } else {
             let buffer = |label, contents| {
                 self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
                     label: Some(label),
@@ -350,14 +355,16 @@ impl Compositor {
                     usage: wgpu::BufferUsages::VERTEX,
                 })
             };
-            (
-                buffer("yarugc coverage vertices", bytemuck::cast_slice(&vertices)),
+            Some((
+                buffer("yarugc coverage vertices", bytemuck::cast_slice(&vertices))
+                    .map_err(|error| CompositionError::Upload(error.to_string()))?,
                 buffer(
                     "yarugc layer sampling transforms",
                     bytemuck::cast_slice(&transforms),
-                ),
-            )
-        });
+                )
+                .map_err(|error| CompositionError::Upload(error.to_string()))?,
+            ))
+        };
         Ok(Composition {
             device: self.device.clone(),
             buffers,

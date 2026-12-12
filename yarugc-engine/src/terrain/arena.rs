@@ -288,13 +288,15 @@ impl<K: Copy + Eq, A: Pod + Copy> PatchArena<K, A> {
                 resource: anchors.as_entire_binding(),
             }],
         });
-        let indices = indices.unwrap_or_else(|| {
+        let indices = if let Some(indices) = indices {
+            indices
+        } else {
             device.init_buffer(&wgpu::util::BufferInitDescriptor {
                 label: Some("shared patch winding patterns"),
                 contents: bytemuck::cast_slice(&layout.patterns()),
                 usage: BufferUsages::INDEX | BufferUsages::STORAGE,
-            })
-        });
+            })?
+        };
         let indirect = buffer(
             "terrain patch indirect commands",
             command_size,

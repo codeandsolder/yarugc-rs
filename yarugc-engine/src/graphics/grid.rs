@@ -150,12 +150,13 @@ impl GridRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let params = TrackedStorage::from_data(
+        let params = TrackedStorage::zeroed(
             device,
-            &wgpu::util::BufferInitDescriptor {
+            &wgpu::BufferDescriptor {
                 label: Some("reference grid parameters"),
-                contents: bytemuck::bytes_of(&Parameters::zeroed()),
+                size: size_of::<Parameters>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             },
         );
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {

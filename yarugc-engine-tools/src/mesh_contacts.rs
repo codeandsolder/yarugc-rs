@@ -236,7 +236,7 @@ fn check_traversals(
             contents: bytemuck::cast_slice(&poses),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         },
-    );
+    )?;
     let plain = catalog.queries(device, &matrices, &pairs, direct_settings(Midphase::Bvh))?;
     let voxels = catalog.queries(
         device,

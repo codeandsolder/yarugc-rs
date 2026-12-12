@@ -4,9 +4,8 @@
 //! GPU-positioned fixed-cell text runs sharing the retained readout atlas.
 
 use super::{GlyphMap, ReadoutError, ReadoutRenderer, TextViewport};
-use bytemuck::Zeroable;
 use std::{collections::HashMap, sync::Arc};
-use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
+use yarugc_upload::QueueUploadExt;
 
 use yarugc_imaging::PreparedOutlineGlyphs;
 
@@ -347,10 +346,11 @@ impl ReadoutRenderer {
                 buffer_entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
             ],
         });
-        let viewport = device.init_buffer(&wgpu::util::BufferInitDescriptor {
+        let viewport = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("text run viewport"),
-            contents: bytemuck::bytes_of(&Viewport::zeroed()),
+            size: size_of::<Viewport>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let pipeline = self.text_pipeline(format, &layout, "vs_run");
         let runs = Storage::new(device, "text run descriptors");

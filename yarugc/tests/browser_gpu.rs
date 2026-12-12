@@ -605,3 +605,108 @@ fn present_flat_window<'a>(
         Ok(())
     })
 }
+
+/// A real browser buffer initialization and device-loss contract.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+#[expect(
+    clippy::future_not_send,
+    reason = "WebGPU futures stay on the browser event loop"
+)]
+async fn mapped_uploads_across_browser_device_loss() -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsValue;
+    use yarugc::upload::{
+        self, DeviceUploadExt,
+        device_health::{DeviceHealth, UncapturedErrors},
+    };
+    let error = |cause: &dyn std::fmt::Display| JsValue::from_str(&cause.to_string());
+    let instance = wgpu::Instance::default();
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions::default())
+        .await
+        .map_err(|cause| error(&cause))?;
+    assert_eq!(
+        adapter.get_info().backend,
+        wgpu::Backend::BrowserWebGpu,
+        "actual browser GPU required"
+    );
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor::default())
+        .await
+        .map_err(|cause| error(&cause))?;
+    let (lost, notification) = futures_channel::oneshot::channel();
+    let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, move |failure| {
+        let _ = lost.send(failure.clone());
+    });
+    let descriptor = wgpu::util::BufferInitDescriptor {
+        label: Some("browser contiguous upload"),
+        contents: &[1, 2, 3, 4, 5],
+        usage: wgpu::BufferUsages::COPY_SRC,
+    };
+    assert!(
+        device
+            .init_buffer(&wgpu::util::BufferInitDescriptor {
+                usage: wgpu::BufferUsages::BLAS_INPUT,
+                ..descriptor
+            })
+            .is_err(),
+        "native-only buffer usage must be rejected before entering WebGPU"
+    );
+    let contiguous = device
+        .init_buffer(&descriptor)
+        .map_err(|cause| error(&cause))?;
+    let chunks = upload::init_from_chunks(
+        &device,
+        "browser chunked upload",
+        descriptor.usage,
+        [&descriptor.contents[..2], &descriptor.contents[2..]].into_iter(),
+    )
+    .map_err(|cause| error(&cause))?;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("browser upload readback"),
+        size: 16,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_buffer_to_buffer(&contiguous, 0, &output, 0, 8);
+    encoder.copy_buffer_to_buffer(&chunks, 0, &output, 8, 8);
+    let _ = upload::submit_commands(&queue, [encoder.finish()]).map_err(|cause| error(&cause))?;
+    let (tx, rx) = futures_channel::oneshot::channel();
+    output
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+    rx.await
+        .map_err(|cause| error(&cause))?
+        .map_err(|cause| error(&cause))?;
+    let bytes = output
+        .get_mapped_range(..)
+        .map_err(|cause| error(&cause))?
+        .to_vec();
+    output.unmap();
+    assert_eq!(
+        bytes,
+        [1, 2, 3, 4, 5, 0, 0, 0].repeat(2),
+        "both browser initialization modes preserve padding and order"
+    );
+
+    // WebGPU may still return valid-looking objects before reporting loss.
+    // These calls must be fallible rather than abort the WASM runtime.
+    device.destroy();
+    let _contiguous = device.init_buffer(&descriptor);
+    let _chunks = upload::init_from_chunks(
+        &device,
+        "lost browser chunked upload",
+        descriptor.usage,
+        [&descriptor.contents[..2], &descriptor.contents[2..]].into_iter(),
+    );
+    let first = notification.await.map_err(|cause| error(&cause))?;
+    assert_eq!(
+        health.check(),
+        Err(first),
+        "host rejects new work with original failure"
+    );
+    Ok(())
+}

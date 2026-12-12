@@ -66,7 +66,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             contents: bytemuck::cast_slice(&states),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         },
-    );
+    )?;
     let instances = (0..8_u32)
         .map(|i| BodyMeshInstance {
             metadata: [i, 0, 0, 0],
@@ -86,7 +86,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             contents: bytemuck::cast_slice(&instances),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let poses = BodyMeshPoses::new(device, &bodies, &instances)?;
     let links = [[0, 1], [2, 3], [4, 5], [6, 7]].map(|pair| MeshImpactLink {
         bodies: pair,

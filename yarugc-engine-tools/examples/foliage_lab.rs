@@ -268,7 +268,7 @@ fn gpu_buffer<T: bytemuck::Pod>(
     device: &wgpu::Device,
     label: &'static str,
     value: &[T],
-) -> wgpu::Buffer {
+) -> std::io::Result<wgpu::Buffer> {
     device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(value),
@@ -473,7 +473,14 @@ impl DrawCase {
         clippy::cast_precision_loss,
         reason = "fixed W=960 and H=600 are exactly representable as f32"
     )]
-    fn new(gpu: &Gpu, clumps: u32, count: u32, fade: f32, side: u32, camera: Camera) -> Self {
+    fn new(
+        gpu: &Gpu,
+        clumps: u32,
+        count: u32,
+        fade: f32,
+        side: u32,
+        camera: Camera,
+    ) -> AnyResult<Self> {
         let models = make_modules(clumps);
         let trees = make_trees(count, camera);
         let (eye_height, pitch) = match camera {
@@ -489,10 +496,10 @@ impl DrawCase {
             label: Some("foliage scene params"),
             contents: bytemuck::bytes_of(&uniform_data),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let trees_buf = gpu_buffer(&gpu.device, "forested instances", &trees);
-        let module_buf = gpu_buffer(&gpu.device, "compressed foliage modules", &models.0);
-        let expanded_buf = gpu_buffer(&gpu.device, "expanded foliage variants", &models.1);
+        })?;
+        let trees_buf = gpu_buffer(&gpu.device, "forested instances", &trees)?;
+        let module_buf = gpu_buffer(&gpu.device, "compressed foliage modules", &models.0)?;
+        let expanded_buf = gpu_buffer(&gpu.device, "expanded foliage variants", &models.1)?;
         let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("foliage scene binding"),
             layout: &gpu.layout,
@@ -515,7 +522,7 @@ impl DrawCase {
                 },
             ],
         });
-        Self {
+        Ok(Self {
             _uniform: uniform,
             _trees: trees_buf,
             _modules: module_buf,
@@ -525,7 +532,7 @@ impl DrawCase {
             trees_count: count,
             geometry_bytes: models.1.len() * size_of::<BakedVertex>(),
             module_bytes: models.0.len() * size_of::<Patch>(),
-        }
+        })
     }
 }
 fn draw(
@@ -774,8 +781,8 @@ fn capture_transitions(
     let mut transition = String::from("fade,green_pixels,coverage_ratio_to_near\n");
     let mut original_count = None;
     for fade in [0.0_f32, 0.20, 0.40, 0.60, 0.80, 1.0] {
-        let near = DrawCase::new(gpu, pair.0, trees, fade, 1, camera);
-        let far = DrawCase::new(gpu, pair.1, trees, fade, 2, camera);
+        let near = DrawCase::new(gpu, pair.0, trees, fade, 1, camera)?;
+        let far = DrawCase::new(gpu, pair.1, trees, fade, 2, camera)?;
         let path = output.join(format!("{label}-{fade:.2}.ppm"));
         let rgba = capture(gpu, &[(&near, 0), (&far, 0)], &path)?;
         let count = green_pixels(&rgba);
@@ -801,7 +808,7 @@ fn benchmark_aerial(gpu: &Gpu, output: &Path) -> AnyResult<()> {
         "mode,trees,clumps,triangles,geometry_bytes,patch_bytes,min_ms,p50_ms,p90_ms\n",
     );
     for clumps in [8, 24, 64] {
-        let case = DrawCase::new(gpu, clumps, TREES, 0.0, 0, Camera::Aerial);
+        let case = DrawCase::new(gpu, clumps, TREES, 0.0, 0, Camera::Aerial)?;
         for (mode, name) in MODES.iter().enumerate() {
             let ms = measure(gpu, &case, mode)?;
             let bytes = match mode {
@@ -868,7 +875,7 @@ fn population_summary(trees: &[Tree]) {
 fn benchmark_aerial_interleaved(gpu: &Gpu, output: &Path) -> AnyResult<()> {
     let mut csv = String::from("clumps,round,mode,min_ms,p50_ms,p90_ms\n");
     for clumps in [8_u32, 24, 64] {
-        let case = DrawCase::new(gpu, clumps, 4096, 0.0, 0, Camera::Aerial);
+        let case = DrawCase::new(gpu, clumps, 4096, 0.0, 0, Camera::Aerial)?;
         let mut times: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::new());
         for round in 0..7_usize {
             for order in 0..4 {
@@ -903,7 +910,7 @@ fn run_aerial(gpu: &Gpu, output: &Path) -> AnyResult<()> {
     let trees = make_trees(4096, Camera::Aerial);
     population_summary(&trees);
     benchmark_aerial(gpu, output)?;
-    let case = DrawCase::new(gpu, 24, 4096, 0.0, 0, Camera::Aerial);
+    let case = DrawCase::new(gpu, 24, 4096, 0.0, 0, Camera::Aerial)?;
     let mut images = Vec::new();
     for (mode, name) in MODES.iter().enumerate() {
         let path = output.join(format!("aerial-{name}.ppm"));
@@ -953,7 +960,7 @@ fn run() -> AnyResult<()> {
     );
     for trees in [1024, 4096] {
         for clumps in [8, 24, 64] {
-            let case = DrawCase::new(&gpu, clumps, trees, 0.0, 0, Camera::Ground);
+            let case = DrawCase::new(&gpu, clumps, trees, 0.0, 0, Camera::Ground)?;
             for (mode, name) in MODES.iter().enumerate() {
                 let sample = measure(&gpu, &case, mode)?;
                 let bytes = match mode {
@@ -980,7 +987,7 @@ fn run() -> AnyResult<()> {
         }
     }
     fs::write(output.join("timings.csv"), &report)?;
-    let case = DrawCase::new(&gpu, 24, 2048, 0.0, 0, Camera::Ground);
+    let case = DrawCase::new(&gpu, 24, 2048, 0.0, 0, Camera::Ground)?;
     let mut pictures = Vec::new();
     for (mode, name) in MODES.iter().enumerate() {
         let path = output.join(format!("{name}.ppm"));

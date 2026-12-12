@@ -30,7 +30,7 @@ pub(super) fn check(
             contents: bytemuck::cast_slice(&fixture.poses),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let settings = direct_settings(Midphase::VoxelBvh);
     let forward = catalog.queries(device, &matrices, original, settings)?;
     let reverse = catalog.queries(device, &matrices, &reversed, settings)?;

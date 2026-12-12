@@ -636,12 +636,12 @@ impl InspectionRenderer {
             label: Some("inspection vertices"),
             contents: bytemuck::cast_slice(stream),
             usage: wgpu::BufferUsages::VERTEX,
-        });
+        })?;
         let triangle_groups = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("inspection triangle groups"),
             contents: bytemuck::cast_slice(ids),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let uniform_buffer = |label| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -657,7 +657,7 @@ impl InspectionRenderer {
             label: Some("inspection group selection"),
             contents: bytemuck::cast_slice(&groups.flags),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        })?;
         let make_bind = |uniform: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("inspection draw bind"),
