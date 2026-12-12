@@ -27,6 +27,7 @@ pub(super) struct State {
     pub(super) controls: InspectionControls,
     pub(super) viewport: Option<InspectionViewport>,
     pub(super) failure: Option<String>,
+    // Physical capture leases only; logical contact lifetime belongs to BrowserInput.
     contacts: HashSet<i32>,
     draw_failed: bool,
     last_projection: Option<f64>,
@@ -380,10 +381,9 @@ impl Runtime {
                 "pointerdown" => {
                     state.contacts.insert(id);
                 }
-                "pointerup" | "pointercancel" => {
+                "pointerup" | "pointercancel" | "lostpointercapture" => {
                     state.contacts.remove(&id);
                 }
-                "lostpointercapture" if !state.contacts.remove(&id) => return,
                 _ => {}
             }
             let before = state.controls.dragging();

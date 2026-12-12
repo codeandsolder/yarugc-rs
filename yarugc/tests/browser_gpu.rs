@@ -44,6 +44,7 @@ async fn shared_browser_gpu_contract() -> Result<(), wasm_bindgen::JsValue> {
         body.append_child(&input)?;
         exercise_dom_input(&input, &dom_events()?)?;
         exercise_shared_tap_series(&input)?;
+        exercise_capture_lifecycle(&input)?;
         input.remove();
     }
     let canvas = document
@@ -235,6 +236,91 @@ fn exercise_shared_tap_series(
         };
         assert_eq!(actual, expected, "{kind} contact {id}");
     }
+    Ok(())
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "web-input"))]
+fn exercise_capture_lifecycle(
+    canvas: &web_sys::HtmlCanvasElement,
+) -> Result<(), wasm_bindgen::JsValue> {
+    use web_sys::{PointerEvent as DomPointerEvent, PointerEventInit};
+    use yarugc::ui::core::PointerEvent;
+    use yarugc::web_input::BrowserInput;
+
+    let raw = |kind: &str, id: i32, device: &str, button: i16, buttons: u16| {
+        let init = PointerEventInit::new();
+        init.set_client_x(30);
+        init.set_client_y(41);
+        init.set_pointer_id(id);
+        init.set_pointer_type(device);
+        init.set_is_primary(true);
+        init.set_button(button);
+        init.set_buttons(buttons);
+        DomPointerEvent::new_with_event_init_dict(kind, &init)
+    };
+    let mut input = BrowserInput::default();
+    let mut send = |kind, id, device, button, buttons| {
+        Ok::<_, wasm_bindgen::JsValue>(
+            input.pointer(canvas, &raw(kind, id, device, button, buttons)?),
+        )
+    };
+    let Some(PointerEvent::Down(first)) = send("pointerdown", 31, "touch", 0, 1)? else {
+        return Err("first touch down".into());
+    };
+    assert!(matches!(
+        send("pointerup", 31, "touch", 0, 0)?,
+        Some(PointerEvent::Up(_))
+    ));
+    assert!(
+        send("lostpointercapture", 31, "touch", -1, 0)?.is_none(),
+        "implicit release must not erase completed tap"
+    );
+    assert!(
+        send("pointercancel", 31, "touch", -1, 0)?.is_none(),
+        "duplicate cancellation ignored"
+    );
+    assert!(
+        send("pointerup", 31, "touch", 0, 0)?.is_none(),
+        "duplicate release ignored"
+    );
+    let Some(PointerEvent::Down(second)) = send("pointerdown", 32, "touch", 0, 1)? else {
+        return Err("second touch down".into());
+    };
+    assert_eq!(
+        second.state.count, 2,
+        "tap series survives normal capture loss"
+    );
+    assert_ne!(second.pointer, first.pointer);
+    let Some(PointerEvent::Cancel(cancel)) = send("lostpointercapture", 32, "", -1, 0)? else {
+        return Err("active capture lost".into());
+    };
+    assert_eq!(
+        cancel, second.pointer,
+        "cancel retains original device identity even without pointer type"
+    );
+    assert!(
+        send("pointermove", 32, "touch", 0, 1)?.is_none(),
+        "orphan chord cannot start a new gesture"
+    );
+    assert!(send("pointerup", 32, "touch", 0, 0)?.is_none());
+    let Some(PointerEvent::Down(third)) = send("pointerdown", 33, "touch", 0, 1)? else {
+        return Err("fresh touch down".into());
+    };
+    assert_eq!(
+        third.state.count, 1,
+        "actual cancellation breaks tap series"
+    );
+    input.reset();
+    assert!(
+        input
+            .pointer(canvas, &raw("pointerup", 33, "touch", 0, 0)?)
+            .is_none()
+    );
+    assert!(
+        input
+            .pointer(canvas, &raw("lostpointercapture", 33, "touch", -1, 0)?)
+            .is_none()
+    );
     Ok(())
 }
 

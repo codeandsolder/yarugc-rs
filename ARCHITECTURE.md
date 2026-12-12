@@ -112,7 +112,10 @@ samples do not. A common core `DragTracker` owns chronological sample
 acceptance, sticky thresholds and incremental displacement for inspection,
 profiler and retained canvas. Consumers choose coordinate units and apply
 their own effects; only actual pointer samples are dispatched into retained
-state. Platform hosts retain focus, capture and event-loop ownership.
+state. BrowserInput owns logical DOM contact retirement, so implicit capture loss
+after release preserves completed tap history and late releases/chords do not
+resurrect cancelled contacts. Platform hosts retain physical capture, focus
+and event-loop ownership.
 
 ## Browser qualification
 
