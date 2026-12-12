@@ -71,9 +71,15 @@ pub(crate) fn initialize_chunks_at<'a>(
             && !(Usage::MAP_READ | Usage::COPY_DST).contains(usage))
             || (usage.contains(Usage::MAP_WRITE)
                 && !(Usage::MAP_WRITE | Usage::COPY_SRC).contains(usage)));
+    let unsupported_acceleration = usage.intersects(Usage::BLAS_INPUT | Usage::TLAS_INPUT)
+        && !device.features().intersects(
+            wgpu::Features::EXPERIMENTAL_RAY_QUERY
+                | wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+        );
     if usage.is_empty()
         || !Usage::all().contains(usage)
         || restricted_mapping
+        || unsupported_acceleration
         || size > device.limits().max_buffer_size
     {
         return Err(invalid("invalid GPU buffer usage or size"));

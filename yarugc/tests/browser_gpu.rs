@@ -643,6 +643,15 @@ async fn mapped_uploads_across_browser_device_loss() -> Result<(), wasm_bindgen:
         contents: &[1, 2, 3, 4, 5],
         usage: wgpu::BufferUsages::COPY_SRC,
     };
+    assert!(
+        device
+            .init_buffer(&wgpu::util::BufferInitDescriptor {
+                usage: wgpu::BufferUsages::BLAS_INPUT,
+                ..descriptor
+            })
+            .is_err(),
+        "native-only buffer usage must be rejected before entering WebGPU"
+    );
     let contiguous = device
         .init_buffer(&descriptor)
         .map_err(|cause| error(&cause))?;

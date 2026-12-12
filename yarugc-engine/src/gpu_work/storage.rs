@@ -218,7 +218,8 @@ impl Recording {
     /// existing contents. The copy must satisfy WebGPU alignment.
     ///
     /// # Errors
-    /// Rejects invalid ranges, missing `COPY_DST` usage and conflicting accesses.
+    /// Rejects invalid ranges, missing `COPY_DST` usage, conflicting accesses,
+    /// or unavailable mapped staging storage.
     #[track_caller]
     pub fn upload_storage(
         &mut self,

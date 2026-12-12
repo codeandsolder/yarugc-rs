@@ -4,7 +4,6 @@
 //! GPU-positioned fixed-cell text runs sharing the retained readout atlas.
 
 use super::{GlyphMap, ReadoutError, ReadoutRenderer, TextViewport};
-use bytemuck::Zeroable;
 use std::{collections::HashMap, sync::Arc};
 use yarugc_upload::QueueUploadExt;
 
