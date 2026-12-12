@@ -111,11 +111,11 @@ impl Lifecycle {
         // A minimized extent must be suppressed without configuring WGPU.
         swapchain.resize([0, extent[1]]);
         assert!(
-            matches!(swapchain.acquire(), Acquisition::Hidden),
+            matches!(swapchain.acquire(), Ok(Acquisition::Hidden)),
             "zero-size native swapchain must not acquire a frame"
         );
         swapchain.resize(extent);
-        let Acquisition::Ready(frame) = swapchain.acquire() else {
+        let Ok(Acquisition::Ready(frame)) = swapchain.acquire() else {
             unreachable!("restored visible X11 swapchain must acquire a frame");
         };
         assert_eq!(
@@ -126,7 +126,7 @@ impl Lifecycle {
         // Discard the frame before explicitly reconfiguring the same surface.
         drop(frame);
         swapchain.request_reconfigure();
-        let Acquisition::Ready(frame) = swapchain.acquire() else {
+        let Ok(Acquisition::Ready(frame)) = swapchain.acquire() else {
             unreachable!("native swapchain must acquire after a discarded frame");
         };
         let view = frame.view();
@@ -153,7 +153,10 @@ impl Lifecycle {
             "native swapchain submission must succeed"
         );
         window.pre_present_notify();
-        frame.present(&handle.queue);
+        assert!(
+            frame.present(&handle.queue).is_ok(),
+            "native swapchain presents on a live device"
+        );
         assert!(
             handle
                 .device
@@ -212,6 +215,14 @@ impl Lifecycle {
             ),
             "the failed native incarnation retains the typed destruction reason"
         );
+        let failure = self.state.render_cx.devices[&old].health.failure();
+        for surface in self.state.surfaces.values_mut() {
+            assert_eq!(
+                surface.swapchain.acquire().err().as_ref(),
+                failure,
+                "every surface must reject acquisition on the failed incarnation"
+            );
+        }
         self.state.handle_user_event(
             event_loop,
             NativeUserEvent::GpuDeviceLost(old),

@@ -68,6 +68,11 @@ surfaces defer recovery without spending the attempt. Native Winit, profiler
 and WebGPU inspection hosts consume the same recovery allowance; Winit retains
 it across whole-swapchain destruction. Platform hosts create the actual surface,
 select capabilities, schedule frames and own device-incarnation recovery.
+Every swapchain and acquired frame retains the device's existing health
+observer. Configuration, acquisition and presentation return the original
+typed terminal failure instead of continuing on a known failed incarnation.
+A successful presentation renews the recovery allowance only if the device
+has no observed terminal failure.
 
 ## GPU resource ownership
 

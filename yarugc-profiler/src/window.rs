@@ -164,7 +164,7 @@ impl ProfilerWindow {
         let cadence = FrameCadence::new(display_interval(&target.window));
         Ok(Self {
             window: target.window,
-            swapchain: Swapchain::new(target.surface, target.config, gpu.device),
+            swapchain: Swapchain::new(target.surface, target.config, gpu.device, health),
             instance: target.instance,
             adapter: target.adapter,
             device: gpu.device.clone(),
@@ -479,10 +479,7 @@ impl ProfilerWindow {
         self.swapchain.recover_lost(&self.adapter, || {
             Ok(self.instance.create_surface(Arc::clone(&self.window))?)
         })?;
-        self.health.check()?;
-        let acquisition = self.swapchain.acquire();
-        self.health.check()?;
-        let frame = match acquisition {
+        let frame = match self.swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             Acquisition::Timeout | Acquisition::Hidden | Acquisition::Outdated { .. } => {
                 self.cadence.defer(Instant::now());
@@ -536,8 +533,7 @@ impl ProfilerWindow {
         self.panel.after_submit()?;
         self.health.check()?;
         self.window.pre_present_notify();
-        frame.present(&self.queue);
-        self.health.check()?;
+        frame.present(&self.queue)?;
         self.displayed = Some(snapshot);
         self.cadence.presented(now, mode);
         Ok(true)

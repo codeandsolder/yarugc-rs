@@ -1186,13 +1186,10 @@ impl NativeAppState {
             return Err(FrameOutcome::SurfaceLost);
         }
         if swapchain.needs_reconfigure() {
-            RenderContext::configure_swapchain(handle, swapchain, requested_mode);
+            RenderContext::configure_swapchain(handle, swapchain, requested_mode)
+                .map_err(|_| FrameOutcome::SurfaceLost)?;
         }
-        let acquisition = swapchain.acquire();
-        if handle.is_lost() {
-            return Err(FrameOutcome::SurfaceLost);
-        }
-        match acquisition {
+        match swapchain.acquire().map_err(|_| FrameOutcome::SurfaceLost)? {
             Acquisition::Ready(frame) => Ok(frame),
             Acquisition::Outdated { retry } => {
                 let size = window_size(&window.handle);
@@ -1237,7 +1234,9 @@ impl NativeAppState {
         check()?;
         let _ = submitted?;
         window.pre_present_notify();
-        surface_texture.present(&handle.queue);
+        surface_texture
+            .present(&handle.queue)
+            .map_err(std::io::Error::other)?;
         let _render_poll_span =
             tracing::info_span!("Waiting for GPU to finish rendering").entered();
         let polled = handle.device.poll(wgpu::PollType::wait_indefinitely());
