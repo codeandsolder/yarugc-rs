@@ -22,7 +22,7 @@ use yarugc_ui_core::{
     },
 };
 use yarugc_widgets::{
-    properties::{Gap, types::CrossAxisAlignment},
+    properties::{Gap, LineBreaking, types::CrossAxisAlignment},
     widgets::{Button, Flex, InvalidSliderState, Label, Portal, Slider, SliderMoved, SliderState},
 };
 
@@ -172,17 +172,21 @@ pub struct ActionPanel<A> {
     router: InputRouter,
 }
 
+fn wrapped_label(text: String) -> NewWidget<Label> {
+    NewWidget::new(Label::new(text)).with_props(LineBreaking::WordWrap)
+}
+
 fn build_rows<A>(lines: Vec<PanelLine<A>>, commands: &mut HashMap<WidgetId, Command<A>>) -> Flex {
     let mut content = Flex::column().cross_axis_alignment(CrossAxisAlignment::Stretch);
     for line in lines {
         match line {
             PanelLine::Text(text) => {
-                content = content.with_fixed(NewWidget::new(Label::new(text)));
+                content = content.with_fixed(wrapped_label(text));
             }
             PanelLine::Buttons(buttons) => {
                 let mut row = Flex::row();
                 for (title, action) in buttons {
-                    let button = NewWidget::new(Button::with_text(title));
+                    let button = NewWidget::new(Button::new(wrapped_label(title)));
                     commands.insert(button.id(), Command::Button(action));
                     row = row.with(button, 1.0);
                 }
@@ -483,12 +487,17 @@ impl<A: Clone> ActionPanel<A> {
 }
 
 #[cfg(test)]
+#[path = "../../yarugc_ui_testing/resources/fonts/context.rs"]
+mod font_fixture;
+
+#[cfg(test)]
 mod tests {
+    use super::font_fixture::test_font_context;
     use super::*;
 
     #[test]
     fn header_remains_visible_and_fixed_when_body_scrolls() -> Result<()> {
-        let fonts = FontContext::new();
+        let fonts = test_font_context();
         let model = PanelContent {
             header: vec![PanelLine::Buttons(vec![("Header".into(), 0)])],
             body: (1..=30)
@@ -525,6 +534,49 @@ mod tests {
     }
 
     #[test]
+    fn long_text_and_button_labels_wrap_inside_narrow_panel() -> Result<()> {
+        let marker_position = |paragraph: String, title: String| -> Result<f64> {
+            let model = PanelContent {
+                header: Vec::new(),
+                body: vec![
+                    PanelLine::Text(paragraph),
+                    PanelLine::Buttons(vec![(title, 0), ("Other".into(), 1)]),
+                    PanelLine::Buttons(vec![("Marker".into(), 2)]),
+                ],
+            };
+            let (mut window, commands, _) = build(
+                model,
+                [260, 400],
+                1.0,
+                &test_font_context(),
+                Rc::new(RefCell::new(PendingActions::default())),
+            );
+            let marker = commands
+                .iter()
+                .find_map(|(id, command)| matches!(command, Command::Button(2)).then_some(*id))
+                .ok_or("missing marker")?;
+            let _ = window.root().redraw_visual();
+            let geometry = window.slot(marker).ok_or("marker is not visible")?;
+            Ok((geometry.placement().transform() * Point::new(0.5, 0.5)).y)
+        };
+        let short = marker_position("One line".into(), "Short".into())?;
+        let paragraph = marker_position(
+            "A long description of a configurable part with several words that need multiple lines at a narrow viewport width.".into(),
+            "Short".into(),
+        )?;
+        let button = marker_position("One line".into(), "A particularly long part name".into())?;
+        assert!(
+            paragraph > short + 20.0,
+            "wrapped text: {paragraph}, baseline: {short}"
+        );
+        assert!(
+            button > short + 5.0,
+            "wrapped button: {button}, baseline: {short}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn slider_drag_commits_once_and_cancel_restores_value() -> Result<()> {
         let actions = Rc::new(RefCell::new(PendingActions::default()));
         let model = PanelContent {
@@ -537,8 +589,13 @@ mod tests {
                 |value| value,
             )?)],
         };
-        let (mut window, mut commands, _) =
-            build(model, [360, 240], 1.0, &FontContext::new(), actions.clone());
+        let (mut window, mut commands, _) = build(
+            model,
+            [360, 240],
+            1.0,
+            &test_font_context(),
+            actions.clone(),
+        );
         let id = *commands.keys().next().ok_or("slider")?;
         let _ = window.root().redraw_visual();
         let geometry = window.slot(id).ok_or("slider not visible")?;

@@ -11,8 +11,6 @@ use yarugc_engine::graphics::{GraphicsCapabilities, Reconstruction};
 use yarugc_ui_core::app::{RenderDiagnostics, RenderRootOptions, WindowSizePolicy};
 use yarugc_ui_core::core::{Widget, WidgetId, WidgetRef};
 use yarugc_ui_core::dpi::PhysicalSize;
-use yarugc_ui_core::parley::fontique::{FallbackKey, Script};
-use yarugc_ui_core::peniko::Blob;
 use yarugc_widgets::accesskit::{Action, ActionRequest, TreeId};
 use yarugc_widgets::widgets::{Button, Label, RadioButton};
 
@@ -74,19 +72,9 @@ fn editor() -> SettingsEditor {
     SettingsEditor::new(defaults.clone(), defaults, capabilities)
 }
 
-fn fonts() -> yarugc_ui_core::parley::FontContext {
-    let mut font_context = yarugc_ui_core::app::empty_font_context();
-    let font: &[u8] =
-        include_bytes!("../../yarugc_ui_testing/resources/fonts/roboto/Roboto-Regular.ttf");
-    let families = font_context
-        .collection
-        .register_fonts(Blob::new(Arc::new(font)), None);
-    font_context.collection.append_fallbacks(
-        FallbackKey::new(Script::from_bytes(*b"Latn"), None),
-        families.iter().map(|(family, _)| *family),
-    );
-    font_context
-}
+#[path = "../../yarugc_ui_testing/resources/fonts/context.rs"]
+mod font_fixture;
+use font_fixture::test_font_context as fonts;
 
 #[test]
 fn widget_actions_stage_and_apply_settings() -> Result<(), String> {
