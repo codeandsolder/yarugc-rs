@@ -4,6 +4,7 @@
 //! Direct initialization from borrowed producer allocations.
 
 use std::io;
+use wgpu::BufferUsages as Usage;
 
 const COPY_ALIGNMENT: usize = 4;
 const _: () = assert!(
@@ -56,14 +57,13 @@ pub(crate) fn initialize_chunks_at<'a>(
     label: Option<&str>,
     usage: wgpu::BufferUsages,
     logical: usize,
-    chunks: impl Iterator<Item = &'a [u8]>,
+    mut chunks: impl Iterator<Item = &'a [u8]>,
     source: crate::UploadSource,
 ) -> io::Result<wgpu::Buffer> {
     let padded = logical
         .checked_next_multiple_of(COPY_ALIGNMENT)
         .ok_or_else(|| invalid("GPU upload alignment overflow"))?;
     let size = u64::try_from(padded).map_err(io::Error::other)?;
-    use wgpu::BufferUsages as Usage;
     let restricted_mapping = !device
         .features()
         .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
@@ -85,7 +85,7 @@ pub(crate) fn initialize_chunks_at<'a>(
         mapped_at_creation: logical != 0,
     });
     if logical == 0 {
-        if chunks.into_iter().any(|chunk| !chunk.is_empty()) {
+        if chunks.any(|chunk| !chunk.is_empty()) {
             return Err(invalid(
                 "GPU upload changed extent between sizing and initialization",
             ));
