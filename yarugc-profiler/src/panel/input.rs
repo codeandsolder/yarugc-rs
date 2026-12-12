@@ -6,8 +6,8 @@
 use anyhow::Result;
 use num_traits::ToPrimitive;
 use yarugc::ui::core::{
-    KeyboardEvent, PointerButton, PointerButtonEvent, PointerEvent, PointerInfo, PointerState,
-    PointerType, ScrollDelta,
+    KeyboardEvent, PointerButton, PointerEvent, PointerInfo, PointerState, PointerType,
+    ScrollDelta,
     keyboard::{Key, KeyState, NamedKey},
     same_pointer,
 };
@@ -44,11 +44,6 @@ impl Drag {
     }
 }
 
-fn primary(edge: &PointerButtonEvent) -> bool {
-    edge.button == Some(PointerButton::Primary)
-        || (edge.pointer.pointer_type == PointerType::Touch && edge.button.is_none())
-}
-
 fn pixel(state: &PointerState, extent: [u32; 2]) -> Option<[u32; 2]> {
     viewport_pixel([state.position.x, state.position.y], extent)
 }
@@ -79,7 +74,9 @@ impl ProfilerPanel {
     /// Only the initiating contact can move or release an active drag.
     pub fn pointer_event(&mut self, event: &PointerEvent) {
         match event {
-            PointerEvent::Down(edge) if primary(edge) && self.drag.is_none() => {
+            PointerEvent::Down(edge)
+                if edge.button == Some(PointerButton::Primary) && self.drag.is_none() =>
+            {
                 let point = pixel(&edge.state, self.view.extent);
                 self.hover(point);
                 self.drag = point.map(|point| Drag::new(edge.pointer, point, edge.state.time));
@@ -94,11 +91,11 @@ impl ProfilerPanel {
                 );
             }
             PointerEvent::Up(edge)
-                if primary(edge)
-                    && self
-                        .drag
-                        .as_ref()
-                        .is_some_and(|drag| same_pointer(drag.pointer, edge.pointer)) =>
+                if edge.button == Some(PointerButton::Primary)
+                    && self.drag.as_ref().is_some_and(|drag| {
+                        same_pointer(drag.pointer, edge.pointer)
+                            && edge.state.time >= drag.started_at
+                    }) =>
             {
                 self.move_pointer(core::iter::once(&edge.state), &edge.state);
                 if let Some(drag) = self.drag.take()

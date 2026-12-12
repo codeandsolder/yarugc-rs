@@ -19,7 +19,7 @@ use yarugc_engine::{
 };
 use yarugc_ui_core::{
     core::{
-        PointerButton, PointerEvent, PointerGesture, PointerInfo, PointerState,
+        PointerButton, PointerEvent, PointerGesture, PointerInfo, PointerState, PointerUpdate,
         keyboard::Modifiers, same_pointer,
     },
     dpi::PhysicalPosition,
@@ -74,8 +74,9 @@ fn normalized_yaw(yaw: f64) -> Option<f32> {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     pointer: PointerInfo,
-    button: Option<PointerButton>,
+    button: PointerButton,
     start: [f64; 2],
+    started_at: u64,
     last: [f64; 2],
     scale: f64,
     extent: [f64; 2],
@@ -85,6 +86,9 @@ struct Drag {
 
 impl Drag {
     fn advance(&mut self, camera: &mut Camera, state: &PointerState) -> NavigationEffect {
+        if state.time < self.started_at {
+            return NavigationEffect::None;
+        }
         let Some(point) = position(state) else {
             return NavigationEffect::None;
         };
@@ -283,12 +287,11 @@ impl InspectionNavigation {
         event: &yarugc_ui_core::core::PointerButtonEvent,
         viewport: Option<Viewport>,
     ) {
-        if self.drag.is_some()
-            || !matches!(
-                event.button,
-                None | Some(PointerButton::Primary | PointerButton::Secondary)
-            )
-        {
+        let Some(button @ (PointerButton::Primary | PointerButton::Secondary)) = event.button
+        else {
+            return;
+        };
+        if self.drag.is_some() {
             return;
         }
         let Some(viewport) = viewport else {
@@ -307,12 +310,13 @@ impl InspectionNavigation {
         }
         self.drag = Some(Drag {
             pointer: event.pointer,
-            button: event.button,
+            button,
             start: point,
+            started_at: event.state.time,
             last: point,
             scale,
             extent: [width, height],
-            pan: event.button == Some(PointerButton::Secondary)
+            pan: button == PointerButton::Secondary
                 || event.state.modifiers.contains(Modifiers::SHIFT),
             moved: false,
         });
@@ -320,7 +324,9 @@ impl InspectionNavigation {
 
     fn release(&mut self, event: &yarugc_ui_core::core::PointerButtonEvent) -> NavigationEffect {
         let Some(mut drag) = self.drag.filter(|drag| {
-            same_pointer(drag.pointer, event.pointer) && drag.button == event.button
+            same_pointer(drag.pointer, event.pointer)
+                && Some(drag.button) == event.button
+                && event.state.time >= drag.started_at
         }) else {
             return NavigationEffect::None;
         };
@@ -331,6 +337,31 @@ impl InspectionNavigation {
         } else {
             position(&event.state).map_or(NavigationEffect::None, NavigationEffect::Pick)
         }
+    }
+
+    fn motion(&mut self, update: &PointerUpdate) -> NavigationEffect {
+        let Some(drag) = self
+            .drag
+            .as_mut()
+            .filter(|drag| same_pointer(drag.pointer, update.pointer))
+        else {
+            return NavigationEffect::None;
+        };
+        // Coalescing must be transparent to navigation: each actual sample
+        // participates in drag recognition and orbit/pan, including excursions
+        // that return before the event's current sample. Predicted samples
+        // never change retained camera state or turn a click into a drag.
+        let mut effect = NavigationEffect::None;
+        for state in update
+            .coalesced
+            .iter()
+            .chain(core::iter::once(&update.current))
+        {
+            if drag.advance(&mut self.camera, state) == NavigationEffect::Redraw {
+                effect = NavigationEffect::Redraw;
+            }
+        }
+        effect
     }
 
     fn scroll(
@@ -373,13 +404,7 @@ impl InspectionNavigation {
                 NavigationEffect::None
             }
             PointerEvent::Up(release) => self.release(release),
-            PointerEvent::Move(update) => self
-                .drag
-                .as_mut()
-                .filter(|drag| same_pointer(drag.pointer, update.pointer))
-                .map_or(NavigationEffect::None, |drag| {
-                    drag.advance(&mut self.camera, &update.current)
-                }),
+            PointerEvent::Move(update) => self.motion(update),
             PointerEvent::Cancel(pointer) => {
                 if pointer.pointer_id.is_none()
                     || self
