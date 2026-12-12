@@ -103,6 +103,8 @@ Native Winit and DOM adapters translate platform event data into the same
 single tap-series recognizer. Button and pointing-device identities, contact
 overlap, actual coalesced motion, logical-pixel distance, timestamps and
 cancellation determine counts independently of platform click hints.
+Unidentified pointer edges are ignored before retained focus, capture and
+widget dispatch; keyboard/accessibility activation remains a separate action.
 Native touch contacts and browser touch contacts both carry primary button
 edges and held masks; native pressure is normalized in the shared event
 family. The retained profiler panel consumes the same typed input events,

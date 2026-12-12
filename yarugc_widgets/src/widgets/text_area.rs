@@ -869,7 +869,7 @@ impl<const EDITABLE: bool> Widget for TextArea<EDITABLE> {
 
         match event {
             PointerEvent::Down(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) => {

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::assert_matches;
 
+use crate::core::PointerButton;
 use crate::core::{ChildrenIds, Widget};
 use crate::kurbo::Point;
 use crate::layout::{AsUnit, LayoutSize, Length};
@@ -126,7 +127,9 @@ fn action_propagation() {
 
     let mut harness = TestHarness::create(test_property_set(), parent3);
 
-    harness.mouse_click_on(button_id, None).unwrap();
+    harness
+        .mouse_click_on(button_id, Some(PointerButton::Primary))
+        .unwrap();
 
     // Only the translated action should reach the app driver
     assert_matches!(

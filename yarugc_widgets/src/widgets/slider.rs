@@ -400,7 +400,7 @@ impl Widget for Slider {
     ) {
         match event {
             PointerEvent::Down(PointerButtonEvent {
-                button: Some(PointerButton::Primary) | None,
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) => {
@@ -427,7 +427,7 @@ impl Widget for Slider {
                 self.drag_to(ctx, geometry, position.x);
             }
             PointerEvent::Up(PointerButtonEvent {
-                button: Some(PointerButton::Primary) | None,
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) if ctx.is_pointer_capture_target() => {
@@ -919,7 +919,7 @@ mod tests {
 
         // 2. Press the mouse button.
         // This should not emit an action because the value does not change.
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         assert!(harness.pop_action::<SliderMoved>().unwrap().is_none());
 
         // 3. Move to the new position (75%).
@@ -932,7 +932,7 @@ mod tests {
         assert_render_snapshot!(harness, "slider_drag_to_75");
 
         // Release the mouse
-        harness.mouse_button_release(None);
+        harness.mouse_button_release(Some(PointerButton::Primary));
         assert_render_snapshot!(harness, "slider_drag_released_at_75");
     }
 

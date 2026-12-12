@@ -8,7 +8,7 @@ use crate::core::keyboard::{Key, KeyState, NamedKey};
 use crate::core::{
     AccessEvent, EventCtx, Handled, Ime, PointerButtonEvent, PointerEvent, PointerGestureEvent,
     PointerInfo, PointerScrollEvent, PointerType, PointerUpdate, PropertiesMut, TextEvent, Widget,
-    WidgetId, WidgetState, pointer_event_state, same_pointer,
+    WidgetId, WidgetState, is_unidentified_button_edge, pointer_event_state, same_pointer,
 };
 use crate::dpi::LogicalPosition;
 use crate::passes::update::{find_next_focusable, run_update_pointer_pass};
@@ -241,6 +241,9 @@ pub(crate) fn run_on_pointer_event_pass(
         pointer_event_short_name(event)
     );
 
+    if is_unidentified_button_edge(event) {
+        return Handled::No;
+    }
     if let Some(capture) = root.global_state.pointer_capture
         && !capture.press.accepts_event(event)
     {

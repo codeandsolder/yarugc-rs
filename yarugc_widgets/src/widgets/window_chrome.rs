@@ -862,7 +862,7 @@ impl Widget for WindowChrome {
                 let root_pos = ctx.local_to_window(pos);
                 let size = ctx.content_box().size();
                 let action = match event.button {
-                    None | Some(PointerButton::Primary) => {
+                    Some(PointerButton::Primary) => {
                         if let Some(direction) = self.resize_direction(size, pos) {
                             ChromeAction::BeginResize(direction, root_pos)
                         } else if self.title_region(size, pos) {

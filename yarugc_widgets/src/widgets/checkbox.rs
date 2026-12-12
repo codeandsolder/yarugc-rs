@@ -247,6 +247,7 @@ impl Widget for Checkbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::PointerButton;
     use crate::core::{PropertySet, StyleProperty, TextEvent, keyboard::Key};
     use crate::layout::AsUnit;
     use crate::properties::{ContentColor, Padding};
@@ -265,7 +266,9 @@ mod tests {
 
         assert!(harness.pop_action_erased().is_none());
 
-        harness.mouse_click_on(checkbox_id, None).unwrap();
+        harness
+            .mouse_click_on(checkbox_id, Some(PointerButton::Primary))
+            .unwrap();
         assert_eq!(
             harness.pop_action::<CheckboxToggled>().unwrap(),
             Some((CheckboxToggled(true), checkbox_id))

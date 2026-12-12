@@ -267,6 +267,7 @@ fn rectangle_length(axis: Axis, len_req: LenReq) -> Length {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::PointerButton;
     use insta::assert_debug_snapshot;
     use yarugc_widgets::layout::AsUnit;
     use yarugc_widgets::properties::Dimensions;
@@ -374,7 +375,9 @@ mod tests {
         let mut harness = TestHarness::create(default_property_set(), widget);
         let rect_id = harness.root_id();
 
-        harness.mouse_click_on(rect_id, None).unwrap();
+        harness
+            .mouse_click_on(rect_id, Some(PointerButton::Primary))
+            .unwrap();
         assert!(matches!(
             harness.pop_action::<ColorRectanglePress>().unwrap(),
             Some((ColorRectanglePress, _))

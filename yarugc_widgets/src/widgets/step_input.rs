@@ -1460,9 +1460,7 @@ impl<T: Steppable> Widget for StepInput<T> {
         event: &PointerEvent,
     ) {
         match event {
-            PointerEvent::Down(pbe)
-                if pbe.button.is_none_or(|btn| btn == PointerButton::Primary) =>
-            {
+            PointerEvent::Down(pbe) if pbe.button == Some(PointerButton::Primary) => {
                 // TODO: Once we get editable input support,
                 //       stop starting the slide from the edit area.
 
@@ -1492,7 +1490,7 @@ impl<T: Steppable> Widget for StepInput<T> {
             // We only care about primary button and touch
             PointerEvent::Up(pbe)
                 if ctx.is_pointer_capture_target()
-                    && pbe.button.is_none_or(|btn| btn == PointerButton::Primary) =>
+                    && pbe.button == Some(PointerButton::Primary) =>
             {
                 ctx.set_handled();
                 if !pbe.state.logical_point().is_finite()
@@ -2457,7 +2455,7 @@ mod tests {
         harness.mouse_move((100., 20.));
         harness.process_pointer_event(&PointerEvent::Down(PointerButtonEvent {
             pointer: PRIMARY_MOUSE,
-            button: None,
+            button: Some(PointerButton::Primary),
             state: state(100.),
         }));
         harness.process_pointer_event(&PointerEvent::Move(PointerUpdate {
@@ -2472,7 +2470,7 @@ mod tests {
         );
         harness.process_pointer_event(&PointerEvent::Up(PointerButtonEvent {
             pointer: PRIMARY_MOUSE,
-            button: None,
+            button: Some(PointerButton::Primary),
             state: state(106.),
         }));
         assert_eq!(

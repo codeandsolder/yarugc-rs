@@ -264,7 +264,7 @@ impl Widget for ScrollBar {
     ) {
         match event {
             PointerEvent::Down(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) => {
@@ -638,7 +638,9 @@ mod tests {
             harness.pop_action_erased().is_none(),
             "initial scrollbar state must not emit movement"
         );
-        harness.mouse_click_on(scrollbar_id, None).unwrap();
+        harness
+            .mouse_click_on(scrollbar_id, Some(PointerButton::Primary))
+            .unwrap();
         let (action, source) = harness.pop_action::<ScrollBarMoved>().unwrap().unwrap();
         assert_eq!(
             source, scrollbar_id,
@@ -660,7 +662,7 @@ mod tests {
             "scrollbar_default",
             "scrollbar_middle",
         );
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         harness.mouse_move(Point::new(30.0, 150.0));
 
         assert_render_snapshot!(harness, "scrollbar_down");

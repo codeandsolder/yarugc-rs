@@ -900,6 +900,7 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::PointerButton;
     use crate::core::WidgetTag;
     use crate::core::keyboard::{Key, NamedKey};
     use crate::layout::AsUnit;
@@ -1237,8 +1238,8 @@ mod tests {
             bar.ctx().content_box().height() - 1.0,
         ));
         harness.mouse_move(end);
-        harness.mouse_button_press(None);
-        harness.mouse_button_release(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_button_release(Some(PointerButton::Primary));
         assert!(harness.pop_action_erased().is_none());
         assert!((harness.root_widget().unwrap().get_viewport_pos().y - 400.0).abs() < 1e-6);
         assert!(

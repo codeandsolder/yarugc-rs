@@ -23,6 +23,13 @@ pub const fn pointer_event_state(event: &PointerEvent) -> (PointerInfo, Option<&
     }
 }
 
+/// An edge whose changed button could not be represented by the platform.
+/// Such input cannot initiate, release or focus a retained interaction.
+#[must_use = "Do not interpret an unidentified button as a primary contact."]
+pub const fn is_unidentified_button_edge(event: &PointerEvent) -> bool {
+    matches!(event, PointerEvent::Down(edge) | PointerEvent::Up(edge) if edge.button.is_none())
+}
+
 /// Actual movement samples in dispatch order, excluding predictions.
 #[must_use = "Process actual motion without committing predicted samples."]
 pub fn actual_pointer_samples(update: &PointerUpdate) -> impl Iterator<Item = &PointerState> {
