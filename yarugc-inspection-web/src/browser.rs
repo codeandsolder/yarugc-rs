@@ -73,12 +73,12 @@ fn default_settings(capabilities: &GraphicsCapabilities) -> Settings {
     Settings { graphics, bindings }
 }
 
-pub(crate) fn gpu_error(failure: DeviceFailure) -> JsValue {
+pub(crate) fn gpu_error(failure: &DeviceFailure) -> JsValue {
     error(failure.diagnostic("WebGPU"))
 }
 
 fn check_gpu(health: &DeviceHealth) -> Result<(), JsValue> {
-    health.check().map_err(gpu_error)
+    health.check().map_err(|failure| gpu_error(&failure))
 }
 
 /// A typed, independently owned readback. The renderer is never borrowed
@@ -505,7 +505,9 @@ impl InspectionViewport {
         let submitted = recording.submit(&self.queue);
         check_gpu(&self.health)?;
         let _ = submitted.map_err(error)?;
-        frame.present(&self.queue).map_err(gpu_error)?;
+        frame
+            .present(&self.queue)
+            .map_err(|failure| gpu_error(&failure))?;
         scene_frame.mark_presented().map_err(error)
     }
 }

@@ -409,6 +409,7 @@ fn exercise_wheel_and_key(
 #[cfg(target_arch = "wasm32")]
 fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFuture<'static> {
     Box::pin(async move {
+        use yarugc::upload::device_health::{DeviceHealth, UncapturedErrors};
         console_error_panic_hook::set_once();
         input_contract::exercise_input();
         let instance = wgpu::Instance::default();
@@ -428,27 +429,46 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor::default())
             .await?;
+        let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, |_| {});
+        let check = |stage| {
+            health
+                .check()
+                .map_err(|failure| format!("{stage}: {failure}"))
+        };
         host_contract::exercise(&adapter, &device, &queue).await?;
+        check("retained widget contract")?;
         host_contract::exercise_sparse_composition(&device, &queue).await?;
+        check("sparse composition")?;
         host_contract::exercise_texture_blit(&device, &queue).await?;
+        check("texture blit")?;
         #[cfg(feature = "readouts")]
         {
             host_contract::exercise_readouts(&adapter, &device, &queue).await?;
+            check("readouts")?;
             host_contract::exercise_text_runs(&device, &queue).await?;
+            check("text runs")?;
         }
         present_window(
-            &instance, &adapter, &device, &queue, surface, canvas, extent,
+            &instance,
+            CanvasGpu {
+                adapter: &adapter,
+                device: &device,
+                queue: &queue,
+                health: &health,
+            },
+            surface,
+            canvas,
+            extent,
         )
         .await
+        .map_err(|failure| format!("canvas presentation: {failure}").into())
     })
 }
 
 #[cfg(target_arch = "wasm32")]
 fn present_window<'a>(
     instance: &'a wgpu::Instance,
-    adapter: &'a wgpu::Adapter,
-    device: &'a wgpu::Device,
-    queue: &'a wgpu::Queue,
+    gpu: CanvasGpu<'a>,
     surface: wgpu::Surface<'static>,
     canvas: web_sys::HtmlCanvasElement,
     extent: [u32; 2],
@@ -456,12 +476,15 @@ fn present_window<'a>(
     Box::pin(async move {
         use yarugc::{
             AlphaMode, Compositor, Layer, Refresh,
-            upload::{
-                device_health::{DeviceHealth, UncapturedErrors},
-                swapchain::{Acquisition, Swapchain},
-            },
+            upload::swapchain::{Acquisition, Swapchain},
         };
         use yarugc_imaging::texture_render::{Backend, Renderer, select_surface_alpha};
+        let CanvasGpu {
+            adapter,
+            device,
+            queue,
+            health,
+        } = gpu;
         let mut config = surface
             .get_default_config(adapter, extent[0], extent[1])
             .ok_or("canvas configuration unavailable")?;
@@ -498,39 +521,8 @@ fn present_window<'a>(
                 [4.0, 4.0],
             )],
         )?;
-        let (lost_tx, lost_rx) = futures_channel::oneshot::channel();
-        let health = DeviceHealth::observe(device, UncapturedErrors::Terminal, move |_| {
-            let _ = lost_tx.send(());
-        });
-        let mut swapchain = Swapchain::new(surface, config, device, &health);
-        swapchain.recover_lost(adapter, || {
-            Err(std::io::Error::other("healthy canvas must not recreate its surface").into())
-        })?;
-
-        swapchain.resize([0, extent[1]]);
-        assert!(
-            matches!(swapchain.acquire()?, Acquisition::Hidden),
-            "zero drawable extent must not configure or acquire the canvas"
-        );
-        canvas.set_width(extent[0] + 1);
-        swapchain.resize([canvas.width(), canvas.height()]);
-        let resized = match swapchain.acquire()? {
-            Acquisition::Ready(frame) => frame,
-            other => return Err(format!("resized canvas acquisition failed: {other:?}").into()),
-        };
-        assert_eq!(
-            resized.texture().width(),
-            canvas.width(),
-            "the first acquired frame uses the actual resized canvas"
-        );
-        // Abandon an acquired frame, then reconfigure the same surface.
-        drop(resized);
-        canvas.set_width(extent[0]);
-        swapchain.resize(extent);
-        // Recreate a compatible canvas surface on the same device without
-        // rebuilding the retained widget renderer or compositor.
-        let replacement = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
-        swapchain.replace_surface(replacement, adapter)?;
+        let mut swapchain = Swapchain::new(surface, config, device, health);
+        resize_and_replace(&mut swapchain, instance, adapter, &canvas, extent)?;
         let frame = match swapchain.acquire()? {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("restored canvas acquisition failed: {other:?}").into()),
@@ -559,50 +551,157 @@ fn present_window<'a>(
             extent,
         )
         .await?;
-        verify_failed_swapchain(&mut swapchain, device, queue, &health, lost_rx).await
+        health.check()?;
+        Ok(())
     })
 }
 
 #[cfg(target_arch = "wasm32")]
-fn verify_failed_swapchain<'a>(
-    swapchain: &'a mut yarugc::upload::swapchain::Swapchain<'static>,
+fn resize_and_replace(
+    swapchain: &mut yarugc::upload::swapchain::Swapchain<'static>,
+    instance: &wgpu::Instance,
+    adapter: &wgpu::Adapter,
+    canvas: &web_sys::HtmlCanvasElement,
+    extent: [u32; 2],
+) -> host_contract::TestResult {
+    use yarugc::upload::swapchain::Acquisition;
+    swapchain.recover_lost(adapter, || {
+        Err(std::io::Error::other("healthy canvas must not recreate its surface").into())
+    })?;
+
+    swapchain.resize([0, extent[1]]);
+    assert!(
+        matches!(swapchain.acquire()?, Acquisition::Hidden),
+        "zero drawable extent must not configure or acquire the canvas"
+    );
+    canvas.set_width(extent[0] + 1);
+    swapchain.resize([canvas.width(), canvas.height()]);
+    let resized = match swapchain.acquire()? {
+        Acquisition::Ready(frame) => frame,
+        other => return Err(format!("resized canvas acquisition failed: {other:?}").into()),
+    };
+    assert_eq!(
+        resized.texture().width(),
+        canvas.width(),
+        "the first acquired frame uses the actual resized canvas"
+    );
+    // Abandon an acquired frame, then reconfigure the same surface.
+    drop(resized);
+    canvas.set_width(extent[0]);
+    swapchain.resize(extent);
+    // Recreate a compatible canvas surface on the same device without
+    // rebuilding the retained widget renderer or compositor.
+    let replacement = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
+    swapchain.replace_surface(replacement, adapter)?;
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+struct CanvasGpu<'a> {
+    adapter: &'a wgpu::Adapter,
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
     health: &'a yarugc::upload::device_health::DeviceHealth,
-    lost_rx: futures_channel::oneshot::Receiver<()>,
-) -> host_contract::LocalFuture<'a> {
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test]
+#[expect(
+    clippy::future_not_send,
+    reason = "The canvas and WebGPU device are browser-local."
+)]
+async fn acquired_frame_rejects_destroyed_device() -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast;
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or("missing browser document")?;
+    let canvas = document
+        .create_element("canvas")?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    canvas.set_width(64);
+    canvas.set_height(16);
+    document
+        .body()
+        .ok_or("missing browser body")?
+        .append_child(&canvas)?;
+    let result = verify_failed_swapchain(canvas.clone()).await;
+    canvas.remove();
+    result.map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn verify_failed_swapchain(
+    canvas: web_sys::HtmlCanvasElement,
+) -> host_contract::LocalFuture<'static> {
     Box::pin(async move {
-        use yarugc::upload::{device_health::DeviceFailure, swapchain::Acquisition};
-        let frame = match swapchain.acquire()? {
+        use yarugc::upload::{
+            device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
+            swapchain::{Acquisition, Swapchain},
+        };
+        let instance = wgpu::Instance::default();
+        let extent = [canvas.width(), canvas.height()];
+        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas))?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await?;
+        assert_eq!(
+            adapter.get_info().backend,
+            wgpu::Backend::BrowserWebGpu,
+            "actual browser GPU required"
+        );
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await?;
+        let (lost_tx, lost_rx) = futures_channel::oneshot::channel();
+        let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, move |failure| {
+            let _ = lost_tx.send(failure.clone());
+        });
+        let config = surface
+            .get_default_config(&adapter, extent[0], extent[1])
+            .ok_or("canvas configuration unavailable")?;
+        let mut swapchain = Swapchain::new(surface, config, &device, &health);
+        let frame = match swapchain
+            .acquire()
+            .map_err(|failure| format!("initial loss-probe acquisition: {failure}"))?
+        {
             Acquisition::Ready(frame) => frame,
             other => return Err(format!("device loss probe acquisition failed: {other:?}").into()),
         };
         device.destroy();
-        lost_rx.await?;
+        let first = lost_rx.await?;
         assert!(
             matches!(
-                health.failure(),
-                Some(DeviceFailure::Lost {
+                first,
+                DeviceFailure::Lost {
                     reason: wgpu::DeviceLostReason::Destroyed,
                     ..
-                })
+                }
             ),
-            "the first failure must be explicit device destruction"
+            "the first failure must be explicit device destruction: {first:?}"
         );
         assert_eq!(
-            frame.present(queue).err().as_ref(),
-            health.failure(),
+            frame.present(&queue),
+            Err(first.clone()),
             "a previously acquired lease must reject presentation on a failed device"
         );
         assert_eq!(
             swapchain.acquire().err().as_ref(),
-            health.failure(),
+            Some(&first),
             "the failed incarnation cannot acquire another frame"
         );
         assert_eq!(
-            swapchain.configure().err().as_ref(),
-            health.failure(),
+            swapchain.configure(),
+            Err(first.clone()),
             "the failed incarnation cannot reconfigure"
+        );
+        assert_eq!(
+            health.failure(),
+            Some(&first),
+            "the first diagnostic stays authoritative"
         );
         Ok(())
     })
