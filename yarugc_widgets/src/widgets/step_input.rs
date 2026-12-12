@@ -14,6 +14,7 @@ use crate::core::{
     AccessCtx, AccessEvent, ChildrenIds, CursorIcon, EventCtx, LayoutCtx, MeasureCtx, PaintCtx,
     PointerButton, PointerEvent, PointerState, PropertiesMut, PropertiesRef, Property, QueryCtx,
     RegisterCtx, TextEvent, Update, UpdateCtx, Widget, WidgetMut, WidgetPod,
+    actual_pointer_samples,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Affine, Axis, BezPath, Cap, Line, Point, Size, Stroke};
@@ -132,6 +133,8 @@ pub struct StepInput<T> {
     drag_start: Option<Point>,
     /// The pointer position where ticks were last updated.
     slide_last: Option<Point>,
+    /// Timestamp of the latest actual sample in the active contact.
+    slide_time: u64,
     /// Whether slower slide mode is enabled.
     gearing: SlideGearing,
 
@@ -162,6 +165,7 @@ impl<T: Debug> Debug for StepInput<T> {
             .field("custom_display", &self.display.is_some())
             .field("drag_start", &self.drag_start)
             .field("slide_last", &self.slide_last)
+            .field("slide_time", &self.slide_time)
             .field("gearing", &self.gearing)
             .field("hover_backward", &self.hover_backward)
             .field("label_x_start", &self.label_x_start)
@@ -642,6 +646,7 @@ impl<T: Steppable> StepInput<T> {
             display: None,
             drag_start: None,
             slide_last: None,
+            slide_time: 0,
             gearing: SlideGearing::default(),
             hover_backward: false,
             label_x_start: 0.,
@@ -858,6 +863,11 @@ impl<T: Steppable> StepInput<T> {
         let Some(drag_start) = self.drag_start else {
             return;
         };
+
+        if state.time < self.slide_time {
+            return;
+        }
+        self.slide_time = state.time;
 
         // We do slide math in logical pixels, because we don't want
         // the scale factor (i.e. high DPI screens) to affect the speed.
@@ -1080,6 +1090,7 @@ impl<T: Steppable> StepInput<T> {
         self.finish_snap();
         self.slide_last = None;
         self.drag_start = None;
+        self.slide_time = 0;
         self.gearing = SlideGearing::default();
     }
 
@@ -1460,9 +1471,7 @@ impl<T: Steppable> Widget for StepInput<T> {
         event: &PointerEvent,
     ) {
         match event {
-            PointerEvent::Down(pbe)
-                if pbe.button.is_none_or(|btn| btn == PointerButton::Primary) =>
-            {
+            PointerEvent::Down(pbe) if pbe.button == Some(PointerButton::Primary) => {
                 // TODO: Once we get editable input support,
                 //       stop starting the slide from the edit area.
 
@@ -1472,6 +1481,7 @@ impl<T: Steppable> Widget for StepInput<T> {
                 }
                 self.finish_slide();
                 self.drag_start = Some(pos);
+                self.slide_time = pbe.state.time;
                 ctx.capture_pointer();
                 ctx.request_focus();
                 ctx.set_handled();
@@ -1480,9 +1490,13 @@ impl<T: Steppable> Widget for StepInput<T> {
                 //       https://github.com/linebender/xilem/issues/850
             }
             PointerEvent::Move(pu) => {
-                self.handle_pointer_move(ctx, &pu.current);
                 if ctx.is_pointer_capture_target() {
+                    for sample in actual_pointer_samples(pu) {
+                        self.handle_pointer_move(ctx, sample);
+                    }
                     ctx.set_handled();
+                } else {
+                    self.handle_pointer_move(ctx, &pu.current);
                 }
             }
             PointerEvent::Cancel(_pi) => {
@@ -1492,10 +1506,11 @@ impl<T: Steppable> Widget for StepInput<T> {
             // We only care about primary button and touch
             PointerEvent::Up(pbe)
                 if ctx.is_pointer_capture_target()
-                    && pbe.button.is_none_or(|btn| btn == PointerButton::Primary) =>
+                    && pbe.button == Some(PointerButton::Primary) =>
             {
                 ctx.set_handled();
-                if !pbe.state.logical_point().is_finite()
+                if pbe.state.time < self.slide_time
+                    || !pbe.state.logical_point().is_finite()
                     || self.drag_start.is_some_and(|start| {
                         Self::steps(pbe.state.logical_point().x - start.x).is_none()
                     })
@@ -2457,7 +2472,7 @@ mod tests {
         harness.mouse_move((100., 20.));
         harness.process_pointer_event(&PointerEvent::Down(PointerButtonEvent {
             pointer: PRIMARY_MOUSE,
-            button: None,
+            button: Some(PointerButton::Primary),
             state: state(100.),
         }));
         harness.process_pointer_event(&PointerEvent::Move(PointerUpdate {
@@ -2472,7 +2487,7 @@ mod tests {
         );
         harness.process_pointer_event(&PointerEvent::Up(PointerButtonEvent {
             pointer: PRIMARY_MOUSE,
-            button: None,
+            button: Some(PointerButton::Primary),
             state: state(106.),
         }));
         assert_eq!(
@@ -2486,6 +2501,74 @@ mod tests {
             harness.pop_action::<Step<i32>>().unwrap(),
             Some((Step { value: 17 }, id)),
             "ordinary input starts from snapped selection"
+        );
+    }
+
+    #[test]
+    fn coalesced_slide_preserves_actual_path_and_ignores_predictions() {
+        use crate::core::keyboard::Modifiers;
+        use crate::core::{PointerButtonEvent, PointerUpdate};
+        use crate::testing::PRIMARY_MOUSE;
+
+        let state = |x, time, modifiers| PointerState {
+            position: crate::dpi::PhysicalPosition::new(x, 20.0),
+            time,
+            modifiers,
+            ..PointerState::default()
+        };
+        let empty = Modifiers::empty();
+        let press = state(100., 10, empty);
+        let path = [
+            state(180., 11, Modifiers::SHIFT),
+            state(105., 12, Modifiers::ALT),
+            state(100., 13, empty),
+        ];
+        let run = |batched: bool| {
+            let widget = StepInput::new(1, 3, -100, 100).prepare();
+            let mut harness = TestHarness::create_with_size(test_property_set(), widget, (200, 40));
+            harness.mouse_move((100., 20.));
+            harness.process_pointer_event(&PointerEvent::Down(PointerButtonEvent {
+                pointer: PRIMARY_MOUSE,
+                button: Some(PointerButton::Primary),
+                state: press.clone(),
+            }));
+            if batched {
+                harness.process_pointer_event(&PointerEvent::Move(PointerUpdate {
+                    pointer: PRIMARY_MOUSE,
+                    current: path[2].clone(),
+                    coalesced: vec![state(10., 9, empty), path[0].clone(), path[1].clone()],
+                    predicted: vec![state(190., 14, Modifiers::SHIFT)],
+                }));
+            } else {
+                for sample in &path {
+                    harness.process_pointer_event(&PointerEvent::Move(PointerUpdate {
+                        pointer: PRIMARY_MOUSE,
+                        current: sample.clone(),
+                        coalesced: vec![],
+                        predicted: vec![],
+                    }));
+                }
+            }
+            harness.process_pointer_event(&PointerEvent::Up(PointerButtonEvent {
+                pointer: PRIMARY_MOUSE,
+                button: Some(PointerButton::Primary),
+                state: state(100., 14, empty),
+            }));
+            let mut values = Vec::new();
+            while let Some((action, _)) = harness.pop_action::<Step<i32>>().unwrap() {
+                values.push(action.value);
+            }
+            (values, harness.root_widget().unwrap().value)
+        };
+        let separate = run(false);
+        assert!(
+            separate.0.len() > 1,
+            "the actual path must change the value more than once"
+        );
+        assert_eq!(
+            run(true),
+            separate,
+            "batching must not discard movement or commit predictions"
         );
     }
 

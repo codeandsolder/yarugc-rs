@@ -3,7 +3,8 @@
 
 use yarugc_ui_core::app::RenderRoot;
 use yarugc_ui_core::core::{
-    Handled, PointerEvent, PointerState, ScrollDelta, TextEvent, WidgetId, pointer_event_state,
+    Handled, PointerEvent, PointerState, ScrollDelta, TextEvent, WidgetId,
+    is_unidentified_button_edge, pointer_event_state,
 };
 use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
 use yarugc_ui_core::kurbo::{Affine, Point, Vec2};
@@ -118,6 +119,9 @@ impl InputRouter {
     /// the topmost visible window receives the event; an unhandled event is
     /// returned to the host, never sent through an occluding window.
     pub fn pointer(&mut self, windows: &mut [PlacedWindow<'_>], event: PointerEvent) -> Handled {
+        if is_unidentified_button_edge(&event) {
+            return Handled::No;
+        }
         let (pointer, state) = pointer_event_state(&event);
         let position = state.map(PointerState::physical_point);
         if matches!(&event, PointerEvent::Cancel(info) if info.pointer_id.is_none()) {

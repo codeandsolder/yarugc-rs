@@ -504,7 +504,7 @@ where
         }
         match event {
             PointerEvent::Down(PointerButtonEvent {
-                button: None | Some(PointerButton::Primary),
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) => {
@@ -945,11 +945,11 @@ mod tests {
             "secondary press cannot start dragging"
         );
         harness.mouse_button_release(Some(PointerButton::Secondary));
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         assert_eq!(harness.pointer_capture_target_id(), Some(id));
         harness.process_pointer_event(&PointerEvent::Up(PointerButtonEvent {
             pointer: PRIMARY_MOUSE,
-            button: None,
+            button: Some(PointerButton::Primary),
             state: PointerState {
                 position: crate::dpi::PhysicalPosition::new(105.0, 20.0),
                 ..PointerState::default()
@@ -1058,9 +1058,9 @@ mod tests {
         // Initial bar center with default settings:
         // split_space = 150 - 6 = 144, child1 = 72, bar center = 72 + 3 = 75.
         harness.mouse_move(Point::new(75.0, 10.0));
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         harness.mouse_move(Point::new(105.0, 10.0));
-        harness.mouse_button_release(None);
+        harness.mouse_button_release(Some(PointerButton::Primary));
 
         let (child1_width, child2_width) = {
             let root = harness.root_widget().unwrap();

@@ -5,6 +5,7 @@ members = [
     "yarugc-engine",
     "yarugc-upload",
     "yarugc-inspection-web",
+    "yarugc-web-input",
     "yarugc-engine-tools",
     "yarugc-profiler",
     "benchmarks/renderer-comparisons",
@@ -36,6 +37,7 @@ repository = "https://github.com/codeandsolder/yarugc-rs"
 
 [workspace.dependencies]
 yarugc-upload = { version = "0.4.0", path = "yarugc-upload" }
+yarugc-web-input = { version = "0.4.0", path = "yarugc-web-input" }
 
 yarugc_widgets = { version = "0.4.0", path = "yarugc_widgets", default-features = false }
 yarugc_ui_core = { version = "0.4.0", path = "yarugc_ui_core", default-features = false }

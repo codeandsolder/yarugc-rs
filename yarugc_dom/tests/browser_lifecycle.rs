@@ -33,7 +33,10 @@ use yarugc_dom::modifiers::style;
 use yarugc_dom::svg::StrokeStyle;
 use yarugc_dom::svg::kurbo::{Cap, Circle, Join, Line, Rect};
 use yarugc_dom::svg::peniko::color::palette;
-use yarugc_dom::{App, DomFragment, PointerMsg, document_body, get_element_by_id};
+use yarugc_dom::ui_events::pointer::{PointerButton, PointerButtons, PointerId};
+use yarugc_dom::{
+    App, DomFragment, PointerEvent as SharedPointerEvent, document_body, get_element_by_id,
+};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -44,6 +47,7 @@ struct State {
     request: usize,
     output: String,
     pointer_events: String,
+    pointer_ids: Vec<PointerId>,
     requests: Rc<RefCell<Requests>>,
 }
 
@@ -129,6 +133,29 @@ fn form_fixture(phase: usize) -> impl DomFragment<State> {
     )
 }
 
+fn record_pointer(state: &mut State, event: SharedPointerEvent) {
+    use std::fmt::Write as _;
+    let (kind, pointer, buttons) = match event {
+        SharedPointerEvent::Down(edge) => ("D", edge.pointer, edge.state.buttons),
+        SharedPointerEvent::Move(update) => ("M", update.pointer, update.current.buttons),
+        SharedPointerEvent::Up(edge) => ("U", edge.pointer, edge.state.buttons),
+        SharedPointerEvent::Cancel(pointer) => ("C", pointer, PointerButtons::new()),
+        _ => return,
+    };
+    let Some(id) = pointer.pointer_id else {
+        return;
+    };
+    let label = if let Some(index) = state.pointer_ids.iter().position(|known| *known == id) {
+        index + 1
+    } else {
+        state.pointer_ids.push(id);
+        state.pointer_ids.len()
+    };
+    let mask = u8::from(buttons.contains(PointerButton::Primary))
+        | (u8::from(buttons.contains(PointerButton::Secondary)) << 1);
+    let _ = write!(state.pointer_events, "{kind}{label}:{mask};");
+}
+
 fn view(state: &mut State) -> impl DomFragment<State> + use<> {
     let tag = if state.phase == 0 { "button" } else { "span" };
     let event = if state.phase == 2 {
@@ -187,23 +214,9 @@ fn view(state: &mut State) -> impl DomFragment<State> + use<> {
             html::div(state.output.clone()).id("request-output"),
             geometry_fixture(state.phase),
             form_fixture(state.phase),
-            custom_element(tag, "pointer").id("pointer-target").pointer(
-                |state: &mut State, event| {
-                    use std::fmt::Write as _;
-                    let kind = match event {
-                        PointerMsg::Down(_) => "D",
-                        PointerMsg::Move(_) => "M",
-                        PointerMsg::Up(_) => "U",
-                        PointerMsg::Cancel(_) => "C",
-                    };
-                    let _ = write!(
-                        state.pointer_events,
-                        "{kind}{}:{};",
-                        event.id(),
-                        event.buttons()
-                    );
-                },
-            ),
+            custom_element(tag, "pointer")
+                .id("pointer-target")
+                .pointer(record_pointer),
             html::div(state.pointer_events.clone()).id("pointer-events"),
         )),
         memoized_await(
@@ -277,6 +290,13 @@ async fn until(predicate: impl Fn() -> bool) -> Result<(), JsValue> {
 fn send_pointer(target: &Element, kind: &str, id: i32, buttons: u16) -> Result<(), JsValue> {
     let init = PointerEventInit::new();
     init.set_pointer_id(id);
+    init.set_pointer_type(if id == 11 { "pen" } else { "touch" });
+    init.set_is_primary(true);
+    init.set_button(match kind {
+        "pointerdown" | "pointerup" => 0,
+        "pointermove" if buttons == 3 => 2,
+        _ => -1,
+    });
     init.set_buttons(buttons);
     init.set_bubbles(true);
     init.set_cancelable(true);
@@ -301,7 +321,7 @@ fn exercise_initial_pointer(pointer: &Element) -> Result<(), JsValue> {
     }
     assert_eq!(
         text("pointer-events"),
-        "D11:1;M11:3;C11:0;D12:1;U12:0;D13:1;",
+        "D1:1;D1:3;C1:0;D2:1;U2:0;D3:1;",
         "pointer cancellation and button mask"
     );
     Ok(())
@@ -519,16 +539,14 @@ async fn replacement_and_events(
     pointer: &Element,
 ) -> Result<HtmlElement, JsValue> {
     let current = node::<HtmlElement>("target");
-    until(|| text("pointer-events").ends_with("C13:0;")).await?;
+    until(|| text("pointer-events").ends_with("C3:0;")).await?;
     assert!(
         !node::<Element>("pointer-target").is_same_node(Some(pointer)),
         "pointer element replaced"
     );
+    let trace = text("pointer-events");
     send_pointer(pointer, "pointerdown", 14, 1)?;
-    assert!(
-        !text("pointer-events").contains("D14"),
-        "retired listener removed"
-    );
+    assert_eq!(text("pointer-events"), trace, "retired listener removed");
     assert!(!current.is_same_node(Some(old)), "custom element replaced");
     assert_eq!(current.tag_name(), "SPAN", "replacement tag");
     assert_eq!(

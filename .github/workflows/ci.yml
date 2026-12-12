@@ -321,6 +321,17 @@ jobs:
             esac
           done <<< "$graph"
 
+      - name: Verify browser-only input and DOM avoid the retained GPU stack
+        if: runner.os == 'Linux'
+        run: |
+          for package in yarugc-web-input yarugc_dom; do
+            graph=$(cargo tree --locked -p "$package" --target wasm32-unknown-unknown -e normal,build --prefix none --format '{p}')
+            if rg -q '^(wgpu|yarugc_ui_core|yarugc_imaging|yarugc) v' <<< "$graph"; then
+              echo "$package unexpectedly activates retained GPU dependencies" >&2
+              exit 1
+            fi
+          done
+
       - name: Verify SVG does not discover system fonts
         if: runner.os == 'Linux'
         shell: bash

@@ -90,7 +90,9 @@ fn pointer_event_bubbling() {
     let button_id = harness.get_widget(button_tag).unwrap().id();
 
     harness.flush_records_of(button_tag).unwrap();
-    harness.mouse_click_on(button_id, None).unwrap();
+    harness
+        .mouse_click_on(button_id, Some(PointerButton::Primary))
+        .unwrap();
 
     assert_any(
         &harness.take_records_of(button_tag).unwrap(),
@@ -123,7 +125,9 @@ fn add_child_on_pointer_event() {
     let parent_id = harness.get_widget(parent_tag).unwrap().id();
 
     assert_eq!(harness.get_widget(parent_tag).unwrap().children().len(), 1);
-    harness.mouse_click_on(parent_id, None).unwrap();
+    harness
+        .mouse_click_on(parent_id, Some(PointerButton::Primary))
+        .unwrap();
     assert_eq!(harness.get_widget(parent_tag).unwrap().children().len(), 2);
 }
 
@@ -139,7 +143,7 @@ fn pointer_capture_and_cancel() {
     let target_id = harness.get_widget(target_tag).unwrap().id();
 
     harness.mouse_move_to(target_id).unwrap();
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
     assert_eq!(harness.pointer_capture_target_id(), Some(target_id));
 
     harness.process_pointer_event(&PointerEvent::Cancel(PointerInfo {
@@ -148,6 +152,63 @@ fn pointer_capture_and_cancel() {
         pointer_type: PointerType::default(),
     }));
     assert_eq!(harness.pointer_capture_target_id(), None);
+}
+
+#[test]
+fn unidentified_pointer_edges_cannot_activate_or_focus_controls() {
+    let mut harness =
+        TestHarness::create(test_property_set(), Button::with_text("Activate").prepare());
+    let id = harness.root_id();
+    harness.focus_on(None);
+    harness.mouse_move_to(id).unwrap();
+    // An unsupported physical button is not a keyboard activation or a touch.
+    harness.mouse_button_press(None);
+    assert_eq!(harness.pointer_capture_target_id(), None);
+    assert_eq!(harness.focused_widget_id(), None);
+    harness.mouse_button_release(None);
+    assert!(harness.pop_action::<ButtonPress>().unwrap().is_none());
+    // Known touch edges follow the same primary-control path as a mouse.
+    let point = harness
+        .get_widget_with_id(id)
+        .unwrap()
+        .ctx()
+        .bounding_box()
+        .center();
+    let pointer = PointerInfo {
+        pointer_id: PointerId::new(73),
+        persistent_device_id: None,
+        pointer_type: PointerType::Touch,
+    };
+    let mut state = PointerState {
+        position: PhysicalPosition::new(point.x, point.y),
+        ..Default::default()
+    };
+    state.buttons.insert(PointerButton::Primary);
+    let mut edge = PointerButtonEvent {
+        pointer,
+        button: Some(PointerButton::Primary),
+        state,
+    };
+    harness.process_pointer_event(&PointerEvent::Down(edge.clone()));
+    assert_eq!(harness.pointer_capture_target_id(), Some(id));
+    // An unidentified edge, even from the captured contact, cannot release it.
+    harness.process_pointer_event(&PointerEvent::Up(PointerButtonEvent {
+        button: None,
+        ..edge.clone()
+    }));
+    assert_eq!(harness.pointer_capture_target_id(), Some(id));
+    edge.state.buttons.remove(PointerButton::Primary);
+    harness.process_pointer_event(&PointerEvent::Up(edge));
+    assert_eq!(harness.pointer_capture_target_id(), None);
+    assert_eq!(
+        harness.pop_action::<ButtonPress>().unwrap(),
+        Some((
+            ButtonPress {
+                button: Some(PointerButton::Primary)
+            },
+            id
+        ))
+    );
 }
 
 #[test]
@@ -243,7 +304,7 @@ fn synthetic_cancel() {
     let target_id = harness.get_widget(target_tag).unwrap().id();
 
     harness.mouse_move_to(target_id).unwrap();
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
     assert_eq!(harness.pointer_capture_target_id(), Some(target_id));
 
     // When we disable a widget with pointer capture, it gets a
@@ -279,7 +340,7 @@ fn pointer_capture_suppresses_neighbors() {
     let other_id = harness.get_widget(other_tag).unwrap().id();
 
     harness.mouse_move_to(target_id).unwrap();
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
 
     assert_eq!(harness.pointer_capture_target_id(), Some(target_id));
 
@@ -291,7 +352,7 @@ fn pointer_capture_suppresses_neighbors() {
     assert!(!harness.get_widget(other_tag).unwrap().ctx().is_hovered());
 
     // We end pointer capture.
-    harness.mouse_button_release(None);
+    harness.mouse_button_release(Some(PointerButton::Primary));
     assert_eq!(harness.pointer_capture_target_id(), None);
 
     // Once the capture is released, 'other' should immediately register as hovered.
@@ -345,7 +406,7 @@ fn pointer_cancel_on_window_blur() {
     let target_id = harness.get_widget(target_tag).unwrap().id();
 
     harness.mouse_move_to(target_id).unwrap();
-    harness.mouse_button_press(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
     assert_eq!(harness.pointer_capture_target_id(), Some(target_id));
     harness.flush_records_of(target_tag).unwrap();
 
@@ -380,7 +441,9 @@ fn click_anchors_focus() {
 
     // Clicking a disabled button doesn't focus it.
     harness.set_disabled(child_3, true).unwrap();
-    harness.mouse_click_on(child_3_id, None).unwrap();
+    harness
+        .mouse_click_on(child_3_id, Some(PointerButton::Primary))
+        .unwrap();
     assert_eq!(harness.focused_widget_id(), None);
 
     // But the next tab event focuses its neighbor.
@@ -393,8 +456,8 @@ fn click_anchors_focus() {
 
     // Clicking another non-focusable widget clears focus.
     harness.mouse_move_to_unchecked(other_id).unwrap();
-    harness.mouse_button_press(None);
-    harness.mouse_button_release(None);
+    harness.mouse_button_press(Some(PointerButton::Primary));
+    harness.mouse_button_release(Some(PointerButton::Primary));
     assert_eq!(harness.focused_widget_id(), None);
 }
 

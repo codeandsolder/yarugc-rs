@@ -22,7 +22,7 @@ use crate::modifiers::{
     Attr, Class, ClassIter, FormValue, Rotate, Scale, ScaleValue, Style, StyleIter,
 };
 use crate::props::{WithElementProps, WithHtmlInputElementProps};
-use crate::{DomNode, DomView, IntoAttributeValue, OptionalAction, Pointer, PointerMsg, events};
+use crate::{DomNode, DomView, IntoAttributeValue, OptionalAction, Pointer, PointerEvent, events};
 
 macro_rules! event_handler_mixin {
     ($(($event_ty: ident, $fn_name:ident, $event:expr, $web_sys_event_type:ident),)*) => {
@@ -128,38 +128,41 @@ pub trait Element<State: 'static, Action = ()>:
         events::OnEvent::new(self, event, handler)
     }
 
-    /// Add a stateful pointer event (down/move/up/cancel) listener to this [`Element`].
+    /// Add a stateful pointer event listener to this [`Element`].
     ///
-    /// Pointer ids are captured from the underlying element. A started gesture receives
-    /// a cancellation on pointer cancellation, lost capture, or element replacement.
-    /// Cancellation reports the last known position and no pressed buttons.
+    /// The same typed pointer events used by native retained widgets are
+    /// delivered in viewport CSS coordinates at unit scale. Chord edges,
+    /// actual/coalesced movement, predictions and tap counts are retained.
+    /// Pointer cancellation, lost capture and element replacement cancel
+    /// only active contacts; normal capture loss after release is ignored.
     ///
     /// # Examples
     ///
     /// ```
-    /// use yarugc_dom::{interfaces::Element, elements::html::div, PointerDetails, PointerMsg};
+    /// use yarugc_dom::{interfaces::Element, elements::html::div, PointerEvent};
     /// use web_sys::console::log_1;
     ///
     /// # fn component() -> impl Element<()> {
-    /// div(()).pointer(|_, pointer_msg| {
-    ///     match pointer_msg {
-    ///         PointerMsg::Down(PointerDetails { position, button, id, .. }) => {
-    ///             log_1(&format!("Down({id}) at {position} and button: {button}").into());
+    /// div(()).pointer(|_, event| {
+    ///     match event {
+    ///         PointerEvent::Down(edge) => {
+    ///             log_1(&format!("Down at {:?}", edge.state.logical_position()).into());
     ///         }
-    ///         PointerMsg::Move(PointerDetails { position, button, id, .. }) => {
-    ///             log_1(&format!("Move({id}) at {position} and button: {button}").into());
+    ///         PointerEvent::Move(update) => {
+    ///             log_1(&format!("Move at {:?}", update.current.logical_position()).into());
     ///         }
-    ///         PointerMsg::Cancel(PointerDetails { id, .. }) => {
-    ///             log_1(&format!("Cancel({id})").into());
+    ///         PointerEvent::Cancel(pointer) => {
+    ///             log_1(&format!("Cancel {pointer:?}").into());
     ///         }
-    ///         PointerMsg::Up(PointerDetails { position, button, id, .. }) => {
-    ///             log_1(&format!("Up({id}) at {position} and button: {button}").into());
+    ///         PointerEvent::Up(edge) => {
+    ///             log_1(&format!("Up at {:?}", edge.state.logical_position()).into());
     ///         }
+    ///         _ => {}
     ///     };
     /// })
     /// # }
     /// ```
-    fn pointer<Callback: Fn(&mut State, PointerMsg)>(
+    fn pointer<Callback: Fn(&mut State, PointerEvent)>(
         self,
         handler: Callback,
     ) -> Pointer<Self, State, Action, Callback> {

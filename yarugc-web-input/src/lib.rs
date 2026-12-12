@@ -1,22 +1,25 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! DOM event translation for host-owned canvases using the same input types as
-//! native windows. The host still owns listeners, pointer capture, focus and
+//! DOM event translation for HTML/SVG elements and host-owned canvases,
+//! using the same input types as native windows. The host still owns listeners, pointer capture, focus and
 //! `preventDefault` policy.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
+use dpi::{PhysicalPosition, PhysicalSize};
 use num_traits::ToPrimitive;
+use ui_events::{
+    ScrollDelta,
+    keyboard::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey},
+    pointer::{
+        PointerButton, PointerButtonEvent, PointerButtons, PointerEvent, PointerId, PointerInfo,
+        PointerOrientation, PointerScrollEvent, PointerState, PointerType, PointerUpdate,
+        TapCounter,
+    },
+};
 use web_sys::js_sys::{Array, Function, Reflect};
 use web_sys::wasm_bindgen::{JsCast, JsValue};
-use yarugc_ui_core::core::{
-    PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerScrollEvent,
-    PointerState, PointerType, PointerUpdate, ScrollDelta,
-    keyboard::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers},
-    pointer::{PointerButtons, PointerOrientation, TapCounter},
-};
-use yarugc_ui_core::dpi::{PhysicalPosition, PhysicalSize};
 
 const MOUSE: PointerInfo = PointerInfo {
     pointer_id: Some(PointerId::PRIMARY),
@@ -55,9 +58,10 @@ pub fn keyboard(event: &web_sys::KeyboardEvent) -> Option<KeyboardEvent> {
             _ => return None,
         },
         code: event.code().parse().unwrap_or(Code::Unidentified),
-        key: event.key().parse().unwrap_or(Key::Named(
-            yarugc_ui_core::core::keyboard::NamedKey::Unidentified,
-        )),
+        key: event
+            .key()
+            .parse()
+            .unwrap_or(Key::Named(NamedKey::Unidentified)),
         location: match event.location() {
             1 => Location::Left,
             2 => Location::Right,
@@ -134,12 +138,12 @@ fn number(event: &JsValue, name: &str) -> Option<f64> {
 }
 
 #[derive(Clone, Copy)]
-struct CanvasCoordinates {
+struct Coordinates {
     origin: [f64; 2],
     scale: [f64; 2],
 }
 
-impl CanvasCoordinates {
+impl Coordinates {
     fn new(canvas: &web_sys::HtmlCanvasElement) -> Option<Self> {
         let rect = canvas.get_bounding_client_rect();
         let scale = [
@@ -216,7 +220,7 @@ impl CanvasCoordinates {
 #[derive(Debug, Default)]
 pub struct BrowserInput {
     taps: TapCounter,
-    active: HashMap<i32, PointerInfo>,
+    active: BTreeMap<i32, PointerInfo>,
 }
 
 impl BrowserInput {
@@ -224,6 +228,15 @@ impl BrowserInput {
     pub fn reset(&mut self) {
         self.taps.reset();
         self.active.clear();
+    }
+
+    /// Retire the current element's active contacts and clear tap history.
+    /// The surviving view must deliver each returned identity as a Cancel.
+    /// The caller still owns release of any physical capture leases.
+    #[must_use = "Cancel the returned contacts in the surviving view."]
+    pub fn retire_contacts(&mut self) -> Vec<PointerInfo> {
+        self.taps.reset();
+        std::mem::take(&mut self.active).into_values().collect()
     }
 
     fn cancel(&mut self, id: i32) -> Option<PointerEvent> {
@@ -247,6 +260,27 @@ impl BrowserInput {
         canvas: &web_sys::HtmlCanvasElement,
         event: &web_sys::PointerEvent,
     ) -> Option<PointerEvent> {
+        self.translate(event, || Coordinates::new(canvas))
+    }
+
+    /// Convert a DOM pointer event for an HTML/SVG view, in viewport CSS
+    /// pixels at unit scale. No framebuffer or GPU is involved. Consumers
+    /// use the ordinary logical position accessor on the resulting state.
+    #[must_use = "Dispatch the translated pointer event."]
+    pub fn viewport_pointer(&mut self, event: &web_sys::PointerEvent) -> Option<PointerEvent> {
+        self.translate(event, || {
+            Some(Coordinates {
+                origin: [0.0; 2],
+                scale: [1.0; 2],
+            })
+        })
+    }
+
+    fn translate(
+        &mut self,
+        event: &web_sys::PointerEvent,
+        coordinates: impl FnOnce() -> Option<Coordinates>,
+    ) -> Option<PointerEvent> {
         let id = event.pointer_id();
         let active = self.active.get(&id).copied();
         let pointer = active.unwrap_or_else(|| pointer_info(event));
@@ -268,7 +302,7 @@ impl BrowserInput {
         {
             return None;
         }
-        let Some((coords, state)) = CanvasCoordinates::new(canvas)
+        let Some((coords, state)) = coordinates()
             .and_then(|coords| coords.pointer_state(event).map(|state| (coords, state)))
         else {
             // A contact cannot continue when its coordinate space is unavailable.
@@ -327,7 +361,7 @@ impl BrowserInput {
         canvas: &web_sys::HtmlCanvasElement,
         event: &web_sys::WheelEvent,
     ) -> Option<PointerEvent> {
-        let coords = CanvasCoordinates::new(canvas)?;
+        let coords = Coordinates::new(canvas)?;
         // Retained widgets consume movement of content, opposite to DOM wheel
         // navigation. Match the native input reducer's scroll convention.
         let mode = event.delta_mode();

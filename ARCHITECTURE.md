@@ -12,6 +12,7 @@ The runtime is split by ownership, not by upstream project identity.
 - `yarugc_view_core` and `yarugc_views`: declarative view identity and native retained-view implementation.
 - `yarugc_winit` and `yarugc_app`: optional native platform and convenience application layers.
 - `yarugc_dom`: DOM adapter for reactive views; not the WebGPU inspection runtime.
+- `yarugc-web-input`: GPU-independent DOM-to-ui-events adapter shared by HTML/SVG views and WebGPU canvas hosts.
 - `yarugc_ui_testing` and `yarugc_diagnostics`: headless regression harness and opt-in diagnostics.
 
 Applications use the high-level ownership APIs. For example, the retained UI
@@ -103,6 +104,8 @@ Native Winit and DOM adapters translate platform event data into the same
 single tap-series recognizer. Button and pointing-device identities, contact
 overlap, actual coalesced motion, logical-pixel distance, timestamps and
 cancellation determine counts independently of platform click hints.
+Unidentified pointer edges are ignored before retained focus, capture and
+widget dispatch; keyboard/accessibility activation remains a separate action.
 Native touch contacts and browser touch contacts both carry primary button
 edges and held masks; native pressure is normalized in the shared event
 family. The retained profiler panel consumes the same typed input events,
@@ -112,7 +115,11 @@ samples do not. A common core `DragTracker` owns chronological sample
 acceptance, sticky thresholds and incremental displacement for inspection,
 profiler and retained canvas. Consumers choose coordinate units and apply
 their own effects; only actual pointer samples are dispatched into retained
-state. BrowserInput owns logical DOM contact retirement, so implicit capture loss
+state. Both HTML/SVG reactive views and retained GPU canvas hosts depend on the
+same independent browser translator, preserving typed input without activating
+the retained GPU graph in DOM-only applications. HTML/SVG uses viewport CSS
+coordinates at unit scale; GPU canvas mapping uses its actual framebuffer.
+BrowserInput owns logical DOM contact retirement, so implicit capture loss
 after release preserves completed tap history and late releases/chords do not
 resurrect cancelled contacts. Platform hosts retain physical capture, focus
 and event-loop ownership.

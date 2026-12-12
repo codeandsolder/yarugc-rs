@@ -98,7 +98,7 @@ impl Button {
 pub struct ButtonPress {
     /// The pointer button that has been pressed.
     ///
-    /// Can be `None` when using for example the keyboard or a touch screen.
+    /// Is `None` for keyboard or accessibility activation. Touch contacts use the primary button.
     pub button: Option<PointerButton>,
 }
 
@@ -311,7 +311,7 @@ mod tests {
 
         harness.focus_on(None);
         harness.mouse_move_to(button_id).unwrap();
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
 
         assert_eq!(harness.focused_widget_id(), Some(button_id));
     }
@@ -449,13 +449,13 @@ mod tests {
             button.ctx().is_hovered(),
             "The child shouldn't prevent hover."
         );
-        harness.mouse_button_press(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
         let button = harness.get_widget_with_id(button_id).unwrap();
         assert!(
             button.ctx().is_pointer_capture_target(),
             "A non-interactive child shouldn't prevent pointer capture."
         );
-        harness.mouse_button_release(None);
+        harness.mouse_button_release(Some(PointerButton::Primary));
         let (_, event_id) = harness
             .pop_action::<<Button as Widget>::Action>()
             .unwrap()

@@ -15,6 +15,7 @@ independently updated GPU layers.
   [yarugc_imaging](yarugc_imaging): retained UI primitives, widgets and GPU adapters.
 - [yarugc_view_core](yarugc_view_core), [yarugc_views](yarugc_views),
   [yarugc_app](yarugc_app), [yarugc_dom](yarugc_dom): reactive views and native/DOM adapters.
+- [yarugc-web-input](yarugc-web-input): shared GPU-independent browser input translation.
 - [yarugc_winit](yarugc_winit), [yarugc_diagnostics](yarugc_diagnostics),
   [yarugc_ui_testing](yarugc_ui_testing): optional host integration and test support.
 

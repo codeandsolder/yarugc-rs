@@ -1,0 +1,26 @@
+[package]
+name = "yarugc-web-input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared browser pointer and keyboard event translation without rendering dependencies"
+keywords = ["gui", "input", "wasm"]
+categories = ["gui", "wasm"]
+
+[dependencies]
+dpi.workspace = true
+num-traits.workspace = true
+ui-events.workspace = true
+web-sys = { version = "0.3.107", features = [
+    "DomRect",
+    "Element",
+    "HtmlCanvasElement",
+    "KeyboardEvent",
+    "PointerEvent",
+    "WheelEvent",
+] }
+
+[lints]
+workspace = true

@@ -177,6 +177,7 @@ impl Widget for Badge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::PointerButton;
 
     use crate::testing::{TestHarness, TestHarnessParams, assert_render_snapshot};
     use crate::theme::test_property_set;
@@ -192,8 +193,8 @@ mod tests {
 
         assert!(harness.mouse_move_to(badge_id).is_err());
         harness.mouse_move_to_unchecked(badge_id).unwrap();
-        harness.mouse_button_press(None);
-        harness.mouse_button_release(None);
+        harness.mouse_button_press(Some(PointerButton::Primary));
+        harness.mouse_button_release(Some(PointerButton::Primary));
         assert!(harness.pop_action_erased().is_none());
         assert!(harness.focused_widget().is_none());
     }
