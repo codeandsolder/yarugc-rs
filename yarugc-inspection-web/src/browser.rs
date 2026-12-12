@@ -441,3 +441,7 @@ impl InspectionViewport {
         scene_frame.mark_presented().map_err(error)
     }
 }
+
+#[cfg(test)]
+#[path = "browser_tests.rs"]
+mod tests;

@@ -295,7 +295,8 @@ mod tests {
     #[test]
     fn empty_tree() {
         let xml = r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
-        let tree = Tree::from_str(xml, &usvg::Options::default()).unwrap();
+        let tree =
+            Tree::from_str(xml, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap();
         let svg = Svg::new(Arc::new(tree)).prepare();
         let mut harness = TestHarness::create(test_property_set(), svg);
         let _ = harness.render().unwrap();
@@ -306,6 +307,7 @@ mod tests {
         let tree = Tree::from_str(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#,
             &usvg::Options::default(),
+            &usvg::Resolvers::default(),
         ).unwrap();
         let svg = Svg::new(Arc::new(tree));
         for size in [
@@ -340,7 +342,12 @@ mod tests {
             0xc5, 0x41, 0x8d, 0x01, 0xd0, 0xdb, 0x77, 0xe3, 0x6f, 0x0f, 0x68, 0x37, 0x56, 0x6e,
             0x00, 0x00, 0x00,
         ];
-        let tree = Tree::from_data(&compressed, &usvg::Options::default()).unwrap();
+        let tree = Tree::from_data(
+            &compressed,
+            &usvg::Options::default(),
+            &usvg::Resolvers::default(),
+        )
+        .unwrap();
         let raster = Svg::new(Arc::new(tree))
             .rasterize(Size::new(10.0, 10.0), (10, 10), ObjectFit::Contain)
             .unwrap();
@@ -360,7 +367,8 @@ mod tests {
     #[test]
     fn rasterization_uses_physical_scale_without_changing_logical_fit() {
         let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#;
-        let tree = Tree::from_str(xml, &usvg::Options::default()).unwrap();
+        let tree =
+            Tree::from_str(xml, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap();
         let svg = Svg::new(Arc::new(tree));
         let logical_size = Size::new(20.0, 10.0);
         let raster = svg
@@ -388,7 +396,10 @@ mod tests {
             let xml = format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="{fill}"/></svg>"#
             );
-            Arc::new(Tree::from_str(&xml, &usvg::Options::default()).unwrap())
+            Arc::new(
+                Tree::from_str(&xml, &usvg::Options::default(), &usvg::Resolvers::default())
+                    .unwrap(),
+            )
         };
         let original = tree("red");
         let mut harness =
@@ -487,12 +498,12 @@ mod tests {
         let mut fontdb = Database::new();
         fontdb.load_font_data(ROBOTO.into());
 
-        let opts = usvg::Options {
-            fontdb: Arc::new(fontdb),
-            ..usvg::Options::default()
+        let font = usvg::FontdbResolver::new(move || fontdb);
+        let resolvers = usvg::Resolvers {
+            font: &font,
+            ..usvg::Resolvers::default()
         };
-
-        let tree = Tree::from_str(xml, &opts).unwrap();
+        let tree = Tree::from_str(xml, &usvg::Options::default(), &resolvers).unwrap();
         let svg = Svg::new(Arc::new(tree)).prepare();
 
         let mut harness = TestHarness::create_with_size(test_property_set(), svg, (852, 320));

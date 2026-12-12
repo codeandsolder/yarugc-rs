@@ -208,10 +208,14 @@ fn lap_reset_button(data: &Stopwatch) -> impl WidgetView<Stopwatch> + use<> {
 pub(super) fn run(event_loop: EventLoopBuilder) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
-    let tree = Tree::from_str(STOPWATCH_SVG, &usvg::Options::default())
-        .map(Arc::new)
-        .map_err(|err| tracing::warn!(%err, "Could not load stopwatch icon"))
-        .ok();
+    let tree = Tree::from_str(
+        STOPWATCH_SVG,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .map(Arc::new)
+    .map_err(|err| tracing::warn!(%err, "Could not load stopwatch icon"))
+    .ok();
     let mut data = Stopwatch {
         active: false,
         added_duration: Duration::ZERO,

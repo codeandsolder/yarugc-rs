@@ -268,6 +268,9 @@ impl Panel {
 
 #[derive(Debug, PartialEq)]
 struct PresentedFrame {
+    // The physical panel geometry can remain displayed after its resident
+    // mesh changes, but that old frame can no longer be picked.
+    mesh_current: bool,
     camera: Camera,
     panels: Vec<(u32, Viewport)>,
 }
@@ -597,7 +600,10 @@ impl ComparisonScene {
             Some(self.renderer.upload(device, stream, ids, groups)?)
         };
         self.invalidate_history();
-        self.hide();
+        self.invalidate_pick();
+        if let Some(frame) = &mut self.presented {
+            frame.mesh_current = false;
+        }
         Ok(())
     }
 
@@ -663,7 +669,9 @@ impl ComparisonScene {
         Ok(())
     }
 
-    /// Locate the actual displayed, possibly letterboxed panel for a gesture.
+    /// Locate the actual displayed, possibly letterboxed panel for navigation.
+    /// The viewport remains meaningful across a resident mesh replacement,
+    /// even when the displayed model can no longer be picked.
     #[must_use = "Use the presented panel dimensions for camera manipulation."]
     pub fn presented_viewport_at(&self, point: [f64; 2]) -> Option<Viewport> {
         self.presented
@@ -688,6 +696,7 @@ impl ComparisonScene {
         let Some((frame, slot, query)) = self
             .presented
             .as_ref()
+            .filter(|frame| frame.mesh_current)
             .and_then(|frame| frame.pick(point).map(|(slot, query)| (frame, slot, query)))
         else {
             return Ok(None);
@@ -750,6 +759,7 @@ impl ComparisonScene {
         }
         self.present_panels(recording, view)?;
         let frame = PresentedFrame {
+            mesh_current: true,
             camera,
             panels: self
                 .panels
