@@ -546,7 +546,7 @@ mod tests {
             SurfaceColorSpaces, SurfaceFormatCapabilities, TextureFormat, TextureUsages,
         };
         let format = TextureFormat::Bgra8Unorm;
-        let caps = SurfaceCapabilities {
+        let mut caps = SurfaceCapabilities {
             formats: vec![format],
             format_capabilities: vec![SurfaceFormatCapabilities {
                 format,
@@ -573,16 +573,17 @@ mod tests {
         );
         // A replacement may expose different presentation capabilities, without
         // requiring a different renderer format or compositing representation.
-        let mut mailbox_caps = caps.clone();
-        mailbox_caps.present_modes.insert(0, PresentMode::Mailbox);
+        caps.present_modes.push(PresentMode::Mailbox);
         let preference = [PresentMode::Mailbox, PresentMode::AutoNoVsync];
-        let mailbox = super::replacement_configuration(&config, &preference, &mailbox_caps)
+        let mailbox = super::replacement_configuration(&config, &preference, &caps)
             .expect("mailbox is compatible with the original display");
         assert_eq!(
             mailbox.present_mode,
             PresentMode::Mailbox,
             "prefer mailbox when supported"
         );
+        caps.present_modes
+            .retain(|mode| *mode != PresentMode::Mailbox);
         let fallback = super::replacement_configuration(&mailbox, &preference, &caps)
             .expect("FIFO-only replacement supports the retained automatic fallback");
         assert_eq!(
@@ -598,12 +599,15 @@ mod tests {
             fallback.alpha_mode, mailbox.alpha_mode,
             "alpha contract remains unchanged"
         );
+        caps.present_modes.push(PresentMode::Mailbox);
         assert_eq!(
-            super::replacement_configuration(&fallback, &preference, &mailbox_caps)
+            super::replacement_configuration(&fallback, &preference, &caps)
                 .map(|config| config.present_mode),
             Some(PresentMode::Mailbox),
             "restoring compatible capabilities reselects the preferred mode"
         );
+        caps.present_modes
+            .retain(|mode| *mode != PresentMode::Mailbox);
         assert!(
             super::replacement_configuration(&mailbox, &[PresentMode::Mailbox], &caps).is_none(),
             "a strict presentation request must not be silently weakened"
