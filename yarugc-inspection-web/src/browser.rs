@@ -472,10 +472,13 @@ impl InspectionViewport {
                     "canvas surface remains outdated after reconfiguration",
                 ));
             }
-            Acquisition::Lost => {
+            Acquisition::Lost { retry } => {
                 self.session.hide(&mut controls.navigation);
                 controls.reset();
-                return Ok(true);
+                if retry {
+                    return Ok(true);
+                }
+                return Err(error("canvas surface remains lost after recreation"));
             }
             Acquisition::Validation => return Err(error("canvas acquisition failed validation")),
         };
@@ -500,7 +503,7 @@ impl InspectionViewport {
         let _ = recording.submit(&self.queue).map_err(error)?;
         check_gpu(&self.health)?;
         frame.present(&self.queue);
-        self.surface.presented();
+        check_gpu(&self.health)?;
         scene_frame.mark_presented().map_err(error)
     }
 }

@@ -496,6 +496,10 @@ fn present_window<'a>(
             )],
         )?;
         let mut swapchain = Swapchain::new(surface, config, device);
+        swapchain.recover_lost(adapter, || {
+            Err(std::io::Error::other("healthy canvas must not recreate its surface").into())
+        })?;
+
         swapchain.resize([0, extent[1]]);
         assert!(
             matches!(swapchain.acquire(), Acquisition::Hidden),

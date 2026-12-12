@@ -154,7 +154,7 @@ impl App {
             device: &device,
             queue: &queue,
         };
-        let target = WindowTarget::new(window, surface, &adapter)?;
+        let target = WindowTarget::new(window, surface, instance.instance(), &adapter)?;
         let mut imaging = Renderer::new(Backend::VelloHybrid)?;
         let font = peniko::FontData::new(
             peniko::Blob::new(Arc::new(include_bytes!(

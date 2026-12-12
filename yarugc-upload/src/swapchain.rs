@@ -7,7 +7,6 @@
 //! surface recreation. Acquisition owns deferred reconfiguration and lends a
 //! frame until it is presented or discarded.
 
-use std::marker::PhantomData;
 use wgpu::{
     Adapter, CompositeAlphaMode, CurrentSurfaceTexture, Device, PresentMode, Queue, Surface,
     SurfaceCapabilities, SurfaceConfiguration,
@@ -31,6 +30,7 @@ struct Recovery {
     dirty: bool,
     lost: bool,
     outdated: bool,
+    replacement: SurfaceRecovery,
 }
 
 impl Recovery {
@@ -39,6 +39,7 @@ impl Recovery {
             dirty: true,
             lost: false,
             outdated: false,
+            replacement: SurfaceRecovery::new(),
         }
     }
 
@@ -48,7 +49,7 @@ impl Recovery {
                 self.outdated = false;
                 Acquisition::Ready(SurfaceFrame {
                     texture,
-                    borrow: PhantomData,
+                    replacement: &mut self.replacement,
                 })
             }
             CurrentSurfaceTexture::Suboptimal(texture) => {
@@ -56,7 +57,7 @@ impl Recovery {
                 self.outdated = false;
                 Acquisition::Ready(SurfaceFrame {
                     texture,
-                    borrow: PhantomData,
+                    replacement: &mut self.replacement,
                 })
             }
             CurrentSurfaceTexture::Timeout => Acquisition::Timeout,
@@ -68,10 +69,35 @@ impl Recovery {
             }
             CurrentSurfaceTexture::Lost => {
                 self.lost = true;
-                Acquisition::Lost
+                Acquisition::Lost {
+                    retry: !self.replacement.exhausted(),
+                }
             }
             CurrentSurfaceTexture::Validation => Acquisition::Validation,
         }
+    }
+
+    const fn replaced(&mut self) {
+        self.dirty = true;
+        self.lost = false;
+        self.outdated = false;
+    }
+
+    fn recover(
+        &mut self,
+        drawable: bool,
+        replace: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        if !self.lost || !drawable {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            self.replacement.begin(),
+            "replacement surface was lost before presentation"
+        );
+        replace()?;
+        self.replaced();
+        Ok(())
     }
 
     const fn configuration_changed(&mut self) {
@@ -97,7 +123,11 @@ pub enum Acquisition<'a> {
         retry: bool,
     },
     /// The surface must be replaced, or the entire lost device recreated.
-    Lost,
+    Lost {
+        /// The first loss permits a replacement; a second loss before a
+        /// successful presentation is terminal for this recovery episode.
+        retry: bool,
+    },
     /// Acquisition failed validation; consult the device error mechanism.
     Validation,
 }
@@ -110,7 +140,7 @@ pub enum Acquisition<'a> {
 #[must_use = "Submit work and present this frame, or explicitly discard it."]
 pub struct SurfaceFrame<'a> {
     texture: wgpu::SurfaceTexture,
-    borrow: PhantomData<&'a mut Recovery>,
+    replacement: &'a mut SurfaceRecovery,
 }
 
 impl SurfaceFrame<'_> {
@@ -130,6 +160,40 @@ impl SurfaceFrame<'_> {
     /// Present after the frame's commands have been submitted.
     pub fn present(self, queue: &Queue) {
         queue.present(self.texture);
+        self.replacement.reset();
+    }
+}
+
+/// One replacement attempt per recovery episode. Hosts that discard the
+/// whole swapchain (e.g. native device/window registries) retain this allowance
+/// outside it. A same-device swapchain retains it across surface replacement.
+#[derive(Debug, Default)]
+pub struct SurfaceRecovery {
+    attempted: bool,
+}
+
+impl SurfaceRecovery {
+    const fn new() -> Self {
+        Self { attempted: false }
+    }
+
+    /// Claim the single replacement attempt. Claim before creating the
+    /// surface: a failed platform allocation must not start a retry loop.
+    #[must_use = "Only recreate the surface when a new attempt is granted."]
+    pub fn begin(&mut self) -> bool {
+        !std::mem::replace(&mut self.attempted, true)
+    }
+
+    /// Whether another replacement would exceed the current allowance.
+    #[must_use = "Avoid automatic retries after the allowance is exhausted."]
+    pub const fn exhausted(&self) -> bool {
+        self.attempted
+    }
+
+    /// Begin a new recovery episode after successful presentation, or an
+    /// explicit host lifecycle transition that makes another attempt useful.
+    pub const fn reset(&mut self) {
+        self.attempted = false;
     }
 }
 
@@ -147,10 +211,29 @@ impl<'window> Swapchain<'window> {
         }
     }
 
-    /// Surface for platform capability queries and backend-specific integration.
-    #[must_use = "Query the currently owned surface."]
-    pub const fn surface(&self) -> &Surface<'window> {
-        &self.surface
+    /// Query the currently owned surface without escaping its frame lease.
+    #[must_use = "Use current capabilities to select the presentation configuration."]
+    pub fn capabilities(&self, adapter: &Adapter) -> SurfaceCapabilities {
+        self.surface.get_capabilities(adapter)
+    }
+
+    /// During macOS interactive resizing, align Metal presentation with
+    /// CoreAnimation transactions. Configuration remains swapchain-owned.
+    #[cfg(target_os = "macos")]
+    pub fn set_metal_transaction_presentation(&mut self, enabled: bool) {
+        #[expect(
+            unsafe_code,
+            reason = "Borrow the Metal HAL surface for the existing transaction flag, under its layer lock."
+        )]
+        // SAFETY: The HAL surface is borrowed from the owned WGPU surface;
+        // the layer lock protects the backend-specific flag.
+        unsafe {
+            if let Some(surface) = self.surface.as_hal::<wgpu::hal::api::Metal>() {
+                let guard = surface.render_layer().lock();
+                guard.setPresentsWithTransaction(enabled);
+            }
+        }
+        self.request_reconfigure();
     }
 
     /// Requested configuration, including a potentially hidden zero extent.
@@ -215,13 +298,28 @@ impl<'window> Swapchain<'window> {
         surface: Surface<'window>,
         adapter: &Adapter,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            configuration_supported(&self.config, &surface.get_capabilities(adapter)),
-            "replacement surface does not support the existing configuration"
-        );
-        self.surface = surface;
-        self.state = Recovery::new();
+        install_surface(&mut self.surface, surface, &self.config, adapter)?;
+        self.state.replaced();
         Ok(())
+    }
+
+    /// Recreate a lost surface on the same device, retaining renderer resources.
+    ///
+    /// The factory runs only for a lost drawable surface, at most once until
+    /// a frame is presented. A failed factory or incompatible replacement
+    /// consumes the allowance; subsequent calls return without invoking it.
+    /// # Errors
+    /// The replacement allowance is exhausted or surface creation/configuration
+    /// is incompatible. The original lost surface remains latched.
+    pub fn recover_lost(
+        &mut self,
+        adapter: &Adapter,
+        create: impl FnOnce() -> anyhow::Result<Surface<'window>>,
+    ) -> anyhow::Result<()> {
+        let drawable = self.config.width != 0 && self.config.height != 0;
+        self.state.recover(drawable, || {
+            install_surface(&mut self.surface, create()?, &self.config, adapter)
+        })
     }
 
     /// Acquire a frame, configuring pending changes first.
@@ -229,15 +327,51 @@ impl<'window> Swapchain<'window> {
     /// Surface loss is sticky until replacement. Suboptimal acquisition
     /// defers reconfiguration until the next frame lease has ended.
     pub fn acquire(&mut self) -> Acquisition<'_> {
-        if self.state.lost {
-            return Acquisition::Lost;
-        }
         if self.config.width == 0 || self.config.height == 0 {
             return Acquisition::Hidden;
+        }
+        if self.state.lost {
+            return Acquisition::Lost {
+                retry: !self.state.replacement.exhausted(),
+            };
         }
         self.configure();
         self.state.observe(self.surface.get_current_texture())
     }
+}
+
+fn install_surface<'window>(
+    current: &mut Surface<'window>,
+    replacement: Surface<'window>,
+    config: &SurfaceConfiguration,
+    adapter: &Adapter,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        configuration_supported(config, &replacement.get_capabilities(adapter)),
+        "replacement surface does not support the existing configuration"
+    );
+    *current = replacement;
+    Ok(())
+}
+
+/// Check explicit and automatic WGPU presentation modes against the same
+/// capabilities used during initial selection and surface replacement.
+#[must_use = "Reject presentation modes without an available backend mode."]
+pub fn supports_present_mode(supported: &[PresentMode], requested: PresentMode) -> bool {
+    supported.contains(&requested)
+        || match requested {
+            PresentMode::AutoVsync => [PresentMode::FifoRelaxed, PresentMode::Fifo]
+                .iter()
+                .any(|mode| supported.contains(mode)),
+            PresentMode::AutoNoVsync => [
+                PresentMode::Immediate,
+                PresentMode::Mailbox,
+                PresentMode::Fifo,
+            ]
+            .iter()
+            .any(|mode| supported.contains(mode)),
+            _ => false,
+        }
 }
 
 // The previous configuration was already validated by WGPU on this device.
@@ -256,20 +390,7 @@ fn configuration_supported(config: &SurfaceConfiguration, caps: &SurfaceCapabili
                     CompositeAlphaMode::Opaque | CompositeAlphaMode::Inherit
                 )
             }));
-    let present = caps.present_modes.contains(&config.present_mode)
-        || match config.present_mode {
-            PresentMode::AutoVsync => [PresentMode::FifoRelaxed, PresentMode::Fifo]
-                .iter()
-                .any(|mode| caps.present_modes.contains(mode)),
-            PresentMode::AutoNoVsync => [
-                PresentMode::Immediate,
-                PresentMode::Mailbox,
-                PresentMode::Fifo,
-            ]
-            .iter()
-            .any(|mode| caps.present_modes.contains(mode)),
-            _ => false,
-        };
+    let present = supports_present_mode(&caps.present_modes, config.present_mode);
     format && alpha && present && caps.usages.contains(config.usage)
 }
 
@@ -277,6 +398,34 @@ fn configuration_supported(config: &SurfaceConfiguration, caps: &SurfaceCapabili
 mod tests {
     use super::{Acquisition, Recovery, configuration_supported};
     use wgpu::CurrentSurfaceTexture;
+
+    #[test]
+    fn automatic_modes_require_an_available_fallback() {
+        use super::supports_present_mode;
+        use wgpu::PresentMode;
+        for mode in [PresentMode::AutoVsync, PresentMode::AutoNoVsync] {
+            assert!(
+                !supports_present_mode(&[], mode),
+                "no compatible surface cannot present"
+            );
+            assert!(
+                supports_present_mode(&[PresentMode::Fifo], mode),
+                "FIFO satisfies both automatic modes"
+            );
+        }
+        assert!(
+            supports_present_mode(&[PresentMode::Mailbox], PresentMode::AutoNoVsync),
+            "mailbox is a valid automatic fallback"
+        );
+        assert!(
+            !supports_present_mode(&[PresentMode::Mailbox], PresentMode::AutoVsync),
+            "mailbox alone does not satisfy automatic vsync"
+        );
+        assert!(
+            !supports_present_mode(&[PresentMode::Fifo], PresentMode::Immediate),
+            "explicit unsupported mode is not silently selected"
+        );
+    }
 
     #[test]
     fn replacement_accepts_automatic_modes_and_checks_explicit_requirements() {
@@ -362,6 +511,75 @@ mod tests {
     }
 
     #[test]
+    fn replacement_is_bounded_until_a_new_recovery_episode() -> anyhow::Result<()> {
+        let mut recovery = Recovery::new();
+        let mut creations = 0;
+        let mut create = || {
+            creations += 1;
+            Ok(())
+        };
+        recovery.recover(true, &mut create)?;
+        assert!(
+            matches!(
+                recovery.observe(CurrentSurfaceTexture::Lost),
+                Acquisition::Lost { retry: true }
+            ),
+            "initial loss requests a replacement"
+        );
+        recovery.recover(false, &mut create)?;
+        assert!(recovery.lost, "hidden loss stays latched");
+        recovery.recover(true, &mut create)?;
+        assert!(!recovery.lost, "successful replacement clears the loss");
+        assert!(recovery.dirty, "replacement needs configuration");
+        recovery.configuration_changed();
+        assert!(
+            matches!(
+                recovery.observe(CurrentSurfaceTexture::Lost),
+                Acquisition::Lost { retry: false }
+            ),
+            "loss after replacement must stop automatic retries"
+        );
+        assert!(
+            recovery.recover(true, &mut create).is_err(),
+            "resize does not replenish the replacement allowance"
+        );
+        recovery.replacement.reset();
+        recovery.recover(true, create)?;
+        assert_eq!(
+            creations, 2,
+            "only drawable lost surfaces within a new episode invoke the factory"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failed_platform_replacement_is_not_retried() {
+        let mut recovery = Recovery::new();
+        assert!(
+            matches!(
+                recovery.observe(CurrentSurfaceTexture::Lost),
+                Acquisition::Lost { retry: true }
+            ),
+            "the initial loss requests a replacement"
+        );
+        let mut calls = 0;
+        let mut create = || {
+            calls += 1;
+            anyhow::bail!("platform failed")
+        };
+        assert!(
+            recovery.recover(true, &mut create).is_err(),
+            "initial platform failure is reported"
+        );
+        assert!(recovery.lost, "failed replacement does not clear loss");
+        assert!(
+            recovery.recover(true, &mut create).is_err(),
+            "second recovery is rejected"
+        );
+        assert_eq!(calls, 1, "failed platform allocation consumes the attempt");
+    }
+
+    #[test]
     fn only_surface_loss_requires_replacement() {
         let mut recovery = Recovery::new();
         assert!(
@@ -392,7 +610,7 @@ mod tests {
         assert!(
             matches!(
                 recovery.observe(CurrentSurfaceTexture::Lost),
-                Acquisition::Lost
+                Acquisition::Lost { retry: true }
             ),
             "a lost surface is explicitly reported"
         );
