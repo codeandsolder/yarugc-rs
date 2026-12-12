@@ -19,10 +19,11 @@ use yarugc_engine::{
 };
 use yarugc_ui_core::{
     core::{
-        PointerButton, PointerEvent, PointerGesture, PointerInfo, PointerState, PointerUpdate,
-        keyboard::Modifiers, same_pointer,
+        DragTracker, PointerButton, PointerEvent, PointerGesture, PointerInfo, PointerState,
+        PointerUpdate, actual_pointer_samples, keyboard::Modifiers, same_pointer,
     },
     dpi::PhysicalPosition,
+    kurbo::Point,
 };
 
 const CLICK_SLOP: f64 = 4.;
@@ -75,35 +76,23 @@ fn normalized_yaw(yaw: f64) -> Option<f32> {
 struct Drag {
     pointer: PointerInfo,
     button: PointerButton,
-    start: [f64; 2],
-    started_at: u64,
-    last: [f64; 2],
+    motion: DragTracker,
     scale: f64,
     extent: [f64; 2],
     pan: bool,
-    moved: bool,
 }
 
 impl Drag {
     fn advance(&mut self, camera: &mut Camera, state: &PointerState) -> NavigationEffect {
-        if state.time < self.started_at {
-            return NavigationEffect::None;
-        }
-        let Some(point) = position(state) else {
+        let Some(delta) = self
+            .motion
+            .advance(Point::new(state.position.x, state.position.y), state.time)
+        else {
             return NavigationEffect::None;
         };
-        let distance = (point[0] - self.start[0]).hypot(point[1] - self.start[1]) / self.scale;
-        // No camera movement for a click. Once the slop is exceeded, a drag
-        // remains a drag even if the pointer returns to its starting point.
-        if !self.pan && !self.moved && distance < CLICK_SLOP {
-            return NavigationEffect::None;
-        }
-        self.moved = true;
-        let delta = [point[0] - self.last[0], point[1] - self.last[1]];
-        self.last = point;
         let next = if self.pan {
-            let x = f64::from(camera.pan[0]) + 2. * delta[0] / self.extent[0];
-            let y = f64::from(camera.pan[1]) - 2. * delta[1] / self.extent[1];
+            let x = f64::from(camera.pan[0]) + 2. * delta.x / self.extent[0];
+            let y = f64::from(camera.pan[1]) - 2. * delta.y / self.extent[1];
             let (Some(x), Some(y)) = (
                 x.to_f32().filter(|v| v.is_finite()),
                 y.to_f32().filter(|v| v.is_finite()),
@@ -116,11 +105,11 @@ impl Drag {
             }
         } else {
             let Some(yaw) = normalized_yaw(
-                (delta[0] / self.scale).mul_add(ORBIT_RADIANS_PER_PIXEL, f64::from(camera.yaw)),
+                (delta.x / self.scale).mul_add(ORBIT_RADIANS_PER_PIXEL, f64::from(camera.yaw)),
             ) else {
                 return NavigationEffect::None;
             };
-            let pitch = (delta[1] / self.scale)
+            let pitch = (delta.y / self.scale)
                 .mul_add(ORBIT_RADIANS_PER_PIXEL, f64::from(camera.pitch))
                 .clamp(-MAX_PITCH, MAX_PITCH)
                 .to_f32()
@@ -308,17 +297,22 @@ impl InspectionNavigation {
         if !(x..x + width).contains(&point[0]) || !(y..y + height).contains(&point[1]) {
             return;
         }
+        let pan =
+            button == PointerButton::Secondary || event.state.modifiers.contains(Modifiers::SHIFT);
+        let Some(motion) = DragTracker::new(
+            Point::new(point[0], point[1]),
+            event.state.time,
+            if pan { 0.0 } else { CLICK_SLOP * scale },
+        ) else {
+            return;
+        };
         self.drag = Some(Drag {
             pointer: event.pointer,
             button,
-            start: point,
-            started_at: event.state.time,
-            last: point,
+            motion,
             scale,
             extent: [width, height],
-            pan: button == PointerButton::Secondary
-                || event.state.modifiers.contains(Modifiers::SHIFT),
-            moved: false,
+            pan,
         });
     }
 
@@ -326,13 +320,13 @@ impl InspectionNavigation {
         let Some(mut drag) = self.drag.filter(|drag| {
             same_pointer(drag.pointer, event.pointer)
                 && Some(drag.button) == event.button
-                && event.state.time >= drag.started_at
+                && drag.motion.accepts_time(event.state.time)
         }) else {
             return NavigationEffect::None;
         };
         self.drag = None;
         let changed = drag.advance(&mut self.camera, &event.state);
-        if drag.pan || drag.moved {
+        if drag.pan || drag.motion.dragged() {
             changed
         } else {
             position(&event.state).map_or(NavigationEffect::None, NavigationEffect::Pick)
@@ -352,11 +346,7 @@ impl InspectionNavigation {
         // that return before the event's current sample. Predicted samples
         // never change retained camera state or turn a click into a drag.
         let mut effect = NavigationEffect::None;
-        for state in update
-            .coalesced
-            .iter()
-            .chain(core::iter::once(&update.current))
-        {
+        for state in actual_pointer_samples(update) {
             if drag.advance(&mut self.camera, state) == NavigationEffect::Redraw {
                 effect = NavigationEffect::Redraw;
             }

@@ -6,9 +6,9 @@ use tracing::{Span, trace_span};
 
 use crate::core::pointer::PointerButton;
 use crate::core::{
-    AccessCtx, ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, MutateCtx, PaintCtx,
-    PointerButtonEvent, PointerEvent, PointerScrollEvent, PointerUpdate, PropertiesMut,
-    PropertiesRef, RegisterCtx, Widget, WidgetId, WidgetMut,
+    AccessCtx, ArcStr, ChildrenIds, DragTracker, EventCtx, LayoutCtx, MeasureCtx, MutateCtx,
+    PaintCtx, PointerButtonEvent, PointerEvent, PointerScrollEvent, PropertiesMut, PropertiesRef,
+    RegisterCtx, Widget, WidgetId, WidgetMut, actual_pointer_samples,
 };
 use crate::dpi::{LogicalPosition, PhysicalPosition};
 use crate::imaging::{Painter, record::Scene};
@@ -30,8 +30,7 @@ pub struct Canvas {
     size: Option<Size>,
     scene: Scene,
     interactive: bool,
-    press: Option<Point>,
-    previous: Option<Point>,
+    drag: Option<DragTracker>,
 }
 
 impl std::fmt::Debug for Canvas {
@@ -85,8 +84,7 @@ impl Canvas {
     pub const fn set_interactive(this: &mut WidgetMut<'_, Self>, enabled: bool) {
         this.widget.interactive = enabled;
         if !enabled {
-            this.widget.press = None;
-            this.widget.previous = None;
+            this.widget.drag = None;
         }
     }
 
@@ -153,47 +151,54 @@ impl Widget for Canvas {
         }
         let input = match event {
             PointerEvent::Down(PointerButtonEvent {
-                button: Some(PointerButton::Primary) | None,
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) => {
-                self.press = Some(ctx.local_position(state.position));
-                self.previous = None;
-                ctx.capture_pointer();
-                ctx.set_handled();
+                self.drag = DragTracker::new(ctx.local_position(state.position), state.time, 4.0);
+                if self.drag.is_some() {
+                    ctx.capture_pointer();
+                    ctx.set_handled();
+                }
                 return;
             }
-            PointerEvent::Move(PointerUpdate { current, .. })
-                if ctx.is_pointer_capture_target() =>
-            {
-                let position = ctx.local_position(current.position);
-                let Some(start) = self.press else {
+            PointerEvent::Move(update) if ctx.is_pointer_capture_target() => {
+                let Some(drag) = &mut self.drag else {
                     return;
                 };
-                if self.previous.is_none() && start.distance(position) < 4.0 {
-                    return;
+                for state in actual_pointer_samples(update) {
+                    if let Some(delta) =
+                        drag.advance(ctx.local_position(state.position), state.time)
+                    {
+                        ctx.submit_action::<Self::Action>(CanvasAction::Input(CanvasInput::Drag(
+                            delta,
+                        )));
+                        ctx.set_handled();
+                    }
                 }
-                CanvasInput::Drag(position - self.previous.replace(position).unwrap_or(start))
+                return;
             }
             PointerEvent::Up(PointerButtonEvent {
-                button: Some(PointerButton::Primary) | None,
+                button: Some(PointerButton::Primary),
                 state,
                 ..
             }) if ctx.is_pointer_capture_target() => {
-                let position = ctx.local_position(state.position);
-                let Some(start) = self.press.take() else {
+                let Some(mut drag) = self.drag.take() else {
                     return;
                 };
                 ctx.release_pointer();
-                match self.previous.take() {
-                    Some(previous) => CanvasInput::Drag(position - previous),
-                    None if start.distance(position) < 4.0 => CanvasInput::Click(position),
-                    None => CanvasInput::Drag(position - start),
+                let position = ctx.local_position(state.position);
+                if !drag.accepts_time(state.time) || !position.is_finite() {
+                    return;
+                }
+                match drag.advance(position, state.time) {
+                    Some(delta) => CanvasInput::Drag(delta),
+                    None if !drag.dragged() => CanvasInput::Click(position),
+                    None => return,
                 }
             }
             PointerEvent::Cancel(..) => {
-                self.press = None;
-                self.previous = None;
+                self.drag = None;
                 return;
             }
             PointerEvent::Scroll(PointerScrollEvent { state, delta, .. }) => {
@@ -356,6 +361,62 @@ mod tests {
                 delta: Vec2::new(0., 40.),
             })
         );
+    }
+
+    #[test]
+    fn actual_coalesced_canvas_path_is_a_drag_not_a_click() {
+        use crate::core::{PointerState, PointerUpdate};
+        use crate::testing::PRIMARY_MOUSE;
+
+        let mut harness = TestHarness::create_with_size(
+            DefaultProperties::default(),
+            Canvas::default().interactive(true).prepare(),
+            (200, 200),
+        );
+        let _ = harness.pop_action::<CanvasAction>().unwrap();
+        let state = |x, time| PointerState {
+            position: PhysicalPosition::new(x, 35.0),
+            time,
+            ..Default::default()
+        };
+        let edge = |time| PointerButtonEvent {
+            pointer: PRIMARY_MOUSE,
+            button: Some(PointerButton::Primary),
+            state: state(25.0, time),
+        };
+        harness.process_pointer_event(&PointerEvent::Down(edge(10)));
+        harness.process_pointer_event(&PointerEvent::Move(PointerUpdate {
+            pointer: PRIMARY_MOUSE,
+            current: state(25.0, 13),
+            coalesced: vec![state(100.0, 9), state(45.0, 11)],
+            predicted: vec![state(150.0, 14)],
+        }));
+        harness.process_pointer_event(&PointerEvent::Up(edge(14)));
+        let mut displacements = Vec::new();
+        while let Some((action, _)) = harness.pop_action::<CanvasAction>().unwrap() {
+            let CanvasAction::Input(CanvasInput::Drag(delta)) = action else {
+                panic!("returning actual drag must not emit a click");
+            };
+            displacements.push(delta);
+        }
+        assert_eq!(
+            displacements,
+            [Vec2::new(20., 0.), Vec2::new(-20., 0.), Vec2::ZERO,]
+        );
+
+        harness.process_pointer_event(&PointerEvent::Down(edge(20)));
+        harness.process_pointer_event(&PointerEvent::Move(PointerUpdate {
+            pointer: PRIMARY_MOUSE,
+            current: state(25.0, 21),
+            coalesced: vec![state(100.0, 19)],
+            predicted: vec![state(150.0, 22)],
+        }));
+        harness.process_pointer_event(&PointerEvent::Up(edge(22)));
+        assert_eq!(
+            harness.pop_action::<CanvasAction>().unwrap().unwrap().0,
+            CanvasAction::Input(CanvasInput::Click(Point::new(25., 35.)))
+        );
+        assert!(harness.pop_action::<CanvasAction>().unwrap().is_none());
     }
 
     #[test]
