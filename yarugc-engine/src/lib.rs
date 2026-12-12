@@ -18,7 +18,7 @@ pub mod buffer;
 
 pub(crate) mod bvh;
 /// Shared adapter selection and device capability negotiation.
-pub mod device;
+pub use yarugc_upload::device;
 /// Resident indexed geometry and indirect cluster visibility.
 pub mod geometry;
 /// Selectable engineering inspection geometry.

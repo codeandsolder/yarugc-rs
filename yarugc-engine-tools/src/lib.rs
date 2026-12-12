@@ -104,7 +104,7 @@ mod tests {
         );
         let request = DeviceRequest {
             optional_feature_groups: &[ENCODER_TIMESTAMPS],
-            maximum_buffer_capacity: true,
+            limit_policy: yarugc_engine::device::LimitPolicy::BufferCapacity,
             ..Default::default()
         };
         let (device, _) = pollster::block_on(request.open(&adapter))?;

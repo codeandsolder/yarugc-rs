@@ -5,7 +5,7 @@
 
 use wasm_bindgen::JsValue;
 use yarugc::upload::{
-    device_health::{DeviceFailure, DeviceHealth},
+    device_health::DeviceFailure,
     swapchain::{Acquisition, Swapchain},
 };
 
@@ -20,18 +20,15 @@ pub(crate) struct BrowserSurface {
 }
 
 impl BrowserSurface {
-    pub(crate) fn new(
+    pub(crate) const fn new(
         instance: wgpu::Instance,
         canvas: web_sys::HtmlCanvasElement,
-        surface: wgpu::Surface<'static>,
-        config: wgpu::SurfaceConfiguration,
-        device: &wgpu::Device,
-        health: &DeviceHealth,
+        swapchain: Swapchain<'static>,
     ) -> Self {
         Self {
             instance,
             canvas,
-            swapchain: Swapchain::new(surface, config, device, health),
+            swapchain,
         }
     }
 
@@ -39,9 +36,9 @@ impl BrowserSurface {
         self.swapchain.resize(extent);
     }
 
-    pub(crate) fn acquire(&mut self, adapter: &wgpu::Adapter) -> Result<Acquisition<'_>, JsValue> {
+    pub(crate) fn acquire(&mut self) -> Result<Acquisition<'_>, JsValue> {
         self.swapchain
-            .recover_lost(adapter, || {
+            .recover_lost(|| {
                 Ok(self
                     .instance
                     .create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))?)

@@ -41,6 +41,18 @@ allocation path; empty and zero-only allocations do not upload payloads.
 A recorded staging copy is prepared before tracked resource reservations,
 so mapping failure cannot publish an initialized destination.
 
+## Device negotiation
+
+The shared GPU boundary owns `DeviceRequest`, independent of the retained
+UI and simulation engine. Native Winit, headless engine tools and WebGPU use
+the same explicit requirements, independently optional features, indivisible
+optional feature groups and limit expansion policy. Required limits are
+validated before expansion; requesting maximum buffer capacity or all adapter
+limits cannot conceal an unmet minimum. Winit freezes the application request
+on first creation, reuses it across device incarnations and adds only its own
+optional renderer capability. Platform adapter selection and event-loop
+ownership remain host policy.
+
 ## Device incarnation health
 
 Install one `yarugc_upload::device_health::DeviceHealth` observer when
@@ -69,6 +81,11 @@ surfaces defer recovery without spending the attempt. Native Winit, profiler
 and WebGPU inspection hosts consume the same recovery allowance; Winit retains
 it across whole-swapchain destruction. Platform hosts create the actual surface,
 select capabilities, schedule frames and own device-incarnation recovery.
+The swapchain retains ordered presentation preferences, reselects a compatible
+mode on surface replacement, and preserves the exact renderer configuration.
+Winit validates explicit live requests before retaining their fallback policy;
+the profiler prefers Mailbox then AutoNoVsync, allowing a changed display to
+recover without unnecessarily replacing the renderer.
 Every swapchain and acquired frame retains the device's existing health
 observer. Configuration, acquisition and presentation return the original
 typed terminal failure instead of continuing on a known failed incarnation.

@@ -9,16 +9,29 @@ use anyhow::{Result, ensure};
 pub const ENCODER_TIMESTAMPS: wgpu::Features =
     wgpu::Features::TIMESTAMP_QUERY.union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
 
+/// How to expand explicitly required device limits after validating minima.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LimitPolicy {
+    /// Request exactly the limits in the descriptor.
+    #[default]
+    Required,
+    /// Use the full buffer and storage-binding capacity of the adapter.
+    BufferCapacity,
+    /// Use all limits supported by the selected adapter.
+    Adapter,
+}
+
 /// Requirements for a device, including indivisible optional feature groups.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceRequest<'a> {
     /// Explicit minimum capabilities and memory/tracing policy.
     pub descriptor: wgpu::DeviceDescriptor<'a>,
+    /// Individual optional features, enabled independently when supported.
+    pub optional_features: wgpu::Features,
     /// Each group is enabled in its entirety, or not at all.
     pub optional_feature_groups: &'a [wgpu::Features],
-    /// Request the adapter's full buffer and storage-binding capacity, without
-    /// reducing any explicitly required minimum.
-    pub maximum_buffer_capacity: bool,
+    /// Expand the requested limits without weakening explicit minima.
+    pub limit_policy: LimitPolicy,
 }
 
 impl<'a> DeviceRequest<'a> {
@@ -33,25 +46,25 @@ impl<'a> DeviceRequest<'a> {
             missing.is_empty(),
             "adapter lacks required GPU features: {missing:?}"
         );
+        descriptor.required_features |= supported & self.optional_features;
         for &group in self.optional_feature_groups {
             if supported.contains(group) {
                 descriptor.required_features |= group;
             }
         }
-        if self.maximum_buffer_capacity {
-            descriptor.required_limits.max_buffer_size = descriptor
-                .required_limits
-                .max_buffer_size
-                .max(limits.max_buffer_size);
-            descriptor.required_limits.max_storage_buffer_binding_size = descriptor
-                .required_limits
-                .max_storage_buffer_binding_size
-                .max(limits.max_storage_buffer_binding_size);
-        }
         ensure!(
             descriptor.required_limits.check_limits(limits),
             "adapter does not satisfy requested GPU limits"
         );
+        match self.limit_policy {
+            LimitPolicy::Required => {}
+            LimitPolicy::BufferCapacity => {
+                descriptor.required_limits.max_buffer_size = limits.max_buffer_size;
+                descriptor.required_limits.max_storage_buffer_binding_size =
+                    limits.max_storage_buffer_binding_size;
+            }
+            LimitPolicy::Adapter => descriptor.required_limits = limits.clone(),
+        }
         Ok(descriptor)
     }
 
@@ -233,26 +246,29 @@ mod tests {
         let timestamp = wgpu::Features::TIMESTAMP_QUERY;
         let inside = wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
         let required = wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let independent = wgpu::Features::CLEAR_TEXTURE;
+        let absent = wgpu::Features::TEXTURE_COMPRESSION_ASTC;
         let request = DeviceRequest {
             descriptor: wgpu::DeviceDescriptor {
                 required_features: required,
                 ..Default::default()
             },
+            optional_features: independent | absent,
             optional_feature_groups: &[timestamp | inside],
             ..Default::default()
         };
         let limits = wgpu::Limits::default();
         assert_eq!(
             request
-                .resolve(required | timestamp, &limits)?
+                .resolve(required | timestamp | independent, &limits)?
                 .required_features,
-            required
+            required | independent
         );
         assert_eq!(
             request
-                .resolve(required | timestamp | inside, &limits)?
+                .resolve(required | timestamp | inside | independent, &limits)?
                 .required_features,
-            required | timestamp | inside
+            required | timestamp | inside | independent
         );
         assert!(request.resolve(timestamp | inside, &limits).is_err());
         Ok(())
@@ -266,7 +282,7 @@ mod tests {
             ..Default::default()
         };
         let mut request = DeviceRequest {
-            maximum_buffer_capacity: true,
+            limit_policy: LimitPolicy::BufferCapacity,
             ..Default::default()
         };
         let resolved = request
@@ -281,8 +297,34 @@ mod tests {
             resolved.max_texture_array_layers,
             wgpu::Limits::default().max_texture_array_layers
         );
+        request.limit_policy = LimitPolicy::Adapter;
+        assert_eq!(
+            request
+                .resolve(wgpu::Features::empty(), &limits)?
+                .required_limits,
+            limits,
+            "full-adapter policy requests every limit"
+        );
+        request.limit_policy = LimitPolicy::Required;
+        assert_eq!(
+            request
+                .resolve(wgpu::Features::empty(), &limits)?
+                .required_limits,
+            wgpu::Limits::default(),
+            "required-only policy does not expand unrelated limits"
+        );
         request.descriptor.required_limits.max_buffer_size = limits.max_buffer_size + 1;
-        assert!(request.resolve(wgpu::Features::empty(), &limits).is_err());
+        for limit_policy in [
+            LimitPolicy::Required,
+            LimitPolicy::BufferCapacity,
+            LimitPolicy::Adapter,
+        ] {
+            request.limit_policy = limit_policy;
+            assert!(
+                request.resolve(wgpu::Features::empty(), &limits).is_err(),
+                "no expansion policy may conceal unmet minima"
+            );
+        }
         Ok(())
     }
 }

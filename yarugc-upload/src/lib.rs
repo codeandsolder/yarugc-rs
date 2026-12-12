@@ -13,6 +13,9 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt, TextureDataOrder};
 /// Checked format-derived upload and readback layouts.
 pub mod texture;
 
+/// Shared adapter selection and device capability negotiation.
+pub mod device;
+
 /// Device-incarnation failure observation for all hosts.
 pub mod device_health;
 

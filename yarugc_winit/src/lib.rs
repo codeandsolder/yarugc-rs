@@ -96,14 +96,13 @@ pub use winit;
 
 /// Types needed for running a Masonry app.
 pub mod app {
-    pub use super::app_driver::{
-        AppDriver, DriverCtx, GpuDeviceId, WgpuContext, WgpuLimits, WindowId,
-    };
+    pub use super::app_driver::{AppDriver, DriverCtx, GpuDeviceId, WgpuContext, WindowId};
     pub use super::event_loop_runner::{
         DecorationMode, EventLoop, EventLoopBuilder, EventLoopProxy, NativeAppState,
         NativeUserEvent, NewWindow, RunError, Window, WindowCreationError, run, run_with,
     };
     pub use yarugc_imaging::texture_render::Backend;
+    pub use yarugc_upload::device::{DeviceRequest, LimitPolicy};
     pub use yarugc_upload::device_health::{DeviceFailure, DeviceHealth};
 
     pub(crate) use super::convert_winit_event::{ui_resize_direction_to_winit, winit_ime_to_ui};
