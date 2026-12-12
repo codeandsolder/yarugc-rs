@@ -28,7 +28,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 futures-channel = "0.3"
 wgpu.workspace = true
 web-time.workspace = true
-planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "8b7226495900fb655cf93eef1984c9a4172b5d39" }
+planetmap = { git = "https://github.com/codeandsolder/planetmap", rev = "dacaacd096d2ca43c5aa9550ec794a5c626795bd" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.11"
