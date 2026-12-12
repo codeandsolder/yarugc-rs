@@ -10,20 +10,19 @@ use yarugc_ui_core::kurbo::{Point, Rect};
 use yarugc_ui_core::parley::FontContext;
 use yarugc_ui_core::{
     app::{RenderDiagnostics, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
-    core::{ErasedAction, NewWidget, WidgetId},
-    dpi::{PhysicalPosition, PhysicalSize},
-    properties::{Background, Dimensions, Padding},
-    ui_events::{
-        ScrollDelta,
-        pointer::{
-            PointerButtons, PointerEvent, PointerId, PointerInfo, PointerScrollEvent, PointerState,
-            PointerType, PointerUpdate,
-        },
+    core::{
+        ErasedAction, NewWidget, PointerButton, PointerEvent, PointerInfo, PointerType, TextEvent,
+        WidgetId, pointer_event_state,
     },
+    dpi::PhysicalSize,
+    properties::{Background, Dimensions, Padding},
 };
 use yarugc_widgets::{
     properties::{Gap, LineBreaking, types::CrossAxisAlignment},
-    widgets::{Button, Flex, InvalidSliderState, Label, Portal, Slider, SliderMoved, SliderState},
+    widgets::{
+        Button, ButtonPress, Flex, InvalidSliderState, Label, Portal, Slider, SliderMoved,
+        SliderState,
+    },
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -89,10 +88,17 @@ struct PendingActions {
 
 impl PendingActions {
     fn record(&mut self, action: ErasedAction, id: WidgetId) {
-        if let Ok(moved) = action.downcast::<SliderMoved>() {
-            self.sliders.insert(id, moved.value);
-        } else {
-            self.buttons.push(id);
+        match action.downcast::<SliderMoved>() {
+            Ok(moved) => {
+                self.sliders.insert(id, moved.value);
+            }
+            Err(action) => {
+                if let Ok(press) = action.downcast::<ButtonPress>()
+                    && matches!(press.button, None | Some(PointerButton::Primary))
+                {
+                    self.buttons.push(id);
+                }
+            }
         }
     }
 
@@ -147,29 +153,133 @@ pub struct PanelContent<A> {
     pub body: Vec<PanelLine<A>>,
 }
 
-const MOUSE: PointerInfo = PointerInfo {
-    pointer_id: Some(PointerId::PRIMARY),
-    persistent_device_id: None,
-    pointer_type: PointerType::Mouse,
-};
-
 /// Retained action UI. The host owns the GPU device and event loop.
 pub struct ActionPanel<A> {
-    window: CachedWindow,
+    controls: PanelControls<A>,
     compositor: Compositor,
     rasterizer: Renderer,
-    actions: Rc<RefCell<PendingActions>>,
-    commands: HashMap<WidgetId, Command<A>>,
-    pointer: PointerState,
-    extent: [u32; 2],
     viewport: [u32; 2],
-    scale: f64,
-    captured: bool,
     fonts: FontContext,
-    portal: WidgetId,
     pending_scroll: Option<Point>,
     composition: Option<Composition>,
+}
+
+struct PanelControls<A> {
+    window: CachedWindow,
+    actions: Rc<RefCell<PendingActions>>,
+    commands: HashMap<WidgetId, Command<A>>,
+    portal: WidgetId,
     router: InputRouter,
+    extent: [u32; 2],
+}
+
+impl<A: Clone> PanelControls<A> {
+    fn new(model: PanelContent<A>, extent: [u32; 2], scale: f64, fonts: &FontContext) -> Self {
+        let actions = Rc::new(RefCell::new(PendingActions::default()));
+        let (window, commands, portal) = build(model, extent, scale, fonts, actions.clone());
+        Self {
+            window,
+            actions,
+            commands,
+            portal,
+            router: InputRouter::default(),
+            extent,
+        }
+    }
+
+    fn placement(&self) -> Placement {
+        Placement::rect(Rect::new(
+            0.0,
+            0.0,
+            f64::from(self.extent[0]),
+            f64::from(self.extent[1]),
+        ))
+    }
+
+    fn pointer_event(&mut self, event: PointerEvent) -> (bool, Vec<A>) {
+        let (pointer, state) = pointer_event_state(&event);
+        let inside = state.is_some_and(|state| {
+            (0.0..f64::from(self.extent[0])).contains(&state.position.x)
+                && (0.0..f64::from(self.extent[1])).contains(&state.position.y)
+        });
+        let root = self.window.root();
+        let captured = root.captures_pointer(&pointer);
+        let initial_capture = root.pointer_capture_target().is_some();
+        let visible = root.has_pointer_position_for(pointer);
+        // Unknown native buttons are not keyboard/accessibility activation.
+        if matches!(&event, PointerEvent::Down(edge) | PointerEvent::Up(edge) if edge.button.is_none())
+        {
+            return (inside || captured, Vec::new());
+        }
+        let release = matches!(&event, PointerEvent::Up(_));
+        let cancel = matches!(&event, PointerEvent::Cancel(_));
+        let placement = self.placement();
+        let handled = self
+            .router
+            .pointer(
+                &mut [PlacedWindow {
+                    root: self.window.root(),
+                    placement: &placement,
+                }],
+                event,
+            )
+            .is_handled();
+        let remaining_capture = self.window.root().pointer_capture_target().is_some();
+        let mut pending = self.actions.borrow_mut();
+        if (initial_capture && !remaining_capture && !(captured && release))
+            || (cancel && !remaining_capture)
+        {
+            pending.cancel(&mut self.window, &self.commands);
+        }
+        let actions = pending.take(&mut self.commands, !remaining_capture);
+        drop(pending);
+        (
+            inside || captured || handled || (cancel && visible),
+            actions,
+        )
+    }
+
+    fn text_event(&mut self, event: &TextEvent) -> (bool, Vec<A>) {
+        if matches!(event, TextEvent::WindowFocusChange(false)) {
+            self.cancel();
+            return (true, Vec::new());
+        }
+        let placement = self.placement();
+        let initial_capture = self.window.root().pointer_capture_target().is_some();
+        let handled = self
+            .router
+            .text(
+                &mut [PlacedWindow {
+                    root: self.window.root(),
+                    placement: &placement,
+                }],
+                event,
+            )
+            .is_handled();
+        let remaining_capture = self.window.root().pointer_capture_target().is_some();
+        let mut pending = self.actions.borrow_mut();
+        if initial_capture && !remaining_capture {
+            pending.cancel(&mut self.window, &self.commands);
+        }
+        let actions = pending.take(&mut self.commands, !remaining_capture);
+        (handled, actions)
+    }
+
+    fn cancel(&mut self) {
+        let _ = self.pointer_event(PointerEvent::Cancel(PointerInfo {
+            pointer_id: None,
+            persistent_device_id: None,
+            pointer_type: PointerType::Unknown,
+        }));
+        let placement = self.placement();
+        self.router.focus(
+            &mut [PlacedWindow {
+                root: self.window.root(),
+                placement: &placement,
+            }],
+            None,
+        );
+    }
 }
 
 fn wrapped_label(text: String) -> NewWidget<Label> {
@@ -258,9 +368,9 @@ fn build<A>(
 impl<A> std::fmt::Debug for ActionPanel<A> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ActionPanel")
-            .field("extent", &self.extent)
+            .field("extent", &self.controls.extent)
             .field("viewport", &self.viewport)
-            .field("commands", &self.commands.len())
+            .field("commands", &self.controls.commands.len())
             .finish_non_exhaustive()
     }
 }
@@ -279,29 +389,20 @@ impl<A: Clone> ActionPanel<A> {
         scale: f64,
         backend: Backend,
     ) -> Result<Self> {
-        let actions = Rc::new(RefCell::new(PendingActions::default()));
         let fonts = FontContext::new();
-        let (window, commands, portal) = build(model, extent, scale, &fonts, actions.clone());
         Ok(Self {
-            window,
-            commands,
-            actions,
+            controls: PanelControls::new(model, extent, scale, &fonts),
             fonts,
             compositor: Compositor::new(device, format),
             rasterizer: Renderer::new(backend)?,
-            portal,
             pending_scroll: None,
             composition: None,
-            router: InputRouter::default(),
-            pointer: PointerState::default(),
-            extent,
             viewport,
-            scale,
-            captured: false,
         })
     }
 
     /// Replace the action model while preserving the previous scroll position.
+    /// The new tree starts without a captured pointer or focused widget.
     pub fn sync(
         &mut self,
         model: PanelContent<A>,
@@ -310,99 +411,34 @@ impl<A: Clone> ActionPanel<A> {
         scale: f64,
     ) {
         self.pending_scroll = self
+            .controls
             .window
             .root()
-            .get_widget(self.portal)
+            .get_widget(self.controls.portal)
             .and_then(|w| w.downcast::<Portal<Flex>>())
             .map(|w| w.get_viewport_pos());
-        self.extent = extent;
+        self.controls = PanelControls::new(model, extent, scale, &self.fonts);
         self.viewport = viewport;
-        self.scale = scale;
-        *self.actions.borrow_mut() = PendingActions::default();
-        (self.window, self.commands, self.portal) =
-            build(model, self.extent, scale, &self.fonts, self.actions.clone());
-        self.captured = false;
-        self.pointer.buttons = PointerButtons::default();
         self.composition = None;
-        self.router = InputRouter::default();
-        let position = self.pointer.position;
-        self.cursor(position.x, position.y);
     }
 
-    fn inside(&self) -> bool {
-        let p = self.pointer.position;
-        p.x >= 0.0
-            && p.y >= 0.0
-            && p.x < f64::from(self.extent[0])
-            && p.y < f64::from(self.extent[1])
+    /// Deliver a translated pointer event in physical host coordinates.
+    /// Returns whether the panel owns the event and the completed actions.
+    /// The root's actual contact capture, not a second synthetic mouse state,
+    /// retains an interaction outside the panel. Sliders commit on release.
+    pub fn pointer_event(&mut self, event: PointerEvent) -> (bool, Vec<A>) {
+        self.controls.pointer_event(event)
     }
 
-    fn dispatch(&mut self, event: PointerEvent) {
-        let placement = Placement::rect(Rect::new(
-            0.0,
-            0.0,
-            f64::from(self.extent[0]),
-            f64::from(self.extent[1]),
-        ));
-        self.router.pointer(
-            &mut [PlacedWindow {
-                root: self.window.root(),
-                placement: &placement,
-            }],
-            event,
-        );
+    /// Deliver shared keyboard, clipboard, IME or focus events to the panel.
+    /// Uncaptured keyboard slider edits commit immediately.
+    pub fn text_event(&mut self, event: &TextEvent) -> (bool, Vec<A>) {
+        self.controls.text_event(event)
     }
 
-    /// Move the pointer in physical host coordinates, reporting panel ownership.
-    pub fn cursor(&mut self, x: f64, y: f64) -> bool {
-        self.pointer.position = PhysicalPosition::new(x, y);
-        self.pointer.scale_factor = self.scale;
-        self.dispatch(PointerEvent::Move(PointerUpdate {
-            pointer: MOUSE,
-            current: self.pointer.clone(),
-            coalesced: vec![],
-            predicted: vec![],
-        }));
-        self.inside() || self.captured
-    }
-
-    /// Deliver a primary button event and return any emitted actions.
-    pub fn click(&mut self, pressed: bool) -> (bool, Vec<A>) {
-        if (pressed && !self.inside()) || (!pressed && !self.captured) {
-            return (false, Vec::new());
-        }
-        self.captured = pressed;
-        let event = crate::input::primary_button(&mut self.pointer, MOUSE, pressed);
-        self.dispatch(event);
-        let actions = self.actions.borrow_mut().take(&mut self.commands, !pressed);
-        (true, actions)
-    }
-
-    /// Deliver a scroll event when the pointer belongs to the panel.
-    pub fn scroll(&mut self, delta: ScrollDelta) -> bool {
-        if !self.inside() && !self.captured {
-            return false;
-        }
-        self.dispatch(PointerEvent::Scroll(PointerScrollEvent {
-            pointer: MOUSE,
-            delta,
-            state: self.pointer.clone(),
-        }));
-        true
-    }
-
-    /// Cancel held input when the host loses focus.
+    /// Cancel held input and restore uncommitted slider edits on host blur.
     pub fn cancel(&mut self) {
-        self.captured = false;
-        self.pointer.buttons = PointerButtons::default();
-        self.pointer.pressure = 0.0;
-        self.dispatch(PointerEvent::Cancel(MOUSE));
-        self.actions
-            .borrow_mut()
-            .cancel(&mut self.window, &self.commands);
-        self.window
-            .root()
-            .handle_text_event(&yarugc_ui_core::core::TextEvent::WindowFocusChange(false));
+        self.controls.cancel();
     }
 
     /// Reset scrolling on a navigation transition instead of restoring the old page.
@@ -422,7 +458,7 @@ impl<A: Clone> ActionPanel<A> {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
     ) -> Result<()> {
-        let refresh = self.window.refresh(
+        let refresh = self.controls.window.refresh(
             &self.compositor,
             &mut self.rasterizer,
             adapter,
@@ -439,10 +475,13 @@ impl<A: Clone> ActionPanel<A> {
             self.composition = None;
         }
         if let Some(position) = self.pending_scroll.take() {
-            self.window.root().edit_widget(self.portal, |mut widget| {
-                Portal::<Flex>::set_viewport_pos(&mut widget, position)
-            });
-            let restored = self.window.refresh(
+            self.controls
+                .window
+                .root()
+                .edit_widget(self.controls.portal, |mut widget| {
+                    Portal::<Flex>::set_viewport_pos(&mut widget, position)
+                });
+            let restored = self.controls.window.refresh(
                 &self.compositor,
                 &mut self.rasterizer,
                 adapter,
@@ -460,7 +499,7 @@ impl<A: Clone> ActionPanel<A> {
             }
         }
         if self.composition.is_none()
-            && let Some(surface) = self.window.surface()
+            && let Some(surface) = self.controls.window.surface()
         {
             self.composition = Some(
                 self.compositor
@@ -577,8 +616,9 @@ mod tests {
     }
 
     #[test]
-    fn slider_drag_commits_once_and_cancel_restores_value() -> Result<()> {
-        let actions = Rc::new(RefCell::new(PendingActions::default()));
+    fn typed_slider_drag_commits_once_and_cancel_restores_value() -> Result<()> {
+        use yarugc_ui_core::core::{PointerButtonEvent, PointerId, PointerState, PointerUpdate};
+        use yarugc_ui_core::dpi::PhysicalPosition;
         let model = PanelContent {
             header: Vec::new(),
             body: vec![PanelLine::Slider(PanelSlider::new(
@@ -589,53 +629,152 @@ mod tests {
                 |value| value,
             )?)],
         };
-        let (mut window, mut commands, _) = build(
-            model,
-            [360, 240],
-            1.0,
-            &test_font_context(),
-            actions.clone(),
-        );
-        let id = *commands.keys().next().ok_or("slider")?;
-        let _ = window.root().redraw_visual();
-        let geometry = window.slot(id).ok_or("slider not visible")?;
+        let mut controls = PanelControls::new(model, [360, 240], 1.0, &test_font_context());
+        let id = *controls.commands.keys().next().ok_or("slider")?;
+        let _ = controls.window.root().redraw_visual();
+        let geometry = controls.window.slot(id).ok_or("slider not visible")?;
         let point = |fraction| geometry.placement().transform() * Point::new(fraction, 0.5);
-        let mut pointer = PointerState::default();
-        let mut press = |window: &mut CachedWindow, fraction, down| {
-            let at = point(fraction);
-            pointer.position = PhysicalPosition::new(at.x, at.y);
-            let event = crate::input::primary_button(&mut pointer, MOUSE, down);
-            window.root().handle_pointer_event(&event);
+        let pointer = |id| PointerInfo {
+            pointer_id: PointerId::new(id),
+            persistent_device_id: None,
+            pointer_type: PointerType::Touch,
         };
-        // Pressing a track changes the real slider immediately, but the
-        // host must not receive an edit until release.
-        press(&mut window, 0.4, true);
-        assert_eq!(
-            actions.borrow_mut().take(&mut commands, false),
-            [] as [f64; 0]
+        let state = |fraction| {
+            let at = point(fraction);
+            PointerState {
+                position: PhysicalPosition::new(at.x, at.y),
+                ..Default::default()
+            }
+        };
+        let edge = |id, fraction, down, button| {
+            let mut state = state(fraction);
+            if down {
+                state.buttons.insert(button);
+            }
+            let edge = PointerButtonEvent {
+                pointer: pointer(id),
+                button: Some(button),
+                state,
+            };
+            if down {
+                PointerEvent::Down(edge)
+            } else {
+                PointerEvent::Up(edge)
+            }
+        };
+        let primary = PointerButton::Primary;
+        let (consumed, actions) = controls.pointer_event(edge(2, 0.4, true, primary));
+        assert!(consumed);
+        assert!(actions.is_empty(), "press does not commit the edit");
+        assert!(
+            controls
+                .pointer_event(edge(3, 0.1, false, primary))
+                .1
+                .is_empty(),
+            "other contact cannot commit"
         );
-        press(&mut window, 0.8, false);
-        let committed = actions.borrow_mut().take(&mut commands, true);
+        assert!(
+            controls
+                .pointer_event(edge(2, 0.1, false, PointerButton::Secondary))
+                .1
+                .is_empty(),
+            "wrong button cannot commit"
+        );
+        let (_, actions) = controls.pointer_event(PointerEvent::Move(PointerUpdate {
+            pointer: pointer(2),
+            current: state(0.6),
+            coalesced: vec![],
+            predicted: vec![],
+        }));
+        assert!(actions.is_empty(), "motion does not commit the edit");
+        let (consumed, committed) = controls.pointer_event(edge(2, 0.8, false, primary));
+        assert!(consumed);
         assert_eq!(committed.len(), 1);
         assert!((70.0..90.0).contains(&committed[0]));
-        press(&mut window, 0.1, true);
+        let _ = controls.pointer_event(edge(4, 0.1, true, primary));
         assert_eq!(
-            actions.borrow_mut().take(&mut commands, false),
+            controls.pointer_event(PointerEvent::Cancel(pointer(5))).1,
             [] as [f64; 0]
         );
-        window
-            .root()
-            .handle_pointer_event(&PointerEvent::Cancel(MOUSE));
-        actions.borrow_mut().cancel(&mut window, &commands);
-        let slider = window
+        assert!(controls.window.root().captures_pointer(&pointer(4)));
+        controls.cancel();
+        let slider = controls
+            .window
             .root()
             .get_widget(id)
             .and_then(|widget| widget.downcast::<Slider>())
             .ok_or("slider")?;
         assert_eq!(slider.value().to_bits(), committed[0].to_bits());
+        assert!(
+            controls
+                .pointer_event(edge(4, 0.2, false, primary))
+                .1
+                .is_empty(),
+            "late release after cancel does not commit"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn action_panel_uses_known_primary_and_focused_keyboard_activation() -> Result<()> {
+        use yarugc_ui_core::core::{PointerButtonEvent, PointerId, PointerState, keyboard::Key};
+        use yarugc_ui_core::dpi::PhysicalPosition;
+        let model = PanelContent {
+            header: vec![PanelLine::Buttons(vec![("Action".to_owned(), 7)])],
+            body: Vec::new(),
+        };
+        let mut controls = PanelControls::new(model, [360, 240], 1.0, &test_font_context());
+        let id = *controls.commands.keys().next().ok_or("button")?;
+        let _ = controls.window.root().redraw_visual();
+        let geometry = controls.window.slot(id).ok_or("button not visible")?;
+        let point = geometry.placement().transform() * Point::new(0.5, 0.5);
+        let pointer = PointerInfo {
+            pointer_id: Some(PointerId::PRIMARY),
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        };
+        for button in [
+            None,
+            Some(PointerButton::Secondary),
+            Some(PointerButton::Primary),
+        ] {
+            let edge = PointerButtonEvent {
+                pointer,
+                button,
+                state: PointerState {
+                    position: PhysicalPosition::new(point.x, point.y),
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                controls.pointer_event(PointerEvent::Down(edge.clone())).1,
+                [] as [i32; 0]
+            );
+            let actions = controls.pointer_event(PointerEvent::Up(edge)).1;
+            if button == Some(PointerButton::Primary) {
+                assert_eq!(actions, [7]);
+            } else {
+                assert_eq!(actions, [] as [i32; 0]);
+            }
+        }
         assert_eq!(
-            actions.borrow_mut().take(&mut commands, true),
-            [] as [f64; 0]
+            controls
+                .text_event(&TextEvent::key_down(Key::Character(" ".into())))
+                .1,
+            [] as [i32; 0]
+        );
+        assert_eq!(
+            controls
+                .text_event(&TextEvent::key_up(Key::Character(" ".into())))
+                .1,
+            [7]
+        );
+        controls.cancel();
+        assert_eq!(
+            controls
+                .text_event(&TextEvent::key_up(Key::Character(" ".into())))
+                .1,
+            [] as [i32; 0]
         );
         Ok(())
     }
