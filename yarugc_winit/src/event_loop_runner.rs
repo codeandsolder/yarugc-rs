@@ -40,7 +40,7 @@ use crate::app::{
 use crate::app_driver::WindowId;
 use crate::vello_util::{DeviceHandle, RenderContext, RenderSurface, RenderSurfaceError};
 use yarugc_imaging::texture_render::TextureBlitter;
-use yarugc_upload::swapchain::{Acquisition, SurfaceFrame, Swapchain};
+use yarugc_upload::swapchain::{Acquisition, SurfaceFrame, SurfaceRecovery, Swapchain};
 
 /// The custom event type that we inject into winit's [`EventLoop`](winit::event_loop::EventLoop).
 ///
@@ -279,7 +279,7 @@ pub struct Window {
     application_properties: Arc<DefaultProperties>,
     last_anim: Option<Instant>,
     present_mode: wgpu::PresentMode,
-    surface_recovery_attempted: bool,
+    surface_recovery: SurfaceRecovery,
 }
 
 impl Window {
@@ -316,7 +316,7 @@ impl Window {
             application_properties,
             last_anim: None,
             present_mode: wgpu::PresentMode::AutoVsync,
-            surface_recovery_attempted: false,
+            surface_recovery: SurfaceRecovery::default(),
         };
         assert!(
             window.render_root.set_content_root(content_id),
@@ -460,7 +460,7 @@ impl Window {
 
     fn update_size(&mut self, size: PhysicalSize<u32>) {
         if self.render_root.size() != size {
-            self.surface_recovery_attempted = false;
+            self.surface_recovery.reset();
             self.render_root
                 .handle_window_event(WindowEvent::Resize(size));
         }
@@ -827,7 +827,7 @@ impl NativeAppState {
 
         // Resume is not guaranteed to be followed by a platform redraw.
         for window in self.windows.values_mut() {
-            window.surface_recovery_attempted = false;
+            window.surface_recovery.reset();
             window.sync_geometry();
             window.handle.request_redraw();
         }
@@ -1038,7 +1038,7 @@ impl NativeAppState {
             }
         };
         match outcome {
-            FrameOutcome::Presented => window.surface_recovery_attempted = false,
+            FrameOutcome::Presented => window.surface_recovery.reset(),
             FrameOutcome::Skipped => {}
             FrameOutcome::Resize(size) => {
                 window.update_size(size);
@@ -1046,7 +1046,7 @@ impl NativeAppState {
             }
             FrameOutcome::SurfaceLost => {
                 self.surfaces.remove(&handle_id);
-                if !std::mem::replace(&mut window.surface_recovery_attempted, true) {
+                if window.surface_recovery.begin() {
                     window.handle.request_redraw();
                 }
             }
@@ -1211,7 +1211,7 @@ impl NativeAppState {
                 Err(FrameOutcome::Skipped)
             }
             Acquisition::Hidden => Err(FrameOutcome::Skipped),
-            Acquisition::Lost => Err(FrameOutcome::SurfaceLost),
+            Acquisition::Lost { .. } => Err(FrameOutcome::SurfaceLost),
             Acquisition::Validation => {
                 tracing::error!("Swapchain acquisition failed validation");
                 Err(FrameOutcome::Skipped)
@@ -1342,7 +1342,7 @@ impl NativeAppState {
             }
             WinitWindowEvent::Occluded(false) => {
                 window.sync_geometry();
-                window.surface_recovery_attempted = false;
+                window.surface_recovery.reset();
                 window.handle.request_redraw();
             }
             _ => (),
@@ -1476,7 +1476,7 @@ impl NativeAppState {
                 return true;
             }
             if let Some(window) = self.windows.get_mut(id) {
-                window.surface_recovery_attempted = false;
+                window.surface_recovery.reset();
                 if !self.is_suspended {
                     window.handle.request_redraw();
                 }

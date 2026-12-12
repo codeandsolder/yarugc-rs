@@ -28,6 +28,8 @@ use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 pub struct WindowTarget {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     config: wgpu::SurfaceConfiguration,
 }
 
@@ -39,6 +41,7 @@ impl WindowTarget {
     pub fn new(
         window: Arc<Window>,
         surface: wgpu::Surface<'static>,
+        instance: &wgpu::Instance,
         adapter: &wgpu::Adapter,
     ) -> Result<Self> {
         let size = window.inner_size();
@@ -59,6 +62,8 @@ impl WindowTarget {
         Ok(Self {
             window,
             surface,
+            instance: instance.clone(),
+            adapter: adapter.clone(),
             config,
         })
     }
@@ -122,6 +127,8 @@ fn display_interval(window: &Window) -> Duration {
 pub struct ProfilerWindow {
     window: Arc<Window>,
     swapchain: Swapchain<'static>,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     health: DeviceHealth,
     queue: wgpu::Queue,
@@ -158,6 +165,8 @@ impl ProfilerWindow {
         Ok(Self {
             window: target.window,
             swapchain: Swapchain::new(target.surface, target.config, gpu.device),
+            instance: target.instance,
+            adapter: target.adapter,
             device: gpu.device.clone(),
             health: health.clone(),
             queue: gpu.queue.clone(),
@@ -215,7 +224,10 @@ impl ProfilerWindow {
             return None;
         }
         let upload = self.panel.upload_deadline();
-        if !self.swapchain.needs_reconfigure() && !self.panel.inspection_pending() {
+        if !self.swapchain.is_lost()
+            && !self.swapchain.needs_reconfigure()
+            && !self.panel.inspection_pending()
+        {
             if let Some(deadline) = upload {
                 if deadline > now {
                     return Some(deadline);
@@ -452,7 +464,8 @@ impl ProfilerWindow {
         );
         if mode == OverlayMode::Frame
             && (!self.cadence.due(now)
-                || (!self.swapchain.needs_reconfigure()
+                || (!self.swapchain.is_lost()
+                    && !self.swapchain.needs_reconfigure()
                     && unchanged
                     && !self.panel.inspection_pending()))
         {
@@ -463,6 +476,10 @@ impl ProfilerWindow {
         } else {
             None
         };
+        self.swapchain.recover_lost(&self.adapter, || {
+            Ok(self.instance.create_surface(Arc::clone(&self.window))?)
+        })?;
+        self.health.check()?;
         let acquisition = self.swapchain.acquire();
         self.health.check()?;
         let frame = match acquisition {
@@ -471,7 +488,13 @@ impl ProfilerWindow {
                 self.cadence.defer(Instant::now());
                 return Ok(false);
             }
-            Acquisition::Lost => anyhow::bail!("profiler swapchain was lost"),
+            Acquisition::Lost { retry: true } => {
+                self.window.request_redraw();
+                return Ok(false);
+            }
+            Acquisition::Lost { retry: false } => {
+                anyhow::bail!("replacement profiler surface was lost before presentation")
+            }
             Acquisition::Validation => anyhow::bail!("profiler swapchain failed validation"),
         };
         let gpu = GpuContext {
@@ -595,7 +618,7 @@ mod tests {
                 queue: &queue,
             };
             let capture = TraceCapture::new(gpu, &adapter, CaptureOptions::default())?;
-            let target = WindowTarget::new(window, surface, &adapter)?;
+            let target = WindowTarget::new(window, surface, instance.instance(), &adapter)?;
             let mut imaging = Renderer::new(Backend::VelloHybrid)?;
             let font = FontData::new(
                 peniko::Blob::new(Arc::new(include_bytes!(

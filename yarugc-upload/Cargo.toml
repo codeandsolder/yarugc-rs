@@ -18,5 +18,8 @@ tracing = { workspace = true, features = ["std"] }
 [target.'cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))'.dependencies]
 wgpu = { workspace = true, features = ["webgpu"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
 [lints]
 workspace = true

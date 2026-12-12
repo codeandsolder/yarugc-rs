@@ -21,7 +21,7 @@ use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_s
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
     device_health::{DeviceHealth, UncapturedErrors},
-    swapchain::Swapchain,
+    swapchain::{Swapchain, supports_present_mode},
 };
 
 #[derive(Debug)]
@@ -253,24 +253,9 @@ impl RenderContext {
             return;
         }
 
-        #[expect(
-            unsafe_code,
-            reason = "We only mutate a backend-specific flag on the Metal HAL surface when the runtime backend matches Metal"
-        )]
-        // SAFETY: The HAL surface is borrowed from its owning wgpu surface and the Metal layer is locked before modification.
-        unsafe {
-            if let Some(hal_surface) = surface
-                .swapchain
-                .surface()
-                .as_hal::<::wgpu::hal::api::Metal>()
-            {
-                let guard = hal_surface.render_layer().lock();
-                guard.setPresentsWithTransaction(resizing);
-            }
-        }
-
-        // The flag affects presentation behavior and must be applied via reconfigure.
-        surface.swapchain.request_reconfigure();
+        surface
+            .swapchain
+            .set_metal_transaction_presentation(resizing);
         self.configure_surface(surface);
 
         surface.resizing = resizing;
@@ -283,8 +268,7 @@ impl RenderContext {
     ) -> bool {
         let capabilities = surface
             .swapchain
-            .surface()
-            .get_capabilities(&self.devices[&surface.dev_id].adapter);
+            .capabilities(&self.devices[&surface.dev_id].adapter);
         if !supports_present_mode(&capabilities.present_modes, present_mode) {
             return false;
         }
@@ -310,10 +294,7 @@ impl RenderContext {
         swapchain: &mut Swapchain<'_>,
         requested_mode: PresentMode,
     ) {
-        let supported = swapchain
-            .surface()
-            .get_capabilities(&handle.adapter)
-            .present_modes;
+        let supported = swapchain.capabilities(&handle.adapter).present_modes;
         let mode = select_present_mode(&supported, requested_mode);
         if mode != swapchain.config().present_mode && mode != requested_mode {
             tracing::warn!(requested = ?requested_mode, effective = ?mode, "Presentation mode no longer supported");
@@ -382,10 +363,6 @@ impl RenderContext {
         self.devices.insert(dev_id, device_handle);
         Ok(dev_id)
     }
-}
-
-fn supports_present_mode(supported: &[PresentMode], mode: PresentMode) -> bool {
-    matches!(mode, PresentMode::AutoVsync | PresentMode::AutoNoVsync) || supported.contains(&mode)
 }
 
 // Explicit live-surface requests are validated, but an existing preference
@@ -492,16 +469,6 @@ mod tests {
             select_present_mode(&supported, PresentMode::FifoRelaxed),
             PresentMode::Fifo
         );
-    }
-
-    #[test]
-    fn automatic_modes_fall_back_and_explicit_modes_require_support() {
-        let supported = [PresentMode::Fifo];
-        assert!(supports_present_mode(&supported, PresentMode::AutoVsync));
-        assert!(supports_present_mode(&supported, PresentMode::AutoNoVsync));
-        assert!(supports_present_mode(&supported, PresentMode::Fifo));
-        assert!(!supports_present_mode(&supported, PresentMode::Immediate));
-        assert!(!supports_present_mode(&supported, PresentMode::Mailbox));
     }
 
     #[test]

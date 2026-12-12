@@ -62,10 +62,12 @@ without owning an event loop or selecting the device.
 A frame lease borrows it until presentation or discard, preventing surface
 reconfiguration while an acquired image remains live. Zero extents suppress
 acquisition; suboptimal frames are usable and defer reconfiguration; outdated
-configurations request one immediate retry; lost surfaces require replacement.
-Native Winit, profiler and WebGPU inspection hosts consume the same contract.
-The platform retains responsibility for selecting surface capabilities,
-scheduling frames and recreating lost surfaces or devices.
+configurations request one immediate retry; lost surfaces get one replacement
+attempt until a frame is presented, including failed platform creation. Hidden
+surfaces defer recovery without spending the attempt. Native Winit, profiler
+and WebGPU inspection hosts consume the same recovery allowance; Winit retains
+it across whole-swapchain destruction. Platform hosts create the actual surface,
+select capabilities, schedule frames and own device-incarnation recovery.
 
 ## GPU resource ownership
 
