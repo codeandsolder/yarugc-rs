@@ -98,12 +98,12 @@ impl TreeMesh {
             label: Some("i-love-proland source mesh"),
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
-        });
+        })?;
         let index = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland source index buffer"),
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
-        });
+        })?;
         Ok(Self {
             vertex,
             index,
@@ -222,18 +222,18 @@ impl TreeModules {
             label: Some("i-love-proland immutable procedural module bank"),
             contents: bytemuck::cast_slice(data),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let vertex_indices = (0..indices).collect::<Vec<_>>();
         let index = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland procedural module topology indices"),
             contents: bytemuck::cast_slice(&vertex_indices),
             usage: wgpu::BufferUsages::INDEX,
-        });
+        })?;
         let uniforms = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland procedural module stride"),
             contents: bytemuck::cast_slice(&[modules_per_variant, variants, 0_u32, 0]),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
+        })?;
         Ok(Self {
             buffer,
             index,
@@ -497,7 +497,7 @@ impl AtlasImage {
             label: Some("i-love-proland per-model impostor radius scales"),
             contents: bytemuck::cast_slice(&radius_scales),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         Ok(AtlasTexture {
             _color: color,
             view,
@@ -1203,7 +1203,7 @@ fn build_mesh_draw(
     tier: (usize, &CompactedBin<'_>),
     source: TreeMaterial<'_>,
     atlas: &AtlasTexture,
-) -> MeshDraw {
+) -> Result<MeshDraw> {
     let device = pipelines.device();
     let uniforms = new_uniform(device);
     let bind = make_draw_bind(
@@ -1254,8 +1254,8 @@ fn build_mesh_draw(
             first_instance: 0,
         }),
         usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
-    });
-    MeshDraw {
+    })?;
+    Ok(MeshDraw {
         geometry: source.geometry,
         module_bind,
         bind,
@@ -1270,7 +1270,7 @@ fn build_mesh_draw(
             source_center_y: wind.source_center_y,
             source_radius: wind.source_radius,
         }),
-    }
+    })
 }
 
 /// Immutable device and render-target-specific state.
@@ -1462,7 +1462,7 @@ impl TreePipelines {
             label: Some("i-love-proland billboard quad 6 indices"),
             contents: bytemuck::cast_slice(&[0_u32, 1, 2, 2, 1, 3]),
             usage: wgpu::BufferUsages::INDEX,
-        });
+        })?;
         let placeholder = placeholder_texture(device);
         Ok(Self {
             compaction: compaction.clone(),
@@ -1666,11 +1666,9 @@ impl TreeRenderer {
             let bin = compactor
                 .bin(tier)
                 .ok_or(Error::InvalidConfiguration("missing mesh LOD bin"))?;
-            mesh_draws.extend(
-                materials
-                    .into_iter()
-                    .map(|source| build_mesh_draw(pipelines, (tier, &bin), source, atlas)),
-            );
+            for source in materials {
+                mesh_draws.push(build_mesh_draw(pipelines, (tier, &bin), source, atlas)?);
+            }
         }
         let impostor_uniforms = new_uniform(device);
         let impostor_bind = make_draw_bind(

@@ -87,7 +87,7 @@ fn check_comoving(
             contents: bytemuck::cast_slice(&translated),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let actual = run(device, queue, catalog, &buffer, settings)?;
     for (a, b) in actual.iter().zip(reference) {
         assert_eq!(a.status, b.status, "common motion changed status");
@@ -139,7 +139,7 @@ fn check_linear_crossing(
             contents: bytemuck::cast_slice(&pairs),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let result = run(device, queue, catalog, &buffer, settings)?;
     let expected = (1.0 - f64::from(settings.margin)) * 0.5;
     let a = &result[0];
@@ -214,7 +214,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue, panel: &Geometry
             contents: bytemuck::cast_slice(&pairs),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let settings = SweepSettings {
         margin: 0.001,
         time_tolerance: 1.0 / 4096.0,

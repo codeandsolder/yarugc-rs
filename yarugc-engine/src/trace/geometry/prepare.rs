@@ -10,7 +10,7 @@ use super::{
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use std::num::NonZeroU64;
-use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
+use yarugc_upload::QueueUploadExt;
 
 /// Glyph metadata indexed by the process-stable scope ID.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -224,10 +224,11 @@ impl Prepared {
             ),
             "prepare_geometry",
         );
-        let view = device.init_buffer(&wgpu::util::BufferInitDescriptor {
+        let view = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trace glyph dimensions"),
-            contents: bytemuck::bytes_of(&<LabelView as bytemuck::Zeroable>::zeroed()),
+            size: size_of::<LabelView>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         Self {
             pipeline,

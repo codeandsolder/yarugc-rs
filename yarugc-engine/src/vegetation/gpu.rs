@@ -966,7 +966,7 @@ impl GpuCompactor {
             label: Some("immutable LOD draw templates"),
             contents: bytemuck::cast_slice(&templates),
             usage: wgpu::BufferUsages::COPY_SRC,
-        });
+        })?;
         let indirect = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("i-love-proland LOD indirect arguments"),
             contents: bytemuck::cast_slice(&templates),
@@ -974,7 +974,7 @@ impl GpuCompactor {
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
-        });
+        })?;
         let boundaries = mesh_lods
             .tiers
             .iter()
@@ -993,7 +993,7 @@ impl GpuCompactor {
             label: Some("i-love-proland selected LOD boundaries and mesh preferences"),
             contents: bytemuck::cast_slice(&boundaries),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("i-love-proland GPU view parameters"),
             size: size_of::<GpuUniform>() as u64,
@@ -1214,7 +1214,7 @@ impl GpuCompactor {
             &self.uniforms,
             0,
             bytemuck::bytes_of(&uniform),
-        );
+        )?;
         encoder.encoder().copy_buffer_to_buffer(
             &self.template_buffer,
             0,

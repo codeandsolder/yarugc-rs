@@ -136,7 +136,7 @@ impl PinnedGrid {
                 usage: wgpu::BufferUsages::STORAGE
                     | wgpu::BufferUsages::VERTEX
                     | wgpu::BufferUsages::COPY_SRC,
-            }),
+            })?,
             request,
             projection,
             side,

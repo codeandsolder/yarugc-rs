@@ -62,6 +62,8 @@ pub enum ReadoutError {
     ShaderSource,
     /// A GPU copy needed to grow retained text storage was rejected.
     SubmissionRejected,
+    /// The device could not allocate or map an upload.
+    Upload(String),
 }
 
 impl std::fmt::Display for ReadoutError {
@@ -77,11 +79,18 @@ impl std::fmt::Display for ReadoutError {
             Self::Atlas(error) => write!(f, "shared glyph atlas: {error}"),
             Self::ShaderSource => f.write_str("could not generate atlas shader source"),
             Self::SubmissionRejected => f.write_str("GPU rejected retained text storage copy"),
+            Self::Upload(error) => write!(f, "GPU upload: {error}"),
         }
     }
 }
 
 impl std::error::Error for ReadoutError {}
+
+impl From<std::io::Error> for ReadoutError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Upload(error.to_string())
+    }
+}
 
 // Both generated glyphs and GPU-positioned runs use the same physical-pixel
 // to clip-space transform and fixed-cell dimensions in positioned_cell.
@@ -325,7 +334,7 @@ impl ReadoutRenderer {
             label: Some("yarugc shared glyph metadata"),
             contents: bytemuck::cast_slice(&table),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -406,13 +415,15 @@ impl ReadoutRenderer {
         let vertex_count =
             u32::try_from(vertices.len()).map_err(|_| ReadoutError::InvalidExtent)?;
         let damage = DamageGrid::new(extent, &vertices)?;
-        let vertex_buffer = (!vertices.is_empty()).then(|| {
-            self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
-                label: Some("yarugc readout geometry"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
+        let vertex_buffer = (!vertices.is_empty())
+            .then(|| {
+                self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+                    label: Some("yarugc readout geometry"),
+                    contents: bytemuck::cast_slice(&vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
             })
-        });
+            .transpose()?;
         if (count.max(1) as u64) * 4
             > limits
                 .max_storage_buffer_binding_size
@@ -425,10 +436,11 @@ impl ReadoutRenderer {
             .try_reserve_exact(count.max(1))
             .map_err(|_| ReadoutError::InvalidExtent)?;
         values.resize(count.max(1), 0_u32);
-        let glyph_buffer = self.device.init_buffer(&wgpu::util::BufferInitDescriptor {
+        let glyph_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("yarugc readout glyph values"),
-            contents: bytemuck::cast_slice(&values),
+            size: (values.len() as u64) * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let binding = self.create_batch_binding(&glyph_buffer)?;
         Ok(ReadoutBatch {

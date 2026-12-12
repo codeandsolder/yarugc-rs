@@ -122,11 +122,11 @@ fn storage(device: &wgpu::Device, label: &str, contents: &[u8]) -> io::Result<wg
     {
         return Err(invalid("terrain storage exceeds device binding limits"));
     }
-    Ok(device.init_buffer(&wgpu::util::BufferInitDescriptor {
+    device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents,
         usage: wgpu::BufferUsages::STORAGE,
-    }))
+    })
 }
 
 // Concatenate existing producer slices directly into one mapped allocation.
@@ -136,8 +136,19 @@ fn storage_chunks<'a>(
     label: &str,
     chunks: impl Iterator<Item = &'a [u8]> + Clone,
 ) -> io::Result<wgpu::Buffer> {
+    let size = chunks.clone().try_fold(0_u64, |total, chunk| {
+        total
+            .checked_add(chunk.len() as u64)
+            .ok_or_else(|| invalid("terrain storage extent overflow"))
+    })?;
+    if size == 0
+        || size
+            .checked_next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+            .is_none_or(|padded| padded > device.limits().max_storage_buffer_binding_size)
+    {
+        return Err(invalid("terrain storage exceeds device binding limits"));
+    }
     crate::upload::init_from_chunks(device, label, wgpu::BufferUsages::STORAGE, chunks)
-        .map_err(io::Error::other)
 }
 
 fn compact_index(buckets: &[Vec<usize>]) -> io::Result<Vec<u32>> {
@@ -199,7 +210,7 @@ impl Source {
                 label: Some("terrain field configuration"),
                 contents: bytemuck::bytes_of(&config),
                 usage: wgpu::BufferUsages::UNIFORM,
-            }),
+            })?,
         })
     }
 }

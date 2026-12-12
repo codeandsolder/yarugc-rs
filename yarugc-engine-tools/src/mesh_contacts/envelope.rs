@@ -76,7 +76,7 @@ fn clusters(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             contents: bytemuck::cast_slice(&poses),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let settings = direct_settings(Midphase::VoxelBvh);
     let plain = catalog.queries(device, &matrices, &pairs, settings)?;
     let clustered = catalog.queries(
@@ -131,7 +131,7 @@ pub(super) fn check(
             contents: bytemuck::cast_slice(&poses),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let settings = QuerySettings {
         domain: Domain::Surface,
         dispatch: CandidateDispatch::Compact,

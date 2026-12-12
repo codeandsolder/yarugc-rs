@@ -36,7 +36,7 @@ pub(super) fn check(
             contents: bytemuck::cast_slice(&cases.poses),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         },
-    );
+    )?;
     let settings = QuerySettings {
         margin: 0.1,
         mode: Midphase::VoxelBvh,

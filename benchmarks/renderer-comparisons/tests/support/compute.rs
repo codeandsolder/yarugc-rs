@@ -517,7 +517,7 @@ impl Experiment {
             label: None,
             contents: bytemuck::cast_slice(&vec![[0_u32; 4]; CELLS]),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        })?;
         let binding = fixture.bind(device, &buffer, &panel);
         let initial = opaque::glyph_ids(1, COUNT)?;
         Ok(Self {

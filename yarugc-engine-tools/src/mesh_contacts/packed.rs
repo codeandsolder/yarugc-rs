@@ -57,7 +57,7 @@ pub(super) fn check(
             contents: bytemuck::cast_slice(&fixture.poses),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     for (name, pairs) in [
         ("mixed", &fixture.pairs[..mixed_count]),
         ("small", &fixture.pairs[mixed_count..triangle_end]),

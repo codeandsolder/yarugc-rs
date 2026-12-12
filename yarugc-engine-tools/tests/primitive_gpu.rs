@@ -108,12 +108,12 @@ fn exact_visible_ids_for_reused_indirect_geometry() -> TestResult {
         label: Some("shared triangle"),
         contents: bytemuck::cast_slice(&[0_u32, 1, 2]),
         usage: wgpu::BufferUsages::INDEX,
-    });
+    })?;
     let commands = device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some("identical indirect commands"),
         contents: bytemuck::cast_slice(&[3_u32, 2, 0, 0, 0, 3, 2, 0, 0, 0]),
         usage: wgpu::BufferUsages::INDIRECT,
-    });
+    })?;
     let mut recording =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     let statistics = RasterStatistics::new(&device, 2)?;

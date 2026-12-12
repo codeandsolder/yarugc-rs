@@ -313,7 +313,7 @@ impl MeshCatalog {
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_DST,
-        });
+        })?;
         let bindings = [0_u32, 2, 3, 4, 5, 6, 7].map(|i| (i, buffers[i as usize]));
         let bind = filter.bind_numbered(
             device,
@@ -411,7 +411,7 @@ impl MeshCatalog {
                 },
                 count,
                 transform_count,
-            }),
+            })?,
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let mut buffers = vec![

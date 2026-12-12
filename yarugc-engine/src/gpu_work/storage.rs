@@ -8,7 +8,7 @@ use std::{
     io,
     sync::{Arc, Mutex},
 };
-use yarugc_upload::{UploadKind, UploadSource, initialize_at, record_buffer_at};
+use yarugc_upload::{PreparedBufferCopy, UploadKind, UploadSource, initialize_at};
 
 #[derive(Debug)]
 struct State {
@@ -36,20 +36,21 @@ impl TrackedStorage {
     }
 
     /// Allocate initialized storage from CPU data, with a unique hazard owner.
-    #[must_use = "Keep the shared storage ownership handle"]
+    /// # Errors
+    /// Invalid extent or unavailable mapped GPU storage.
     #[track_caller]
     pub fn from_data(
         device: &wgpu::Device,
         descriptor: &wgpu::util::BufferInitDescriptor<'_>,
-    ) -> Self {
-        Self::new(
+    ) -> io::Result<Self> {
+        Ok(Self::new(
             initialize_at(
                 device,
                 descriptor,
                 UploadSource::at(Location::caller(), UploadKind::Initialize),
-            ),
+            )?,
             true,
-        )
+        ))
     }
 
     /// Allocate storage whose first complete GPU write has yet to be recorded.
@@ -226,28 +227,15 @@ impl Recording {
         offset: u64,
         bytes: &[u8],
     ) -> io::Result<()> {
-        let size = u64::try_from(bytes.len()).map_err(io::Error::other)?;
-        let buffer = destination.buffer();
-        if size == 0
-            || !size.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
-            || !offset.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
-            || offset
-                .checked_add(size)
-                .is_none_or(|end| end > buffer.size())
-            || !buffer.usage().contains(wgpu::BufferUsages::COPY_DST)
-        {
-            return Err(io::Error::other(
-                "invalid tracked storage upload range or usage",
-            ));
-        }
-        let access = if offset == 0 && size == buffer.size() {
+        let producer = UploadSource::at(Location::caller(), UploadKind::RecordedBuffer);
+        // Allocate before reserving access. A failed map cannot publish a
+        // write reservation or initialize a still-unwritten destination.
+        let copy = PreparedBufferCopy::new(device, destination.buffer(), offset, bytes, producer)?;
+        let access = if copy.replaces_destination() {
             StorageAccess::Write(destination)
         } else {
             StorageAccess::ReadWrite(destination)
         };
-        let producer = UploadSource::at(Location::caller(), UploadKind::RecordedBuffer);
-        self.encode_storage(&[access], |encoder| {
-            record_buffer_at(device, encoder, buffer, offset, bytes, producer);
-        })
+        self.encode_storage(&[access], |encoder| copy.encode(encoder))
     }
 }
