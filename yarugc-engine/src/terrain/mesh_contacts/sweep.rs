@@ -135,7 +135,7 @@ impl MeshCatalog {
             label: Some("mesh sweep settings"),
             contents: bytemuck::bytes_of(&settings),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
+        })?;
         let bind = kernel.bind(
             device,
             "resident mesh sweeps",

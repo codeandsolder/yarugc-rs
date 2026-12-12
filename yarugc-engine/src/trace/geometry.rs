@@ -15,7 +15,7 @@ use super::{GpuTraceRing, TraceHistory};
 use crate::{buffer::ResidentBuffer, gpu_work::GpuContext};
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, num::NonZeroU64, ops::Range};
-use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
+use yarugc_upload::QueueUploadExt;
 
 /// Time and pixel transform for direct interval rendering.
 #[derive(Clone, Copy, Debug)]
@@ -232,10 +232,11 @@ impl TraceGeometry {
                 stages,
             )],
         });
-        let viewport = device.init_buffer(&wgpu::util::BufferInitDescriptor {
+        let viewport = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trace geometry viewport"),
-            contents: bytemuck::bytes_of(&<ViewUniform as bytemuck::Zeroable>::zeroed()),
+            size: size_of::<ViewUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let pipeline = Self::pipeline(device, format);
         Self {

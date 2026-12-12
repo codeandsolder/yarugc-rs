@@ -117,7 +117,7 @@ pub(super) fn check(
             contents: bytemuck::cast_slice(&poses),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     compare(
         device,
         queue,

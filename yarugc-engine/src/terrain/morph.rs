@@ -186,8 +186,8 @@ impl MorphedSurface {
                 usage: wgpu::BufferUsages::STORAGE,
             })
         };
-        let visual = storage("original terrain morph endpoint", input.visual);
-        let physical = storage("replacement terrain morph endpoint", input.physical);
+        let visual = storage("original terrain morph endpoint", input.visual)?;
+        let physical = storage("replacement terrain morph endpoint", input.physical)?;
         let vertices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("morphed terrain draw and support vertices"),
             size: layout.bytes,
@@ -211,12 +211,12 @@ impl MorphedSurface {
             label: Some("terrain morph shared indices"),
             contents: bytemuck::cast_slice(input.indices),
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let anchor = device.init_buffer(&wgpu::util::BufferInitDescriptor {
             label: Some("terrain morph anchor"),
             contents: bytemuck::bytes_of(&input.anchor),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let anchor_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain morph anchor binding"),
             layout: anchor_layout,

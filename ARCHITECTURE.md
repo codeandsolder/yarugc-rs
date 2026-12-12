@@ -35,6 +35,10 @@ Engine and UI share the same source-keyed byte counters and TRACE events.
 The inspection panel samples cumulative counters without resetting them.
 GPU copies and readback are deliberately excluded; counters measure supplied
 host payload, not bus bandwidth or third-party renderer internals.
+Contiguous and discontiguous initialized buffers share a fallible mapped
+allocation path; empty and zero-only allocations do not upload payloads.
+A recorded staging copy is prepared before tracked resource reservations,
+so mapping failure cannot publish an initialized destination.
 
 ## Device incarnation health
 

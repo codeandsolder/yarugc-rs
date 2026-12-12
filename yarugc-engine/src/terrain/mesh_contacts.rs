@@ -293,7 +293,7 @@ impl MeshCatalog {
         device: &wgpu::Device,
         buffers: &[&wgpu::Buffer],
         envelope: bool,
-    ) -> Prefilter {
+    ) -> io::Result<Prefilter> {
         let filter = self.prefilters[usize::from(envelope)].get_or_init(|| {
             Arc::new(Kernel::specialized(
                 device,
@@ -313,18 +313,18 @@ impl MeshCatalog {
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_DST,
-        });
+        })?;
         let bindings = [0_u32, 2, 3, 4, 5, 6, 7].map(|i| (i, buffers[i as usize]));
         let bind = filter.bind_numbered(
             device,
             "mesh root prequalification",
             &[bindings.as_slice(), &[(8, &args)]].concat(),
         );
-        Prefilter {
+        Ok(Prefilter {
             kernel: Arc::clone(filter),
             bind,
             args,
-        }
+        })
     }
 
     /// Allocate a reusable query set.
@@ -413,7 +413,7 @@ impl MeshCatalog {
                 transform_count,
             }),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
+        })?;
         let mut buffers = vec![
             &self.nodes,
             &self.triangles,
@@ -426,14 +426,17 @@ impl MeshCatalog {
         let candidates = compact
             .then(|| output_buffer::<u32>(device, count, "mesh compact candidates"))
             .transpose()?;
-        let prefilter = candidates.as_ref().map(|candidates| {
-            buffers.push(candidates);
-            self.make_prefilter(
-                device,
-                &buffers,
-                matches!(dispatch, CandidateDispatch::CompactEnvelope),
-            )
-        });
+        let prefilter = candidates
+            .as_ref()
+            .map(|candidates| {
+                buffers.push(candidates);
+                self.make_prefilter(
+                    device,
+                    &buffers,
+                    matches!(dispatch, CandidateDispatch::CompactEnvelope),
+                )
+            })
+            .transpose()?;
         let bind = kernel.bind(device, "resident mesh contact queries", &buffers)?;
         Ok(MeshQueries {
             bind,

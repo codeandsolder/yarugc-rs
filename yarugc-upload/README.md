@@ -11,6 +11,16 @@ workspace crate. The engine and UI re-export the same implementation.
 - Use `init_from_chunks` for discontiguous data and `WriteRing` for bounded
   mapped producers. Neither requires concatenating a host shadow.
 
+Contiguous and chunked buffer initialization share one checked, fallible
+mapping implementation. Empty payloads use zero-sized unmapped buffers.
+Consumers validate binding-specific extents; large allocations can still be
+bound by subrange. Do not initialize known-zero GPU buffers from host memory.
+For a recorded upload, prepare a checked staging copy before reserving tracked
+storage accesses, then consume it in the encoder. A mapping error produces
+neither upload accounting nor an initialized-storage reservation. Propagate
+the error and discard incomplete recordings; WebGPU device loss notification
+remains asynchronous and host device-health checks are still required.
+
 Accounting keys use the static source file, line, column and upload path.
 Each nonempty payload increments the source's byte and call totals and emits
 a `tracing` event (target `yarugc::gpu_upload`, level TRACE). Resource labels

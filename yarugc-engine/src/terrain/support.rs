@@ -299,7 +299,7 @@ impl TerrainSupport {
             label: Some("visible terrain support queries"),
             contents: bytemuck::cast_slice(queries),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         self.pipeline.encode(
             device,
             encoder,
@@ -339,7 +339,7 @@ impl TerrainSupport {
                 label: Some("empty support hit buffer"),
                 contents: &[0; size_of::<SupportHit>()],
                 usage: wgpu::BufferUsages::STORAGE,
-            });
+            })?;
             &empty
         };
         ensure!(
@@ -372,7 +372,7 @@ impl TerrainSupport {
             label: Some("visual pose queries"),
             contents: bytemuck::cast_slice(poses),
             usage: wgpu::BufferUsages::STORAGE,
-        });
+        })?;
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("resolved visual poses"),
             size: output_bytes,

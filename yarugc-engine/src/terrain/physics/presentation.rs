@@ -230,7 +230,7 @@ impl PresentationHistory {
             label: Some("presentation timestamp"),
             contents: bytemuck::bytes_of(&query),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
+        })?;
         let bind = self.pipeline.bind(
             device,
             "sample presentation time",

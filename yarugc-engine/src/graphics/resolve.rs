@@ -521,12 +521,13 @@ impl<M: Copy> Resolve<M> {
             .collect::<Vec<_>>();
         let motion = temporal
             .then(|| Target::new(device, "scene reprojection metadata", source, MOTION_FORMAT));
-        let params = TrackedStorage::from_data(
+        let params = TrackedStorage::zeroed(
             device,
-            &wgpu::util::BufferInitDescriptor {
+            &wgpu::BufferDescriptor {
                 label: Some("scene reconstruction parameters"),
-                contents: bytemuck::bytes_of(&<ResolveParams as bytemuck::Zeroable>::zeroed()),
+                size: size_of::<ResolveParams>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             },
         );
         let (layout, pipeline) = resolve_pipeline(device, format, temporal);

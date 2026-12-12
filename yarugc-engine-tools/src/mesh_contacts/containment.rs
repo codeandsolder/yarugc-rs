@@ -92,7 +92,7 @@ fn sparse_closed(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             contents: bytemuck::cast_slice(&poses),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let pairs = (1..5)
         .flat_map(|i| {
             [
@@ -172,7 +172,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
             contents: bytemuck::cast_slice(&matrices),
             usage: wgpu::BufferUsages::STORAGE,
         },
-    );
+    )?;
     let pairs = [
         MeshPair {
             meshes: [0, 1],

@@ -3,12 +3,18 @@
 
 //! Direct initialization from borrowed producer allocations.
 
-use anyhow::{Context, Result, ensure};
+use std::io;
+use wgpu::BufferUsages as Usage;
 
+const COPY_ALIGNMENT: usize = 4;
 const _: () = assert!(
-    wgpu::COPY_BUFFER_ALIGNMENT == 4,
+    wgpu::COPY_BUFFER_ALIGNMENT == COPY_ALIGNMENT as u64,
     "padding assumes a four-byte copy word"
 );
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
 
 /// Initialize one GPU allocation from discontiguous borrowed byte slices.
 ///
@@ -18,75 +24,105 @@ const _: () = assert!(
 /// final GPU memory is not host-visible. A final partial copy word is zeroed.
 ///
 /// # Errors
-/// Rejects empty payloads, mapping usages, overflow and insufficient device
-/// limits. The cloned iterator must describe the same extent as the original.
+/// Invalid buffer usage, size, inconsistent iterator extent or unavailable
+/// mapped GPU storage. Empty payloads allocate an unmapped zero-sized buffer.
+/// Binding-specific extent restrictions belong to the consumer.
 #[track_caller]
 pub fn init_from_chunks<'a>(
     device: &wgpu::Device,
     label: &str,
     usage: wgpu::BufferUsages,
     chunks: impl Iterator<Item = &'a [u8]> + Clone,
-) -> Result<wgpu::Buffer> {
-    ensure!(
-        !usage.is_empty()
-            && !usage.intersects(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::MAP_WRITE),
-        "invalid initialized GPU buffer usage"
-    );
+) -> io::Result<wgpu::Buffer> {
     let logical = chunks.clone().try_fold(0_usize, |total, chunk| {
         total
             .checked_add(chunk.len())
-            .context("GPU upload extent overflow")
+            .ok_or_else(|| invalid("GPU upload extent overflow"))
     })?;
-    ensure!(logical > 0, "empty GPU upload");
-    let alignment = usize::try_from(wgpu::COPY_BUFFER_ALIGNMENT)?;
+    initialize_chunks_at(
+        device,
+        Some(label),
+        usage,
+        logical,
+        chunks,
+        crate::UploadSource::at(
+            std::panic::Location::caller(),
+            crate::UploadKind::Initialize,
+        ),
+    )
+}
+
+pub(crate) fn initialize_chunks_at<'a>(
+    device: &wgpu::Device,
+    label: Option<&str>,
+    usage: wgpu::BufferUsages,
+    logical: usize,
+    mut chunks: impl Iterator<Item = &'a [u8]>,
+    source: crate::UploadSource,
+) -> io::Result<wgpu::Buffer> {
     let padded = logical
-        .checked_next_multiple_of(alignment)
-        .context("GPU upload alignment overflow")?;
-    let size = u64::try_from(padded)?;
-    let limits = device.limits();
-    ensure!(
-        size <= limits.max_buffer_size
-            && (!usage.contains(wgpu::BufferUsages::STORAGE)
-                || size <= limits.max_storage_buffer_binding_size)
-            && (!usage.contains(wgpu::BufferUsages::UNIFORM)
-                || size <= limits.max_uniform_buffer_binding_size),
-        "initialized GPU buffer exceeds device limits"
-    );
+        .checked_next_multiple_of(COPY_ALIGNMENT)
+        .ok_or_else(|| invalid("GPU upload alignment overflow"))?;
+    let size = u64::try_from(padded).map_err(io::Error::other)?;
+    let restricted_mapping = !device
+        .features()
+        .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+        && ((usage.contains(Usage::MAP_READ)
+            && !(Usage::MAP_READ | Usage::COPY_DST).contains(usage))
+            || (usage.contains(Usage::MAP_WRITE)
+                && !(Usage::MAP_WRITE | Usage::COPY_SRC).contains(usage)));
+    let unsupported_acceleration = usage.intersects(Usage::BLAS_INPUT | Usage::TLAS_INPUT)
+        && !device.features().intersects(
+            wgpu::Features::EXPERIMENTAL_RAY_QUERY
+                | wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+        );
+    if usage.is_empty()
+        || !Usage::all().contains(usage)
+        || restricted_mapping
+        || unsupported_acceleration
+        || size > device.limits().max_buffer_size
+    {
+        return Err(invalid("invalid GPU buffer usage or size"));
+    }
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
+        label,
         size,
         usage,
-        mapped_at_creation: true,
+        mapped_at_creation: logical != 0,
     });
-    let mut view = buffer.get_mapped_range_mut(..)?;
+    if logical == 0 {
+        if chunks.any(|chunk| !chunk.is_empty()) {
+            return Err(invalid(
+                "GPU upload changed extent between sizing and initialization",
+            ));
+        }
+        return Ok(buffer);
+    }
+    let mut view = buffer.get_mapped_range_mut(..).map_err(io::Error::other)?;
     let mut cursor = 0_usize;
     for chunk in chunks {
         let end = cursor
             .checked_add(chunk.len())
             .filter(|&end| end <= logical)
-            .context("GPU upload changed extent between sizing and initialization")?;
+            .ok_or_else(|| {
+                invalid("GPU upload changed extent between sizing and initialization")
+            })?;
         if end != cursor {
             view.slice(cursor..end).copy_from_slice(chunk);
         }
         cursor = end;
     }
-    ensure!(
-        cursor == logical,
-        "GPU upload changed extent between sizing and initialization"
-    );
+    if cursor != logical {
+        return Err(invalid(
+            "GPU upload changed extent between sizing and initialization",
+        ));
+    }
     if padded != logical {
         view.slice(logical..padded)
             .copy_from_slice(&[0; 3][..padded - logical]);
     }
     drop(view);
     buffer.unmap();
-    crate::record(
-        crate::UploadSource::at(
-            std::panic::Location::caller(),
-            crate::UploadKind::Initialize,
-        ),
-        logical as u64,
-        Some(label),
-    );
+    crate::record(source, logical as u64, label);
     Ok(buffer)
 }

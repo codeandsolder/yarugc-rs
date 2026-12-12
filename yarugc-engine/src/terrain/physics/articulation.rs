@@ -292,7 +292,7 @@ impl Articulation {
             label: Some("articulation islands and authored joints"),
             contents: bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        })?;
         let scratch = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("articulated contact and joint impulses"),
             size,
@@ -339,7 +339,7 @@ impl Articulation {
             label: Some("joint drive update"),
             contents: bytemuck::bytes_of(&record),
             usage: wgpu::BufferUsages::COPY_SRC,
-        });
+        })?;
         let stride = size_of::<Record>() as u64;
         let offset =
             (1 + u64::from(self.count) + u64::try_from(index).map_err(io::Error::other)?) * stride;

@@ -34,6 +34,9 @@ pub enum Error {
     /// An index or resource extent cannot be represented.
     #[error("vegetation index or extent overflow")]
     IndexOverflow,
+    /// A GPU upload could not allocate or map its destination.
+    #[error("GPU upload: {0}")]
+    Upload(String),
     /// Invalid dense record transfer plan.
     #[error(transparent)]
     DenseUpload(#[from] crate::buffer::DenseUploadError),
@@ -41,3 +44,9 @@ pub enum Error {
 
 /// Result of a vegetation runtime operation.
 pub type Result<T> = core::result::Result<T, Error>;
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Upload(error.to_string())
+    }
+}

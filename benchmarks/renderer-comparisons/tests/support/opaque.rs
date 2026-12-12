@@ -356,7 +356,7 @@ impl Experiment {
             label: None,
             contents: bytemuck::cast_slice(&glyph_ids(1, COUNT)?),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        })?;
         let ab = p.bind(device, &alpha, &ids);
         let ob = p.bind(device, &opaque, &ids);
         let bgb = p.bind(device, &background, &ids);

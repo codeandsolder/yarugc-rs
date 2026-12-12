@@ -41,7 +41,7 @@ fn storage<T: bytemuck::Pod>(
     label: &str,
     values: &[T],
     additional_usage: wgpu::BufferUsages,
-) -> TrackedStorage {
+) -> std::io::Result<TrackedStorage> {
     TrackedStorage::from_data(
         device,
         &wgpu::util::BufferInitDescriptor {
@@ -107,7 +107,7 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
         "authoritative bodies",
         &initial,
         wgpu::BufferUsages::COPY_SRC,
-    );
+    )?;
     let links = [[0, 64], [0, 129]].map(|pair| MeshImpactLink {
         bodies: pair,
         instances: pair,
@@ -124,7 +124,7 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
         "body instances",
         &instances,
         wgpu::BufferUsages::empty(),
-    );
+    )?;
     let contact = MeshContact {
         point_a: [0.; 4],
         point_b: [0.; 4],
@@ -137,7 +137,7 @@ fn impulses_update_authoritative_storage_across_workgroups() -> Result<()> {
         "immutable contacts",
         &[contact; 2],
         wgpu::BufferUsages::empty(),
-    );
+    )?;
     // In particular, bodies has no COPY_DST usage. The old copy-back path
     // could not even construct a solver with this valid storage resource.
     let solver = MeshImpulses::new(&device, &bodies, &instances, &contacts, &links)?;
@@ -351,8 +351,8 @@ fn compact_history_preserves_per_body_ticks_and_immutable_captures() -> Result<(
         "live bodies",
         &initial,
         wgpu::BufferUsages::COPY_DST,
-    );
-    let replacement = storage(&device, "later bodies", &next, wgpu::BufferUsages::COPY_SRC);
+    )?;
+    let replacement = storage(&device, "later bodies", &next, wgpu::BufferUsages::COPY_SRC)?;
     let mut history = PresentationHistory::new(&device, &bodies)?;
     assert_eq!(history.history_bytes(), 2 * 2 * 48);
     let mut recording =

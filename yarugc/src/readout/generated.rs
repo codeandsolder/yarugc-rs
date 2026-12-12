@@ -94,11 +94,12 @@ impl ReadoutRenderer {
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_DST,
-        });
-        let viewport = device.init_buffer(&wgpu::util::BufferInitDescriptor {
+        })?;
+        let viewport = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("generated text viewport"),
-            contents: bytemuck::cast_slice(&[0.0_f32; 4]),
+            size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("generated text layout"),

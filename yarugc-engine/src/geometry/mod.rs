@@ -167,7 +167,7 @@ fn upload<T: Pod>(
     label: &'static str,
     data: &[T],
     usage: wgpu::BufferUsages,
-) -> wgpu::Buffer {
+) -> io::Result<wgpu::Buffer> {
     device.init_buffer(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(data),
@@ -224,19 +224,19 @@ impl ResidentClusters {
             "resident cluster vertices",
             vertices,
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
-        );
+        )?;
         let index = upload(
             device,
             "resident cluster indices",
             indices,
             wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
-        );
+        )?;
         let metadata = upload(
             device,
             "resident cluster bounds",
             clusters,
             wgpu::BufferUsages::STORAGE,
-        );
+        )?;
         let selected = allocate(
             device,
             "selected cluster IDs",

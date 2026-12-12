@@ -170,6 +170,9 @@ fn device_with_trace_arrays(
 #[path = "support/upload_telemetry.rs"]
 mod upload_telemetry;
 
+#[path = "support/upload_failure.rs"]
+mod upload_failure;
+
 #[path = "support/resident_physics.rs"]
 mod resident_physics;
 

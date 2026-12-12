@@ -683,9 +683,10 @@ mod tests {
             [1, 2, 3, 4, 5, 6, 7, 0],
             "direct mapped concatenation and zero padding"
         );
-        assert!(
-            init_from_chunks(&device, "empty", usage, std::iter::empty()).is_err(),
-            "empty storage rejected"
+        assert_eq!(
+            init_from_chunks(&device, "empty", usage, std::iter::empty())?.size(),
+            0,
+            "empty upload creates the same unmapped allocation as contiguous initialization"
         );
         assert!(
             init_from_chunks(
@@ -1582,8 +1583,8 @@ mod tests {
                 usage: wgpu::BufferUsages::STORAGE,
             })
         };
-        let vb = buffer("strided terrain vertices", bytemuck::cast_slice(&vertices));
-        let ib = buffer("relative terrain indices", bytemuck::cast_slice(&indices));
+        let vb = buffer("strided terrain vertices", bytemuck::cast_slice(&vertices))?;
+        let ib = buffer("relative terrain indices", bytemuck::cast_slice(&indices))?;
         let hits = TerrainSupport::allocate_hits(&device, 4)?
             .ok_or_else(|| io::Error::other("missing hit buffer"))?;
         let up = [0.0, 1.0, 0.0];

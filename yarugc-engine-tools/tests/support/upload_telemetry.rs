@@ -22,7 +22,7 @@ fn every_host_upload_path_is_counted_once() -> Result<()> {
         label: Some("initial upload"),
         contents: bytemuck::bytes_of(&data),
         usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-    });
+    })?;
     let _chunks = upload::init_from_chunks(
         &device,
         "chunk upload",
@@ -38,7 +38,7 @@ fn every_host_upload_path_is_counted_once() -> Result<()> {
             contents: &[0; 8],
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
         },
-    );
+    )?;
     let mut abandoned =
         Recording::new(device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()));
     abandoned.upload_storage(&device, &tracked, 0, &[7; 8])?;
