@@ -646,13 +646,14 @@ async fn terminal_device_failures_are_reported_without_redraw() -> Result<(), Js
 // the browser can deliver the device-loss promise. Testing only the host's
 // health check misses this interval.
 #[wasm_bindgen_test]
-async fn rendering_before_device_loss_notification_is_fallible() -> Result<(), JsValue> {
+async fn rendering_across_device_loss_does_not_panic() -> Result<(), JsValue> {
     use imaging::{Painter, record::Scene};
     use imaging_vello_hybrid::{Error, VelloHybridRenderer};
     use kurbo::Rect;
     use peniko::Color;
 
-    let browser = Browser::new(1, None).await?;
+    let mut browser = Browser::new(1, None).await?;
+    let notification = browser.viewport.wait_for_gpu_failure()?;
     let device = &browser.viewport.device;
     let mut renderer = VelloHybridRenderer::new(device.clone(), browser.viewport.queue.clone());
     let mut source = Scene::new();
@@ -680,22 +681,32 @@ async fn rendering_before_device_loss_notification_is_fallible() -> Result<(), J
         .render_to_texture_view(&scene, &view, 32, 32)
         .map_err(super::error)?;
     device.destroy();
-    let first = renderer
-        .render_to_texture_view(&scene, &view, 32, 32)
-        .err()
-        .ok_or("destroyed renderer accepted a frame")?;
+    // WebGPU may still return valid-looking objects before delivering the
+    // loss notification. Either synchronous success or a reported mapping
+    // error is legal here; panicking is not. A mapping error is terminal.
+    let first = renderer.render_to_texture_view(&scene, &view, 32, 32);
+    let message = JsFuture::from(notification).await?;
+    if let Err(first) = first {
+        assert!(
+            matches!(first, Error::Render(_)),
+            "unexpected rendering error: {first:?}"
+        );
+        let second = renderer
+            .render_to_texture_view(&scene, &view, 32, 32)
+            .err()
+            .ok_or("retired renderer accepted another frame")?;
+        assert_eq!(
+            first.to_string(),
+            second.to_string(),
+            "renderer retained its first error"
+        );
+    }
     assert!(
-        matches!(first, Error::Render(_)),
-        "unexpected rendering error: {first:?}"
+        message
+            .as_string()
+            .is_some_and(|text| text.starts_with("WebGPU device lost")),
+        "device destruction did not publish its terminal diagnostic"
     );
-    let second = renderer
-        .render_to_texture_view(&scene, &view, 32, 32)
-        .err()
-        .ok_or("retired renderer accepted another frame")?;
-    assert_eq!(
-        first.to_string(),
-        second.to_string(),
-        "renderer retained its first error"
-    );
+    reject_gpu(browser.present(), &message);
     Ok(())
 }
