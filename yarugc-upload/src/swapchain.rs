@@ -164,7 +164,9 @@ impl SurfaceFrame<'_> {
     }
 }
 
-/// One replacement attempt per recovery episode. Hosts that discard the
+/// One replacement attempt per recovery episode.
+///
+/// Hosts that discard the
 /// whole swapchain (e.g. native device/window registries) retain this allowance
 /// outside it. A same-device swapchain retains it across surface replacement.
 #[derive(Debug, Default)]
@@ -180,7 +182,7 @@ impl SurfaceRecovery {
     /// Claim the single replacement attempt. Claim before creating the
     /// surface: a failed platform allocation must not start a retry loop.
     #[must_use = "Only recreate the surface when a new attempt is granted."]
-    pub fn begin(&mut self) -> bool {
+    pub const fn begin(&mut self) -> bool {
         !std::mem::replace(&mut self.attempted, true)
     }
 
