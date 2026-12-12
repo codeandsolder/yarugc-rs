@@ -25,6 +25,10 @@ use yarugc_engine::{
     trace_scope_if,
 };
 
+mod input;
+
+use input::Drag;
+
 use crate::{
     chrome::Chrome,
     uploads::UploadView,
@@ -115,6 +119,7 @@ pub struct ProfilerPanel {
     label_scratch: String,
     follow: bool,
     cursor: Option<[u32; 2]>,
+    drag: Option<Drag>,
     select_at: Option<[u32; 2]>,
     selected: Option<TraceHit>,
     hover_hit: Option<TraceHit>,
@@ -195,6 +200,7 @@ impl ProfilerPanel {
             label_scratch: String::new(),
             follow: true,
             cursor: None,
+            drag: None,
             select_at: None,
             selected: None,
             hover_hit: None,
@@ -232,6 +238,7 @@ impl ProfilerPanel {
     /// Change the viewport dimensions, in physical pixels.
     pub fn resize(&mut self, extent: [u32; 2]) {
         if self.view.extent != extent {
+            self.cancel_pointer();
             self.invalidate_inspection();
         }
         self.view.extent = extent;

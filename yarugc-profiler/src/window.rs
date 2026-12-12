@@ -1,7 +1,6 @@
 // Copyright 2026 the YARUGC Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use num_traits::ToPrimitive;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -9,9 +8,9 @@ use std::{
 
 use anyhow::{Context, Result};
 use peniko::FontData;
+use ui_events_winit::{WindowEventReducer, WindowEventTranslation};
 use winit::{
-    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
-    keyboard::{Key, ModifiersState, NamedKey},
+    event::{Ime, WindowEvent},
     window::{Window, WindowId},
 };
 use yarugc::imaging::texture_render::Renderer;
@@ -133,9 +132,7 @@ pub struct ProfilerWindow {
     health: DeviceHealth,
     queue: wgpu::Queue,
     panel: ProfilerPanel,
-    cursor: Option<[u32; 2]>,
-    drag: Option<([u32; 2], bool)>,
-    modifiers: ModifiersState,
+    input: WindowEventReducer,
     occluded: bool,
     cadence: FrameCadence,
     displayed: Option<(u64, bool)>,
@@ -171,9 +168,7 @@ impl ProfilerWindow {
             health: health.clone(),
             queue: gpu.queue.clone(),
             panel,
-            cursor: None,
-            drag: None,
-            modifiers: ModifiersState::empty(),
+            input: WindowEventReducer::default(),
             occluded: false,
             cadence,
             displayed: None,
@@ -259,12 +254,6 @@ impl ProfilerWindow {
 
     fn resize(&mut self, width: u32, height: u32) {
         self.panel.resize([width, height]);
-        if self
-            .cursor
-            .is_some_and(|point| !self.panel.view().contains(point))
-        {
-            self.clear_pointer();
-        }
         self.swapchain.resize([width, height]);
     }
 
@@ -290,147 +279,30 @@ impl ProfilerWindow {
                 self.resize(size.width, size.height);
             }
             WindowEvent::Occluded(value) => self.occluded = *value,
-            WindowEvent::CursorMoved { position, .. } => {
-                self.pointer_moved([position.x, position.y]);
+            WindowEvent::Focused(false) => {
+                let _ = self.input.reduce(self.window.scale_factor(), event);
+                self.panel.cancel_pointer();
             }
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
-                self.clear_pointer();
-            }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if *state == ElementState::Pressed {
-                    self.drag = self.cursor.map(|point| (point, false));
-                } else if let Some((_, false)) = self.drag.take()
-                    && let Some(point) = self.cursor
-                {
-                    self.panel.click(point);
+            WindowEvent::Ime(Ime::Commit(text)) => self.panel.text_input(text),
+            WindowEvent::KeyboardInput {
+                is_synthetic: true, ..
+            } => return Ok(WindowAction::Continue),
+            _ => match self.input.reduce(self.window.scale_factor(), event) {
+                Some(WindowEventTranslation::Pointer(pointer)) => {
+                    self.panel.pointer_event(&pointer);
                 }
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
-                    MouseScrollDelta::PixelDelta(point) => point.y,
-                };
-                if dy.is_finite() && dy != 0.0 {
-                    let x = self
-                        .cursor
-                        .map_or_else(|| self.panel.view().extent[0] / 2, |p| p[0]);
-                    if self.panel.uploads_open()
-                        || self.modifiers.shift_key()
-                        || x < self.panel.view().label_width
-                    {
-                        self.panel.scroll_rows(if dy > 0.0 { -3 } else { 3 });
-                    } else {
-                        self.panel.zoom(x, dy > 0.0);
-                    }
+                Some(WindowEventTranslation::Keyboard(key)) => {
+                    let text = match event {
+                        WindowEvent::KeyboardInput { event, .. } => event.text.as_deref(),
+                        _ => None,
+                    };
+                    self.panel.keyboard_event(&key, text)?;
                 }
-            }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.modifiers = modifiers.state();
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.handle_key(event)?;
-            }
-            _ => return Ok(WindowAction::Continue),
+                None => return Ok(WindowAction::Continue),
+            },
         }
         self.request_redraw();
         Ok(WindowAction::Continue)
-    }
-
-    fn clear_pointer(&mut self) {
-        self.cursor = None;
-        self.drag = None;
-        self.panel.hover(None);
-    }
-
-    fn pointer_moved(&mut self, position: [f64; 2]) {
-        let Some(point) = viewport_pixel(position, self.panel.view().extent) else {
-            self.clear_pointer();
-            return;
-        };
-        if let Some((last, moved)) = &mut self.drag
-            && (*moved || last[0].abs_diff(point[0]) >= 3)
-        {
-            self.panel.pan(i64::from(point[0]) - i64::from(last[0]));
-            *last = point;
-            *moved = true;
-        }
-        self.cursor = Some(point);
-        self.panel.hover(self.cursor);
-    }
-
-    fn handle_key(&mut self, event: &KeyEvent) -> Result<()> {
-        if self.panel.editing_budget() {
-            match &event.logical_key {
-                Key::Named(NamedKey::Escape) => self.panel.finish_budget(false),
-                Key::Named(NamedKey::Enter) => self.panel.finish_budget(true),
-                Key::Named(NamedKey::Backspace) => self.panel.budget_backspace(false),
-                Key::Character(c)
-                    if self.modifiers.control_key() && c.eq_ignore_ascii_case("a") =>
-                {
-                    self.panel.budget_backspace(true);
-                }
-                _ => {
-                    if let Some(text) = &event.text {
-                        self.panel.budget_input(text);
-                    }
-                }
-            }
-        } else if self.panel.editing_filter() {
-            match &event.logical_key {
-                Key::Named(NamedKey::Escape) => self.panel.finish_filter(true),
-                Key::Named(NamedKey::Enter) => self.panel.finish_filter(false),
-                Key::Named(NamedKey::Backspace) => self.panel.filter_backspace(),
-                _ => {
-                    if let Some(text) = &event.text {
-                        self.panel.filter_input(text);
-                    }
-                }
-            }
-        } else {
-            match &event.logical_key {
-                Key::Named(NamedKey::Space) if !event.repeat => {
-                    self.panel.toggle_recording()?;
-                }
-                Key::Named(NamedKey::Home) => self.panel.reset_view(),
-                Key::Named(NamedKey::ArrowUp) => self.panel.scroll_rows(-1),
-                Key::Named(NamedKey::ArrowDown) => self.panel.scroll_rows(1),
-                Key::Named(NamedKey::ArrowLeft) => self.panel.pan(80),
-                Key::Named(NamedKey::ArrowRight) => self.panel.pan(-80),
-                Key::Character(c) if c.eq_ignore_ascii_case("u") && !event.repeat => {
-                    self.panel.toggle_uploads();
-                }
-                Key::Character(c) if c.eq_ignore_ascii_case("f") => {
-                    self.panel.follow_live();
-                }
-                Key::Character(c) if c.eq_ignore_ascii_case("h") => {
-                    self.panel.fit_history();
-                }
-                Key::Character(c) if c.as_str() == "/" => self.panel.begin_filter(),
-                Key::Character(c) if c.eq_ignore_ascii_case("b") => {
-                    self.panel.begin_budget();
-                }
-                Key::Character(c) if c.as_str() == "[" => {
-                    self.panel.adjust_budget(true, false)?;
-                }
-                Key::Character(c) if c.as_str() == "]" => {
-                    self.panel.adjust_budget(true, true)?;
-                }
-                Key::Character(c) if c.as_str() == "," => {
-                    self.panel.adjust_budget(false, false)?;
-                }
-                Key::Character(c) if c.as_str() == "." => {
-                    self.panel.adjust_budget(false, true)?;
-                }
-                Key::Named(NamedKey::PageUp) => self.panel.step_frame(false),
-                Key::Named(NamedKey::PageDown) => self.panel.step_frame(true),
-                _ => {}
-            }
-        }
-        Ok(())
     }
 
     /// Finish one host frame, drawing the previous completed history when due.
@@ -540,19 +412,6 @@ impl ProfilerWindow {
     }
 }
 
-fn viewport_pixel(position: [f64; 2], extent: [u32; 2]) -> Option<[u32; 2]> {
-    let coordinate = |value: f64, limit: u32| {
-        if !(0.0..f64::from(limit)).contains(&value) {
-            return None;
-        }
-        value.to_u32()
-    };
-    Some([
-        coordinate(position[0], extent[0])?,
-        coordinate(position[1], extent[1])?,
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -636,6 +495,7 @@ mod tests {
                 profiler.displayed.is_some(),
                 "healthy native frame is presented"
             );
+            exercise_input(&mut profiler)?;
             let revision = capture.revision();
             // Report a real uncaptured validation error without destroying the
             // device. The device would still accept valid work, so rejection
@@ -686,6 +546,134 @@ mod tests {
             Ok(())
         }
 
+        fn exercise_input(profiler: &mut ProfilerWindow) -> Result<()> {
+            use winit::event::{DeviceId, ElementState, MouseButton};
+            let device_id = DeviceId::dummy();
+            let x = f64::from(profiler.panel.view().extent[0]) - 20.0;
+            let position = |x| winit::dpi::PhysicalPosition::new(x, 10.0);
+            let motion = WindowEvent::CursorMoved {
+                device_id,
+                position: position(x),
+            };
+            let mouse = |state| WindowEvent::MouseInput {
+                device_id,
+                state,
+                button: MouseButton::Left,
+            };
+            // A real native adapter routes the header click through the
+            // panel, toggling its actual view.
+            profiler.handle_event(&motion)?;
+            profiler.handle_event(&mouse(ElementState::Pressed))?;
+            profiler.handle_event(&mouse(ElementState::Released))?;
+            assert!(
+                profiler.panel.uploads_open(),
+                "native click toggles uploads"
+            );
+            profiler.handle_event(&mouse(ElementState::Pressed))?;
+            profiler.handle_event(&WindowEvent::Focused(false))?;
+            profiler.handle_event(&mouse(ElementState::Released))?;
+            assert!(
+                profiler.panel.uploads_open(),
+                "focus loss cancels the press"
+            );
+            profiler.handle_event(&motion)?;
+            profiler.handle_event(&mouse(ElementState::Pressed))?;
+            profiler.handle_event(&mouse(ElementState::Released))?;
+            assert!(
+                !profiler.panel.uploads_open(),
+                "a fresh native click is accepted"
+            );
+            exercise_pointer_input(&mut profiler.panel);
+            exercise_text_input(&mut profiler.panel)
+        }
+
+        fn exercise_pointer_input(panel: &mut ProfilerPanel) {
+            use yarugc::ui::core::{
+                PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
+                PointerState, PointerType, PointerUpdate,
+            };
+            let x = f64::from(panel.view().extent[0]) - 20.0;
+            let position = |x| winit::dpi::PhysicalPosition::new(x, 10.0);
+            let pointer = |id| PointerInfo {
+                pointer_id: PointerId::new(id),
+                pointer_type: PointerType::Touch,
+                persistent_device_id: None,
+            };
+            let state = |x| PointerState {
+                position: position(x),
+                ..Default::default()
+            };
+            let edge = |id, x| PointerButtonEvent {
+                pointer: pointer(id),
+                button: Some(PointerButton::Primary),
+                state: state(x),
+            };
+            panel.pointer_event(&PointerEvent::Down(edge(2, x)));
+            panel.pointer_event(&PointerEvent::Up(edge(3, x)));
+            assert!(
+                !panel.uploads_open(),
+                "an unrelated touch cannot release a press"
+            );
+            panel.pointer_event(&PointerEvent::Move(PointerUpdate {
+                pointer: pointer(2),
+                current: state(x),
+                coalesced: vec![state(x - 10.0)],
+                predicted: vec![],
+            }));
+            panel.pointer_event(&PointerEvent::Up(edge(2, x)));
+            assert!(
+                !panel.uploads_open(),
+                "a returning coalesced drag cannot click"
+            );
+            panel.pointer_event(&PointerEvent::Down(edge(4, x)));
+            panel.pointer_event(&PointerEvent::Move(PointerUpdate {
+                pointer: pointer(4),
+                current: state(x),
+                coalesced: vec![],
+                predicted: vec![state(x - 10.0)],
+            }));
+            panel.pointer_event(&PointerEvent::Up(edge(4, x)));
+            assert!(
+                panel.uploads_open(),
+                "a predicted excursion cannot cancel an actual click"
+            );
+            panel.toggle_uploads();
+        }
+
+        fn exercise_text_input(panel: &mut ProfilerPanel) -> Result<()> {
+            use yarugc::ui::core::keyboard::{Code, Key, KeyState, KeyboardEvent, NamedKey};
+            let key = |value: &str| {
+                KeyboardEvent::key_down(Key::Character(value.to_owned()), Code::Unidentified)
+            };
+            panel.keyboard_event(&key("/"), Some("/"))?;
+            assert!(panel.editing_filter(), "filter shortcut opens editor");
+            panel.keyboard_event(&key("f"), Some("f"))?;
+            panel.text_input("oo");
+            assert_eq!(
+                panel.view().filter,
+                "foo",
+                "key and text commits share the editor"
+            );
+            let mut composition = key("x");
+            composition.is_composing = true;
+            panel.keyboard_event(&composition, Some("x"))?;
+            let mut release = key("z");
+            release.state = KeyState::Up;
+            panel.keyboard_event(&release, Some("z"))?;
+            assert_eq!(
+                panel.view().filter,
+                "foo",
+                "composition and release do not insert text"
+            );
+            panel.keyboard_event(
+                &KeyboardEvent::key_down(NamedKey::Escape, Code::Escape),
+                None,
+            )?;
+            assert!(!panel.editing_filter(), "Escape closes filter");
+            assert!(panel.view().filter.is_empty(), "Escape clears filter");
+            Ok(())
+        }
+
         #[test]
         #[ignore = "requires X11 and a Vulkan adapter"]
         fn failed_profiler_device_rejects_visible_and_trace_only_frames() -> Result<()> {
@@ -697,29 +685,6 @@ mod tests {
             event_loop.run_app(&mut probe)?;
             probe.result.context("profiler probe did not run")?
         }
-    }
-
-    #[test]
-    fn pointer_coordinates_are_never_clamped_into_the_viewport() {
-        let extent = [128, 64];
-        assert_eq!(viewport_pixel([0.0, 0.0], extent), Some([0, 0]));
-        assert_eq!(viewport_pixel([127.999, 63.999], extent), Some([127, 63]));
-        for point in [
-            [-0.01, 0.0],
-            [128.0, 0.0],
-            [0.0, 64.0],
-            [f64::NAN, 1.0],
-            [1.0, f64::INFINITY],
-        ] {
-            assert_eq!(viewport_pixel(point, extent), None);
-        }
-        assert_eq!(viewport_pixel([0.0; 2], [0, 64]), None);
-        let edge = f64::from(u32::MAX);
-        assert_eq!(
-            viewport_pixel([edge.next_down(), 0.0], [u32::MAX, 1]),
-            Some([u32::MAX - 1, 0])
-        );
-        assert_eq!(viewport_pixel([edge, 0.0], [u32::MAX, 1]), None);
     }
 
     #[test]

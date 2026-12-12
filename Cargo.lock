@@ -6752,6 +6752,7 @@ dependencies = [
  "num-traits",
  "peniko",
  "pollster",
+ "ui-events-winit",
  "wgpu",
  "winit",
  "yarugc",
