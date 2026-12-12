@@ -6,41 +6,35 @@
 use anyhow::Result;
 use num_traits::ToPrimitive;
 use yarugc::ui::core::{
-    KeyboardEvent, PointerButton, PointerEvent, PointerInfo, PointerState, PointerType,
-    ScrollDelta,
+    DragTracker, KeyboardEvent, PointerButton, PointerEvent, PointerInfo, PointerState,
+    PointerType, ScrollDelta, actual_pointer_samples,
     keyboard::{Key, KeyState, NamedKey},
     same_pointer,
 };
+
+use yarugc::ui::kurbo::Point;
 
 use super::ProfilerPanel;
 
 #[derive(Debug)]
 pub(super) struct Drag {
     pointer: PointerInfo,
-    last_x: u32,
-    started_at: u64,
-    moved: bool,
+    motion: DragTracker,
 }
 
 impl Drag {
-    const fn new(pointer: PointerInfo, point: [u32; 2], started_at: u64) -> Self {
-        Self {
+    fn new(pointer: PointerInfo, point: [u32; 2], time: u64) -> Option<Self> {
+        Some(Self {
             pointer,
-            last_x: point[0],
-            started_at,
-            moved: false,
-        }
+            motion: DragTracker::new(Point::new(f64::from(point[0]), 0.0), time, 3.0)?,
+        })
     }
 
-    fn advance(&mut self, point: [u32; 2]) -> i64 {
-        let x = point[0];
-        if !self.moved && self.last_x.abs_diff(x) < 3 {
-            return 0;
-        }
-        let delta = i64::from(x) - i64::from(self.last_x);
-        self.last_x = x;
-        self.moved = true;
-        delta
+    fn advance(&mut self, point: [u32; 2], time: u64) -> i64 {
+        self.motion
+            .advance(Point::new(f64::from(point[0]), 0.0), time)
+            .and_then(|delta| delta.x.to_i64())
+            .unwrap_or_default()
     }
 }
 
@@ -79,27 +73,21 @@ impl ProfilerPanel {
             {
                 let point = pixel(&edge.state, self.view.extent);
                 self.hover(point);
-                self.drag = point.map(|point| Drag::new(edge.pointer, point, edge.state.time));
+                self.drag = point.and_then(|point| Drag::new(edge.pointer, point, edge.state.time));
             }
             PointerEvent::Move(update) if self.accepts_pointer(update.pointer) => {
-                self.move_pointer(
-                    update
-                        .coalesced
-                        .iter()
-                        .chain(core::iter::once(&update.current)),
-                    &update.current,
-                );
+                self.move_pointer(actual_pointer_samples(update), &update.current);
             }
             PointerEvent::Up(edge)
                 if edge.button == Some(PointerButton::Primary)
                     && self.drag.as_ref().is_some_and(|drag| {
                         same_pointer(drag.pointer, edge.pointer)
-                            && edge.state.time >= drag.started_at
+                            && drag.motion.accepts_time(edge.state.time)
                     }) =>
             {
                 self.move_pointer(core::iter::once(&edge.state), &edge.state);
                 if let Some(drag) = self.drag.take()
-                    && !drag.moved
+                    && !drag.motion.dragged()
                     && let Some(point) = self.cursor
                 {
                     self.click(point);
@@ -139,14 +127,14 @@ impl ProfilerPanel {
         let mut delta = 0_i64;
         if let Some(drag) = &mut self.drag {
             for state in samples {
-                if state.time < drag.started_at {
+                if !drag.motion.accepts_time(state.time) {
                     continue;
                 }
                 let Some(point) = pixel(state, self.view.extent) else {
                     self.drag = None;
                     break;
                 };
-                delta += drag.advance(point);
+                delta += drag.advance(point, state.time);
             }
         }
         if delta != 0 {
@@ -288,22 +276,5 @@ mod tests {
             Some([u32::MAX - 1, 0])
         );
         assert_eq!(viewport_pixel([edge, 0.0], [u32::MAX, 1]), None);
-    }
-
-    #[test]
-    fn drag_threshold_is_sticky_and_relative_to_the_initial_press() {
-        let pointer = PointerInfo {
-            pointer_id: None,
-            persistent_device_id: None,
-            pointer_type: PointerType::Mouse,
-        };
-        let mut drag = Drag::new(pointer, [100, 10], 0);
-        assert_eq!(drag.advance([101, 10]), 0);
-        assert_eq!(drag.advance([102, 10]), 0);
-        assert!(!drag.moved);
-        assert_eq!(drag.advance([103, 10]), 3);
-        assert_eq!(drag.advance([102, 10]), -1);
-        assert_eq!(drag.advance([100, 10]), -2);
-        assert!(drag.moved, "returning to the press is not a click");
     }
 }

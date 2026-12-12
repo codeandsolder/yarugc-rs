@@ -108,7 +108,11 @@ edges and held masks; native pressure is normalized in the shared event
 family. The retained profiler panel consumes the same typed input events,
 with text commits supplied separately. Actual coalesced samples participate
 in inspection and profiler drag recognition, while predicted and pre-press
-samples do not. Platform hosts retain focus, capture and event-loop ownership.
+samples do not. A common core `DragTracker` owns chronological sample
+acceptance, sticky thresholds and incremental displacement for inspection,
+profiler and retained canvas. Consumers choose coordinate units and apply
+their own effects; only actual pointer samples are dispatched into retained
+state. Platform hosts retain focus, capture and event-loop ownership.
 
 ## Browser qualification
 
