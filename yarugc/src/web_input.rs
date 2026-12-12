@@ -5,6 +5,8 @@
 //! native windows. The host still owns listeners, pointer capture, focus and
 //! `preventDefault` policy.
 
+use std::collections::HashMap;
+
 use num_traits::ToPrimitive;
 use web_sys::js_sys::{Array, Function, Reflect};
 use web_sys::wasm_bindgen::{JsCast, JsValue};
@@ -214,33 +216,44 @@ impl CanvasCoordinates {
 #[derive(Debug, Default)]
 pub struct BrowserInput {
     taps: TapCounter,
+    active: HashMap<i32, PointerInfo>,
 }
 
 impl BrowserInput {
     /// Clear interaction history when the host loses focus or closes a modal.
     pub fn reset(&mut self) {
         self.taps.reset();
+        self.active.clear();
     }
 
-    fn cancel(&mut self, pointer: PointerInfo) -> PointerEvent {
-        self.taps
-            .attach_count(PointerEvent::Cancel(pointer), [1.0; 2], None)
+    fn cancel(&mut self, id: i32) -> Option<PointerEvent> {
+        let pointer = self.active.remove(&id)?;
+        Some(
+            self.taps
+                .attach_count(PointerEvent::Cancel(pointer), [1.0; 2], None),
+        )
     }
 
     /// Convert a DOM pointer event to the host's framebuffer coordinates.
     /// The canvas must be axis-aligned and have no CSS border or padding.
     /// Cancel/leave retain their identity even for a hidden or zero-sized canvas.
+    /// The adapter owns the logical contact lifetime: a normal implicit loss of
+    /// capture after release is not a cancellation, and a release or chord
+    /// transition without a preceding press cannot resurrect a retired contact.
+    /// Hosts still own physical DOM capture and must reset on focus/modal loss.
     #[must_use = "Dispatch the translated pointer event."]
     pub fn pointer(
         &mut self,
         canvas: &web_sys::HtmlCanvasElement,
         event: &web_sys::PointerEvent,
     ) -> Option<PointerEvent> {
-        let pointer = pointer_info(event);
+        let id = event.pointer_id();
+        let active = self.active.get(&id).copied();
+        let pointer = active.unwrap_or_else(|| pointer_info(event));
         let kind = event.type_();
         match kind.as_str() {
             "pointercancel" | "lostpointercapture" => {
-                return Some(self.cancel(pointer));
+                return self.cancel(id);
             }
             "pointerenter" => return Some(PointerEvent::Enter(pointer)),
             "pointerleave" => {
@@ -251,24 +264,39 @@ impl BrowserInput {
             }
             _ => {}
         }
+        if (kind == "pointerdown" && active.is_some()) || (kind == "pointerup" && active.is_none())
+        {
+            return None;
+        }
         let Some((coords, state)) = CanvasCoordinates::new(canvas)
             .and_then(|coords| coords.pointer_state(event).map(|state| (coords, state)))
         else {
-            // A hidden canvas cannot map the release position. Cancel the
-            // contact instead of leaving capture stuck.
-            return (kind == "pointerup" || (kind == "pointermove" && event.button() >= 0))
-                .then(|| self.cancel(pointer));
+            // A contact cannot continue when its coordinate space is unavailable.
+            return self.cancel(id);
         };
         let changed = button(event);
         // Pointer Events reports chord transitions as pointermove, not an
-        // additional pointerdown/up. Deliver the actual button edge.
+        // additional pointerdown/up. Such edges belong only to an active contact.
+        let chord = kind == "pointermove" && changed.is_some();
+        if chord && active.is_none() {
+            return None;
+        }
         let down = kind == "pointerdown"
-            || (kind == "pointermove"
-                && changed.is_some_and(|button| state.buttons.contains(button)));
-        let up = kind == "pointerup" || (kind == "pointermove" && changed.is_some() && !down);
+            || (chord && changed.is_some_and(|button| state.buttons.contains(button)));
+        let up = kind == "pointerup" || (chord && !down);
         let translated = if down || up {
+            let Some(changed) = changed else {
+                // A terminal edge whose button cannot be represented must
+                // still retire an active contact instead of stranding capture.
+                return self.cancel(id);
+            };
+            if kind == "pointerdown" {
+                self.active.insert(id, pointer);
+            } else if kind == "pointerup" || (up && state.buttons.is_empty()) {
+                self.active.remove(&id);
+            }
             let edge = PointerButtonEvent {
-                button: Some(changed?),
+                button: Some(changed),
                 pointer,
                 state,
             };
