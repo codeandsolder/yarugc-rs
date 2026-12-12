@@ -13,6 +13,11 @@ use yarugc_engine::{
 #[ignore = "requires a working wgpu adapter"]
 fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
     let (_, device, queue) = device()?;
+    verify_initialization(&device, &queue)?;
+    verify_failed_upload(&device)
+}
+
+fn verify_initialization(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let payload = [1_u8, 2, 3, 4, 5];
     let descriptor = wgpu::util::BufferInitDescriptor {
         label: Some("contiguous upload"),
@@ -21,7 +26,7 @@ fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
     };
     let contiguous = device.init_buffer(&descriptor)?;
     let chunks = upload::init_from_chunks(
-        &device,
+        device,
         "chunked upload",
         descriptor.usage,
         [&payload[..2], &payload[2..]].into_iter(),
@@ -52,19 +57,29 @@ fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
         .encoder()
         .copy_buffer_to_buffer(&chunks, 0, &output, 8, 8);
     assert!(
-        upload::record_buffer(&device, recording.encoder(), &output, 2, &[1; 4]).is_err(),
+        upload::record_buffer(device, recording.encoder(), &output, 2, &[1; 4]).is_err(),
         "unaligned copy must fail before recording"
     );
-    let _ = recording.submit(&queue)?;
-    let bytes = PendingMap::begin(&output, 0..16)?.wait(&device, <[u8]>::to_vec)?;
+    let _ = recording.submit(queue)?;
+    let bytes = PendingMap::begin(&output, 0..16)?.wait(device, <[u8]>::to_vec)?;
     assert_eq!(
         bytes,
         [1, 2, 3, 4, 5, 0, 0, 0].repeat(2),
         "both initialization modes preserve bytes and padding"
     );
 
+    Ok(())
+}
+
+fn verify_failed_upload(device: &wgpu::Device) -> Result<()> {
+    let payload = [1_u8, 2, 3, 4, 5];
+    let descriptor = wgpu::util::BufferInitDescriptor {
+        label: Some("contiguous upload"),
+        contents: &payload,
+        usage: wgpu::BufferUsages::COPY_SRC,
+    };
     let target = TrackedStorage::allocate(
-        &device,
+        device,
         &wgpu::BufferDescriptor {
             label: Some("uninitialized tracked destination"),
             size: 8,
@@ -80,7 +95,7 @@ fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
     );
     let before = upload::snapshot();
     let _health = upload::device_health::DeviceHealth::observe(
-        &device,
+        device,
         upload::device_health::UncapturedErrors::Terminal,
         |_| {},
     );
@@ -91,7 +106,7 @@ fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
     );
     assert!(
         upload::init_from_chunks(
-            &device,
+            device,
             "lost chunk upload",
             descriptor.usage,
             [&payload[..2], &payload[2..]].into_iter()
@@ -101,7 +116,7 @@ fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
     );
     assert!(
         recording
-            .upload_storage(&device, &target, 0, &[7; 8])
+            .upload_storage(device, &target, 0, &[7; 8])
             .is_err(),
         "lost device accepted recorded staging"
     );
