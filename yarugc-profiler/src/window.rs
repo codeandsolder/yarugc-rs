@@ -289,7 +289,7 @@ impl ProfilerWindow {
             } => return Ok(WindowAction::Continue),
             _ => match self.input.reduce(self.window.scale_factor(), event) {
                 Some(WindowEventTranslation::Pointer(pointer)) => {
-                    self.panel.pointer_event(&pointer)
+                    self.panel.pointer_event(&pointer);
                 }
                 Some(WindowEventTranslation::Keyboard(key)) => {
                     let text = match event {
@@ -548,10 +548,6 @@ mod tests {
 
         fn exercise_input(profiler: &mut ProfilerWindow) -> Result<()> {
             use winit::event::{DeviceId, ElementState, MouseButton};
-            use yarugc::ui::core::{
-                PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
-                PointerState, PointerType, PointerUpdate,
-            };
             let device_id = DeviceId::dummy();
             let x = f64::from(profiler.panel.view().extent[0]) - 20.0;
             let position = |x| winit::dpi::PhysicalPosition::new(x, 10.0);
@@ -587,6 +583,17 @@ mod tests {
                 !profiler.panel.uploads_open(),
                 "a fresh native click is accepted"
             );
+            exercise_pointer_input(&mut profiler.panel);
+            exercise_text_input(&mut profiler.panel)
+        }
+
+        fn exercise_pointer_input(panel: &mut ProfilerPanel) {
+            use yarugc::ui::core::{
+                PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo,
+                PointerState, PointerType, PointerUpdate,
+            };
+            let x = f64::from(panel.view().extent[0]) - 20.0;
+            let position = |x| winit::dpi::PhysicalPosition::new(x, 10.0);
             let pointer = |id| PointerInfo {
                 pointer_id: PointerId::new(id),
                 pointer_type: PointerType::Touch,
@@ -601,7 +608,6 @@ mod tests {
                 button: Some(PointerButton::Primary),
                 state: state(x),
             };
-            let panel = &mut profiler.panel;
             panel.pointer_event(&PointerEvent::Down(edge(2, x)));
             panel.pointer_event(&PointerEvent::Up(edge(3, x)));
             assert!(
@@ -632,8 +638,6 @@ mod tests {
                 "a predicted excursion cannot cancel an actual click"
             );
             panel.toggle_uploads();
-            exercise_text_input(panel)?;
-            Ok(())
         }
 
         fn exercise_text_input(panel: &mut ProfilerPanel) -> Result<()> {

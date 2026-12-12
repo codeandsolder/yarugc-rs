@@ -114,7 +114,7 @@ impl ProfilerPanel {
             PointerEvent::Cancel(pointer)
                 if pointer.pointer_id.is_none() || self.accepts_pointer(*pointer) =>
             {
-                self.cancel_pointer()
+                self.cancel_pointer();
             }
             PointerEvent::Leave(pointer) if self.accepts_pointer(*pointer) => self.cancel_pointer(),
             PointerEvent::Scroll(scroll) if self.accepts_pointer(scroll.pointer) => {
@@ -139,7 +139,7 @@ impl ProfilerPanel {
         // their total displacement once, avoiding per-sample rounding and
         // repeated inspection invalidation. An excursion still makes the
         // drag sticky, even when the pointer returns to its starting point.
-        let mut delta = 0i64;
+        let mut delta = 0_i64;
         if let Some(drag) = &mut self.drag {
             for state in samples {
                 if state.time < drag.started_at {
@@ -189,7 +189,7 @@ impl ProfilerPanel {
 
     /// Dispatch a shared logical key event. Hosts may supply committed text
     /// accompanying the event (for example Winit's keyboard text). IME or DOM
-    /// text commits without a key event use [Self::text_input].
+    /// text commits without a key event use [`Self::text_input`].
     ///
     /// # Errors
     /// Capture reconfiguration or recording changes failed.
