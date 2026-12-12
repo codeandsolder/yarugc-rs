@@ -15,6 +15,12 @@ pub const FEATURES: wgpu::Features =
     wgpu::Features::PRIMITIVE_INDEX.union(wgpu::Features::IMMEDIATES);
 /// Bytes of per-draw immediate state (category and draw ordinal).
 pub const IMMEDIATE_SIZE: u32 = 8;
+/// Complete diagnostic feature and immediate-state requirement.
+pub const CAPABILITY: crate::device::Capability = crate::device::Capability::new(FEATURES)
+    .with_minimum_limits(wgpu::Limits {
+        max_immediate_size: IMMEDIATE_SIZE,
+        ..wgpu::Limits::defaults()
+    });
 /// Integer render target format for all participating pipelines.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 /// Common shader declarations, appended to optional primitive-index modules.

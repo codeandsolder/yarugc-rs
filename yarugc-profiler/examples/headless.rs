@@ -26,7 +26,6 @@ use yarugc_profiler::{OverlayMode, PanelOptions, ProfilerPanel};
 
 fn device(name: Option<&str>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
-    let adapter = adapter::select(&instance, name, None, wgpu::Features::TIMESTAMP_QUERY)?;
     let mut request = DeviceRequest {
         descriptor: wgpu::DeviceDescriptor {
             required_features: wgpu::Features::TIMESTAMP_QUERY,
@@ -35,6 +34,7 @@ fn device(name: Option<&str>) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queu
         ..Default::default()
     };
     TraceCapture::configure_device(&mut request);
+    let adapter = adapter::select(&instance, name, None, &request)?;
     let (device, queue) = pollster::block_on(request.open(&adapter))?;
     Ok((adapter, device, queue))
 }

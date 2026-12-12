@@ -193,39 +193,18 @@ fn generate_forest() -> Result<(Vec<PackedInstance>, f64), Box<dyn Error>> {
 }
 
 fn create_device(
-    required_features: wgpu::Features,
+    mut request: yarugc_engine::device::DeviceRequest<'_>,
 ) -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(descriptor);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))?;
+    use yarugc_engine::device::{AdapterSelection, NativeInstance};
+    request.descriptor.label = Some("i-love-proland reference forest image capture");
+    let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let adapter = pollster::block_on(instance.select(
+        AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
+        None,
+        &request,
+    ))?;
     println!("FOREST_GPU {:?}", adapter.get_info().name);
-    Ok(pollster::block_on(
-        yarugc_engine::device::DeviceRequest {
-            descriptor: wgpu::DeviceDescriptor {
-                label: Some("i-love-proland reference forest image capture"),
-                required_features,
-                required_limits: wgpu::Limits {
-                    max_immediate_size: if required_features
-                        .contains(yarugc_engine::primitive::FEATURES)
-                    {
-                        yarugc_engine::primitive::IMMEDIATE_SIZE
-                    } else {
-                        0
-                    },
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-        .open(&adapter),
-    )?)
+    Ok(pollster::block_on(request.open(&adapter))?)
 }
 
 fn pitched_view(
@@ -1506,7 +1485,7 @@ fn run_forest_capture(
     write_atlas_preview(&format!("{prefix}-atlas.ppm"), &atlas)?;
 
     let (candidates, generation_ms) = generate_forest()?;
-    let (device, queue) = create_device(wgpu::Features::empty())?;
+    let (device, queue) = create_device(yarugc_engine::device::DeviceRequest::default())?;
     let trunk_mesh = TreeMesh::new(&device, trunk_vertices, trunk_indices)?;
     let leaf_mesh = TreeMesh::new(&device, leaf_vertices, &leaf_indices)?;
     let pipelines = reference_pipelines(&device)?;
@@ -1598,7 +1577,10 @@ mod primitive_tests {
     #[test]
     #[ignore = "requires a Vulkan adapter with primitive indices and immediates"]
     fn vegetation_mesh_and_impostor_ids_are_visible() -> Result<(), Box<dyn Error>> {
-        let (device, queue) = create_device(primitive::FEATURES)?;
+        let (device, queue) = create_device(yarugc_engine::device::DeviceRequest {
+            required_capabilities: vec![primitive::CAPABILITY],
+            ..Default::default()
+        })?;
         let (vertices, indices) = sample_tree()?;
         let source = SourceImage::white();
         let leaf_indices = indices[60..]

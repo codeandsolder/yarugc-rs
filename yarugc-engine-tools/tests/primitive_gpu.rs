@@ -83,25 +83,20 @@ struct Out {
 #[ignore = "requires a Vulkan adapter with primitive indices and immediates"]
 fn exact_visible_ids_for_reused_indirect_geometry() -> TestResult {
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let request = DeviceRequest {
+        descriptor: wgpu::DeviceDescriptor {
+            required_features: raster_statistics::FEATURES,
+            ..Default::default()
+        },
+        required_capabilities: vec![primitive::CAPABILITY],
+        ..Default::default()
+    };
     let adapter = pollster::block_on(instance.select(
         AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
         None,
-        primitive::FEATURES | raster_statistics::FEATURES,
+        &request,
     ))?;
-    let (device, queue) = pollster::block_on(
-        DeviceRequest {
-            descriptor: wgpu::DeviceDescriptor {
-                required_features: primitive::FEATURES | raster_statistics::FEATURES,
-                required_limits: wgpu::Limits {
-                    max_immediate_size: primitive::IMMEDIATE_SIZE,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-        .open(&adapter),
-    )?;
+    let (device, queue) = pollster::block_on(request.open(&adapter))?;
     let target = PrimitiveCapture::new(&device, [32, 32], wgpu::TextureFormat::Depth32Float, 0.0)?;
     let pipeline = pipeline(&device);
     let indices = device.init_buffer(&wgpu::util::BufferInitDescriptor {

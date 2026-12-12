@@ -16,8 +16,8 @@ pub(in crate::trace) const ARRAY_FEATURES: wgpu::Features = wgpu::Features::BUFF
     .union(wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY)
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
 
-pub(in crate::trace) const ARRAY_CAPABILITY: crate::device::OptionalCapability =
-    crate::device::OptionalCapability::new(ARRAY_FEATURES)
+pub(in crate::trace) const ARRAY_CAPABILITY: crate::device::Capability =
+    crate::device::Capability::new(ARRAY_FEATURES)
         .on_device_type(wgpu::DeviceType::IntegratedGpu)
         .with_minimum_limits(wgpu::Limits {
             max_binding_array_elements_per_shader_stage: BLOCKS,

@@ -389,27 +389,23 @@ fn foliage_pipelines(
 }
 
 fn open_gpu() -> AnyResult<Gpu> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(descriptor);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))?;
-    let info = adapter.get_info();
-    let (device, queue) = pollster::block_on(
-        yarugc_engine::device::DeviceRequest {
-            descriptor: wgpu::DeviceDescriptor {
-                label: Some("foliage procedural benchmark"),
-                ..Default::default()
-            },
-            optional_features: wgpu::Features::TIMESTAMP_QUERY,
+    use yarugc_engine::device::{AdapterSelection, DeviceRequest, NativeInstance};
+    let request = DeviceRequest {
+        descriptor: wgpu::DeviceDescriptor {
+            label: Some("foliage procedural benchmark"),
             ..Default::default()
-        }
-        .open(&adapter),
-    )?;
+        },
+        optional_features: wgpu::Features::TIMESTAMP_QUERY,
+        ..Default::default()
+    };
+    let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let adapter = pollster::block_on(instance.select(
+        AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
+        None,
+        &request,
+    ))?;
+    let info = adapter.get_info();
+    let (device, queue) = pollster::block_on(request.open(&adapter))?;
     let timestamp_supported = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     let layout = foliage_layout(&device);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

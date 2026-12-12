@@ -130,12 +130,6 @@ impl App {
         );
         let instance = NativeInstance::new(wgpu::Backends::VULKAN);
         let surface = instance.instance().create_surface(window.clone())?;
-        let adapter = adapter::select(
-            &instance,
-            self.adapter_name.as_deref(),
-            Some(&surface),
-            wgpu::Features::TIMESTAMP_QUERY,
-        )?;
         let mut request = DeviceRequest {
             descriptor: wgpu::DeviceDescriptor {
                 required_features: wgpu::Features::TIMESTAMP_QUERY,
@@ -144,6 +138,12 @@ impl App {
             ..Default::default()
         };
         TraceCapture::configure_device(&mut request);
+        let adapter = adapter::select(
+            &instance,
+            self.adapter_name.as_deref(),
+            Some(&surface),
+            &request,
+        )?;
         let (device, queue) = pollster::block_on(request.open(&adapter))?;
         let proxy = self.proxy.clone();
         let health = DeviceHealth::observe(&device, UncapturedErrors::DefaultHandler, move |_| {

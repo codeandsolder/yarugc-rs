@@ -456,13 +456,13 @@ mod tests {
             );
             let instance = NativeInstance::new(wgpu::Backends::VULKAN);
             let surface = instance.instance().create_surface(window.clone())?;
+            let mut request = yarugc_engine::device::DeviceRequest::default();
+            TraceCapture::configure_device(&mut request);
             let adapter = pollster::block_on(instance.select(
                 AdapterSelection::Power(wgpu::PowerPreference::default()),
                 Some(&surface),
-                wgpu::Features::empty(),
+                &request,
             ))?;
-            let mut request = yarugc_engine::device::DeviceRequest::default();
-            TraceCapture::configure_device(&mut request);
             let (device, queue) = pollster::block_on(request.open(&adapter))?;
             let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, |_| {});
             let gpu = GpuContext {

@@ -33,8 +33,8 @@ pub enum LeasePlacement {
 
 impl LeasePlacement {
     /// Optional shared-memory write path. Other adapters use portable staging.
-    pub const CAPABILITY: crate::device::OptionalCapability =
-        crate::device::OptionalCapability::new(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+    pub const CAPABILITY: crate::device::Capability =
+        crate::device::Capability::new(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
             .on_device_type(wgpu::DeviceType::IntegratedGpu);
 
     /// Select placement using the actual adapter class and enabled device features.

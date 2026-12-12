@@ -192,7 +192,7 @@ impl TraceCapture {
         request.optional_features |= wgpu::Features::TIMESTAMP_QUERY;
         request.optional_capabilities.extend([
             LeasePlacement::CAPABILITY,
-            crate::device::OptionalCapability::new(crate::device::ENCODER_TIMESTAMPS),
+            crate::device::Capability::new(crate::device::ENCODER_TIMESTAMPS),
             super::geometry::batch::ARRAY_CAPABILITY,
         ]);
     }

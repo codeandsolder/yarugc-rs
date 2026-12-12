@@ -123,30 +123,26 @@ fn reference(candidates: &[PackedInstance], view: GpuView, lods: &MeshLods) -> (
 }
 
 fn device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = wgpu::Backends::VULKAN;
-    let instance = wgpu::Instance::new(descriptor);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))?;
+    use yarugc_engine::device::{AdapterSelection, DeviceRequest, NativeInstance};
+    let request = DeviceRequest {
+        descriptor: wgpu::DeviceDescriptor {
+            label: Some("i-love-proland GPU correctness and timing"),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let adapter = pollster::block_on(instance.select(
+        AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
+        None,
+        &request,
+    ))?;
     println!(
         "GPU_SCATTER_ADAPTER name={:?} backend={:?}",
         adapter.get_info().name,
         adapter.get_info().backend,
     );
-    Ok(pollster::block_on(
-        yarugc_engine::device::DeviceRequest {
-            descriptor: wgpu::DeviceDescriptor {
-                label: Some("i-love-proland GPU correctness and timing"),
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-        .open(&adapter),
-    )?)
+    Ok(pollster::block_on(request.open(&adapter))?)
 }
 
 /// Verify output candidate indices, source records and indirect arguments

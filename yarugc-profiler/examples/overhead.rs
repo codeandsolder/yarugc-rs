@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use yarugc_engine::{
-    device::NativeInstance,
+    device::{DeviceRequest, NativeInstance},
     gpu_work::GpuContext,
     trace::{CaptureOptions, TraceCapture, prepare_thread},
     trace_scope,
@@ -138,15 +138,13 @@ fn adapter_name() -> Result<Option<String>> {
 fn main() -> Result<()> {
     let name = adapter_name()?;
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
-    let adapter = adapter::select(&instance, name.as_deref(), None, wgpu::Features::empty())?;
     // CPU-only recorder benchmark, with the appropriate host memory placement.
-    let (device, queue) = pollster::block_on(
-        yarugc_engine::device::DeviceRequest {
-            optional_capabilities: vec![LeasePlacement::CAPABILITY],
-            ..Default::default()
-        }
-        .open(&adapter),
-    )?;
+    let request = DeviceRequest {
+        optional_capabilities: vec![LeasePlacement::CAPABILITY],
+        ..Default::default()
+    };
+    let adapter = adapter::select(&instance, name.as_deref(), None, &request)?;
+    let (device, queue) = pollster::block_on(request.open(&adapter))?;
     let gpu = GpuContext {
         device: &device,
         queue: &queue,
