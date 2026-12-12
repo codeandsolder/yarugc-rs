@@ -10,6 +10,16 @@ Embedded native secondary window and reusable GPU-rendered timeline panel on the
 4. Create a `ProfilerWindow` using the host device, queue, shared capture, native window target and the same `DeviceHealth` observer handle installed at device creation. The secondary window never installs another callback. A known failed device rejects frame submission and trace publication. Route its events separately; call `finish_host_frame()` once after application submissions and CPU scope exit. It fuses trace publication into the overlay submission when presented, or publishes the trace alone when presentation is skipped. Inspection redraws do not create new frame epochs.
 5. For an embedded panel, call `capture.submit_frame(encoder)` to submit the final encoder with trace publication, then `panel.after_submit()`. If all commands were already submitted, call `capture.finish_frame()` instead. Do not separately finish a frame handled by the native profiler window. Normal rendering does not wait for or read back timestamp results.
 
+## Input integration
+
+The retained panel accepts the same translated `PointerEvent` and
+`KeyboardEvent` types as Yarugc's native and DOM adapters. Embedded hosts call
+`pointer_event`, `keyboard_event`, `text_input` for independent committed text,
+and `cancel_pointer` on focus/capture loss. The panel owns drag and editor
+policy; the host owns pointer capture, platform event translation, and redraws.
+Winit's secondary window uses the shared native event reducer and forwards
+committed key/IME text without deriving text from physical keys.
+
 ## Controls
 
 - Wheel: zoom about pointer; Shift+wheel or wheel over lane headers: scroll rows. Drag: pan. Click lane name: collapse/expand.

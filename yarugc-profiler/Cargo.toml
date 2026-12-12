@@ -19,6 +19,7 @@ yarugc-engine = { path = "../yarugc-engine" }
 yarugc = { path = "../yarugc", features = ["readouts"] }
 peniko.workspace = true
 wgpu = { workspace = true, features = ["vulkan", "metal", "dx12", "gles"] }
+ui-events-winit.workspace = true
 winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]
