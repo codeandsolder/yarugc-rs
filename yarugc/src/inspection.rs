@@ -74,7 +74,7 @@ fn normalized_yaw(yaw: f64) -> Option<f32> {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
     pointer: PointerInfo,
-    button: Option<PointerButton>,
+    button: PointerButton,
     start: [f64; 2],
     started_at: u64,
     last: [f64; 2],
@@ -287,12 +287,11 @@ impl InspectionNavigation {
         event: &yarugc_ui_core::core::PointerButtonEvent,
         viewport: Option<Viewport>,
     ) {
-        if self.drag.is_some()
-            || !matches!(
-                event.button,
-                None | Some(PointerButton::Primary | PointerButton::Secondary)
-            )
-        {
+        let Some(button @ (PointerButton::Primary | PointerButton::Secondary)) = event.button
+        else {
+            return;
+        };
+        if self.drag.is_some() {
             return;
         }
         let Some(viewport) = viewport else {
@@ -311,13 +310,13 @@ impl InspectionNavigation {
         }
         self.drag = Some(Drag {
             pointer: event.pointer,
-            button: event.button,
+            button,
             start: point,
             started_at: event.state.time,
             last: point,
             scale,
             extent: [width, height],
-            pan: event.button == Some(PointerButton::Secondary)
+            pan: button == PointerButton::Secondary
                 || event.state.modifiers.contains(Modifiers::SHIFT),
             moved: false,
         });
@@ -326,7 +325,7 @@ impl InspectionNavigation {
     fn release(&mut self, event: &yarugc_ui_core::core::PointerButtonEvent) -> NavigationEffect {
         let Some(mut drag) = self.drag.filter(|drag| {
             same_pointer(drag.pointer, event.pointer)
-                && drag.button == event.button
+                && Some(drag.button) == event.button
                 && event.state.time >= drag.started_at
         }) else {
             return NavigationEffect::None;

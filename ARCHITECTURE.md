@@ -103,7 +103,12 @@ Native Winit and DOM adapters translate platform event data into the same
 single tap-series recognizer. Button and pointing-device identities, contact
 overlap, actual coalesced motion, logical-pixel distance, timestamps and
 cancellation determine counts independently of platform click hints.
-Platform hosts retain focus, capture and event-loop ownership.
+Native touch contacts and browser touch contacts both carry primary button
+edges and held masks; native pressure is normalized in the shared event
+family. The retained profiler panel consumes the same typed input events,
+with text commits supplied separately. Actual coalesced samples participate
+in inspection and profiler drag recognition, while predicted and pre-press
+samples do not. Platform hosts retain focus, capture and event-loop ownership.
 
 ## Browser qualification
 

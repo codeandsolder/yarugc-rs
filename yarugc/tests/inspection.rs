@@ -166,7 +166,7 @@ fn clicks_do_not_orbit_and_drag_threshold_is_sticky() -> Result<(), Box<dyn std:
 }
 
 #[test]
-fn coalesced_motion_matches_unbatched_navigation_and_predictions_do_not_pick()
+fn coalesced_motion_matches_unbatched_navigation_and_predictions_preserve_clicks()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut batched = nav();
     let mut separate = nav();
@@ -253,6 +253,20 @@ fn only_the_initiating_pointer_and_button_can_end_a_gesture()
     let mut nav = nav();
     let viewport = Viewport::horizontal_panel([257, 256], 3, 0)?;
     let camera = nav.camera();
+    let unknown = PointerButtonEvent {
+        pointer: PRIMARY,
+        button: None,
+        state: state([20., 100.], 1., Modifiers::empty()),
+    };
+    let _ = nav.pointer(&PointerEvent::Down(unknown.clone()), Some(viewport));
+    assert!(
+        !nav.dragging(),
+        "unrecognized button cannot start a primary gesture"
+    );
+    assert_eq!(
+        nav.pointer(&PointerEvent::Up(unknown), None),
+        NavigationEffect::None
+    );
     press(&mut nav, [20., 100.], 1., viewport, Modifiers::empty());
     let other = PointerInfo {
         pointer_id: PointerId::new(9),
