@@ -414,6 +414,15 @@ pub(super) fn exercise<'a>(
 ) -> LocalFuture<'a> {
     Box::pin(async move {
         let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
+        let limit = device.limits().max_texture_dimension_2d;
+        for extent in [[0, 1], [1, 0], [limit + 1, 1], [1, limit + 1]] {
+            assert!(
+                compositor
+                    .create_surface(extent, AlphaMode::Premultiplied)
+                    .is_none(),
+                "invalid retained target extent {extent:?} must be rejected before allocation"
+            );
+        }
         let mut renderer = Renderer::new(Backend::Vello)?;
         let mut window = new_test_window();
         let gpu = HostGpu {

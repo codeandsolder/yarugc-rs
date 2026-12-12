@@ -49,6 +49,87 @@ pub fn fullscreen_pass(
     pass.draw(0..3, 0..1);
 }
 
+/// Device-owned, single-sample RGBA8 intermediate for retained rendering.
+///
+/// Both compute and raster backends can paint into this texture, and hosts
+/// can sample or copy the output without choosing a backend-specific format.
+#[derive(Debug)]
+pub struct RetainedTarget {
+    device: wgpu::Device,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    alpha_mode: AlphaMode,
+}
+
+impl RetainedTarget {
+    /// Allocate a target, rejecting empty extents or dimensions beyond the
+    /// device's texture limit before calling WGPU.
+    #[must_use = "Use the retained target or handle an unsupported extent."]
+    pub fn new(device: &wgpu::Device, extent: [u32; 2], alpha_mode: AlphaMode) -> Option<Self> {
+        let [width, height] = extent;
+        let max = device.limits().max_texture_dimension_2d;
+        if width == 0 || height == 0 || width > max || height > max {
+            return None;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("yarugc retained target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Some(Self {
+            device: device.clone(),
+            texture,
+            view,
+            alpha_mode,
+        })
+    }
+
+    /// Whether this target belongs to the given device incarnation.
+    #[must_use = "Check resource ownership before rendering."]
+    pub fn belongs_to(&self, device: &wgpu::Device) -> bool {
+        &self.device == device
+    }
+
+    /// Physical pixel dimensions.
+    #[must_use = "Use the physical extent."]
+    pub fn extent(&self) -> [u32; 2] {
+        [self.texture.width(), self.texture.height()]
+    }
+
+    /// Backing texture for painting, sampling and copies.
+    #[must_use = "Use the retained texture."]
+    pub const fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    /// View of the backing texture.
+    #[must_use = "Use the retained view."]
+    pub const fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+
+    /// Alpha representation of content supplied by the producer.
+    #[must_use = "Composite using the declared alpha representation."]
+    pub const fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
+    }
+}
+
 /// GPU target that Masonry content should be rendered into.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderTarget<'a> {

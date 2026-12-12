@@ -1049,10 +1049,12 @@ impl NativeAppState {
         let surface = match surfaces.entry(id) {
             Entry::Occupied(entry) => {
                 let surface = entry.into_mut();
-                if surface.swapchain.config().width != size.width
-                    || surface.swapchain.config().height != size.height
+                if (surface.swapchain.config().width != size.width
+                    || surface.swapchain.config().height != size.height)
+                    && let Err(err) = render_cx.resize_surface(surface, size.width, size.height)
                 {
-                    render_cx.resize_surface(surface, size.width, size.height);
+                    tracing::error!(%err, "Cannot resize render surface");
+                    return None;
                 }
                 surface
             }
@@ -1117,8 +1119,8 @@ impl NativeAppState {
                 adapter: &handle.adapter,
                 device,
                 queue,
-                texture: &surface.target_texture,
-                view: &surface.target_view,
+                texture: surface.target.texture(),
+                view: surface.target.view(),
             },
             frame,
         ) {
