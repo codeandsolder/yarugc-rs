@@ -14,7 +14,8 @@ use yarugc_engine::{
 fn failed_mapping_does_not_publish_upload_or_storage_write() -> Result<()> {
     let (_, device, queue) = device()?;
     verify_initialization(&device, &queue)?;
-    verify_failed_upload(&device)
+    verify_failed_upload(&device);
+    Ok(())
 }
 
 fn verify_initialization(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
@@ -71,7 +72,7 @@ fn verify_initialization(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     Ok(())
 }
 
-fn verify_failed_upload(device: &wgpu::Device) -> Result<()> {
+fn verify_failed_upload(device: &wgpu::Device) {
     let payload = [1_u8, 2, 3, 4, 5];
     let descriptor = wgpu::util::BufferInitDescriptor {
         label: Some("contiguous upload"),
@@ -138,5 +139,4 @@ fn verify_failed_upload(device: &wgpu::Device) -> Result<()> {
     );
     // The test uses an actual destroyed WGPU device; never submit the recording.
     drop(recording);
-    Ok(())
 }
