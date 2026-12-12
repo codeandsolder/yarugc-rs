@@ -78,7 +78,7 @@ num-traits = { version = "0.2.19", default-features = false }
 image = { version = "0.25.10", default-features = false }
 resvg = { version = "0.51.0", default-features = false, features = [
     "svgz",
-    "text",
+    "fontdb",
     "raster-images",
 ] }
 web-time = "1.1.0"
