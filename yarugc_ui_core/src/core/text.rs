@@ -34,10 +34,10 @@ pub type StyleSet = parley::StyleSet<BrushIndex>;
 use accesskit::{TextDecoration, TextDecorationStyle};
 use kurbo::{Affine, Line, Stroke};
 use parley::{Decoration, GlyphRun, Layout, PositionedLayoutItem, Style};
-use peniko::{Brush, Fill};
+use peniko::Brush;
 use smallvec::SmallVec;
 
-use crate::imaging::{PaintSink, Painter, record::Glyph};
+use crate::imaging::{GlyphPixelSnap, PaintSink, Painter, record::Glyph};
 
 /// A function that renders laid out glyphs through imaging's [`Painter`].
 ///
@@ -91,12 +91,16 @@ pub fn render_text(
                     .collect();
                 painter
                     .glyphs(font, brush)
-                    .hint(hint)
+                    .pixel_snap(if hint {
+                        GlyphPixelSnap::Hinted
+                    } else {
+                        GlyphPixelSnap::None
+                    })
                     .transform(transform)
                     .glyph_transform(glyph_xform)
                     .font_size(font_size)
                     .normalized_coords(&coords)
-                    .draw(&peniko::Style::Fill(Fill::NonZero), &glyphs);
+                    .fill_glyphs(&glyphs);
             }
             if let Some(strikethrough) = &style.strikethrough {
                 paint_decoration(

@@ -20,7 +20,10 @@ use yarugc::web_input;
 use yarugc_engine::{
     gpu_work::{GpuContext, Recording},
     graphics::{COLOR_FORMAT, GraphicsCapabilities, GraphicsSettings},
-    inspection::{ComparisonLayout, ComparisonScene, ComparisonStyle, PanelSelection, PickOutcome},
+    inspection::{
+        ComparisonLayout, ComparisonScene, ComparisonStyle, InspectionHit, PanelSelection,
+        PendingComparisonPick, PickOutcome,
+    },
 };
 
 use crate::{InspectionControls, controls::orientation_from_rows, surface::BrowserSurface};
@@ -74,6 +77,99 @@ fn check_gpu(health: &DeviceHealth) -> Result<(), JsValue> {
     health
         .check()
         .map_err(|failure| error(failure.diagnostic("WebGPU")))
+}
+
+/// A typed, independently owned readback. The renderer is never borrowed
+/// across a browser await, and a terminal device failure rejects the result.
+#[derive(Debug)]
+pub struct BrowserPick {
+    pending: PendingComparisonPick,
+    health: DeviceHealth,
+}
+
+impl BrowserPick {
+    /// Await the current readback, suppressing superseded results.
+    /// # Errors
+    /// Device failure or an unsuccessful current GPU readback.
+    #[expect(
+        clippy::future_not_send,
+        reason = "WebGPU readbacks are confined to the browser event loop"
+    )]
+    pub async fn read(self) -> Result<Option<InspectionHit>, JsValue> {
+        let outcome = self.pending.read().await;
+        check_gpu(&self.health)?;
+        match outcome.map_err(error)? {
+            PickOutcome::Superseded => Ok(None),
+            PickOutcome::Hit(hit) => Ok(Some(hit)),
+        }
+    }
+
+    fn promise(self) -> Promise {
+        future_to_promise(async move {
+            Ok(self.read().await?.map_or(JsValue::UNDEFINED, |hit| {
+                Array::of2(&JsValue::from(hit.slot), &JsValue::from(hit.group)).into()
+            }))
+        })
+    }
+}
+
+impl InspectionViewport {
+    /// Start a typed readback from the displayed frame.
+    /// # Errors
+    /// Invalid GPU state or readback setup failure.
+    pub fn request_pick(&mut self, x: f64, y: f64) -> Result<Option<BrowserPick>, JsValue> {
+        check_gpu(&self.health)?;
+        let pending = self
+            .session
+            .request_pick(
+                GpuContext {
+                    device: &self.device,
+                    queue: &self.queue,
+                },
+                [x, y],
+            )
+            .map_err(error)?;
+        Ok(pending.map(|pending| BrowserPick {
+            pending,
+            health: self.health.clone(),
+        }))
+    }
+
+    /// Route a DOM pointer and return the resulting independently owned pick.
+    /// # Errors
+    /// Invalid GPU state or readback setup failure.
+    pub fn pointer_pick(
+        &mut self,
+        controls: &mut InspectionControls,
+        event: &web_sys::PointerEvent,
+    ) -> Result<Option<BrowserPick>, JsValue> {
+        let Some(event) = controls.translate_pointer(event) else {
+            return Ok(None);
+        };
+        let extent = controls.extent();
+        if let NavigationEffect::Pick([x, y]) =
+            self.session
+                .pointer(&mut controls.navigation, extent, event)
+        {
+            self.request_pick(x, y)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Consume the single terminal device-failure subscription.
+    /// # Errors
+    /// A subscriber has already consumed it.
+    pub fn take_failure(&mut self) -> Result<oneshot::Receiver<String>, JsValue> {
+        self.gpu_failure
+            .take()
+            .ok_or_else(|| error("GPU failure observer already registered"))
+    }
+
+    #[cfg(test)]
+    pub(super) fn destroy_device_for_test(&self) {
+        self.device.destroy();
+    }
 }
 
 /// Create a WebGPU-backed comparison viewport with shared GPU settings.
@@ -232,31 +328,10 @@ impl InspectionViewport {
     /// # Errors
     /// Reports GPU query setup or mapping failure.
     pub fn pick(&mut self, x: f64, y: f64) -> Result<Promise, JsValue> {
-        check_gpu(&self.health)?;
-        let pending = self
-            .session
-            .request_pick(
-                GpuContext {
-                    device: &self.device,
-                    queue: &self.queue,
-                },
-                [x, y],
-            )
-            .map_err(error)?;
-        let Some(pending) = pending else {
-            return Ok(Promise::resolve(&JsValue::UNDEFINED));
-        };
-        let health = self.health.clone();
-        Ok(future_to_promise(async move {
-            let outcome = pending.read().await;
-            check_gpu(&health)?;
-            match outcome.map_err(error)? {
-                PickOutcome::Superseded => Ok(JsValue::UNDEFINED),
-                PickOutcome::Hit(hit) => {
-                    Ok(Array::of2(&JsValue::from(hit.slot), &JsValue::from(hit.group)).into())
-                }
-            }
-        }))
+        Ok(self.request_pick(x, y)?.map_or_else(
+            || Promise::resolve(&JsValue::UNDEFINED),
+            BrowserPick::promise,
+        ))
     }
 
     /// Subscribe once to the first asynchronous device failure, independent of
@@ -265,10 +340,7 @@ impl InspectionViewport {
     /// A second subscription is rejected; dropping the device can reject the
     /// promise if no failure was reported.
     pub fn wait_for_gpu_failure(&mut self) -> Result<Promise, JsValue> {
-        let receiver = self
-            .gpu_failure
-            .take()
-            .ok_or_else(|| error("GPU failure observer already registered"))?;
+        let receiver = self.take_failure()?;
         Ok(future_to_promise(async move {
             let message = receiver.await.map_err(error)?;
             Ok(JsValue::from_str(&message))
@@ -316,18 +388,9 @@ impl InspectionViewport {
         controls: &mut InspectionControls,
         event: &web_sys::PointerEvent,
     ) -> Result<Option<Promise>, JsValue> {
-        let Some(event) = controls.translate_pointer(event) else {
-            return Ok(None);
-        };
-        let extent = controls.extent();
-        if let NavigationEffect::Pick([x, y]) =
-            self.session
-                .pointer(&mut controls.navigation, extent, event)
-        {
-            self.pick(x, y).map(Some)
-        } else {
-            Ok(None)
-        }
+        Ok(self
+            .pointer_pick(controls, event)?
+            .map(BrowserPick::promise))
     }
 
     /// Route an original DOM wheel event to the modal or camera zoom.
