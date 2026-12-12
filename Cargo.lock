@@ -6685,6 +6685,7 @@ dependencies = [
  "wgpu",
  "yarugc-engine",
  "yarugc-upload",
+ "yarugc-web-input",
  "yarugc_imaging",
  "yarugc_ui_core",
  "yarugc_views",
@@ -6770,6 +6771,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "yarugc-web-input"
+version = "0.4.0"
+dependencies = [
+ "dpi",
+ "num-traits",
+ "ui-events",
+ "web-sys",
+]
+
+[[package]]
 name = "yarugc_app"
 version = "0.4.0"
 dependencies = [
@@ -6807,10 +6818,12 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "peniko",
+ "ui-events",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "yarugc-web-input",
  "yarugc_view_core",
 ]
 

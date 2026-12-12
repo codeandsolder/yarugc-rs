@@ -124,7 +124,9 @@ pub use self::dom_helpers::{
 pub use self::one_of::NeverNode;
 pub use self::optional_action::{Action, OptionalAction};
 pub use self::pod::{AnyPod, Pod, PodFlags, PodMut};
-pub use self::pointer::{Pointer, PointerDetails, PointerMsg, PointerState};
+pub use self::pointer::{Pointer, PointerViewState};
+pub use ui_events;
+pub use ui_events::pointer::PointerEvent;
 
 pub use templated::{Templated, templated};
 

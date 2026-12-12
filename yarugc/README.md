@@ -113,7 +113,7 @@ Masonry default properties style the interactive widgets.
   Call `resize` and `draw` at output resolution. The closed overlay does not draw.
   For a custom composition, `SettingsWindow` exposes the lower-level window and
   modal keyboard policy.
-  Browser hosts enable `web-input` and use `web_input::BrowserInput` to translate
+  Browser hosts enable `web-input` (the GPU-independent `yarugc-web-input` re-export) and use `web_input::BrowserInput` to translate
   the original DOM pointer and wheel events to the same `PointerEvent` path,
   preserving contact identity, button edges, pressure, contact geometry and
   scroll units. The host owns DOM listener registration and pointer capture;
