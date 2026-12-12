@@ -331,7 +331,15 @@ impl TestHarnessParams {
 
 #[path = "../resources/fonts/context.rs"]
 mod font_fixture;
-pub use font_fixture::{ROBOTO, test_font_context};
+/// Roboto is our current test font.
+pub const ROBOTO: &[u8] = font_fixture::ROBOTO;
+
+/// Construct a deterministic font context with the bundled Roboto test font
+/// registered as the Latin-script fallback.
+#[must_use = "Pass the deterministic font context to the render root."]
+pub fn test_font_context() -> yarugc_ui_core::parley::FontContext {
+    font_fixture::test_font_context()
+}
 
 impl<W: Widget> TestHarness<W> {
     // -- MARK: CREATE

@@ -9,12 +9,12 @@ use yarugc_ui_core::parley::{
 use yarugc_ui_core::peniko::Blob;
 
 /// Roboto is our current test font.
-pub const ROBOTO: &[u8] = include_bytes!("roboto/Roboto-Regular.ttf");
+pub(crate) const ROBOTO: &[u8] = include_bytes!("roboto/Roboto-Regular.ttf");
 
 /// Construct a deterministic font context with the bundled Roboto test font
 /// registered as the Latin-script fallback.
 #[must_use = "Pass the deterministic font context to the render root."]
-pub fn test_font_context() -> FontContext {
+pub(crate) fn test_font_context() -> FontContext {
     let mut context = yarugc_ui_core::app::empty_font_context();
     let families = context
         .collection
