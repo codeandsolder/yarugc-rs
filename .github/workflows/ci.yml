@@ -426,19 +426,19 @@ jobs:
           WASM_BINDGEN_TEST_TIMEOUT: "120"
         run: cargo test --locked --profile ci --target wasm32-unknown-unknown -p yarugc_dom --test browser_lifecycle --config 'target.wasm32-unknown-unknown.runner="wasm-bindgen-test-runner"'
 
-      - name: Run shared WebGPU host contract in Chromium
-        env:
-          CHROMEDRIVER: chromedriver
-          WASM_BINDGEN_TEST_TIMEOUT: "120"
-          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/.github/webdriver/swiftshader.json
-        run: cargo test --locked --profile ci --target wasm32-unknown-unknown -p yarugc --features readouts,web-input --test browser_gpu --config 'target.wasm32-unknown-unknown.runner="wasm-bindgen-test-runner"'
-
-      # SwiftShader cannot supply the canvas swapchain used by this test.
-      - name: Install software Vulkan driver for inspection viewport
+      # Both GPU suites exercise real canvas presentation, which requires the Vulkan-backed configuration.
+      - name: Install software Vulkan driver for WebGPU presentation
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
           vulkaninfo --summary
+
+      - name: Run shared WebGPU host contract in Chromium
+        env:
+          CHROMEDRIVER: chromedriver
+          WASM_BINDGEN_TEST_TIMEOUT: "120"
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/.github/webdriver/vulkan.json
+        run: cargo test --locked --profile ci --target wasm32-unknown-unknown -p yarugc --features readouts,web-input --test browser_gpu --config 'target.wasm32-unknown-unknown.runner="wasm-bindgen-test-runner"'
 
       - name: Run inspection viewport GPU picking in Chromium
         env:

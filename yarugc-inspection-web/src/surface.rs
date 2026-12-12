@@ -47,11 +47,9 @@ impl BrowserSurface {
                     .create_surface(wgpu::SurfaceTarget::Canvas(self.canvas.clone()))?)
             })
             .map_err(|failure| {
-                if let Some(device_failure) = failure.downcast_ref::<DeviceFailure>() {
-                    gpu_error(device_failure)
-                } else {
-                    error(failure)
-                }
+                failure
+                    .downcast_ref::<DeviceFailure>()
+                    .map_or_else(|| error(&failure), gpu_error)
             })?;
         self.swapchain
             .acquire()
