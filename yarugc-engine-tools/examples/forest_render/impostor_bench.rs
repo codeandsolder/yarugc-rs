@@ -168,7 +168,13 @@ fn summarize(ticks: &[u64], fragments: &[u64], period: f32) -> Result<(), Box<dy
 
 pub(super) fn run(prefix: &str) -> Result<(), Box<dyn Error>> {
     let features = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY;
-    let (device, queue) = create_device(features)?;
+    let (device, queue) = create_device(yarugc_engine::device::DeviceRequest {
+        descriptor: wgpu::DeviceDescriptor {
+            required_features: features,
+            ..Default::default()
+        },
+        ..Default::default()
+    })?;
     let (candidates, _) = generate_forest()?;
     let (camera, view) = pitched_view(0.0, 1e6)?;
     let mut renderers = make_renderers(&device, &queue, &candidates, view)?;
