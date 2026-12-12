@@ -166,6 +166,88 @@ fn clicks_do_not_orbit_and_drag_threshold_is_sticky() -> Result<(), Box<dyn std:
 }
 
 #[test]
+fn coalesced_motion_matches_unbatched_navigation_and_predictions_do_not_pick()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut batched = nav();
+    let mut separate = nav();
+    let viewport = Viewport::horizontal_panel([400, 300], 1, 0)?;
+    let sample = |point, time| PointerState {
+        time,
+        ..state(point, 2.0, Modifiers::empty())
+    };
+    let start = [20., 100.];
+    for navigation in [&mut batched, &mut separate] {
+        let _ = navigation.pointer(
+            &edge(PRIMARY, sample(start, 10), PointerButton::Primary, true),
+            Some(viewport),
+        );
+    }
+    let path = [
+        sample([40., 100.], 11),
+        sample([30., 104.], 12),
+        sample(start, 13),
+    ];
+    let changed = batched.pointer(
+        &PointerEvent::Move(PointerUpdate {
+            pointer: PRIMARY,
+            current: path[2].clone(),
+            coalesced: path[..2].to_vec(),
+            predicted: vec![sample([200., 100.], 14)],
+        }),
+        None,
+    );
+    assert_eq!(
+        changed,
+        NavigationEffect::Redraw,
+        "actual excursion is a drag"
+    );
+    for sample in path {
+        let _ = separate.pointer(&motion(PRIMARY, sample), None);
+    }
+    assert_eq!(
+        batched.camera(),
+        separate.camera(),
+        "coalescing does not alter orbit"
+    );
+    assert_eq!(
+        batched.pointer(
+            &edge(PRIMARY, sample(start, 14), PointerButton::Primary, false),
+            None
+        ),
+        NavigationEffect::None,
+        "returning actual drag must not pick"
+    );
+
+    let camera = batched.camera();
+    let _ = batched.pointer(
+        &edge(PRIMARY, sample(start, 20), PointerButton::Primary, true),
+        Some(viewport),
+    );
+    assert_eq!(
+        batched.pointer(
+            &PointerEvent::Move(PointerUpdate {
+                pointer: PRIMARY,
+                current: sample(start, 21),
+                coalesced: vec![sample([200., 100.], 19)],
+                predicted: vec![sample([200., 100.], 22)],
+            }),
+            None
+        ),
+        NavigationEffect::None,
+        "predictions and pre-press samples are not actual drag movement"
+    );
+    assert_eq!(batched.camera(), camera);
+    assert_eq!(
+        batched.pointer(
+            &edge(PRIMARY, sample(start, 22), PointerButton::Primary, false),
+            None
+        ),
+        NavigationEffect::Pick(start)
+    );
+    Ok(())
+}
+
+#[test]
 fn only_the_initiating_pointer_and_button_can_end_a_gesture()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut nav = nav();
