@@ -152,18 +152,15 @@ fn device_with_trace_arrays(
     let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    let mut required_features =
-        LeasePlacement::optional_features(&adapter) | (features & adapter.features());
-    let mut required_limits = wgpu::Limits::default();
-    if arrays {
-        required_features |= yarugc_engine::trace::TraceCapture::optional_features(&adapter);
-        yarugc_engine::trace::TraceCapture::configure_limits(&adapter, &mut required_limits);
-    }
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features,
-        required_limits,
+    let mut request = yarugc_engine::device::DeviceRequest {
+        optional_features: features,
+        optional_capabilities: vec![LeasePlacement::CAPABILITY],
         ..Default::default()
-    }))?;
+    };
+    if arrays {
+        yarugc_engine::trace::TraceCapture::configure_device(&mut request);
+    }
+    let (device, queue) = pollster::block_on(request.open(&adapter))?;
     Ok((adapter, device, queue))
 }
 

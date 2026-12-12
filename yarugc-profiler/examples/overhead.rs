@@ -140,10 +140,13 @@ fn main() -> Result<()> {
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
     let adapter = adapter::select(&instance, name.as_deref(), None, wgpu::Features::empty())?;
     // CPU-only recorder benchmark, with the appropriate host memory placement.
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: LeasePlacement::optional_features(&adapter),
-        ..Default::default()
-    }))?;
+    let (device, queue) = pollster::block_on(
+        yarugc_engine::device::DeviceRequest {
+            optional_capabilities: vec![LeasePlacement::CAPABILITY],
+            ..Default::default()
+        }
+        .open(&adapter),
+    )?;
     let gpu = GpuContext {
         device: &device,
         queue: &queue,

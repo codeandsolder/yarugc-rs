@@ -399,16 +399,18 @@ fn open_gpu() -> AnyResult<Gpu> {
         apply_limit_buckets: false,
     }))?;
     let info = adapter.get_info();
-    let timestamp_supported = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("foliage procedural benchmark"),
-        required_features: if timestamp_supported {
-            wgpu::Features::TIMESTAMP_QUERY
-        } else {
-            wgpu::Features::empty()
-        },
-        ..Default::default()
-    }))?;
+    let (device, queue) = pollster::block_on(
+        yarugc_engine::device::DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                label: Some("foliage procedural benchmark"),
+                ..Default::default()
+            },
+            optional_features: wgpu::Features::TIMESTAMP_QUERY,
+            ..Default::default()
+        }
+        .open(&adapter),
+    )?;
+    let timestamp_supported = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     let layout = foliage_layout(&device);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("modular GPU foliage"),

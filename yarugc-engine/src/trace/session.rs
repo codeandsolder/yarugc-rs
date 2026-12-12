@@ -185,29 +185,16 @@ fn allocate_history(
 }
 
 impl TraceCapture {
-    /// Optional host-device features for shared memory, hardware timing and
-    /// batched access to independent shared-memory leases.
-    #[must_use = "Include supported features when creating the host device"]
-    pub fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
-        let arrays = if super::geometry::batch::available(adapter) {
-            super::geometry::batch::ARRAY_FEATURES
-                | (adapter.features() & wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY)
-        } else {
-            wgpu::Features::empty()
-        };
-        arrays
-            | LeasePlacement::optional_features(adapter)
-            | (adapter.features()
-                & (wgpu::Features::TIMESTAMP_QUERY
-                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
-    }
-
-    /// Raise the host's descriptor array limit for native shared leases.
-    /// Call alongside [`Self::optional_features`] before opening the device.
-    pub fn configure_limits(adapter: &wgpu::Adapter, limits: &mut wgpu::Limits) {
-        limits.max_binding_array_elements_per_shader_stage = limits
-            .max_binding_array_elements_per_shader_stage
-            .max(super::geometry::batch::array_limit(adapter));
+    /// Add the capture subsystem's optional capabilities before opening the
+    /// shared host device. Timestamp queries work without encoder timestamps;
+    /// array batching requires its entire feature group and useful capacity.
+    pub fn configure_device(request: &mut crate::device::DeviceRequest<'_>) {
+        request.optional_features |= wgpu::Features::TIMESTAMP_QUERY;
+        request.optional_capabilities.extend([
+            LeasePlacement::CAPABILITY,
+            crate::device::OptionalCapability::new(crate::device::ENCODER_TIMESTAMPS),
+            super::geometry::batch::ARRAY_CAPABILITY,
+        ]);
     }
 
     /// Create a bounded session and begin host epoch zero.

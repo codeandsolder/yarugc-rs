@@ -443,7 +443,7 @@ fn benchmark(
 
 fn main() -> Result<()> {
     use yarugc_engine::device::{
-        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance, OptionalCapability,
     };
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
     let packed_only = std::env::args().any(|arg| arg == "--packed-only");
@@ -456,7 +456,7 @@ fn main() -> Result<()> {
     println!("MESH_GPU adapter={}", adapter.get_info().name);
     let (device, queue) = pollster::block_on(
         DeviceRequest {
-            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            optional_capabilities: vec![OptionalCapability::new(ENCODER_TIMESTAMPS)],
             ..Default::default()
         }
         .open(&adapter),

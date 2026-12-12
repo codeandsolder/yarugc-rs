@@ -27,7 +27,7 @@ use yarugc::upload::device_health::{DeviceHealth, UncapturedErrors};
 mod adapter;
 mod support;
 use yarugc_engine::{
-    device::NativeInstance,
+    device::{DeviceRequest, NativeInstance},
     gpu_work::GpuContext,
     trace::{CaptureOptions, GpuPassTimestamps, TraceCapture},
     trace_scope,
@@ -136,16 +136,15 @@ impl App {
             Some(&surface),
             wgpu::Features::TIMESTAMP_QUERY,
         )?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: TraceCapture::optional_features(&adapter),
-                required_limits: {
-                    let mut limits = wgpu::Limits::default();
-                    TraceCapture::configure_limits(&adapter, &mut limits);
-                    limits
-                },
+        let mut request = DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                required_features: wgpu::Features::TIMESTAMP_QUERY,
                 ..Default::default()
-            }))?;
+            },
+            ..Default::default()
+        };
+        TraceCapture::configure_device(&mut request);
+        let (device, queue) = pollster::block_on(request.open(&adapter))?;
         let proxy = self.proxy.clone();
         let health = DeviceHealth::observe(&device, UncapturedErrors::DefaultHandler, move |_| {
             let _ = proxy.send_event(());

@@ -119,7 +119,7 @@ impl RenderContext {
         }
     }
 
-    pub(crate) const fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
+    pub(crate) fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
         if self.device_options_locked {
             return false;
         }

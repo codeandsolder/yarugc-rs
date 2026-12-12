@@ -766,7 +766,7 @@ impl NativeAppState {
     /// `CLEAR_TEXTURE`. The request remains frozen across device replacement.
     ///
     /// Returns false if a device has already been created.
-    pub const fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
+    pub fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
         self.render_cx.set_device_request(request)
     }
 

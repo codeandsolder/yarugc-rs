@@ -205,22 +205,27 @@ fn create_device(
         apply_limit_buckets: false,
     }))?;
     println!("FOREST_GPU {:?}", adapter.get_info().name);
-    Ok(pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("i-love-proland reference forest image capture"),
-            required_features,
-            required_limits: wgpu::Limits {
-                max_immediate_size:
-                    if required_features.contains(yarugc_engine::primitive::FEATURES) {
+    Ok(pollster::block_on(
+        yarugc_engine::device::DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                label: Some("i-love-proland reference forest image capture"),
+                required_features,
+                required_limits: wgpu::Limits {
+                    max_immediate_size: if required_features
+                        .contains(yarugc_engine::primitive::FEATURES)
+                    {
                         yarugc_engine::primitive::IMMEDIATE_SIZE
                     } else {
                         0
                     },
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             ..Default::default()
-        },
-    ))?)
+        }
+        .open(&adapter),
+    )?)
 }
 
 fn pitched_view(

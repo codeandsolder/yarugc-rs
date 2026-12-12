@@ -16,15 +16,14 @@ pub(in crate::trace) const ARRAY_FEATURES: wgpu::Features = wgpu::Features::BUFF
     .union(wgpu::Features::STORAGE_RESOURCE_BINDING_ARRAY)
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
 
-pub(in crate::trace) fn available(adapter: &wgpu::Adapter) -> bool {
-    adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
-        && adapter.features().contains(ARRAY_FEATURES)
-        && adapter.limits().max_binding_array_elements_per_shader_stage >= BLOCKS
-}
-
-pub(in crate::trace) fn array_limit(adapter: &wgpu::Adapter) -> u32 {
-    if available(adapter) { BLOCKS } else { 0 }
-}
+pub(in crate::trace) const ARRAY_CAPABILITY: crate::device::OptionalCapability =
+    crate::device::OptionalCapability::new(ARRAY_FEATURES)
+        .on_device_type(wgpu::DeviceType::IntegratedGpu)
+        .with_minimum_limits(wgpu::Limits {
+            max_binding_array_elements_per_shader_stage: BLOCKS,
+            ..wgpu::Limits::defaults()
+        })
+        .with_extensions(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY);
 
 pub(super) fn layout(device: &wgpu::Device) -> Option<wgpu::BindGroupLayout> {
     if !device.features().contains(ARRAY_FEATURES)

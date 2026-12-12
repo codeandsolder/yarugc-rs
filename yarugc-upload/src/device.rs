@@ -21,15 +21,86 @@ pub enum LimitPolicy {
     Adapter,
 }
 
-/// Requirements for a device, including indivisible optional feature groups.
+/// A coherent optional GPU capability. Its required feature group, minimum
+/// limits and optional adapter-class restriction are evaluated together.
+/// A supported capability may additionally enable independent extensions.
+#[derive(Clone, Debug)]
+pub struct OptionalCapability {
+    features: wgpu::Features,
+    extensions: wgpu::Features,
+    minimum_limits: Option<wgpu::Limits>,
+    device_type: Option<wgpu::DeviceType>,
+}
+
+impl OptionalCapability {
+    /// An indivisible feature group without extra limit or adapter requirements.
+    #[must_use]
+    pub const fn new(features: wgpu::Features) -> Self {
+        Self {
+            features,
+            extensions: wgpu::Features::empty(),
+            minimum_limits: None,
+            device_type: None,
+        }
+    }
+
+    /// Require the supplied minima only when enabling this capability.
+    #[must_use]
+    pub const fn with_minimum_limits(mut self, limits: wgpu::Limits) -> Self {
+        self.minimum_limits = Some(limits);
+        self
+    }
+
+    /// Restrict this optimization to a physical adapter class.
+    #[must_use]
+    pub const fn on_device_type(mut self, device_type: wgpu::DeviceType) -> Self {
+        self.device_type = Some(device_type);
+        self
+    }
+
+    /// Independently enable supported extensions only if the base capability
+    /// is available. Extensions must not require additional limit changes.
+    #[must_use]
+    pub const fn with_extensions(mut self, extensions: wgpu::Features) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    fn enable(
+        &self,
+        supported: wgpu::Features,
+        limits: &wgpu::Limits,
+        device_type: wgpu::DeviceType,
+        descriptor: &mut wgpu::DeviceDescriptor<'_>,
+    ) {
+        if self.device_type.is_some_and(|kind| kind != device_type)
+            || !supported.contains(self.features)
+            || self
+                .minimum_limits
+                .as_ref()
+                .is_some_and(|minima| !minima.check_limits(limits))
+        {
+            return;
+        }
+        descriptor.required_features |= self.features | (supported & self.extensions);
+        if let Some(minima) = &self.minimum_limits {
+            descriptor.required_limits = descriptor
+                .required_limits
+                .clone()
+                .or_better_values_from(minima);
+        }
+    }
+}
+
+/// Requirements for a device, including indivisible optional capabilities.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceRequest<'a> {
     /// Explicit minimum capabilities and memory/tracing policy.
     pub descriptor: wgpu::DeviceDescriptor<'a>,
     /// Individual optional features, enabled independently when supported.
     pub optional_features: wgpu::Features,
-    /// Each group is enabled in its entirety, or not at all.
-    pub optional_feature_groups: &'a [wgpu::Features],
+    /// Each capability contributes its features and limits together, or not at all.
+    pub optional_capabilities: Vec<OptionalCapability>,
     /// Expand the requested limits without weakening explicit minima.
     pub limit_policy: LimitPolicy,
 }
@@ -39,6 +110,7 @@ impl<'a> DeviceRequest<'a> {
         &self,
         supported: wgpu::Features,
         limits: &wgpu::Limits,
+        device_type: wgpu::DeviceType,
     ) -> Result<wgpu::DeviceDescriptor<'a>> {
         let mut descriptor = self.descriptor.clone();
         let missing = descriptor.required_features - supported;
@@ -46,16 +118,14 @@ impl<'a> DeviceRequest<'a> {
             missing.is_empty(),
             "adapter lacks required GPU features: {missing:?}"
         );
-        descriptor.required_features |= supported & self.optional_features;
-        for &group in self.optional_feature_groups {
-            if supported.contains(group) {
-                descriptor.required_features |= group;
-            }
-        }
         ensure!(
             descriptor.required_limits.check_limits(limits),
             "adapter does not satisfy requested GPU limits"
         );
+        descriptor.required_features |= supported & self.optional_features;
+        for capability in &self.optional_capabilities {
+            capability.enable(supported, limits, device_type, &mut descriptor);
+        }
         match self.limit_policy {
             LimitPolicy::Required => {}
             LimitPolicy::BufferCapacity => {
@@ -80,7 +150,11 @@ impl<'a> DeviceRequest<'a> {
         )
     )]
     pub async fn open(&self, adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
-        let descriptor = self.resolve(adapter.features(), &adapter.limits())?;
+        let descriptor = self.resolve(
+            adapter.features(),
+            &adapter.limits(),
+            adapter.get_info().device_type,
+        )?;
         Ok(adapter.request_device(&descriptor).await?)
     }
 }
@@ -254,23 +328,128 @@ mod tests {
                 ..Default::default()
             },
             optional_features: independent | absent,
-            optional_feature_groups: &[timestamp | inside],
+            optional_capabilities: vec![OptionalCapability::new(timestamp | inside)],
             ..Default::default()
         };
         let limits = wgpu::Limits::default();
         assert_eq!(
             request
-                .resolve(required | timestamp | independent, &limits)?
+                .resolve(
+                    required | timestamp | independent,
+                    &limits,
+                    wgpu::DeviceType::IntegratedGpu
+                )?
                 .required_features,
             required | independent
         );
         assert_eq!(
             request
-                .resolve(required | timestamp | inside | independent, &limits)?
+                .resolve(
+                    required | timestamp | inside | independent,
+                    &limits,
+                    wgpu::DeviceType::IntegratedGpu
+                )?
                 .required_features,
             required | timestamp | inside | independent
         );
-        assert!(request.resolve(timestamp | inside, &limits).is_err());
+        assert!(
+            request
+                .resolve(timestamp | inside, &limits, wgpu::DeviceType::IntegratedGpu)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn optional_capability_requires_all_features_limits_and_adapter_class() -> Result<()> {
+        use wgpu::{DeviceType, Features, Limits};
+        let group = Features::BUFFER_BINDING_ARRAY | Features::STORAGE_RESOURCE_BINDING_ARRAY;
+        let extension = Features::PARTIALLY_BOUND_BINDING_ARRAY;
+        let required = Features::TEXTURE_COMPRESSION_BC;
+        let request = DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                required_features: required,
+                required_limits: Limits {
+                    max_texture_array_layers: 512,
+                    ..Limits::default()
+                },
+                ..Default::default()
+            },
+            optional_capabilities: vec![
+                OptionalCapability::new(group)
+                    .with_minimum_limits(Limits {
+                        max_binding_array_elements_per_shader_stage: 64,
+                        min_storage_buffer_offset_alignment: 128,
+                        ..Limits::default()
+                    })
+                    .with_extensions(extension)
+                    .on_device_type(DeviceType::IntegratedGpu),
+            ],
+            ..Default::default()
+        };
+        let mut limits = Limits {
+            max_texture_array_layers: 1024,
+            max_binding_array_elements_per_shader_stage: 128,
+            min_storage_buffer_offset_alignment: 64,
+            ..Limits::default()
+        };
+        for (supported, kind) in [
+            (
+                required | Features::BUFFER_BINDING_ARRAY | extension,
+                DeviceType::IntegratedGpu,
+            ),
+            (required | group | extension, DeviceType::DiscreteGpu),
+        ] {
+            let actual = request.resolve(supported, &limits, kind)?;
+            assert_eq!(
+                actual.required_features, required,
+                "ineligible capability must not enable an extension or partial group"
+            );
+            assert_eq!(
+                actual.required_limits, request.descriptor.required_limits,
+                "ineligible capability cannot raise limits"
+            );
+        }
+        limits.max_binding_array_elements_per_shader_stage = 63;
+        let actual = request.resolve(
+            required | group | extension,
+            &limits,
+            DeviceType::IntegratedGpu,
+        )?;
+        assert_eq!(
+            actual.required_features, required,
+            "all feature bits are insufficient without capacity"
+        );
+        assert_eq!(
+            actual.required_limits, request.descriptor.required_limits,
+            "missing capacity changes neither features nor limits"
+        );
+        limits.max_binding_array_elements_per_shader_stage = 128;
+        let actual = request.resolve(
+            required | group | extension,
+            &limits,
+            DeviceType::IntegratedGpu,
+        )?;
+        assert_eq!(
+            actual.required_features,
+            required | group | extension,
+            "eligible capability includes its supported extension"
+        );
+        assert_eq!(
+            actual
+                .required_limits
+                .max_binding_array_elements_per_shader_stage,
+            64,
+            "enable the minimum useful capacity"
+        );
+        assert_eq!(
+            actual.required_limits.min_storage_buffer_offset_alignment, 128,
+            "merge lower-is-better minima in the correct direction"
+        );
+        assert_eq!(
+            actual.required_limits.max_texture_array_layers, 512,
+            "preserve stronger workload requirements"
+        );
         Ok(())
     }
 
@@ -286,7 +465,11 @@ mod tests {
             ..Default::default()
         };
         let resolved = request
-            .resolve(wgpu::Features::empty(), &limits)?
+            .resolve(
+                wgpu::Features::empty(),
+                &limits,
+                wgpu::DeviceType::IntegratedGpu,
+            )?
             .required_limits;
         assert_eq!(resolved.max_buffer_size, limits.max_buffer_size);
         assert_eq!(
@@ -300,7 +483,11 @@ mod tests {
         request.limit_policy = LimitPolicy::Adapter;
         assert_eq!(
             request
-                .resolve(wgpu::Features::empty(), &limits)?
+                .resolve(
+                    wgpu::Features::empty(),
+                    &limits,
+                    wgpu::DeviceType::IntegratedGpu
+                )?
                 .required_limits,
             limits,
             "full-adapter policy requests every limit"
@@ -308,7 +495,11 @@ mod tests {
         request.limit_policy = LimitPolicy::Required;
         assert_eq!(
             request
-                .resolve(wgpu::Features::empty(), &limits)?
+                .resolve(
+                    wgpu::Features::empty(),
+                    &limits,
+                    wgpu::DeviceType::IntegratedGpu
+                )?
                 .required_limits,
             wgpu::Limits::default(),
             "required-only policy does not expand unrelated limits"
@@ -321,7 +512,13 @@ mod tests {
         ] {
             request.limit_policy = limit_policy;
             assert!(
-                request.resolve(wgpu::Features::empty(), &limits).is_err(),
+                request
+                    .resolve(
+                        wgpu::Features::empty(),
+                        &limits,
+                        wgpu::DeviceType::IntegratedGpu
+                    )
+                    .is_err(),
                 "no expansion policy may conceal unmet minima"
             );
         }

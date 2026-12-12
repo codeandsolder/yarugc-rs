@@ -461,14 +461,9 @@ mod tests {
                 Some(&surface),
                 wgpu::Features::empty(),
             ))?;
-            let mut required_limits = wgpu::Limits::default();
-            TraceCapture::configure_limits(&adapter, &mut required_limits);
-            let (device, queue) =
-                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                    required_features: TraceCapture::optional_features(&adapter),
-                    required_limits,
-                    ..Default::default()
-                }))?;
+            let mut request = yarugc_engine::device::DeviceRequest::default();
+            TraceCapture::configure_device(&mut request);
+            let (device, queue) = pollster::block_on(request.open(&adapter))?;
             let health = DeviceHealth::observe(&device, UncapturedErrors::Terminal, |_| {});
             let gpu = GpuContext {
                 device: &device,

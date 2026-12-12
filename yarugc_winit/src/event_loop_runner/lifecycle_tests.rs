@@ -4,7 +4,7 @@
 use super::*;
 use winit::platform::x11::EventLoopBuilderExtX11;
 use yarugc_upload::{
-    device::{ENCODER_TIMESTAMPS, LimitPolicy},
+    device::{ENCODER_TIMESTAMPS, LimitPolicy, OptionalCapability},
     device_health::{DeviceFailure, DeviceHealth},
 };
 use yarugc_widgets::{properties::ContentColor, widgets::Label};
@@ -27,7 +27,7 @@ impl AppDriver for Driver {
         self.starts += 1;
         assert!(
             state.set_device_request(DeviceRequest {
-                optional_feature_groups: &[ENCODER_TIMESTAMPS],
+                optional_capabilities: vec![OptionalCapability::new(ENCODER_TIMESTAMPS)],
                 limit_policy: LimitPolicy::BufferCapacity,
                 ..Default::default()
             }),

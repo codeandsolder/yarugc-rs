@@ -65,7 +65,7 @@ mod tests {
     };
 
     use yarugc_engine::device::{
-        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance, OptionalCapability,
     };
 
     fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
@@ -103,7 +103,7 @@ mod tests {
             .is_err()
         );
         let request = DeviceRequest {
-            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            optional_capabilities: vec![OptionalCapability::new(ENCODER_TIMESTAMPS)],
             limit_policy: yarugc_engine::device::LimitPolicy::BufferCapacity,
             ..Default::default()
         };

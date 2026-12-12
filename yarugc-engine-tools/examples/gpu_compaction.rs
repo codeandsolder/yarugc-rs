@@ -137,12 +137,16 @@ fn device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn Error>> {
         adapter.get_info().name,
         adapter.get_info().backend,
     );
-    Ok(pollster::block_on(adapter.request_device(
-        &wgpu::DeviceDescriptor {
-            label: Some("i-love-proland GPU correctness and timing"),
+    Ok(pollster::block_on(
+        yarugc_engine::device::DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                label: Some("i-love-proland GPU correctness and timing"),
+                ..Default::default()
+            },
             ..Default::default()
-        },
-    ))?)
+        }
+        .open(&adapter),
+    )?)
 }
 
 /// Verify output candidate indices, source records and indirect arguments
