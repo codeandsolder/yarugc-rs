@@ -10,37 +10,28 @@ use yarugc_upload::texture::{TextureLayout, TextureRegion};
 #[derive(Debug, Clone, Copy)]
 struct RowLayout {
     bytes: usize,
-    stride: u32,
+    copy: wgpu::TexelCopyBufferLayout,
     host_stride: usize,
-    rows_per_image: u32,
     size: u64,
 }
 
 impl RowLayout {
-    fn new(
-        format: wgpu::TextureFormat,
-        aspect: wgpu::TextureAspect,
-        extent: wgpu::Extent3d,
-    ) -> io::Result<Self> {
-        let dense = TextureLayout::new(format, aspect, extent)?;
-        if dense.extent() != extent {
-            return Err(invalid("texture copy must contain complete blocks"));
-        }
-        let bytes = dense.row_bytes();
-        let stride = bytes
-            .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            .ok_or_else(|| invalid("texture row stride overflow"))?;
-        let rows_per_image = dense.block_rows();
-        let size = u64::from(stride)
-            .checked_mul(u64::from(rows_per_image))
-            .and_then(|n| n.checked_mul(u64::from(extent.depth_or_array_layers)))
+    fn new(dense: TextureLayout) -> io::Result<Self> {
+        let copy = dense.encoder_copy()?;
+        let stride = copy
+            .bytes_per_row
+            .ok_or_else(|| invalid("missing encoder row stride"))?;
+        // Mapping requires a multiple of COPY_BUFFER_ALIGNMENT, but there is
+        // no need to allocate an entire aligned stride after the final row.
+        let size = dense
+            .required_bytes(copy)?
+            .checked_next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
             .ok_or_else(|| invalid("texture staging size overflow"))?;
         usize::try_from(size).map_err(|_| invalid("texture staging exceeds host address space"))?;
         Ok(Self {
-            bytes: usize::try_from(bytes).map_err(io::Error::other)?,
-            stride,
+            bytes: usize::try_from(dense.row_bytes()).map_err(io::Error::other)?,
+            copy,
             host_stride: usize::try_from(stride).map_err(io::Error::other)?,
-            rows_per_image,
             size,
         })
     }
@@ -65,8 +56,19 @@ impl TextureRows<'_> {
     /// Iterate over dense rows, including one row per block row of a compressed texture.
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &[u8]> + '_ {
         self.bytes
-            .chunks_exact(self.layout.host_stride)
+            .chunks(self.layout.host_stride)
             .map(|row| &row[..self.layout.bytes])
+    }
+
+    /// Copy the mapped block rows into one dense, padding-free byte vector.
+    #[must_use = "Use the captured texture bytes"]
+    pub fn to_dense_vec(&self) -> Vec<u8> {
+        let rows = self.rows();
+        let mut bytes = Vec::with_capacity(rows.len() * self.layout.bytes);
+        for row in rows {
+            bytes.extend_from_slice(row);
+        }
+        bytes
     }
 }
 
@@ -96,10 +98,10 @@ impl TextureReadback {
         extent: wgpu::Extent3d,
     ) -> io::Result<Self> {
         let texture = source.texture;
-        let format = texture.format();
-        TextureRegion::new(source, extent)?.require_usage(wgpu::TextureUsages::COPY_SRC)?;
+        let region = TextureRegion::new(source, extent)?;
+        region.require_usage(wgpu::TextureUsages::COPY_SRC)?;
         let origin = source.origin;
-        let layout = RowLayout::new(format, source.aspect, extent)?;
+        let layout = RowLayout::new(region.layout())?;
         if layout.size > device.limits().max_buffer_size {
             return Err(invalid("texture staging exceeds device buffer limit"));
         }
@@ -131,11 +133,7 @@ impl TextureReadback {
             },
             wgpu::TexelCopyBufferInfo {
                 buffer: &self.staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.layout.stride),
-                    rows_per_image: Some(self.layout.rows_per_image),
-                },
+                layout: self.layout.copy,
             },
             self.extent,
         );
@@ -222,13 +220,22 @@ mod tests {
                 3,
             ),
         ] {
-            let layout = RowLayout::new(format, wgpu::TextureAspect::All, extent)?;
+            let layout = RowLayout::new(TextureLayout::new(
+                format,
+                wgpu::TextureAspect::All,
+                extent,
+            )?)?;
             let mut mapped = vec![255; usize::try_from(layout.size).map_err(io::Error::other)?];
-            for (index, row) in mapped.chunks_exact_mut(layout.host_stride).enumerate() {
+            for (index, row) in mapped.chunks_mut(layout.host_stride).enumerate() {
                 row[..bytes].fill(u8::try_from(index).map_err(io::Error::other)?);
             }
             let view = layout.rows(&mapped);
-            assert_eq!(view.rows().len(), rows);
+            assert_eq!(view.rows().len(), rows, "all rows remain visible");
+            assert_eq!(
+                view.to_dense_vec().len(),
+                rows * bytes,
+                "dense bytes exclude every padding region"
+            );
             for (index, row) in view.rows().enumerate() {
                 assert_eq!(
                     row,
@@ -240,53 +247,30 @@ mod tests {
     }
 
     #[test]
-    fn texture_layout_rejects_noncopyable_aspects_and_overflow() {
-        let extent = wgpu::Extent3d {
-            width: 4,
-            height: 4,
-            depth_or_array_layers: 1,
-        };
-        assert!(
-            RowLayout::new(
-                wgpu::TextureFormat::Depth24Plus,
-                wgpu::TextureAspect::All,
-                extent
-            )
-            .is_err()
+    fn texture_mapping_needs_only_word_padding_after_final_row() -> io::Result<()> {
+        let dense = TextureLayout::new(
+            wgpu::TextureFormat::R8Unorm,
+            wgpu::TextureAspect::All,
+            wgpu::Extent3d {
+                width: 3,
+                height: 2,
+                depth_or_array_layers: 2,
+            },
+        )?;
+        let layout = RowLayout::new(dense)?;
+        assert_eq!(
+            layout.size, 772,
+            "three full strides and a word-aligned final row"
         );
-        assert!(
-            RowLayout::new(
-                wgpu::TextureFormat::Depth32FloatStencil8,
-                wgpu::TextureAspect::All,
-                extent
-            )
-            .is_err()
-        );
-        assert!(
-            RowLayout::new(
-                wgpu::TextureFormat::Rgba8Unorm,
-                wgpu::TextureAspect::StencilOnly,
-                extent
-            )
-            .is_err()
-        );
-        assert!(
-            RowLayout::new(
-                wgpu::TextureFormat::Bc1RgbaUnorm,
-                wgpu::TextureAspect::All,
-                wgpu::Extent3d { width: 3, ..extent }
-            )
-            .is_err()
-        );
-        for width in [0, u32::MAX] {
-            assert!(
-                RowLayout::new(
-                    wgpu::TextureFormat::Rgba8Unorm,
-                    wgpu::TextureAspect::All,
-                    wgpu::Extent3d { width, ..extent }
-                )
-                .is_err()
-            );
+        let mut mapped = vec![255; 772];
+        for (index, row) in mapped.chunks_mut(256).enumerate() {
+            row[..3].fill(u8::try_from(index).map_err(io::Error::other)?);
         }
+        assert_eq!(
+            layout.rows(&mapped).to_dense_vec(),
+            [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3],
+            "last short mapped row remains visible"
+        );
+        Ok(())
     }
 }

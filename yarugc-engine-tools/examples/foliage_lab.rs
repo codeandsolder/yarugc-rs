@@ -4,8 +4,9 @@
 //! Headless Vulkan comparison of procedural vertex synthesis, shared foliage
 //! modules and expanded precomputed variants. This is a geometry/rendering
 //! experiment, not a new live KSP foliage renderer.
-use std::{error::Error, fmt::Write as _, fs, path::Path, sync::mpsc, time::Instant};
-use yarugc_engine::upload::DeviceUploadExt;
+use std::{error::Error, fmt::Write as _, fs, path::Path, time::Instant};
+use yarugc_engine::{gpu_work::Recording, readback::PendingMap, upload::DeviceUploadExt};
+use yarugc_engine_tools::capture_texture;
 
 const W: u32 = 960;
 const H: u32 = 600;
@@ -586,19 +587,7 @@ fn draw(
     pass.draw(0..case.vertices_per_tree, 0..case.trees_count);
 }
 fn map_read(gpu: &Gpu, buffer: &wgpu::Buffer) -> AnyResult<Vec<u8>> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-    rx.recv()??;
-    let view = buffer.slice(..).get_mapped_range()?;
-    let bytes = view.to_vec();
-    drop(view);
-    buffer.unmap();
-    Ok(bytes)
+    Ok(PendingMap::begin(buffer, 0..buffer.size())?.wait(&gpu.device, <[u8]>::to_vec)?)
 }
 fn capture(gpu: &Gpu, pieces: &[(&DrawCase, usize)], path: &Path) -> AnyResult<Vec<u8>> {
     let mut encoder = gpu
@@ -609,41 +598,7 @@ fn capture(gpu: &Gpu, pieces: &[(&DrawCase, usize)], path: &Path) -> AnyResult<V
     for (index, &(case, mode)) in pieces.iter().enumerate() {
         draw(gpu, &mut encoder, case, mode, index == 0, None);
     }
-    let stride = W * 4;
-    assert!(
-        stride.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
-        "Readback rows must satisfy WebGPU copy alignment"
-    );
-    let bytes = u64::from(stride) * u64::from(H);
-    let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("captured pixels"),
-        size: bytes,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &gpu.color,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &staging,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: Some(H),
-            },
-        },
-        wgpu::Extent3d {
-            width: W,
-            height: H,
-            depth_or_array_layers: 1,
-        },
-    );
-    let _ = yarugc_engine::upload::submit_commands(&gpu.queue, [encoder.finish()])?;
-    let rgba = map_read(gpu, &staging)?;
+    let rgba = capture_texture(&gpu.device, &gpu.queue, Recording::new(encoder), &gpu.color)?;
     let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
     ppm.reserve(usize::try_from(W)? * usize::try_from(H)? * 3);
     for pixel in rgba.as_chunks::<4>().0 {
