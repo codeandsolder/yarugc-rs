@@ -158,6 +158,7 @@ impl CachedWindow {
         let alpha_mode = backend.output_alpha();
         let needs_rewrite = self.root.needs_rewrite_passes();
         if extent.contains(&0) && !needs_rewrite {
+            self.root.pause_animation();
             self.surface = None;
             self.dirty.set(true);
             return Ok(Refresh::Hidden);
@@ -180,6 +181,7 @@ impl CachedWindow {
         let size = self.root.size();
         let extent = [size.width, size.height];
         if extent.contains(&0) {
+            self.root.pause_animation();
             self.surface = None;
             return Ok(Refresh::Hidden);
         }

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use yarugc_upload::QueueUploadExt;
 
 use peniko::Color;
-use yarugc::{AlphaMode, CachedWindow, Composition, Compositor, Layer, Refresh, Surface};
+use yarugc::{
+    AlphaMode, CachedWindow, Composition, CompositionCache, Compositor, Layer, Refresh, Surface,
+};
 use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::app::{
     PassTracing, RenderDiagnostics, RenderRootOptions, TracePass, WindowSizePolicy,
@@ -454,6 +456,75 @@ fn verify_retained_target_contract(
     Ok(())
 }
 
+fn verify_composition_cache<'a>(gpu: &'a HostGpu<'_>, target: &'a Surface) -> LocalFuture<'a> {
+    Box::pin(async move {
+        let compositor = gpu.compositor;
+        let red = compositor
+            .create_surface([2, 2], AlphaMode::Premultiplied)
+            .ok_or("red surface")?;
+        let green = compositor
+            .create_surface([2, 2], AlphaMode::Premultiplied)
+            .ok_or("green surface")?;
+        write_dynamic(gpu.queue, &red, [255, 0, 0, 255])?;
+        write_dynamic(gpu.queue, &green, [0, 255, 0, 255])?;
+        let mut cache = CompositionCache::default();
+        for (layers, expected) in [
+            (
+                [Layer::at(&red, [4.0, 4.0]), Layer::at(&green, [4.0, 4.0])],
+                [0, 255, 0, 255],
+            ),
+            (
+                [Layer::at(&green, [4.0, 4.0]), Layer::at(&red, [4.0, 4.0])],
+                [255, 0, 0, 255],
+            ),
+            (
+                [Layer::at(&green, [4.0, 4.0]), Layer::at(&red, [6.0, 4.0])],
+                [0, 255, 0, 255],
+            ),
+        ] {
+            let composition = cache
+                .prepare(compositor, EXTENT, &layers)?
+                .ok_or("visible composition")?;
+            let pixels =
+                read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
+            assert_pixel(&pixels, 4, 4, expected);
+        }
+        let layers = [Layer::at(&red, [4.0, 4.0])];
+        let composition = cache
+            .prepare(compositor, EXTENT, &layers)?
+            .ok_or("visible composition")?;
+        write_dynamic(gpu.queue, &red, [255, 255, 0, 255])?;
+        let pixels =
+            read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
+        assert_pixel(&pixels, 4, 4, [255, 255, 0, 255]);
+        // A replacement of the same size and placement must not sample the old texture.
+        let layers = [Layer::at(&green, [4.0, 4.0])];
+        let composition = cache
+            .prepare(compositor, EXTENT, &layers)?
+            .ok_or("replacement composition")?;
+        let pixels =
+            read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
+        assert_pixel(&pixels, 4, 4, [0, 255, 0, 255]);
+        assert!(
+            cache.prepare(compositor, EXTENT, &[])?.is_none(),
+            "hiding all layers cannot retain stale visible geometry"
+        );
+        assert!(
+            cache
+                .prepare(compositor, [0, EXTENT[1]], &layers)?
+                .is_none(),
+            "empty targets cannot produce an overlay"
+        );
+        let composition = cache
+            .prepare(compositor, EXTENT, &layers)?
+            .ok_or("restored composition")?;
+        let pixels =
+            read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
+        assert_pixel(&pixels, 4, 4, [0, 255, 0, 255]);
+        Ok(())
+    })
+}
+
 pub(super) fn exercise<'a>(
     adapter: &'a wgpu::Adapter,
     device: &'a wgpu::Device,
@@ -521,6 +592,7 @@ pub(super) fn exercise<'a>(
         assert_pixel(&pixels, 0, 5, [192, 128, 63, 255]);
         assert_pixel(&pixels, 3, 5, [0, 0, 255, 255]);
 
+        verify_composition_cache(&gpu, &target).await?;
         verify_accessibility_retry(&gpu, &mut window, &mut renderer)?;
         verify_backend_change(&gpu, &mut window, &mut renderer, &dynamic, &target).await?;
         verify_resize_and_diagnostics(&gpu, &mut window, &mut renderer)

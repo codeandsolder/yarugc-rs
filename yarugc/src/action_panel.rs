@@ -3,7 +3,7 @@
 
 //! A retained, scrollable set of text and typed action controls on a host surface.
 use crate::{
-    CachedWindow, Composition, Compositor, InputRouter, Layer, PlacedWindow, Placement, Refresh,
+    CachedWindow, CompositionCache, Compositor, InputRouter, Layer, PlacedWindow, Placement,
 };
 use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::kurbo::{Point, Rect};
@@ -161,7 +161,7 @@ pub struct ActionPanel<A> {
     viewport: [u32; 2],
     fonts: FontContext,
     pending_scroll: Option<Point>,
-    composition: Option<Composition>,
+    composition: CompositionCache,
 }
 
 struct PanelControls<A> {
@@ -391,7 +391,7 @@ impl<A: Clone> ActionPanel<A> {
             compositor: Compositor::new(device, format),
             rasterizer: Renderer::new(backend)?,
             pending_scroll: None,
-            composition: None,
+            composition: CompositionCache::default(),
             viewport,
         })
     }
@@ -414,7 +414,6 @@ impl<A: Clone> ActionPanel<A> {
             .map(|w| w.get_viewport_pos());
         self.controls = PanelControls::new(model, extent, scale, &self.fonts);
         self.viewport = viewport;
-        self.composition = None;
     }
 
     /// Deliver a translated pointer event in physical host coordinates.
@@ -463,22 +462,13 @@ impl<A: Clone> ActionPanel<A> {
             .window
             .root()
             .advance_animation(yarugc_ui_core::util::Instant::now());
-        let refresh = self.controls.window.refresh(
+        let _ = self.controls.window.refresh(
             &self.compositor,
             &mut self.rasterizer,
             adapter,
             device,
             queue,
         )?;
-        if matches!(
-            refresh,
-            Refresh::Painted {
-                reallocated: true,
-                ..
-            }
-        ) {
-            self.composition = None;
-        }
         if let Some(position) = self.pending_scroll.take() {
             self.controls
                 .window
@@ -486,45 +476,25 @@ impl<A: Clone> ActionPanel<A> {
                 .edit_widget(self.controls.portal, |mut widget| {
                     Portal::<Flex>::set_viewport_pos(&mut widget, position)
                 });
-            let restored = self.controls.window.refresh(
+            let _ = self.controls.window.refresh(
                 &self.compositor,
                 &mut self.rasterizer,
                 adapter,
                 device,
                 queue,
             )?;
-            if matches!(
-                restored,
-                Refresh::Painted {
-                    reallocated: true,
-                    ..
-                }
-            ) {
-                self.composition = None;
-            }
         }
-        if self.composition.is_none()
-            && let Some(surface) = self.controls.window.surface()
+        let layer = self
+            .controls
+            .window
+            .surface()
+            .map(|surface| Layer::at(surface, [0.0, 0.0]));
+        if let Some(composition) =
+            self.composition
+                .prepare(&self.compositor, self.viewport, layer.as_slice())?
         {
-            self.composition = Some(
-                self.compositor
-                    .prepare(self.viewport, &[Layer::at(surface, [0.0, 0.0])])?,
-            );
-        }
-        if let Some(composition) = &self.composition {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            self.compositor.draw(&mut pass, composition)?;
+            self.compositor
+                .encode_overlay(encoder, target, composition, None)?;
         }
         Ok(())
     }

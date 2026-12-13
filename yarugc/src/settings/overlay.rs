@@ -17,7 +17,7 @@ use yarugc_ui_core::kurbo::Rect;
 use yarugc_ui_core::parley::FontContext;
 
 use super::{Settings, SettingsEditor, SettingsTheme, SettingsWindow};
-use crate::{Composition, Compositor, InputRouter, Layer, PlacedWindow, Placement, Refresh};
+use crate::{CompositionCache, Compositor, InputRouter, Layer, PlacedWindow, Placement};
 
 // A finite positive scale can still overflow when multiplied by the
 // preferred logical size. Clamp the rounded extent to the physical target.
@@ -39,7 +39,7 @@ pub struct SettingsOverlay {
     open: bool,
     compositor: Compositor,
     rasterizer: Renderer,
-    composition: Option<Composition>,
+    composition: CompositionCache,
     router: InputRouter,
     extent: [u32; 2],
     viewport: [u32; 2],
@@ -87,7 +87,7 @@ impl SettingsOverlay {
             open: false,
             compositor: Compositor::new(device, format),
             rasterizer: Renderer::new(backend)?,
-            composition: None,
+            composition: CompositionCache::default(),
             router: InputRouter::default(),
             extent: [1, 1],
             viewport: [1, 1],
@@ -133,6 +133,7 @@ impl SettingsOverlay {
             self.focus();
         } else {
             self.pause_animation();
+            self.composition.clear();
             self.cancel();
         }
     }
@@ -194,7 +195,6 @@ impl SettingsOverlay {
         self.viewport = viewport;
         self.extent = extent;
         self.scale = scale;
-        self.composition = None;
     }
 
     fn placement(&self) -> Placement {
@@ -301,45 +301,22 @@ impl SettingsOverlay {
             .advance_animation(yarugc_ui_core::util::Instant::now());
         self.window.sync_actions();
         let window = self.window.window();
-        let refresh = window.refresh(
+        let _ = window.refresh(
             &self.compositor,
             &mut self.rasterizer,
             adapter,
             device,
             queue,
         )?;
-        if matches!(
-            refresh,
-            Refresh::Painted {
-                reallocated: true,
-                ..
-            }
-        ) {
-            self.composition = None;
-        }
-        if self.composition.is_none()
-            && let Some(surface) = window.surface()
+        let layer = window
+            .surface()
+            .map(|surface| Layer::at(surface, self.origin));
+        if let Some(composition) =
+            self.composition
+                .prepare(&self.compositor, self.viewport, layer.as_slice())?
         {
-            self.composition = Some(
-                self.compositor
-                    .prepare(self.viewport, &[Layer::at(surface, self.origin)])?,
-            );
-        }
-        if let Some(composition) = &self.composition {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("settings overlay"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            self.compositor.draw(&mut pass, composition)?;
+            self.compositor
+                .encode_overlay(encoder, target, composition, None)?;
         }
         Ok(())
     }
