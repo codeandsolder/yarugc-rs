@@ -83,9 +83,10 @@ pub struct Composition {
     bindings: Vec<(std::ops::Range<u32>, wgpu::BindGroup)>,
 }
 
-/// Retain a painter-order composition while its target extent, compositor,
-/// layer allocations and placements remain unchanged. Texture contents may
-/// change independently without invalidating the prepared GPU geometry.
+/// Cache prepared painter-order composition geometry.
+///
+/// Retain it while extent, compositor, layer allocations and placements
+/// remain unchanged. Texture contents can change independently.
 #[derive(Debug, Default)]
 pub struct CompositionCache {
     entry: Option<CachedComposition>,
