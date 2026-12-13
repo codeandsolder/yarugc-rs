@@ -607,6 +607,28 @@ fn reject_gpu<T>(result: Result<T, JsValue>, message: &JsValue) {
     );
 }
 
+#[wasm_bindgen_test]
+async fn outstanding_pick_reports_first_terminal_device_failure() -> Result<(), JsValue> {
+    let mut browser = Browser::new(1, None).await?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &IDS, 64)?;
+    let _ = browser.render(0, &CAMERA)?;
+    let pending = browser
+        .viewport
+        .request_pick(64.0, 153.0)?
+        .ok_or("displayed pick")?;
+    destroy_device(&browser).await?;
+    let diagnostic = browser
+        .viewport
+        .health
+        .failure()
+        .ok_or("missing loss diagnostic")?;
+    let expected = crate::browser::gpu_error(diagnostic);
+    reject_gpu(pending.read().await, &expected);
+    Ok(())
+}
+
 async fn fault_case(loss: bool) -> Result<(), JsValue> {
     let mut browser = Browser::new(1, None).await?;
     // The test module can use the actual private WGPU device: no production
