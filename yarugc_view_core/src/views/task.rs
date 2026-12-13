@@ -33,13 +33,13 @@ impl<C: CancelTask> Default for TaskLifetime<C> {
 
 impl<C: CancelTask> TaskLifetime<C> {
     /// Retain the cancellation handle for a started task.
-    #[must_use]
+    #[must_use = "Retain the task registration until teardown."]
     pub const fn new(handle: C) -> Self {
         Self(Some(handle))
     }
 
     /// Whether this view still owns the task registration.
-    #[must_use]
+    #[must_use = "Check whether the task registration is live."]
     pub const fn is_active(&self) -> bool {
         self.0.is_some()
     }

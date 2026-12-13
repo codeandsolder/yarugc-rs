@@ -106,7 +106,7 @@ impl SpacerParams {
     /// Creates a spacer with both a fixed basis and a flex factor.
     ///
     /// The factor must be finite and non-negative when used in a container.
-    #[must_use]
+    #[must_use = "Use the configured spacer parameters."]
     pub const fn new(basis: Length, flex: f64) -> Self {
         Self { basis, flex }
     }

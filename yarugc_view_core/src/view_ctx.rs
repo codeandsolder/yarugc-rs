@@ -47,7 +47,7 @@ impl RouteGeneration {
     pub const INITIAL: Self = Self(ViewId::new(0));
 
     /// Returns the identifier to append to the routing path.
-    #[must_use]
+    #[must_use = "Use the current generation to scope the child path."]
     pub const fn id(self) -> ViewId {
         self.0
     }
@@ -60,7 +60,7 @@ impl RouteGeneration {
     }
 
     /// Consumes the next path component and checks whether it identifies this incarnation.
-    #[must_use]
+    #[must_use = "Dispatch only if the message belongs to the current generation."]
     pub fn accept(self, message: &mut crate::MessageCtx) -> bool {
         message.take_first() == Some(self.id())
     }

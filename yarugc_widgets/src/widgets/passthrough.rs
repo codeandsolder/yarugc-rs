@@ -55,7 +55,7 @@ impl Passthrough {
 // --- MARK: METHODS
 impl<Data: 'static> Passthrough<Data> {
     /// Creates a single-child host with metadata describing its current child.
-    #[must_use]
+    #[must_use = "Use the constructed child host."]
     pub fn with_data(child: NewWidget<impl Widget + ?Sized>, data: Data) -> Self {
         Self {
             inner: child.erased().into_pod(),
@@ -64,7 +64,7 @@ impl<Data: 'static> Passthrough<Data> {
     }
 
     /// Returns the metadata associated with the current child.
-    #[must_use]
+    #[must_use = "Use the metadata to identify the active child."]
     pub const fn data(&self) -> &Data {
         &self.data
     }

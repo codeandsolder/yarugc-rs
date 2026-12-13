@@ -464,7 +464,7 @@ pub struct FlexSpacer(SpacerParams);
 
 impl FlexSpacer {
     /// Constructs a spacer with a fixed length, flex factor, or both.
-    #[must_use]
+    #[must_use = "Mount the configured spacer in a flex sequence."]
     pub fn new(params: impl Into<SpacerParams>) -> Self {
         Self(params.into())
     }
