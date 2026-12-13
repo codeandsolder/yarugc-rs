@@ -168,13 +168,22 @@ pub(super) fn exercise_input() {
         windows[1].root.pointer_capture_target().is_none(),
         "clip does not swallow release"
     );
-    let dispatch = router.pointer(&mut windows, movement([400.0, 400.0]));
+    verify_unknown_edge(&mut router, &mut windows, front_id);
+    verify_contact_and_focus(&mut router, &mut windows, &front_actions, &back_actions);
+}
+
+fn verify_unknown_edge(
+    router: &mut InputRouter,
+    windows: &mut [PlacedWindow<'_>],
+    front_id: yarugc_ui_core::core::WidgetId,
+) {
+    let dispatch = router.pointer(windows, movement([400.0, 400.0]));
     assert_eq!(dispatch.target, None, "outside motion has no UI owner");
     let mut unknown = press(MOUSE, [190.0, 160.0], true);
     if let PointerEvent::Down(event) = &mut unknown {
         event.button = None;
     }
-    let dispatch = router.pointer(&mut windows, unknown);
+    let dispatch = router.pointer(windows, unknown);
     assert_eq!(
         dispatch.target,
         Some(front_id),
@@ -189,19 +198,27 @@ pub(super) fn exercise_input() {
         windows[1].root.pointer_capture_target().is_none(),
         "unknown edge does not acquire capture"
     );
+}
+
+fn verify_contact_and_focus(
+    router: &mut InputRouter,
+    windows: &mut [PlacedWindow<'_>],
+    front_actions: &Cell<u32>,
+    back_actions: &Cell<u32>,
+) {
     // Another contact cannot release the first contact's capture.
     let other = PointerInfo {
         pointer_id: PointerId::new(7),
         pointer_type: PointerType::Touch,
         ..MOUSE
     };
-    router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], true));
-    router.pointer(&mut windows, press(other, [190.0, 160.0], false));
+    router.pointer(windows, press(MOUSE, [190.0, 160.0], true));
+    router.pointer(windows, press(other, [190.0, 160.0], false));
     assert!(
         windows[1].root.captures_pointer(&MOUSE),
         "unrelated contact cannot release capture"
     );
-    let dispatch = router.pointer(&mut windows, PointerEvent::Cancel(MOUSE));
+    let dispatch = router.pointer(windows, PointerEvent::Cancel(MOUSE));
     assert!(
         dispatch.consumed(),
         "captured contact cancellation belongs to its UI root"
@@ -210,18 +227,15 @@ pub(super) fn exercise_input() {
         windows[1].root.pointer_capture_target().is_none(),
         "cancel reaches captured root"
     );
-    router.text(
-        &mut windows,
-        &TextEvent::key_down(Key::Character(" ".into())),
-    );
-    router.text(&mut windows, &TextEvent::key_up(Key::Character(" ".into())));
+    router.text(windows, &TextEvent::key_down(Key::Character(" ".into())));
+    router.text(windows, &TextEvent::key_up(Key::Character(" ".into())));
     assert_eq!(
         front_actions.get(),
         2,
         "keyboard activation reaches focused root only"
     );
     assert_eq!(back_actions.get(), 0, "keyboard is never broadcast");
-    router.text(&mut windows, &TextEvent::WindowFocusChange(false));
+    router.text(windows, &TextEvent::WindowFocusChange(false));
     assert_eq!(router.focused(), None, "host blur clears routed focus");
     assert!(!windows[1].root.window_focused(), "host blur reaches root");
 }
