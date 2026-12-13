@@ -386,10 +386,7 @@ impl PendingComparisonPick {
             }
         })
         .await;
-        match result {
-            Some(group) => self.outcome(group),
-            None => Ok(PickOutcome::Superseded),
-        }
+        result.map_or(Ok(PickOutcome::Superseded), |group| self.outcome(group))
     }
 }
 
