@@ -37,8 +37,3 @@ for package in yarugc-web-input yarugc_dom; do
 done
 graph=$(cargo tree --locked -p yarugc_widgets --features svg --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p} {f}')
 reject_dependencies "$graph" '^fontdb v[^ ]+ .*(fontconfig|memmap|fs)' 'SVG enabled host-owned font discovery'
-
-xvfb-run -a cargo test -p yarugc_winit --locked --profile ci --lib native_window_lifecycle_and_gpu_recovery -- --ignored
-xvfb-run -a cargo test -p yarugc-profiler --locked --profile ci --lib failed_profiler_device_rejects_visible_and_trace_only_frames -- --ignored
-cargo test --workspace --locked --profile ci --all-features --test host_gpu --test reconstruction_gpu --test settings -- --ignored --test-threads=1
-cargo test -p yarugc-engine-tools --locked --profile ci --lib -- --ignored --test-threads=1

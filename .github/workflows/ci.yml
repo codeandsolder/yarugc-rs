@@ -3,6 +3,8 @@ name: CI
 on:
   pull_request:
   merge_group:
+  schedule:
+    - cron: "37 3 */3 * *"
   push:
     branches: [main]
     tags: ["v*"]
@@ -16,27 +18,32 @@ permissions:
 
 jobs:
   native:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    if: github.event_name != 'schedule'
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       rustflags: ""
       ci-tools: rg
       sccache-cache-scope: yarugc-native-ci
       strict-suites: |
         [
-          {"name":"native","cargo":["--locked","--workspace","--all-targets","--all-features","--keep-going"],"allow-test-panics":true},
-          {"name":"unsafe-arena","cargo":["--locked","-p","tree_arena","--all-targets","--no-default-features"],"allow-test-panics":true,"dependency-quality":false}
+          {"name":"native","cargo":["--locked","--workspace","--all-targets","--all-features","--keep-going"],"allow-test-panics":true,"profile":"ci"},
+          {"name":"unsafe-arena","cargo":["--locked","-p","tree_arena","--all-targets","--no-default-features"],"allow-test-panics":true,"dependency-quality":false,"profile":"ci"}
         ]
       plain-test-suites: |
         [
-          {"name":"workspace","profile":"ci","cargo":["--workspace","--locked","--all-features","--config","env.CHECK_DOC_PATHS=\"true\""],"doctests":["--workspace","--locked","--all-features"]},
-          {"name":"unsafe-arena","profile":"ci","cargo":["-p","tree_arena","--locked","--no-default-features"]}
+          {"name":"workspace","profile":"ci","cargo":["--workspace","--locked","--all-features","--config","env.CHECK_DOC_PATHS=\"true\""],"runs":[{"name":"ordinary","mode":"ordinary"},{"name":"retained-gpu","mode":"ignored","filter":"kind(test) & (binary(=host_gpu) | binary(=reconstruction_gpu) | binary(=settings))","test-threads":1}],"doctests":["--workspace","--locked","--all-features"]},
+          {"name":"unsafe-arena","profile":"ci","cargo":["-p","tree_arena","--locked","--no-default-features"]},
+          {"name":"window-lifecycle","profile":"ci","cargo":["-p","yarugc_winit","--locked","--lib"],"runs":[{"name":"lifecycle","mode":"ignored","filter":"test(~native_window_lifecycle_and_gpu_recovery)","launcher":["xvfb-run","-a"],"test-threads":1}]},
+          {"name":"profiler-device","profile":"ci","cargo":["-p","yarugc-profiler","--locked","--lib"],"runs":[{"name":"profiler","mode":"ignored","filter":"test(~failed_profiler_device_rejects_visible_and_trace_only_frames)","launcher":["xvfb-run","-a"],"test-threads":1}]},
+          {"name":"engine-gpu","profile":"ci","cargo":["-p","yarugc-engine-tools","--locked","--lib"],"runs":[{"name":"engine","mode":"ignored","filter":"all()","test-threads":1}]}
         ]
       command: bash .github/native-ci.sh
       failure-artifact-path: '**/screenshots/*.png'
-      failure-artifact-name: yarugc_widgets-snapshot-tests-ubuntu-24.04
+      failure-artifact-name: yarugc_widgets-snapshot-tests-ubuntu-26.04
 
   wasm:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    if: github.event_name != 'schedule'
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ubuntu-26.04
       rustflags: ""
@@ -47,12 +54,13 @@ jobs:
       sccache-cache-scope: yarugc-wasm-ci
       strict-suites: |
         [
-          {"name":"wasm","cargo":["--locked","--workspace","--all-targets","--all-features","--target","wasm32-unknown-unknown","--exclude","yarugc_ui_testing","--exclude","yarugc_widgets","--exclude","yarugc_winit","--exclude","yarugc_app","--exclude","yarugc_views","--exclude","demo_support","--exclude","renderer-comparisons","--exclude","yarugc-engine-tools","--exclude","yarugc-profiler","--exclude","yarugc-native-input"],"allow-test-panics":true,"dependency-quality":false}
+          {"name":"wasm","cargo":["--locked","--workspace","--all-targets","--all-features","--target","wasm32-unknown-unknown","--exclude","yarugc_ui_testing","--exclude","yarugc_widgets","--exclude","yarugc_winit","--exclude","yarugc_app","--exclude","yarugc_views","--exclude","demo_support","--exclude","renderer-comparisons","--exclude","yarugc-engine-tools","--exclude","yarugc-profiler","--exclude","yarugc-native-input"],"allow-test-panics":true,"dependency-quality":false,"profile":"ci"}
         ]
       command: bash .github/wasm-ci.sh
 
   source-quality:
-    uses: codeandsolder/ci-workflows/.github/workflows/source-quality.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    if: github.event_name != 'schedule'
+    uses: codeandsolder/ci-workflows/.github/workflows/source-quality.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       clone-regression: true
       toml-format: true
@@ -63,8 +71,8 @@ jobs:
         bash .github/debug_assertions.sh true
 
   android:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/tags/') }}
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ubuntu-26.04
       validation-tier: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'routine' }}
@@ -74,8 +82,5 @@ jobs:
       runtime-packages: false
       affected-package: yarugc_app
       ci-tools: cargo-apk
-      command: >-
-        cargo apk check --features async,svg -p yarugc_app
-        --example mason_android --example calc_android --example stopwatch_android
-        --example variable_clock_android --example http_cats_android
-        --example to_do_mvc_android --example emoji_picker_android --example widgets_android
+      sccache-cache-scope: yarugc-android-ci
+      command: bash .github/android-ci.sh

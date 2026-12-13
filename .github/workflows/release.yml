@@ -25,7 +25,7 @@ jobs:
             target: ""
           - runner: ubuntu-26.04
             target: wasm32-unknown-unknown
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ${{ matrix.runner }}
       validation-tier: release
@@ -50,7 +50,7 @@ jobs:
             target: ""
           - runner: ubuntu-26.04
             target: wasm32-unknown-unknown
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ${{ matrix.runner }}
       validation-tier: release
@@ -66,7 +66,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [windows-latest, macos-latest]
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ${{ matrix.runner }}
       rustflags: ""
@@ -76,7 +76,7 @@ jobs:
       failure-artifact-name: yarugc_widgets-snapshot-tests-${{ matrix.runner }}
 
   miri:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ubuntu-26.04
       rustflags: ""
@@ -84,7 +84,7 @@ jobs:
       command: cargo miri test -p tree_arena --locked --no-default-features --no-fail-fast
 
   doc:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
     with:
       runner: ubuntu-26.04
       rustflags: ""

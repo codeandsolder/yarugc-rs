@@ -101,8 +101,8 @@ doc-scrape-examples = false
 name = "http_cats"
 required-features = ["async"]
 
-# Also add to the Android command in .github/workflows/ci.yml if adding a new Android example
-# and update the list in yarugc_app/examples/android/README.md.
+# Android CI discovers cdylib examples from Cargo target metadata.
+# Update the list in yarugc_app/examples/android/README.md for new examples.
 # A custom example target which uses the same `mason.rs` file but for android
 [[example]]
 name = "mason_android"
