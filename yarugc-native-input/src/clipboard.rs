@@ -18,7 +18,7 @@ use winit::event_loop::OwnedDisplayHandle;
 ))]
 use copypasta::{ClipboardContext, ClipboardProvider};
 
-pub(super) enum NativeClipboard {
+enum Backend {
     #[cfg(any(
         target_os = "linux",
         target_os = "freebsd",
@@ -40,8 +40,8 @@ pub(super) enum NativeClipboard {
     Unavailable(String),
 }
 
-impl NativeClipboard {
-    pub(super) fn new(display: &OwnedDisplayHandle) -> Self {
+impl Backend {
+    fn new(display: &OwnedDisplayHandle) -> Self {
         #[cfg(any(
             target_os = "linux",
             target_os = "freebsd",
@@ -88,7 +88,7 @@ impl NativeClipboard {
         Self::Unavailable(reason)
     }
 
-    pub(super) fn get_contents(&mut self) -> io::Result<String> {
+    fn get_contents(&mut self) -> io::Result<String> {
         match self {
             #[cfg(any(
                 target_os = "linux",
@@ -112,7 +112,7 @@ impl NativeClipboard {
         }
     }
 
-    pub(super) fn set_contents(&mut self, text: String) -> io::Result<()> {
+    fn set_contents(&mut self, text: String) -> io::Result<()> {
         match self {
             #[cfg(any(
                 target_os = "linux",
@@ -140,13 +140,77 @@ impl NativeClipboard {
     }
 }
 
+/// Native clipboard attached to the event loop's selected display.
+pub struct NativeClipboard(Backend);
+
+impl std::fmt::Debug for NativeClipboard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NativeClipboard")
+            .finish_non_exhaustive()
+    }
+}
+
+impl NativeClipboard {
+    /// Connect to the clipboard of the actual native display.
+    #[must_use = "Retain the clipboard for native text input."]
+    pub fn new(display: &OwnedDisplayHandle) -> Self {
+        Self(Backend::new(display))
+    }
+
+    /// Read the current clipboard text.
+    ///
+    /// # Errors
+    /// The selected display's clipboard is unavailable or rejects the read.
+    pub fn get_contents(&mut self) -> io::Result<String> {
+        self.0.get_contents()
+    }
+
+    /// Store text in the display's clipboard.
+    ///
+    /// # Errors
+    /// The selected display's clipboard is unavailable or rejects the write.
+    pub fn set_contents(&mut self, text: String) -> io::Result<()> {
+        self.0.set_contents(text)
+    }
+
+    /// Convert a logical keyboard event to retained text input, resolving
+    /// the platform paste shortcut only when the host routes it to an editor.
+    ///
+    /// # Errors
+    /// Clipboard access failed for a paste request.
+    pub fn keyboard(
+        &mut self,
+        event: yarugc_ui_core::core::keyboard::KeyboardEvent,
+    ) -> io::Result<yarugc_ui_core::core::TextEvent> {
+        use yarugc_ui_core::core::{
+            TextEvent,
+            keyboard::{Key, KeyState},
+        };
+        let action_mod = if cfg!(target_os = "macos") {
+            event.modifiers.meta()
+        } else {
+            event.modifiers.ctrl()
+        };
+        if let Key::Character(c) = &event.key
+            && c.as_str().eq_ignore_ascii_case("v")
+            && action_mod
+            && event.state == KeyState::Down
+            && !event.is_composing
+        {
+            return self.get_contents().map(TextEvent::ClipboardPaste);
+        }
+        Ok(TextEvent::Keyboard(event))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn unavailable_clipboard_reports_both_operations() {
-        let mut clipboard = NativeClipboard::Unavailable("display unavailable".into());
+        let mut clipboard = NativeClipboard(Backend::Unavailable("display unavailable".into()));
         assert_eq!(
             clipboard.get_contents().unwrap_err().to_string(),
             "display unavailable"

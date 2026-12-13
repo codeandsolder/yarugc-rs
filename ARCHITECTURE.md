@@ -162,6 +162,14 @@ held interaction immediately; rejected uploads and visual-only selection
 updates preserve it. Managed host callbacks report programmatic drag
 retirement outside the mutable state borrow.
 
+NativeInput in yarugc-native-input extends the common Winit reducer with
+retained focus and IME events and filters synthetic keyboard edges once.
+Winit's widget host and the profiler consume the same translation while
+retaining their own shortcut and committed-text routing policies.
+The same native text service maps editor paste shortcuts and root IME/
+clipboard commands to the actual selected display. It is independent of
+GPU resource ownership.
+
 ## Retained animation timing
 
 RenderRoot owns the monotonic animation clock. Winit and composited UI roots

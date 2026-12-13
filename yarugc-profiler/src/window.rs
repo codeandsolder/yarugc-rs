@@ -8,17 +8,18 @@ use std::{
 
 use anyhow::{Context, Result};
 use peniko::FontData;
-use ui_events_winit::{WindowEventReducer, WindowEventTranslation};
 use winit::{
-    event::{Ime, WindowEvent},
+    event::WindowEvent,
     window::{Window, WindowId},
 };
 use yarugc::imaging::texture_render::Renderer;
+use yarugc::ui::core::{Ime, TextEvent};
 use yarugc::upload::{
     device_health::DeviceHealth,
     swapchain::{Acquisition, Swapchain},
 };
 use yarugc_engine::{gpu_work::GpuContext, trace::TraceCapture, trace_scope_guard};
+use yarugc_native_input::{NativeEvent, NativeInput};
 
 use crate::{OverlayMode, PanelOptions, ProfilerPanel};
 
@@ -125,7 +126,7 @@ pub struct ProfilerWindow {
     health: DeviceHealth,
     queue: wgpu::Queue,
     panel: ProfilerPanel,
-    input: WindowEventReducer,
+    input: NativeInput,
     occluded: bool,
     cadence: FrameCadence,
     displayed: Option<(u64, bool)>,
@@ -171,7 +172,7 @@ impl ProfilerWindow {
             health: health.clone(),
             queue: gpu.queue.clone(),
             panel,
-            input: WindowEventReducer::default(),
+            input: NativeInput::default(),
             occluded: false,
             cadence,
             displayed: None,
@@ -282,26 +283,18 @@ impl ProfilerWindow {
                 self.resize(size.width, size.height);
             }
             WindowEvent::Occluded(value) => self.occluded = *value,
-            WindowEvent::Focused(false) => {
-                let _ = self.input.reduce(self.window.scale_factor(), event);
-                self.panel.cancel_pointer();
-            }
-            WindowEvent::Ime(Ime::Commit(text)) => self.panel.text_input(text),
-            WindowEvent::KeyboardInput {
-                is_synthetic: true, ..
-            } => return Ok(WindowAction::Continue),
             _ => match self.input.reduce(self.window.scale_factor(), event) {
-                Some(WindowEventTranslation::Pointer(pointer)) => {
-                    self.panel.pointer_event(&pointer);
+                Some(NativeEvent::Pointer(pointer)) => self.panel.pointer_event(&pointer),
+                Some(NativeEvent::Keyboard { event, committed }) => {
+                    self.panel.keyboard_event(&event, committed)?;
                 }
-                Some(WindowEventTranslation::Keyboard(key)) => {
-                    let text = match event {
-                        WindowEvent::KeyboardInput { event, .. } => event.text.as_deref(),
-                        _ => None,
-                    };
-                    self.panel.keyboard_event(&key, text)?;
+                Some(NativeEvent::Text(TextEvent::WindowFocusChange(false))) => {
+                    self.panel.cancel_pointer();
                 }
-                None => return Ok(WindowAction::Continue),
+                Some(NativeEvent::Text(TextEvent::Ime(Ime::Commit(text)))) => {
+                    self.panel.text_input(&text);
+                }
+                Some(NativeEvent::Text(_)) | None => return Ok(WindowAction::Continue),
             },
         }
         self.request_redraw();
