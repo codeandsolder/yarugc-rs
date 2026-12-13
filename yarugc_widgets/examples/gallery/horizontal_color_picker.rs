@@ -79,7 +79,7 @@ impl HorizontalColorPicker {
             let id = widget.id();
             body = std::mem::replace(&mut body, Flex::row())
                 .with(widget, 1.)
-                .with_fixed_spacer((CONTENT_GAP.get() / 2.0).px());
+                .with_spacer((CONTENT_GAP.get() / 2.0).px());
             (component, id)
         });
 

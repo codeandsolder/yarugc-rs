@@ -162,6 +162,21 @@ impl<V> NamedModifierState<V> {
         result
     }
 
+    fn update(
+        &mut self,
+        flags: &mut PodFlags,
+        changed: impl FnOnce() -> bool,
+        next: impl FnOnce() -> NamedModifier<V>,
+    ) {
+        if flags.was_created() {
+            self.push(flags, next());
+        } else if changed() {
+            self.mutate(flags, |modifier| *modifier = next());
+        } else {
+            self.skip(flags, 1);
+        }
+    }
+
     fn skip(&mut self, flags: &PodFlags, count: usize) {
         debug_assert!(!flags.was_created(), "skip requires an existing element");
         self.idx += count;
@@ -219,6 +234,29 @@ pub type Children = Vec<AnyPod>;
 #[cfg(test)]
 mod named_modifier_tests {
     use super::{NamedModifier, NamedModifierState, PodFlags};
+
+    #[test]
+    fn unchanged_property_does_not_convert_or_dirty_its_value() {
+        let mut state = NamedModifierState::default();
+        let mut flags = PodFlags::new(false);
+        state.update(&mut flags, || false, || NamedModifier::Set("a".into(), 1));
+        assert_eq!(state.modifiers, [NamedModifier::Set("a".into(), 1)]);
+        flags.clear();
+        state.idx = 0;
+        state.update(
+            &mut flags,
+            || false,
+            || panic!("unchanged property was converted"),
+        );
+        assert!(!flags.needs_update());
+        assert!(state.updated.is_empty());
+        assert_eq!(state.idx, 1);
+        state.idx = 0;
+        state.update(&mut flags, || true, || NamedModifier::Remove("a".into()));
+        assert!(flags.needs_update());
+        assert_eq!(state.modifiers, [NamedModifier::Remove("a".into())]);
+        assert!(state.updated.contains_key("a"));
+    }
 
     #[test]
     fn edits_track_both_renamed_and_deleted_properties() {

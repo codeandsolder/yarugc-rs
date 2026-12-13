@@ -11,6 +11,7 @@ mod map_state;
 mod memoize;
 mod orphan;
 mod run_once;
+mod task;
 
 pub use self::any_view::*;
 pub use self::fork::*;
@@ -21,5 +22,6 @@ pub use self::map_state::*;
 pub use self::memoize::*;
 pub use self::orphan::*;
 pub use self::run_once::*;
+pub use self::task::*;
 
 pub mod one_of;

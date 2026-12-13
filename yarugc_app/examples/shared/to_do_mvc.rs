@@ -93,7 +93,7 @@ fn app_logic(task_list: &mut TaskList) -> impl WidgetView<TaskList> + use<> {
                 })
                 .padding(5.px());
                 Some(
-                    flex_row((checkbox, FlexSpacer::Flex(1.), delete_button))
+                    flex_row((checkbox, FlexSpacer::new(1.), delete_button))
                         .padding(DEFAULT_GAP)
                         .border(ZYNC_800, 1.px()),
                 )
@@ -121,16 +121,16 @@ fn app_logic(task_list: &mut TaskList) -> impl WidgetView<TaskList> + use<> {
 
     flex_col((
         header_text,
-        FlexSpacer::Fixed(DEFAULT_GAP),
+        FlexSpacer::new(DEFAULT_GAP),
         input_line,
         divider(Axis::Horizontal, label("Tasks")),
         tasks,
-        FlexSpacer::Fixed(3.px()),
+        FlexSpacer::new(3.px()),
         divider_h()
             .thickness(2.px())
             .dash_fit(DashFit::Stretch)
             .dash_pattern(&[5.px(), 5.px()]),
-        FlexSpacer::Fixed(3.px()),
+        FlexSpacer::new(3.px()),
         footer,
     ))
     .gap(Length::px(4.))

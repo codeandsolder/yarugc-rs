@@ -33,19 +33,69 @@ use crate::widgets::numeric_grid::{
 /// but a larger value should be used for touch.
 const SLIDE_INACTIVE_LENGTH: Length = crate::layout::length!(3.);
 
-// We have three gears with increasing ratios.
-const GEAR_1_RATIO: f64 = 1.;
-const GEAR_2_RATIO: f64 = 10.;
-const GEAR_3_RATIO: f64 = 100.;
+// One continuous piecewise-linear map for both directions of drag gearing.
+#[derive(Clone, Copy)]
+struct DragGear {
+    start_distance: f64,
+    start_steps: f64,
+    ratio: f64,
+}
 
-// The active gear is chosen based on the distance traveled
-const GEAR_1_END: f64 = 100.; // 0 .. 100px
-const GEAR_2_END: f64 = 200.; // 100px .. 200px
-// Gear 3 is 200px .. infinity
+impl DragGear {
+    const fn next(self, start_distance: f64, ratio: f64) -> Self {
+        Self {
+            start_distance,
+            start_steps: (start_distance - self.start_distance)
+                .mul_add(self.ratio, self.start_steps),
+            ratio,
+        }
+    }
 
-// Calculate total steps at the end of the lower gears
-const GEAR_1_END_STEPS: f64 = GEAR_1_RATIO * GEAR_1_END;
-const GEAR_2_END_STEPS: f64 = GEAR_2_RATIO.mul_add(GEAR_2_END - GEAR_1_END, GEAR_1_END_STEPS);
+    fn select(value: f64, start: impl Fn(Self) -> f64) -> Self {
+        DRAG_GEARS
+            .into_iter()
+            .rev()
+            .find(|gear| value > start(*gear))
+            .unwrap_or(DRAG_GEARS[0])
+    }
+}
+
+const DRAG_GEARS: [DragGear; 3] = {
+    let first = DragGear {
+        start_distance: 0.,
+        start_steps: 0.,
+        ratio: 1.,
+    };
+    let second = first.next(100., 10.);
+    [first, second, second.next(200., 100.)]
+};
+
+/// Map signed drag distance to a rounded step count and the unused distance.
+fn drag_steps(distance: f64) -> Option<(i64, f64)> {
+    if !distance.is_finite() {
+        return None;
+    }
+    let direction = distance.signum();
+    let distance = distance.abs();
+    let gear = DragGear::select(distance, |gear| gear.start_distance);
+    let steps_raw = (distance - gear.start_distance).mul_add(gear.ratio, gear.start_steps);
+    let steps = steps_raw.round();
+    let drift = (steps_raw - steps) * gear.ratio.recip();
+
+    // A saturated count would no longer describe the measured drift.
+    if !drift.is_finite() {
+        return None;
+    }
+    Some(((steps * direction).to_i64()?, drift * direction))
+}
+
+/// Invert the same gearing map without subtracting multiple large contributions.
+fn drag_distance(steps: f64) -> f64 {
+    let direction = steps.signum();
+    let steps = steps.abs();
+    let gear = DragGear::select(steps, |gear| gear.start_steps);
+    (steps - gear.start_steps).mul_add(gear.ratio.recip(), gear.start_distance) * direction
+}
 
 /// Defines how many ticks there are per a single step.
 ///
@@ -889,7 +939,7 @@ impl<T: Steppable> StepInput<T> {
 
         // Calculate the steps delta that this latest movement results in.
         let (Some((steps, drift)), Some((steps_last, _))) =
-            (Self::steps(distance), Self::steps(distance_last))
+            (drag_steps(distance), drag_steps(distance_last))
         else {
             // Invalid or unrepresentable movement must not poison the drag origin.
             return;
@@ -929,7 +979,7 @@ impl<T: Steppable> StepInput<T> {
         // We calculate unused steps with f64 because unused ticks may not divide nicely.
         let steps_unused = ticks_as_float(ticks_unused) / ticks_as_float(ticks_per_step);
         // Used distance here means accounted for, i.e. split between steps and drift.
-        let distance_used = Self::distance(ticks_as_float(steps) - steps_unused) + drift;
+        let distance_used = drag_distance(ticks_as_float(steps) - steps_unused) + drift;
         let distance_unused = distance - distance_used;
 
         if hit_bounds && !self.wrap {
@@ -1254,7 +1304,7 @@ impl<T: Steppable> StepInput<T> {
             return (0., false, false);
         }
 
-        let mut speed = (distance / GEAR_2_END).clamp(0., 1.) * 0.8;
+        let mut speed = (distance / DRAG_GEARS[2].start_distance).clamp(0., 1.) * 0.8;
         if !self.gearing.slower {
             speed += 0.1;
         }
@@ -1262,68 +1312,6 @@ impl<T: Steppable> StepInput<T> {
             speed += 0.1;
         }
         (speed, direction > 0., direction < 0.)
-    }
-
-    /// Returns the number of steps needed to cover the given `distance`.
-    ///
-    /// The given `distance` must be from the drag start position.
-    ///
-    /// This function will also return the drift from the given `distance`,
-    /// in case the `distance` does not precisely convert into integer steps.
-    /// Positive drift means that not all the `distance` was used,
-    /// negative drift means that more than `distance` was used.
-    ///
-    /// We use distance based gearing. The bigger the distance, the faster the steps will grow.
-    fn steps(distance: f64) -> Option<(i64, f64)> {
-        if !distance.is_finite() {
-            return None;
-        }
-        let direction = distance.signum();
-        let distance = distance.abs();
-
-        // Calculate the number of steps that the given distance converts to.
-        // We do this with a progressive system, to ensure the earlier distance
-        // is always covered using the lower gears. Not doing this would introduce pointer
-        // movement speed into the formula, as jumps in distance would only use the high gear.
-        let (start_distance, base_steps, ratio) = if distance <= GEAR_1_END {
-            (0., 0., GEAR_1_RATIO)
-        } else if distance <= GEAR_2_END {
-            (GEAR_1_END, GEAR_1_END_STEPS, GEAR_2_RATIO)
-        } else {
-            (GEAR_2_END, GEAR_2_END_STEPS, GEAR_3_RATIO)
-        };
-
-        let steps_raw = (distance - start_distance).mul_add(ratio, base_steps);
-        let steps = steps_raw.round();
-        let drift = (steps_raw - steps) * ratio.recip();
-
-        // A saturated count would no longer describe the measured drift.
-        if !drift.is_finite() {
-            return None;
-        }
-        Some(((steps * direction).to_i64()?, drift * direction))
-    }
-
-    /// Returns the distance covered by the given `steps`.
-    ///
-    /// The returned distance is from the drag start position,
-    /// so the provided `steps` need to be the total steps from that point.
-    ///
-    /// This function accounts for distance based gearing.
-    /// The bigger the distance, the more steps will be used.
-    fn distance(steps: f64) -> f64 {
-        let direction = steps.signum();
-        let steps = steps.abs();
-
-        let gear_3_steps = (steps - GEAR_2_END_STEPS).max(0.);
-        let gear_2_steps = (steps - GEAR_1_END_STEPS - gear_3_steps).max(0.);
-        let gear_1_steps = steps - gear_2_steps - gear_3_steps;
-
-        let gear_1_distance = gear_1_steps * GEAR_1_RATIO.recip();
-        let gear_2_distance = gear_2_steps * GEAR_2_RATIO.recip();
-        let gear_3_distance = gear_3_steps * GEAR_3_RATIO.recip();
-
-        (gear_1_distance + gear_2_distance + gear_3_distance) * direction
     }
 }
 
@@ -1512,7 +1500,7 @@ impl<T: Steppable> Widget for StepInput<T> {
                 if pbe.state.time < self.slide_time
                     || !pbe.state.logical_point().is_finite()
                     || self.drag_start.is_some_and(|start| {
-                        Self::steps(pbe.state.logical_point().x - start.x).is_none()
+                        drag_steps(pbe.state.logical_point().x - start.x).is_none()
                     })
                 {
                     self.finish_slide();
@@ -2199,6 +2187,14 @@ mod tests {
     use crate::theme::test_property_set;
     use crate::widgets::Flex;
 
+    const GEAR_1_RATIO: f64 = 1.;
+    const GEAR_2_RATIO: f64 = 10.;
+    const GEAR_3_RATIO: f64 = 100.;
+    const GEAR_1_END: f64 = 100.;
+    const GEAR_2_END: f64 = 200.;
+    const GEAR_1_END_STEPS: f64 = 100.;
+    const GEAR_2_END_STEPS: f64 = 1100.;
+
     #[test]
     fn model_updates_preserve_selection_and_refresh_display() {
         let widget = StepInput::new(0, 2, 0, 10)
@@ -2298,11 +2294,11 @@ mod tests {
         // These constants must match watch the function returns
         assert_eq!(
             GEAR_1_END_STEPS,
-            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_1_END).unwrap().0).unwrap())
+            f64::from(i32::try_from(drag_steps(GEAR_1_END).unwrap().0).unwrap())
         );
         assert_eq!(
             GEAR_2_END_STEPS,
-            f64::from(i32::try_from(StepInput::<u64>::steps(GEAR_2_END).unwrap().0).unwrap())
+            f64::from(i32::try_from(drag_steps(GEAR_2_END).unwrap().0).unwrap())
         );
     }
 
@@ -2861,10 +2857,28 @@ mod tests {
     }
 
     #[test]
+    fn drag_gears_have_documented_physical_slopes() {
+        for (distance, expected) in [
+            (0., 0),
+            (50., 50),
+            (100., 100),
+            (150., 600),
+            (200., 1100),
+            (201., 1200),
+            (1000., 81100),
+        ] {
+            assert_eq!(drag_steps(distance), Some((expected, 0.)));
+            assert_eq!(drag_steps(-distance), Some((-expected, 0.)));
+            assert_eq!(drag_distance(ticks_as_float(expected)), distance);
+            assert_eq!(drag_distance(ticks_as_float(-expected)), -distance);
+        }
+    }
+
+    #[test]
     fn steps_and_distance() {
         fn assert_sync(steps: f64) {
             // Calculate the distance covered by these steps
-            let distance = StepInput::<u64>::distance(steps);
+            let distance = drag_distance(steps);
 
             // Calculate expected steps and drift from the input steps
             let direction = steps.signum();
@@ -2880,7 +2894,7 @@ mod tests {
             } * direction;
 
             // Make sure the steps function meets expectations
-            let result = StepInput::<u64>::steps(distance).unwrap();
+            let result = drag_steps(distance).unwrap();
 
             assert!(
                 (ticks_as_float(result.0) - expected_steps).abs() < 0.5
@@ -2943,12 +2957,12 @@ mod tests {
             -1e20,
         ] {
             assert!(
-                StepInput::<u64>::steps(distance).is_none(),
+                drag_steps(distance).is_none(),
                 "invalid or unrepresentable movement: {distance}"
             );
         }
         for distance in [0.0, -1.0, GEAR_1_END, -GEAR_2_END] {
-            let (_, drift) = StepInput::<u64>::steps(distance).unwrap();
+            let (_, drift) = drag_steps(distance).unwrap();
             assert!(drift.is_finite(), "valid movement retains finite drift");
         }
     }

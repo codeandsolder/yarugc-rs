@@ -27,7 +27,7 @@ fn app_logic(state: &mut AppState) -> impl Iterator<Item = WindowView<AppState>>
     let base_color = Color::new([0., 0., 0., state.alpha]);
 
     let root_view = flex_col((
-        FlexSpacer::Flex(1.),
+        FlexSpacer::new(1.),
         flex_row((
             text_button("-", |state: &mut AppState| {
                 state.alpha = (state.alpha - 0.25).max(0.);
@@ -38,7 +38,7 @@ fn app_logic(state: &mut AppState) -> impl Iterator<Item = WindowView<AppState>>
         ))
         .main_axis_alignment(MainAxisAlignment::Center)
         .gap(10.px()),
-        FlexSpacer::Flex(1.),
+        FlexSpacer::new(1.),
     ))
     .padding(20.px());
 

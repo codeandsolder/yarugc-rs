@@ -35,7 +35,7 @@ pub struct Grid {
 }
 
 #[derive(Debug)]
-struct Child {
+pub(super) struct Child {
     widget: WidgetPod<dyn Widget>,
     params: GridParams,
 
@@ -747,65 +747,45 @@ impl Grid {
     }
 }
 
+impl super::collection::ChildSlot for Child {
+    fn widget(&self) -> Option<&WidgetPod<dyn Widget>> {
+        Some(&self.widget)
+    }
+
+    fn widget_mut(&mut self) -> Option<&mut WidgetPod<dyn Widget>> {
+        Some(&mut self.widget)
+    }
+
+    fn into_widget(self) -> Option<WidgetPod<dyn Widget>> {
+        Some(self.widget)
+    }
+}
+
 // --- MARK: COLLECTIONWIDGET
+impl super::collection::SlotCollection for Grid {
+    type Slot = Child;
+    type Params = GridParams;
+
+    fn slots(&self) -> &[Self::Slot] {
+        &self.children
+    }
+
+    fn slots_mut(&mut self) -> &mut Vec<Self::Slot> {
+        &mut self.children
+    }
+
+    fn make_slot(child: NewWidget<impl Widget + ?Sized>, params: Self::Params) -> Self::Slot {
+        Child::new(child, params)
+    }
+
+    fn edited(&mut self, _edit: super::collection::Edit) {
+        self.needs_placing = true;
+    }
+}
+
 impl CollectionWidget<GridParams> for Grid {
-    collection_accessors!(child => child.widget.id());
+    collection_methods!(GridParams);
 
-    /// Appends a child widget to the collection.
-    fn add(
-        this: &mut WidgetMut<'_, Self>,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<GridParams>,
-    ) {
-        let child = Child::new(child, params.into());
-        this.widget.children.push(child);
-        this.widget.needs_placing = true;
-        this.ctx.children_changed();
-    }
-
-    /// Inserts a child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
-    fn insert(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<GridParams>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let child = Child::new(child, params.into());
-        this.widget.children.insert(idx, child);
-        this.widget.needs_placing = true;
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Replaces the child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn set(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<GridParams>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = Child::new(child, params.into());
-        let old_child = mem::replace(&mut this.widget.children[idx], child);
-        this.widget.needs_placing = true;
-        this.ctx.remove_child(old_child.widget);
-        Ok(())
-    }
-
-    /// Sets the child params at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
     fn set_params(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
@@ -818,50 +798,6 @@ impl CollectionWidget<GridParams> for Grid {
         this.ctx.request_layout();
         Ok(())
     }
-
-    /// Swaps the index of two children.
-    ///
-    /// Explicit positions follow their children; automatic positions are recomputed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `a` or `b` are out of bounds.
-    fn swap(
-        this: &mut WidgetMut<'_, Self>,
-        a: usize,
-        b: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(a, this.widget.children.len())?;
-        crate::check_slot(b, this.widget.children.len())?;
-        this.widget.children.swap(a, b);
-        this.widget.needs_placing = true;
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Removes the child at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn remove(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = this.widget.children.remove(idx);
-        this.ctx.remove_child(child.widget);
-        this.widget.needs_placing = true;
-        Ok(())
-    }
-
-    /// Removes all children.
-    fn clear(this: &mut WidgetMut<'_, Self>) {
-        for child in this.widget.children.drain(..) {
-            this.ctx.remove_child(child.widget);
-        }
-        this.widget.needs_placing = true;
-    }
 }
 
 impl UsesProperty<Gap> for Grid {}
@@ -871,9 +807,7 @@ impl Widget for Grid {
     type Action = NoAction;
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
-        for child in &mut self.children {
-            ctx.register_child(&mut child.widget);
-        }
+        super::collection::register(self, ctx);
     }
 
     fn property_changed(&mut self, ctx: &mut UpdateCtx<'_>, property_type: TypeId) {
@@ -1019,10 +953,7 @@ impl Widget for Grid {
     }
 
     fn children_ids(&self) -> ChildrenIds {
-        self.children
-            .iter()
-            .map(|child| child.widget.id())
-            .collect()
+        super::collection::children_ids(self)
     }
 
     fn make_trace_span(&self, id: WidgetId) -> Span {

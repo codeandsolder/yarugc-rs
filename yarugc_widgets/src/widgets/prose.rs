@@ -135,13 +135,7 @@ impl Widget for Prose {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        if let TextEvent::WindowFocusChange(focused) = event {
-            if *focused {
-                ctx.remove_class("#unfocused");
-            } else {
-                ctx.add_class("#unfocused");
-            }
-        }
+        super::text_area::update_window_focus_class(ctx, event);
     }
 
     fn on_access_event(
@@ -157,20 +151,9 @@ impl Widget for Prose {
     }
 
     fn property_changed(&mut self, ctx: &mut UpdateCtx<'_>, property_type: TypeId) {
-        if property_type == TypeId::of::<CaretColor>() {
-            super::text_area::inherit_property::<CaretColor, CaretColor, TextArea<false>>(
-                ctx,
-                self.text.id(),
-                std::convert::identity,
-            );
-        } else if property_type == TypeId::of::<ContentColor>() {
+        super::text_area::inherit_selection_colors::<false>(ctx, self.text.id(), property_type);
+        if property_type == TypeId::of::<ContentColor>() {
             super::text_area::inherit_property::<ContentColor, ContentColor, TextArea<false>>(
-                ctx,
-                self.text.id(),
-                std::convert::identity,
-            );
-        } else if property_type == TypeId::of::<SelectionColor>() {
-            super::text_area::inherit_property::<SelectionColor, SelectionColor, TextArea<false>>(
                 ctx,
                 self.text.id(),
                 std::convert::identity,

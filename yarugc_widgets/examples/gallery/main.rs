@@ -226,7 +226,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut column = Flex::column().cross_axis_alignment(CrossAxisAlignment::Stretch);
         for (idx, demo) in demos.iter().enumerate() {
             if idx != 0 {
-                column = column.with_fixed_spacer(demo::SIDEBAR_GAP);
+                column = column.with_spacer(demo::SIDEBAR_GAP);
             }
             column = column.with_fixed(demo::build_sidebar_button(
                 sidebar_buttons[idx],

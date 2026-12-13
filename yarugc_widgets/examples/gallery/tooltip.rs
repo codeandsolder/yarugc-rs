@@ -45,7 +45,7 @@ impl DemoPage for TooltipDemo {
                     .with_style(StyleProperty::FontSize(14.0))
                     .prepare(),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(show);
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

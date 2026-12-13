@@ -3,23 +3,15 @@
 
 //! Independent f64 closest-distance check against the actual generated mesh.
 use std::io;
+use yarugc_engine::geometry::vector::{cross, sub};
 use yarugc_engine::i_love_proland::terrain::RegionChart;
 use yarugc_engine::terrain::CollisionGrid;
 
 type V = [f64; 3];
 
-fn sub(a: V, b: V) -> V {
-    std::array::from_fn(|i| a[i] - b[i])
-}
+// Keep the unfused reference reduction independent of the engine’s dot product.
 fn dot(a: V, b: V) -> f64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
-}
-fn cross(a: V, b: V) -> V {
-    [
-        a[1].mul_add(b[2], -a[2] * b[1]),
-        a[2].mul_add(b[0], -a[0] * b[2]),
-        a[0].mul_add(b[1], -a[1] * b[0]),
-    ]
 }
 fn scale(a: V, factor: f64) -> V {
     a.map(|x| x * factor)

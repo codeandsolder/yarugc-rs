@@ -5,6 +5,7 @@ mod any_view;
 mod arc;
 mod array_sequence;
 mod base_sequence;
+mod memoize;
 mod nested_seq;
 mod one_of;
 mod orphan;

@@ -113,7 +113,7 @@ pub fn settings_view(
                     s.set_page(SettingsPage::KeyBindings);
                 })
                 .disabled(!graphics),
-                FlexSpacer::Flex(1.0),
+                FlexSpacer::new(1.0),
             )),
             portal(
                 flex_col(rows)
@@ -132,7 +132,7 @@ pub fn settings_view(
                 }),
             flex_row((
                 text_button("Restore defaults", SettingsEditor::reset_page),
-                FlexSpacer::Flex(1.0),
+                FlexSpacer::new(1.0),
                 text_button("Revert", SettingsEditor::revert).disabled(!state.dirty()),
                 text_button("Apply", SettingsEditor::request_apply).disabled(!state.can_apply()),
             )),

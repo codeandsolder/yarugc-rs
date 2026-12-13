@@ -4,7 +4,10 @@
 //! GPU-resident rolling history. Only the directory and frame boundaries live
 //! on the CPU; normal rendering never maps or decodes interval records.
 
-use super::{DepthCounts, FrameBoundary, Interval, RecorderConfig, TraceChunk};
+use super::{
+    DepthCounts, FrameBoundary, Interval, RecorderConfig, TraceChunk,
+    frame_directory::FrameDirectory,
+};
 use crate::upload::{LeasePlacement, PublishedLease};
 use anyhow::{Context, Result, ensure};
 use std::{collections::VecDeque, num::NonZeroUsize, ops::Range, time::Duration};
@@ -212,11 +215,10 @@ fn lane_blocks(
 #[derive(Debug)]
 pub struct TraceHistory {
     config: RecorderConfig,
-    retained_frames: NonZeroUsize,
     duration_ns: u64,
     lane_bytes: u64,
     lanes: Vec<Option<LaneHistory>>,
-    frames: VecDeque<FrameBoundary>,
+    frames: FrameDirectory<FrameBoundary>,
     retired: Vec<PublishedLease>,
     bytes: usize,
     expired_records: u64,
@@ -271,11 +273,9 @@ impl TraceHistory {
         let mut lanes = Vec::new();
         lanes.try_reserve_exact(config.max_lanes.get())?;
         lanes.resize_with(config.max_lanes.get(), || None);
-        let mut frames = VecDeque::new();
-        frames.try_reserve_exact(retained_frames.get())?;
+        let frames = FrameDirectory::new(retained_frames)?;
         Ok(Self {
             config,
-            retained_frames,
             duration_ns: u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX),
             lane_bytes,
             lanes,
@@ -312,7 +312,7 @@ impl TraceHistory {
     /// Frame overview metadata, including empty frames.
     #[must_use = "Use retained frame timing metadata"]
     pub const fn frames(&self) -> &VecDeque<FrameBoundary> {
-        &self.frames
+        self.frames.frames()
     }
 
     /// Iterate retained blocks without visiting their individual events.
@@ -336,10 +336,7 @@ impl TraceHistory {
     /// Find a retained CPU frame by epoch without scanning its history.
     #[must_use = "Use the retained frame metadata"]
     pub fn frame(&self, epoch: u64) -> Option<FrameBoundary> {
-        self.frames
-            .binary_search_by_key(&epoch, |frame| frame.epoch)
-            .ok()
-            .map(|index| self.frames[index])
+        self.frames.find(epoch)
     }
 
     /// Maximum retained CPU nesting depth for one lane.
@@ -367,17 +364,14 @@ impl TraceHistory {
     }
 
     fn expire(&mut self, boundary: FrameBoundary) -> u64 {
-        let oldest_epoch = boundary
-            .epoch
-            .saturating_sub(self.retained_frames.get() as u64 - 1);
-        while self.frames.front().is_some_and(|frame| {
-            frame.epoch < oldest_epoch
-                || boundary.cpu[1].saturating_sub(frame.cpu[1]) > self.duration_ns
-        }) {
-            self.frames.pop_front();
-        }
+        let oldest_epoch = self.frames.oldest_for(boundary.epoch);
+        let duration_ns = self.duration_ns;
+        drop(self.frames.expire_before(oldest_epoch, |frame| {
+            boundary.cpu[1].saturating_sub(frame.cpu[1]) > duration_ns
+        }));
         let oldest = self
             .frames
+            .frames()
             .front()
             .map_or(boundary.epoch, |frame| frame.epoch);
         for lane in self.lanes.iter_mut().flatten() {
@@ -416,8 +410,7 @@ impl TraceHistory {
         }
         let first = if self.config.placement == LeasePlacement::Staging {
             u32::try_from(
-                (chunk.epoch % self.retained_frames.get() as u64)
-                    * self.config.records_per_slot.get() as u64,
+                self.frames.slot(chunk.epoch) * self.config.records_per_slot.get() as u64,
             )?
         } else {
             0
@@ -448,7 +441,7 @@ impl TraceHistory {
     ) -> Result<()> {
         ensure!(
             boundary.cpu[0] <= boundary.cpu[1]
-                && self.frames.back().is_none_or(
+                && self.frames.frames().back().is_none_or(
                     |frame| frame.epoch < boundary.epoch && frame.cpu[1] <= boundary.cpu[1]
                 ),
             "nonmonotonic trace frame"
@@ -457,7 +450,7 @@ impl TraceHistory {
             self.validate_chunk(chunk, boundary)?;
         }
         let oldest = self.expire(boundary);
-        self.frames.push_back(boundary);
+        self.frames.push(boundary);
         for chunk in chunks.drain(..) {
             self.store(device, encoder, chunk, oldest)?;
         }
@@ -468,7 +461,7 @@ impl TraceHistory {
     /// All previously encoded users must already have been submitted.
     pub fn set_duration_after_submit(&mut self, duration: Duration) {
         self.duration_ns = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
-        if let Some(boundary) = self.frames.back().copied() {
+        if let Some(boundary) = self.frames.frames().back().copied() {
             let _oldest = self.expire(boundary);
         }
         self.retire_after_submit();

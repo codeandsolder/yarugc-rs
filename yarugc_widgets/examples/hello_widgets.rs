@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange the two widgets vertically, with some padding
     let main_widget = Flex::column()
         .with_fixed(label.prepare())
-        .with_fixed_spacer(VERTICAL_WIDGET_SPACING)
+        .with_spacer(VERTICAL_WIDGET_SPACING)
         .with_fixed(button.prepare());
 
     let window_size = LogicalSize::new(400.0, 400.0);

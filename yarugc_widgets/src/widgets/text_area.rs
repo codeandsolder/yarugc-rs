@@ -45,6 +45,38 @@ pub(super) fn inherit_property<
     });
 }
 
+// Shared wrapper policy for focus-sensitive text styles.
+pub(super) fn update_window_focus_class(ctx: &mut EventCtx<'_>, event: &TextEvent) {
+    if let TextEvent::WindowFocusChange(focused) = event {
+        if *focused {
+            ctx.remove_class("#unfocused");
+        } else {
+            ctx.add_class("#unfocused");
+        }
+    }
+}
+
+// Both text wrappers inherit these selection-related colors.
+pub(super) fn inherit_selection_colors<const EDITABLE: bool>(
+    ctx: &mut UpdateCtx<'_>,
+    child: WidgetId,
+    property_type: TypeId,
+) {
+    if property_type == TypeId::of::<CaretColor>() {
+        inherit_property::<CaretColor, CaretColor, TextArea<EDITABLE>>(
+            ctx,
+            child,
+            std::convert::identity,
+        );
+    } else if property_type == TypeId::of::<SelectionColor>() {
+        inherit_property::<SelectionColor, SelectionColor, TextArea<EDITABLE>>(
+            ctx,
+            child,
+            std::convert::identity,
+        );
+    }
+}
+
 /// `TextArea` implements the core of interactive text.
 ///
 /// It is used to implement [`TextInput`](super::TextInput) and [`Prose`](super::Prose).

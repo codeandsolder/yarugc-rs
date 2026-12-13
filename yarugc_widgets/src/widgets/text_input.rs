@@ -9,9 +9,8 @@ use tracing::{Span, trace_span};
 use crate::TextAlign;
 use crate::core::{
     AccessCtx, ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
-    PointerButton, PointerButtonEvent, PointerEvent, PrePaintProps, PropertiesMut, PropertiesRef,
-    RegisterCtx, TextEvent, Update, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut,
-    WidgetPod, paint_background, paint_border, paint_box_shadow,
+    PointerButton, PointerButtonEvent, PointerEvent, PropertiesMut, PropertiesRef, RegisterCtx,
+    TextEvent, Update, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut, WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Point, Size};
@@ -226,13 +225,7 @@ impl Widget for TextInput {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        if let TextEvent::WindowFocusChange(focused) = event {
-            if *focused {
-                ctx.remove_class("#unfocused");
-            } else {
-                ctx.add_class("#unfocused");
-            }
-        }
+        super::text_area::update_window_focus_class(ctx, event);
     }
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
@@ -241,19 +234,8 @@ impl Widget for TextInput {
     }
 
     fn property_changed(&mut self, ctx: &mut UpdateCtx<'_>, property_type: TypeId) {
-        if property_type == TypeId::of::<CaretColor>() {
-            super::text_area::inherit_property::<CaretColor, CaretColor, TextArea<true>>(
-                ctx,
-                self.text.id(),
-                std::convert::identity,
-            );
-        } else if property_type == TypeId::of::<SelectionColor>() {
-            super::text_area::inherit_property::<SelectionColor, SelectionColor, TextArea<true>>(
-                ctx,
-                self.text.id(),
-                std::convert::identity,
-            );
-        } else if property_type == TypeId::of::<PlaceholderColor>() {
+        super::text_area::inherit_selection_colors::<true>(ctx, self.text.id(), property_type);
+        if property_type == TypeId::of::<PlaceholderColor>() {
             super::text_area::inherit_property::<PlaceholderColor, ContentColor, Label>(
                 ctx,
                 self.placeholder.id(),
@@ -327,27 +309,6 @@ impl Widget for TextInput {
         } else {
             ctx.clear_clip_path();
         }
-    }
-
-    fn pre_paint(
-        &mut self,
-        ctx: &mut PaintCtx<'_>,
-        props: &PropertiesRef<'_>,
-        painter: &mut Painter<'_>,
-    ) {
-        let bbox = ctx.border_box();
-        let cache = ctx.property_cache();
-        let p = PrePaintProps::fetch(props, cache);
-
-        paint_box_shadow(painter, bbox, p.box_shadow, p.corner_radius);
-        paint_background(painter, bbox, p.background, p.border_width, p.corner_radius);
-        paint_border(
-            painter,
-            bbox,
-            p.border_color,
-            p.border_width,
-            p.corner_radius,
-        );
     }
 
     fn paint(
