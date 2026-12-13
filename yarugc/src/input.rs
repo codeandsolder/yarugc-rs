@@ -100,7 +100,9 @@ impl InputRouter {
         self.focused = target.filter(|id| windows.iter().any(|w| w.root.root_id() == *id));
         // Blur old roots before activating the next IME session.
         for window in windows.iter_mut() {
-            if Some(window.root.root_id()) != self.focused && window.root.window_focused() {
+            if Some(window.root.root_id()) != self.focused
+                && (window.root.window_focused() || window.root.pointer_capture_target().is_some())
+            {
                 window
                     .root
                     .handle_text_event(&TextEvent::WindowFocusChange(false));

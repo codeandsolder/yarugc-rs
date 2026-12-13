@@ -300,9 +300,18 @@ fn verify_independent_contacts(
         Some(back_id),
         "focus transfers after captures finish"
     );
+    router.pointer(windows, press(MOUSE, [190.0, 160.0], true));
+    assert!(
+        windows[1].root.captures_pointer(&MOUSE),
+        "unfocused root can hold an independent capture"
+    );
     router.text(windows, &TextEvent::WindowFocusChange(false));
     assert!(
         windows[0].root.pointer_capture_target().is_none(),
         "explicit host blur still cancels capture"
+    );
+    assert!(
+        windows[1].root.pointer_capture_target().is_none(),
+        "host blur cancels independent capture in an unfocused root too"
     );
 }
