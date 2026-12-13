@@ -3,7 +3,7 @@
 set -euo pipefail
 
 nextest=$(bash .ci-workflows/languages/tools/install.sh cargo-nextest "$RUNNER_TEMP/ci-nextest")
-export PATH="$(dirname "$nextest"):$PATH"
+export PATH="${nextest%/*}:$PATH"
 
 # Retain the exact previous feature and test selectors.
 CHECK_DOC_PATHS=true SKIP_RENDER_TESTS="" cargo nextest run --workspace --locked --cargo-profile ci --all-features --no-fail-fast
