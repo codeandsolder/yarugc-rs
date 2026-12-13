@@ -101,21 +101,38 @@ impl Runtime {
         Ok(runtime)
     }
 
+    /// Observe interaction changes from programmatic operations as well as
+    /// DOM input, emitting only after releasing the mutable host state.
+    pub(super) fn mutate_input<T>(&self, action: impl FnOnce(&mut State) -> T) -> T {
+        let (result, dragging) = {
+            let mut state = self.state.borrow_mut();
+            let before = state.controls.dragging();
+            let result = action(&mut state);
+            let after = state.controls.dragging();
+            (result, (before != after).then_some(after))
+        };
+        if let Some(dragging) = dragging {
+            self.emit(CanvasEvent::Dragging(dragging));
+        }
+        result
+    }
+
     pub(super) fn gpu_mut<T>(
         &self,
-        action: impl FnOnce(&mut InspectionViewport) -> Result<T, JsValue>,
+        action: impl FnOnce(&mut InspectionViewport, &mut InspectionControls) -> Result<T, JsValue>,
     ) -> Result<T, JsValue> {
-        let mut state = self.state.borrow_mut();
-        if let Some(viewport) = state.viewport.as_mut() {
-            action(viewport)
-        } else {
-            Err(error(
-                state
-                    .failure
-                    .as_deref()
-                    .unwrap_or("inspection GPU not initialized"),
-            ))
-        }
+        self.mutate_input(|state| {
+            if let Some(viewport) = state.viewport.as_mut() {
+                action(viewport, &mut state.controls)
+            } else {
+                Err(error(
+                    state
+                        .failure
+                        .as_deref()
+                        .unwrap_or("inspection GPU not initialized"),
+                ))
+            }
+        })
     }
 
     fn emit(&self, event: CanvasEvent) {

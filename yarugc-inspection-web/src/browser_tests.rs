@@ -161,7 +161,9 @@ fn same_camera(actual: &[f32], expected: &[f32], message: &str) {
 }
 
 async fn navigation_and_identity(browser: &mut Browser) -> Result<(), JsValue> {
-    browser.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &IDS, 64)?;
     expect_missing(
         browser.viewport.pick(64.0, 153.0)?,
         "unpresented mesh cannot be picked",
@@ -225,7 +227,9 @@ async fn supersession_and_depth(browser: &mut Browser) -> Result<(), JsValue> {
     expect_missing(first, "superseded GPU pick escaped").await?;
     expect_hit(latest, 0, 32, "latest GPU pick lost").await?;
     let pending = browser.viewport.pick(64.0, 153.0)?;
-    browser.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &IDS, 64)?;
     expect_missing(pending, "replaced mesh pick escaped").await?;
     let _ = browser.render(0, &CAMERA)?;
     let pending = browser.viewport.pick(64.0, 153.0)?;
@@ -245,14 +249,14 @@ async fn supersession_and_depth(browser: &mut Browser) -> Result<(), JsValue> {
     }
     browser
         .viewport
-        .set_mesh(0, &layered, &[33, 34, 35, 36], 64)?;
+        .set_mesh(&mut browser.controls, 0, &layered, &[33, 34, 35, 36], 64)?;
     let _ = browser.render(0, &CAMERA)?;
     browser
         .hit(64.0, 153.0, 0, 35, "depth and clip range")
         .await?;
     browser
         .viewport
-        .set_mesh(0, &layered, &[36, 35, 34, 33], 64)?;
+        .set_mesh(&mut browser.controls, 0, &layered, &[36, 35, 34, 33], 64)?;
     let _ = browser.render(0, &CAMERA)?;
     browser
         .hit(
@@ -263,14 +267,18 @@ async fn supersession_and_depth(browser: &mut Browser) -> Result<(), JsValue> {
             "frontmost ID independent of group numbering",
         )
         .await?;
-    browser.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &IDS, 64)?;
     let _ = browser.render(0, &CAMERA)?;
     let _ = browser.point("pointerdown", 64, 153, 0, 1)?;
     assert!(
         browser.controls.dragging(),
         "original mesh did not capture contact"
     );
-    browser.viewport.set_mesh(0, &STREAM, &[32, 31], 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &[32, 31], 64)?;
     let _ = browser.present()?;
     assert!(
         !browser.controls.dragging(),
@@ -312,7 +320,13 @@ async fn zoom_during_mesh_replacement(browser: &mut Browser) -> Result<(), JsVal
     let _ = browser.render(0, &CAMERA)?;
     let pending = browser.viewport.pick(64.0, 153.0)?;
     let _ = browser.point("pointerdown", 64, 153, 0, 1)?;
-    browser.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &IDS, 64)?;
+    assert!(
+        !browser.controls.dragging(),
+        "mesh upload retires capture before another frame or input event"
+    );
     wheel(browser, 64, 153, -120.)?;
     let first = browser.controls.camera_state();
     assert!(
@@ -327,7 +341,9 @@ async fn zoom_during_mesh_replacement(browser: &mut Browser) -> Result<(), JsVal
         "unpresented mesh became pickable",
     )
     .await?;
-    browser.viewport.set_mesh(0, &STREAM, &[32, 31], 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &[32, 31], 64)?;
     wheel(browser, 64, 153, -120.)?;
     let second = browser.controls.camera_state();
     assert!(
@@ -366,8 +382,12 @@ async fn zoom_during_mesh_replacement(browser: &mut Browser) -> Result<(), JsVal
 
 async fn comparison_panels(browser: &mut Browser) -> Result<(), JsValue> {
     browser.canvas.set_width(257);
-    browser.viewport.set_mesh(1, &STREAM, &IDS, 64)?;
-    browser.viewport.set_mesh(2, &STREAM, &[33, 34], 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 1, &STREAM, &IDS, 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 2, &STREAM, &[33, 34], 64)?;
     let _ = browser.render(-1, &CAMERA)?;
     for (x, y, slot, group) in [
         (106.0, 136.0, 1, 31),
@@ -384,7 +404,9 @@ async fn comparison_panels(browser: &mut Browser) -> Result<(), JsValue> {
         "odd-width right edge outside",
     )
     .await?;
-    browser.viewport.set_mesh(1, &[], &[], 0)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 1, &[], &[], 0)?;
     let _ = browser.render(-1, &CAMERA)?;
     let empty = browser.viewport.pick(106.0, 136.0)?;
     let current = browser.viewport.pick(235.0, 136.0)?;
@@ -528,7 +550,9 @@ async fn temporal_picking(browser: &mut Browser) -> Result<(), JsValue> {
         "TemporalAa",
         "temporal mode unavailable on regression adapter"
     );
-    temporal.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    temporal
+        .viewport
+        .set_mesh(&mut temporal.controls, 0, &STREAM, &IDS, 64)?;
     assert!(temporal.present()?, "temporal history did not settle");
     let pending = temporal.viewport.pick(64.0, 153.0)?;
     let _ = temporal.present()?;
@@ -628,7 +652,12 @@ async fn fault_case(loss: bool) -> Result<(), JsValue> {
     );
     reject_gpu(browser.present(), &message);
     reject_gpu(browser.viewport.pick(64.0, 153.0), &message);
-    reject_gpu(browser.viewport.set_mesh(0, &[], &[], 0), &message);
+    reject_gpu(
+        browser
+            .viewport
+            .set_mesh(&mut browser.controls, 0, &[], &[], 0),
+        &message,
+    );
     if !loss {
         destroy_device(&browser).await?;
     }

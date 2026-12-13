@@ -234,7 +234,7 @@ async fn qualify_contact_retirement(fixture: &Fixture) -> Result<(), JsValue> {
     // The preceding modal dismissal invalidates the displayed scene.
     // Let the host publish its next frame before initiating a scene gesture.
     frame().await?;
-    for reason in ["blur", "modal", "resize"] {
+    for reason in ["blur", "modal", "mesh", "camera", "resize"] {
         fixture.events.borrow_mut().clear();
         pointer(canvas, "pointerdown", 64, 153, 1)?;
         until("contact starts a navigation gesture", || {
@@ -249,6 +249,8 @@ async fn qualify_contact_retirement(fixture: &Fixture) -> Result<(), JsValue> {
                 host.set_settings_open(true)?;
                 host.set_settings_open(false)?;
             }
+            "mesh" => host.set_mesh(0, &STREAM, &[31], 64)?,
+            "camera" => host.fit()?,
             _ => {
                 canvas.set_attribute(
                     "style",
@@ -327,7 +329,7 @@ async fn qualify_projection_and_loss(fixture: &Fixture) -> Result<(), JsValue> {
     until("ResizeObserver schedules actual drawable resize", || fixture.has(|event| matches!(event, CanvasEvent::Projection(Some(value)) if (*value-resized).abs()<0.01))).await?;
     fixture.assert_healthy();
     host.set_settings_open(true)?;
-    host.runtime.gpu_mut(|viewport| {
+    host.runtime.gpu_mut(|viewport, _| {
         viewport.destroy_device_for_test();
         Ok(())
     })?;

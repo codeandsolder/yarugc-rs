@@ -550,8 +550,8 @@ mod inspection_session {
             let apply = overlay_position(&mut overlay, "Apply", origin, OUTPUT.scale)?;
             click(overlay.window(), "Revert")?;
             let mut session = InspectionSession::new(scene, overlay)?;
-            session.set_mesh(&device, 0, &TRIANGLE, &[31], 64)?;
             let mut navigation = InspectionNavigation::new(NonZeroU32::MIN);
+            session.set_mesh(&device, &mut navigation, 0, &TRIANGLE, &[31], 64)?;
             navigation.set_camera(Camera {
                 yaw: 0.,
                 pitch: 0.,
@@ -693,12 +693,18 @@ mod inspection_session {
             probe.navigation.dragging(),
             "visible model owns a pressed contact"
         );
+        let revision = probe.navigation.input_revision();
         assert!(
             probe
                 .session
-                .set_mesh(&probe.device, 0, &TRIANGLE, &[], 64)
+                .set_mesh(&probe.device, &mut probe.navigation, 0, &TRIANGLE, &[], 64)
                 .is_err(),
             "invalid replacement is rejected transactionally"
+        );
+        assert_eq!(
+            probe.navigation.input_revision(),
+            revision,
+            "rejected replacement preserves input ownership"
         );
         assert_eq!(
             probe.pointer(PIXEL, false),
@@ -707,9 +713,23 @@ mod inspection_session {
         );
         let _ = probe.pointer(PIXEL, true);
         let pending = probe.pick(PIXEL)?.ok_or("pending pick on original mesh")?;
-        probe
-            .session
-            .set_mesh(&probe.device, 0, &TRIANGLE, &[32], 64)?;
+        probe.session.set_mesh(
+            &probe.device,
+            &mut probe.navigation,
+            0,
+            &TRIANGLE,
+            &[32],
+            64,
+        )?;
+        assert_ne!(
+            probe.navigation.input_revision(),
+            revision,
+            "successful replacement retires host contacts"
+        );
+        assert!(
+            !probe.navigation.dragging(),
+            "successful replacement cancels capture immediately"
+        );
         assert_eq!(
             probe.finish(pending)?,
             PickOutcome::Superseded,
@@ -745,9 +765,14 @@ mod inspection_session {
         let initial = probe.navigation.camera();
         let _ = probe.pointer(PIXEL, true);
         let pending = probe.pick(PIXEL)?.ok_or("pending pick on original mesh")?;
-        probe
-            .session
-            .set_mesh(&probe.device, 0, &TRIANGLE, &[31], 64)?;
+        probe.session.set_mesh(
+            &probe.device,
+            &mut probe.navigation,
+            0,
+            &TRIANGLE,
+            &[31],
+            64,
+        )?;
         assert_eq!(
             probe.scroll(PIXEL, 120.),
             NavigationEffect::Redraw,
@@ -776,9 +801,14 @@ mod inspection_session {
             "pending original pick is superseded"
         );
         let zoomed = probe.navigation.camera();
-        probe
-            .session
-            .set_mesh(&probe.device, 0, &TRIANGLE, &[32], 64)?;
+        probe.session.set_mesh(
+            &probe.device,
+            &mut probe.navigation,
+            0,
+            &TRIANGLE,
+            &[32],
+            64,
+        )?;
         assert_eq!(
             probe.scroll(PIXEL, 120.),
             NavigationEffect::Redraw,
