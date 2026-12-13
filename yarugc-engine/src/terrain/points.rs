@@ -5,7 +5,7 @@
 //!
 //! The caller owns the topology and projection; the field only returns
 //! canonical samples in the requested order.
-use super::{Kernel, Resident, TerrainGpu, WGSL, invalid, storage_chunks};
+use super::{Kernel, Resident, TerrainGpu, WGSL, storage_chunks};
 use crate::gpu_work::Recording;
 use std::io;
 
@@ -41,24 +41,20 @@ impl TerrainGpu {
         if requests.is_empty() {
             return Ok(());
         }
-        let count = u32::try_from(requests.len()).map_err(io::Error::other)?;
-        if count > device.limits().max_compute_workgroups_per_dimension
-            || !requests.windows(2).all(|pair| pair[0].slot < pair[1].slot)
-            || requests.iter().any(|request| {
-                request.slot as usize >= self.resident.len()
-                    || request.addresses.len() != self.samples_per_slot() as usize
-                    || request
+        let count = self.prepare_resident_batch(
+            device,
+            encoder.submission(),
+            requests,
+            |request| request.slot,
+            |terrain, request| {
+                request.addresses.len() == terrain.samples_per_slot() as usize
+                    && request
                         .addresses
                         .iter()
                         .flatten()
-                        .any(|&v| v > self.config.extent_ticks)
-            })
-        {
-            return Err(invalid("invalid explicit terrain point batch"));
-        }
-        for request in requests {
-            self.resident[request.slot as usize].prepare_write(encoder.submission())?;
-        }
+                        .all(|&v| v <= terrain.config.extent_ticks)
+            },
+        )?;
         // A separate compact slot array keeps point addresses naturally
         // vec2-aligned in the shader. Both allocations are initialized from
         // the borrowed requests without constructing flattened host arrays.
@@ -104,11 +100,12 @@ impl TerrainGpu {
             &bind,
             groups,
         );
-        for request in requests {
-            self.resident[request.slot as usize]
-                .contents
-                .record(encoder.submission(), Some(Resident::Points));
-        }
+        self.record_resident_batch(
+            encoder.submission(),
+            requests
+                .iter()
+                .map(|request| (request.slot, Resident::Points)),
+        );
         Ok(())
     }
 }
