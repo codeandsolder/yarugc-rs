@@ -50,11 +50,14 @@ macro_rules! one_of_downcasts {
     };
 }
 
+type PodAlternatives<A, B, C, D, E, F, G, H, I> =
+    OneOf<Pod<A>, Pod<B>, Pod<C>, Pod<D>, Pod<E>, Pod<F>, Pod<G>, Pod<H>, Pod<I>>;
+
 macro_rules! erase_alternative {
     ($(($method:ident, $variant:ident, $index:literal)),* $(,)?) => {
         fn erase<
             $($variant: Widget + FromDynWidget + ?Sized),*
-        >(elem: OneOf<$(Pod<$variant>),*>) -> (NewWidget<dyn Widget>, u8) {
+        >(elem: PodAlternatives<$($variant),*>) -> (NewWidget<dyn Widget>, u8) {
             match elem {
                 $(OneOf::$variant(child) => (child.new_widget.erased(), $index)),*
             }
@@ -93,7 +96,7 @@ impl<
 
     fn upcast_one_of_element(
         &mut self,
-        elem: OneOf<Pod<A>, Pod<B>, Pod<C>, Pod<D>, Pod<E>, Pod<F>, Pod<G>, Pod<H>, Pod<I>>,
+        elem: PodAlternatives<A, B, C, D, E, F, G, H, I>,
     ) -> Self::OneOfElement {
         let (child, variant) = erase(elem);
         Pod::new(Passthrough::with_data(child, variant))
@@ -101,7 +104,7 @@ impl<
 
     fn update_one_of_element_mut(
         elem: &mut Mut<'_, Self::OneOfElement>,
-        new_elem: OneOf<Pod<A>, Pod<B>, Pod<C>, Pod<D>, Pod<E>, Pod<F>, Pod<G>, Pod<H>, Pod<I>>,
+        new_elem: PodAlternatives<A, B, C, D, E, F, G, H, I>,
     ) {
         let (child, variant) = erase(new_elem);
         Passthrough::replace(elem, child, variant);

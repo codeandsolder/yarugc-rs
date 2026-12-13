@@ -25,7 +25,7 @@ impl CancelTask for NativeTask {
 /// Retained registration of a native task or worker.
 pub type TaskLifetime = crate::core::TaskLifetime<NativeTask>;
 
-pub(super) fn retain_task(handle: JoinHandle<()>) -> TaskLifetime {
+pub(super) const fn retain_task(handle: JoinHandle<()>) -> TaskLifetime {
     TaskLifetime::new(NativeTask(handle))
 }
 

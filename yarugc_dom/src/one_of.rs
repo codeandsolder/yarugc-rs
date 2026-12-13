@@ -29,6 +29,11 @@ macro_rules! one_of_downcasts {
     };
 }
 
+type PodAlternatives<N1, N2, N3, N4, N5, N6, N7, N8, N9> =
+    OneOf<Pod<N1>, Pod<N2>, Pod<N3>, Pod<N4>, Pod<N5>, Pod<N6>, Pod<N7>, Pod<N8>, Pod<N9>>;
+type AlternativePod<N1, N2, N3, N4, N5, N6, N7, N8, N9> =
+    Pod<OneOf<N1, N2, N3, N4, N5, N6, N7, N8, N9>>;
+
 fn upcast_pod<
     N1: DomNode,
     N2: DomNode,
@@ -40,8 +45,8 @@ fn upcast_pod<
     N8: DomNode,
     N9: DomNode,
 >(
-    elem: OneOf<Pod<N1>, Pod<N2>, Pod<N3>, Pod<N4>, Pod<N5>, Pod<N6>, Pod<N7>, Pod<N8>, Pod<N9>>,
-) -> Pod<OneOf<N1, N2, N3, N4, N5, N6, N7, N8, N9>> {
+    elem: PodAlternatives<N1, N2, N3, N4, N5, N6, N7, N8, N9>,
+) -> AlternativePod<N1, N2, N3, N4, N5, N6, N7, N8, N9> {
     match elem {
         OneOf::A(e) => Pod::new(OneOf::A(e.node), OneOf::A(e.props), e.flags),
         OneOf::B(e) => Pod::new(OneOf::B(e.node), OneOf::B(e.props), e.flags),
@@ -69,38 +74,18 @@ where
     N8: DomNode,
     N9: DomNode,
 {
-    type OneOfElement = Pod<OneOf<N1, N2, N3, N4, N5, N6, N7, N8, N9>>;
+    type OneOfElement = AlternativePod<N1, N2, N3, N4, N5, N6, N7, N8, N9>;
 
     fn upcast_one_of_element(
         &mut self,
-        elem: OneOf<
-            Pod<N1>,
-            Pod<N2>,
-            Pod<N3>,
-            Pod<N4>,
-            Pod<N5>,
-            Pod<N6>,
-            Pod<N7>,
-            Pod<N8>,
-            Pod<N9>,
-        >,
+        elem: PodAlternatives<N1, N2, N3, N4, N5, N6, N7, N8, N9>,
     ) -> Self::OneOfElement {
         upcast_pod(elem)
     }
 
     fn update_one_of_element_mut(
         elem_mut: &mut Mut<'_, Self::OneOfElement>,
-        new_elem: OneOf<
-            Pod<N1>,
-            Pod<N2>,
-            Pod<N3>,
-            Pod<N4>,
-            Pod<N5>,
-            Pod<N6>,
-            Pod<N7>,
-            Pod<N8>,
-            Pod<N9>,
-        >,
+        new_elem: PodAlternatives<N1, N2, N3, N4, N5, N6, N7, N8, N9>,
     ) {
         let old_node: &web_sys::Node = elem_mut.node.as_ref();
         let new_node: &web_sys::Node = new_elem.as_ref();
