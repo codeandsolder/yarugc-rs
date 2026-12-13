@@ -543,7 +543,7 @@ where
             return;
         }
 
-        let TextEvent::Keyboard(key_event) = event else {
+        let Some(key_event) = event.command_key() else {
             return;
         };
         if !key_event.state.is_down() {

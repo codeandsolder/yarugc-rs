@@ -81,6 +81,7 @@ pub enum NativeEvent<'a> {
 #[derive(Debug, Default)]
 pub struct NativeInput {
     reducer: WindowEventReducer,
+    composing: bool,
 }
 
 impl NativeInput {
@@ -100,24 +101,44 @@ impl NativeInput {
         let translated = self.reducer.reduce(scale, event);
         match event {
             WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.composing = false;
+                }
                 Some(NativeEvent::Text(TextEvent::WindowFocusChange(*focused)))
             }
-            WindowEvent::Ime(ime) => Some(NativeEvent::Text(TextEvent::Ime(match ime {
-                WinitIme::Enabled => Ime::Enabled,
-                WinitIme::Disabled => Ime::Disabled,
-                WinitIme::Preedit(text, cursor) => Ime::Preedit(text.clone(), *cursor),
-                WinitIme::Commit(text) => Ime::Commit(text.clone()),
-            }))),
+            WindowEvent::Ime(ime) => {
+                self.composing = matches!(ime, WinitIme::Preedit(text, _) if !text.is_empty());
+                Some(NativeEvent::Text(TextEvent::Ime(match ime {
+                    WinitIme::Enabled => Ime::Enabled,
+                    WinitIme::Disabled => Ime::Disabled,
+                    WinitIme::Preedit(text, cursor) => Ime::Preedit(text.clone(), *cursor),
+                    WinitIme::Commit(text) => Ime::Commit(text.clone()),
+                })))
+            }
             _ => translated.map(|translated| match translated {
                 WindowEventTranslation::Pointer(pointer) => NativeEvent::Pointer(pointer),
-                WindowEventTranslation::Keyboard(key) => NativeEvent::Keyboard {
-                    event: key,
-                    committed: match event {
+                WindowEventTranslation::Keyboard(key) => self.keyboard(
+                    key,
+                    match event {
                         WindowEvent::KeyboardInput { event, .. } => event.text.as_deref(),
                         _ => None,
                     },
-                },
+                ),
             }),
+        }
+    }
+
+    // Winit's converter has no IME lifetime information. A nonempty
+    // preedit owns key commands until it is cleared, committed or retired.
+    fn keyboard<'a>(
+        &self,
+        mut event: KeyboardEvent,
+        committed: Option<&'a str>,
+    ) -> NativeEvent<'a> {
+        event.is_composing |= self.composing;
+        NativeEvent::Keyboard {
+            committed: if event.is_composing { None } else { committed },
+            event,
         }
     }
 }
@@ -158,6 +179,44 @@ mod tests {
             matches!(input.reduce(2., &motion), Some(NativeEvent::Pointer(PointerEvent::Move(update))) if update.current.buttons.is_empty() && update.current.pressure == 0.),
             "motion after focus loss cannot retain the old held button"
         );
+    }
+
+    #[test]
+    fn preedit_owns_keys_until_commit_clear_disable_or_blur() {
+        use yarugc_ui_core::core::keyboard::{Code, Key, KeyState};
+        let key = KeyboardEvent::key_down(Key::Character("x".into()), Code::KeyX);
+        let mut input = NativeInput::default();
+        for end in [
+            WindowEvent::Ime(WinitIme::Preedit(String::new(), None)),
+            WindowEvent::Ime(WinitIme::Commit("確定".into())),
+            WindowEvent::Ime(WinitIme::Disabled),
+            WindowEvent::Focused(false),
+        ] {
+            let _ = input.reduce(1., &WindowEvent::Ime(WinitIme::Enabled));
+            assert!(
+                matches!(input.keyboard(key.clone(), Some("x")), NativeEvent::Keyboard { event, committed: Some("x") } if !event.is_composing),
+                "enabled IME without preedit does not own ordinary keys"
+            );
+            let _ = input.reduce(
+                1.,
+                &WindowEvent::Ime(WinitIme::Preedit("仮".into(), Some((0, 3)))),
+            );
+            for state in [KeyState::Down, KeyState::Up] {
+                let key = KeyboardEvent {
+                    state,
+                    ..key.clone()
+                };
+                assert!(
+                    matches!(input.keyboard(key, Some("x")), NativeEvent::Keyboard { event, committed: None } if event.is_composing),
+                    "both edges are marked composing and cannot insert keyboard text"
+                );
+            }
+            let _ = input.reduce(1., &end);
+            assert!(
+                matches!(input.keyboard(key.clone(), Some("x")), NativeEvent::Keyboard { event, committed: Some("x") } if !event.is_composing),
+                "retiring preedit restores ordinary input"
+            );
+        }
     }
 
     #[test]

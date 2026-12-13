@@ -350,7 +350,7 @@ impl Widget for ScrollBar {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        let TextEvent::Keyboard(event) = event else {
+        let Some(event) = event.command_key() else {
             return;
         };
         if event.state != KeyState::Down || !ctx.is_focus_target() {

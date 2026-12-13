@@ -278,7 +278,7 @@ impl Widget for Selector {
         {
             ctx.remove_layer(id);
         }
-        if let TextEvent::Keyboard(event) = event
+        if let Some(event) = event.command_key()
             && ctx.is_focus_target()
             && event.state.is_down()
         {
