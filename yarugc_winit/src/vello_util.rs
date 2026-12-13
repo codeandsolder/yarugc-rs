@@ -54,8 +54,7 @@ impl std::error::Error for RenderSurfaceError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::CreateSurface(err) => Some(err),
-            Self::RequestAdapter(err) => Some(err.as_ref()),
-            Self::RequestDevice(err) => Some(err.as_ref()),
+            Self::RequestAdapter(err) | Self::RequestDevice(err) => Some(err.as_ref()),
             Self::UnsupportedSurfaceFormat | Self::UnsupportedPresentationMode => None,
             Self::DeviceFailed(err) => Some(err),
             Self::Renderer(err) => Some(err),
