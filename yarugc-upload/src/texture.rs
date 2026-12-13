@@ -73,6 +73,21 @@ impl TextureLayout {
         }
     }
 
+    /// Block-row layout for encoder-mediated buffer/texture copies.
+    ///
+    /// # Errors
+    /// Reports overflow when rounding to the required row alignment.
+    pub fn encoder_copy(self) -> io::Result<wgpu::TexelCopyBufferLayout> {
+        let stride = self
+            .row_bytes
+            .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            .ok_or_else(|| invalid("texture row stride overflow"))?;
+        Ok(wgpu::TexelCopyBufferLayout {
+            bytes_per_row: Some(stride),
+            ..self.dense()
+        })
+    }
+
     /// Number of bytes in a dense block payload.
     /// # Errors
     /// Reports arithmetic overflow.
@@ -324,6 +339,15 @@ mod tests {
             extent,
         )?;
         assert_eq!(rgba.dense_bytes()?, 120, "dense uncompressed payload");
+        let encoder = rgba.encoder_copy()?;
+        assert_eq!(encoder.bytes_per_row, Some(256), "encoder row alignment");
+        assert_eq!(encoder.rows_per_image, Some(3), "physical block rows");
+        assert_eq!(
+            rgba.required_bytes(encoder)?,
+            1300,
+            "last row needs no trailing stride padding"
+        );
+
         let strided = wgpu::TexelCopyBufferLayout {
             offset: 7,
             bytes_per_row: Some(32),
@@ -356,5 +380,54 @@ mod tests {
             .is_err()
         );
         Ok(())
+    }
+
+    #[test]
+    fn texture_layout_rejects_noncopyable_aspects_and_overflow() {
+        let extent = wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        for (format, aspect) in [
+            (wgpu::TextureFormat::Depth24Plus, wgpu::TextureAspect::All),
+            (
+                wgpu::TextureFormat::Depth32FloatStencil8,
+                wgpu::TextureAspect::All,
+            ),
+            (
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureAspect::StencilOnly,
+            ),
+        ] {
+            assert!(
+                TextureLayout::new(format, aspect, extent).is_err(),
+                "noncopyable aspect"
+            );
+        }
+        for width in [0, u32::MAX] {
+            assert!(
+                TextureLayout::new(
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureAspect::All,
+                    wgpu::Extent3d { width, ..extent }
+                )
+                .is_err(),
+                "invalid extent"
+            );
+        }
+        let wide = TextureLayout::new(
+            wgpu::TextureFormat::R8Unorm,
+            wgpu::TextureAspect::All,
+            wgpu::Extent3d {
+                width: u32::MAX,
+                ..extent
+            },
+        )
+        .unwrap();
+        assert!(
+            wide.encoder_copy().is_err(),
+            "aligned encoder stride cannot overflow"
+        );
     }
 }

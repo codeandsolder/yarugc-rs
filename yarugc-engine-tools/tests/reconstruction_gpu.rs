@@ -11,6 +11,7 @@ use yarugc_engine::graphics::{
 use yarugc_engine::upload::QueueUploadExt;
 
 use yarugc_engine::{gpu_work::Recording, scene::SceneConfig};
+use yarugc_engine_tools::capture_texture;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -57,7 +58,7 @@ fn frame(
     let serial = reconstruction.history().map_or(1, |serial| serial + 1);
     reconstruction.encode(device, encoder, serial)?;
     let output = reconstruction.output_texture(Some(encoder))?;
-    let bytes = readback(device, queue, recording, output, 8)?;
+    let bytes = capture_texture(device, queue, recording, output)?;
     let (pixels, remainder) = bytes.as_chunks::<8>();
     if !remainder.is_empty() {
         return Err("incomplete RGBA16Float pixel".into());
@@ -66,54 +67,6 @@ fn frame(
         .iter()
         .map(|pixel| u16::from_le_bytes([pixel[0], pixel[1]]))
         .collect())
-}
-
-fn readback(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    mut recording: Recording,
-    output: &wgpu::Texture,
-    bytes_per_pixel: u32,
-) -> TestResult<Vec<u8>> {
-    let stride = (output.width() * bytes_per_pixel).div_ceil(256) * 256;
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("reconstruction readback"),
-        size: u64::from(stride) * u64::from(output.height()),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    recording.encoder().copy_texture_to_buffer(
-        output.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: Some(output.height()),
-            },
-        },
-        output.size(),
-    );
-    let _ = recording.submit(queue)?;
-    let slice = buffer.slice(..);
-    let (send, receive) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = send.send(result);
-    });
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    receive.recv()??;
-    let data = slice.get_mapped_range()?;
-    let bytes = data
-        .chunks_exact(stride as usize)
-        .flat_map(|row| {
-            row[..(output.width() * bytes_per_pixel) as usize]
-                .iter()
-                .copied()
-        })
-        .collect();
-    drop(data);
-    buffer.unmap();
-    Ok(bytes)
 }
 
 #[test]
@@ -439,7 +392,7 @@ fn verify_motion_outputs(
         let recording = Recording::new(
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
         );
-        let bytes = readback(device, queue, recording, output, 16)?;
+        let bytes = capture_texture(device, queue, recording, output)?;
         let (words, remainder) = bytes.as_chunks::<4>();
         if !remainder.is_empty() {
             return Err("incomplete reprojection word".into());
@@ -525,7 +478,7 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     let encoder = &mut recording;
     scene.encode(&device, encoder, ())?;
     let resolved = scene.reconstruction().output_texture(Some(encoder))?;
-    let bytes = readback(&device, &queue, recording, resolved, 4)?;
+    let bytes = capture_texture(&device, &queue, recording, resolved)?;
     assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
 
     let mut temporal = SceneTarget::<()>::new(
@@ -550,7 +503,7 @@ fn paired_scene_targets_validate_and_resolve() -> TestResult {
     let encoder = &mut recording;
     temporal.encode(&device, encoder, ())?;
     let resolved = temporal.reconstruction().output_texture(Some(encoder))?;
-    let bytes = readback(&device, &queue, recording, resolved, 4)?;
+    let bytes = capture_texture(&device, &queue, recording, resolved)?;
     assert_eq!(bytes, [255, 0, 0, 255].repeat(8));
     temporal.invalidate_history();
     Ok(())
@@ -633,7 +586,7 @@ fn host_postprocess_reads_original_color_and_depth_samples() -> TestResult {
         }
         scene.encode(&device, &mut recording, ())?;
         let output = scene.reconstruction().output_texture(Some(&recording))?;
-        let bytes = readback(&device, &queue, recording, output, 4)?;
+        let bytes = capture_texture(&device, &queue, recording, output)?;
         assert!(
             bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[0] == 255
                 && pixel[1].abs_diff(128) <= 1
@@ -774,7 +727,7 @@ fn reference_grid_resolves_lines_and_respects_scene_depth() -> TestResult {
         }
         scene.encode(&device, &mut recording, ())?;
         let output = scene.reconstruction().output_texture(Some(&recording))?;
-        let pixels = readback(&device, &queue, recording, output, 4)?;
+        let pixels = capture_texture(&device, &queue, recording, output)?;
         let at = |x: usize, y: usize| &pixels[(y * EXTENT + x) * 4..][..4];
         let center = at(64, 64);
         assert!(

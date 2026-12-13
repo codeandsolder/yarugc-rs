@@ -6,6 +6,9 @@
 
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
+mod texture_capture;
+pub use texture_capture::capture_texture;
+
 use std::{error::Error, io};
 #[cfg(test)]
 use yarugc_engine::upload::{DeviceUploadExt, QueueUploadExt};
@@ -208,6 +211,48 @@ mod tests {
                 }
             })?;
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn texture_capture_preserves_odd_byte_rows_across_layers() -> Result<()> {
+        let (device, queue) = vulkan_device()?;
+        let extent = wgpu::Extent3d {
+            width: 3,
+            height: 2,
+            depth_or_array_layers: 2,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("odd byte row fixture"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let pixels = [17, 24, 3, 42, 87, 11, 45, 99, 210, 8, 77, 13];
+        queue.upload_texture(
+            texture.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(3),
+                rows_per_image: Some(2),
+            },
+            extent,
+        )?;
+        let recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        assert_eq!(
+            capture_texture(&device, &queue, recording, &texture)?,
+            pixels,
+            "all layers and the final short mapped row are preserved"
+        );
         Ok(())
     }
 

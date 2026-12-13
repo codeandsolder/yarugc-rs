@@ -24,6 +24,7 @@ use yarugc_engine::vegetation::impostor::{
 };
 use yarugc_engine::vegetation::material::SourceImage;
 use yarugc_engine::vegetation::procedural::compile_modules;
+use yarugc_engine_tools::capture_texture as capture;
 
 #[path = "forest_render/impostor_bench.rs"]
 mod impostor_bench;
@@ -416,56 +417,6 @@ fn render_frame_with_queries(
     Ok(())
 }
 
-fn capture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    mut recording: Recording,
-    color: &wgpu::Texture,
-) -> Result<Vec<u8>, Box<dyn Error>> {
-    let bytes_per_row = WIDTH * 4;
-    // Width=1280 => 5120 bytes, exactly 20 times the required 256B alignment.
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("forest GPU framebuffer image"),
-        size: u64::from(bytes_per_row) * u64::from(HEIGHT),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    recording.encoder().copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: color,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(bytes_per_row),
-                rows_per_image: Some(HEIGHT),
-            },
-        },
-        wgpu::Extent3d {
-            width: WIDTH,
-            height: HEIGHT,
-            depth_or_array_layers: 1,
-        },
-    );
-    let _ = recording.submit(queue)?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    receiver.recv()??;
-    let bytes = buffer.slice(..).get_mapped_range()?.to_vec();
-    buffer.unmap();
-    Ok(bytes)
-}
-
 fn write_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> Result<(), Box<dyn Error>> {
     let expected = usize::try_from(width)? * usize::try_from(height)? * 4;
     if rgba.len() != expected {
@@ -608,7 +559,7 @@ fn validate_wind_animation(
         );
         let encoder = &mut recording;
         render_frame(encoder, scene)?;
-        capture(device, scene.queue, recording, color)
+        capture(device, scene.queue, recording, color).map_err(Into::into)
     };
     let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
     let start = camera.with_wind(WindFrame::new([0., 600_000., 0.], axes, 0.0)?);
@@ -955,7 +906,9 @@ fn validate_capacity_growth(
         VisualLod::Impostor,
         "Distant fixture must exercise the impostor path"
     );
-    let subset_capture = |renderer: &mut TreeRenderer, candidates: &[PackedInstance]| {
+    let subset_capture = |renderer: &mut TreeRenderer,
+                          candidates: &[PackedInstance]|
+     -> Result<Vec<u8>, Box<dyn Error>> {
         renderer.set_candidates(queue, candidates)?;
         let mut scene = ForestPass {
             queue,
@@ -971,7 +924,7 @@ fn validate_capacity_growth(
         );
         let encoder = &mut recording;
         render_frame(encoder, &mut scene)?;
-        capture(device, queue, recording, &targets.color)
+        capture(device, queue, recording, &targets.color).map_err(Into::into)
     };
     let initial_count = renderer.compactor().capacity();
     let empty = subset_capture(renderer, &[])?;
@@ -1368,7 +1321,7 @@ fn capture_module_forest(
         let mut recording = Recording::new(encoder);
         let encoder = &mut recording;
         render_frame(encoder, &mut scene)?;
-        capture(device, queue, recording, &targets.color)
+        capture(device, queue, recording, &targets.color).map_err(Into::into)
     };
     renderer.set_candidates(queue, &[])?;
     let empty = render(renderer)?;

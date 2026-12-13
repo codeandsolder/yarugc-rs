@@ -15,21 +15,12 @@ use yarugc_engine::vegetation::gpu::{
     CandidatePatch, CompactionPipeline, GpuCompactor, GpuView, IndexedDraw, MeshLod, MeshLods,
     PackedInstance, RenderPose, VisualLod, classify_cpu,
 };
-use yarugc_engine::{buffer::DenseTransfer, gpu_work::Recording};
+use yarugc_engine::{buffer::DenseTransfer, gpu_work::Recording, readback::PendingMap};
 
 type Expected = Vec<BTreeMap<u128, PackedInstance>>;
 
 fn readback(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Result<Vec<u8>, Box<dyn Error>> {
-    let slice = buffer.slice(..);
-    let (send, recv) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = send.send(result);
-    });
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    recv.recv()??;
-    let bytes = slice.get_mapped_range()?.to_vec();
-    buffer.unmap();
-    Ok(bytes)
+    Ok(PendingMap::begin(buffer, 0..buffer.size())?.wait(device, <[u8]>::to_vec)?)
 }
 
 /// Generate real canonical IDs/variants for two unrelated object layers.
