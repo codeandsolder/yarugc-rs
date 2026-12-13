@@ -610,7 +610,9 @@ fn reject_gpu<T>(result: Result<T, JsValue>, message: &JsValue) {
 #[wasm_bindgen_test]
 async fn outstanding_pick_reports_first_terminal_device_failure() -> Result<(), JsValue> {
     let mut browser = Browser::new(1, None).await?;
-    browser.viewport.set_mesh(0, &STREAM, &IDS, 64)?;
+    browser
+        .viewport
+        .set_mesh(&mut browser.controls, 0, &STREAM, &IDS, 64)?;
     let _ = browser.render(0, &CAMERA)?;
     let pending = browser
         .viewport
