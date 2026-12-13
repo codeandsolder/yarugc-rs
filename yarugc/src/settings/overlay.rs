@@ -112,6 +112,17 @@ impl SettingsOverlay {
         self.open
     }
 
+    /// Whether a visible modal needs another animation frame.
+    #[must_use = "Schedule another frame while modal widgets are animating."]
+    pub fn needs_animation(&self) -> bool {
+        self.open && self.window.needs_animation()
+    }
+
+    /// Reset the elapsed-time origin while the host surface is hidden.
+    pub const fn pause_animation(&mut self) {
+        self.window.window().root().pause_animation();
+    }
+
     /// Show or hide the modal, transferring focus and cancelling held input.
     pub fn set_open(&mut self, open: bool) {
         if self.open == open {
@@ -121,6 +132,7 @@ impl SettingsOverlay {
         if open {
             self.focus();
         } else {
+            self.pause_animation();
             self.cancel();
         }
     }
@@ -283,6 +295,11 @@ impl SettingsOverlay {
         if !self.open {
             return Ok(());
         }
+        self.window
+            .window()
+            .root()
+            .advance_animation(yarugc_ui_core::util::Instant::now());
+        self.window.sync_actions();
         let window = self.window.window();
         let refresh = window.refresh(
             &self.compositor,

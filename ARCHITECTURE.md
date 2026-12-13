@@ -146,6 +146,17 @@ after release preserves completed tap history and late releases/chords do not
 resurrect cancelled contacts. Platform hosts retain physical capture, focus
 and event-loop ownership.
 
+## Retained animation timing
+
+RenderRoot owns the monotonic animation clock. Winit and composited UI roots
+advance it at host frame boundaries; repeated or stale continuing timestamps
+cannot advance a widget twice. Idle, hidden and closed intervals are not
+charged to a new or resumed animation. CachedWindow refresh remains independent
+of clock advancement so multiple refreshes within one frame are safe. Settings
+overlays and action panels advance their retained widgets and expose pending
+animation demand. Inspection presentation requests another host frame while
+either modal animation or temporal reconstruction remains active.
+
 ## Browser qualification
 
 Browser regressions are Rust tests using the version-matched `wasm-bindgen-test` runner and real Chromium/WebDriver. GPU tests explicitly select SwiftShader or Vulkan; DOM tests use typed web-sys event constructors and inspect retained nodes directly. Only generated wasm-bindgen runtime/test glue is JavaScript; there are no handwritten JavaScript sources.

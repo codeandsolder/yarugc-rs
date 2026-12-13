@@ -152,6 +152,7 @@ impl InspectionSession {
     /// Invalidate a hidden, minimized or unavailable surface, preserving meshes.
     pub fn hide(&mut self, navigation: &mut InspectionNavigation) {
         self.cancel_geometry(navigation);
+        self.settings.pause_animation();
         self.output = None;
     }
 
@@ -371,6 +372,7 @@ impl InspectionSession {
         Ok(RecordedInspection {
             scene,
             pickable,
+            animating: self.settings.needs_animation(),
             displayed: &mut self.displayed,
             output,
         })
@@ -384,13 +386,14 @@ impl InspectionSession {
 pub struct RecordedInspection<'a> {
     scene: RecordedComparison<'a>,
     pickable: bool,
+    animating: bool,
     displayed: &'a mut Option<DisplayedOutput>,
     output: InspectionOutput,
 }
 
 impl RecordedInspection<'_> {
     /// Publish the submitted, displayed frame.
-    /// Returns true while temporal reconstruction requires another frame.
+    /// Returns true while temporal reconstruction or modal animation needs another frame.
     ///
     /// # Errors
     /// Its own recording has not entered the queue.
@@ -400,6 +403,6 @@ impl RecordedInspection<'_> {
             output: self.output,
             mesh_current: true,
         });
-        Ok(settling)
+        Ok(settling || self.animating)
     }
 }

@@ -117,6 +117,12 @@ impl CachedWindow {
         &mut self.root
     }
 
+    /// Whether this window requests another animation frame from its host.
+    #[must_use = "Schedule another host frame while animation is pending."]
+    pub fn needs_animation(&self) -> bool {
+        self.root.needs_anim()
+    }
+
     /// Resolve a GPU instrument slot after layout has been refreshed.
     pub fn slot(&self, id: yarugc_ui_core::core::WidgetId) -> Option<crate::SlotGeometry> {
         crate::SlotGeometry::resolve(&self.root, id)
@@ -130,7 +136,8 @@ impl CachedWindow {
     /// Regenerate this surface only when the root requests a redraw.
     ///
     /// The renderer and all GPU objects must belong to the compositor's host device.
-    /// The host should deliver animation events separately.
+    /// The host should call `root().advance_animation(now)` once per frame,
+    /// not once per refresh, since a host may refresh several times per frame.
     ///
     /// # Errors
     /// Returns an error for an invalid extent, mismatched device, external layer, or rendering failure.

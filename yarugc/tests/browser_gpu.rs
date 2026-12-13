@@ -8,6 +8,10 @@
 mod host_contract;
 
 #[cfg(target_arch = "wasm32")]
+#[path = "support/animation_contract.rs"]
+mod animation_contract;
+
+#[cfg(target_arch = "wasm32")]
 #[path = "support/input_contract.rs"]
 mod input_contract;
 
@@ -615,6 +619,7 @@ fn run_contract(canvas: web_sys::HtmlCanvasElement) -> host_contract::LocalFutur
         use yarugc::upload::device_health::{DeviceHealth, UncapturedErrors};
         console_error_panic_hook::set_once();
         input_contract::exercise_input();
+        animation_contract::exercise_animation();
         let instance = wgpu::Instance::default();
         let extent = [canvas.width(), canvas.height()];
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;

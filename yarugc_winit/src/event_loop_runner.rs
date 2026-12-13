@@ -277,7 +277,6 @@ pub struct Window {
     chrome: Option<NativeChrome>,
     pub(crate) base_color: Color,
     application_properties: Arc<DefaultProperties>,
-    last_anim: Option<Instant>,
     present_mode: wgpu::PresentMode,
     surface_recovery: SurfaceRecovery,
 }
@@ -314,7 +313,6 @@ impl Window {
             chrome,
             base_color: new_window.base_color,
             application_properties,
-            last_anim: None,
             present_mode: wgpu::PresentMode::AutoVsync,
             surface_recovery: SurfaceRecovery::default(),
         };
@@ -844,7 +842,7 @@ impl NativeAppState {
             self.resized_window = None;
         }
         for window in self.windows.values_mut() {
-            window.last_anim = None;
+            window.render_root.pause_animation();
             window.event_reducer = WindowEventReducer::default();
             window
                 .render_root
@@ -962,6 +960,7 @@ impl NativeAppState {
         window.sync_chrome();
         let size = window.render_root.size();
         if size.width == 0 || size.height == 0 {
+            window.render_root.pause_animation();
             // Surface can't have a dimension of zero, remove the stale surface to save memory.
             self.surfaces.remove(&handle_id);
             return;
@@ -973,22 +972,7 @@ impl NativeAppState {
             return;
         };
 
-        let now = Instant::now();
-        // TODO: this calculation uses wall-clock time of the paint call, which
-        // potentially has jitter.
-        //
-        // See https://github.com/linebender/druid/issues/85 for discussion.
-        let last = window.last_anim.take();
-        let elapsed = last.map(|t| now.duration_since(t)).unwrap_or_default();
-
-        window
-            .render_root
-            .handle_window_event(WindowEvent::AnimFrame(elapsed));
-
-        // If this animation will continue, store the time.
-        // If a new animation starts, then it will have zero reported elapsed time.
-        let animation_continues = window.render_root.needs_anim();
-        window.last_anim = animation_continues.then_some(now);
+        window.render_root.advance_animation(Instant::now());
 
         #[cfg(target_os = "macos")]
         if self.resized_window == Some(handle_id) {
