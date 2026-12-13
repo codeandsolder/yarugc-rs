@@ -1,0 +1,21 @@
+[package]
+name = "yarugc-native-input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "GPU-independent native window input translation"
+keywords = ["gui", "input", "winit"]
+categories = ["gui", "internationalization"]
+
+[dependencies]
+yarugc_ui_core.workspace = true
+ui-events-winit.workspace = true
+winit.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dev-dependencies]
+winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
+
+[lints]
+workspace = true

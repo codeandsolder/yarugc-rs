@@ -9,7 +9,6 @@ use std::sync::{Arc, mpsc};
 use crate::clipboard::NativeClipboard;
 use accesskit_winit::Adapter;
 use tracing::{info, info_span, trace};
-use ui_events_winit::{WindowEventReducer, WindowEventTranslation};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, PhysicalSize};
 use winit::error::{EventLoopError, OsError};
@@ -19,6 +18,7 @@ use winit::window::{
     Window as WindowHandle, WindowAttributes, WindowButtons, WindowId as HandleId,
 };
 use yarugc_imaging::texture_render::Backend;
+use yarugc_native_input::{NativeEvent, NativeInput};
 use yarugc_ui_core::app::{
     PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
@@ -35,7 +35,6 @@ use yarugc_widgets::widgets::{
 
 use crate::app::{
     AppDriver, DeviceRequest, DriverCtx, GpuDeviceId, WgpuContext, ui_resize_direction_to_winit,
-    winit_ime_to_ui,
 };
 use crate::app_driver::WindowId;
 use crate::vello_util::{DeviceHandle, RenderContext, RenderSurface, RenderSurfaceError};
@@ -272,7 +271,7 @@ pub struct Window {
     id: WindowId,
     pub(crate) handle: Arc<WindowHandle>,
     pub(crate) accesskit_adapter: Adapter,
-    event_reducer: WindowEventReducer,
+    event_reducer: NativeInput,
     pub(crate) render_root: RenderRoot,
     chrome: Option<NativeChrome>,
     pub(crate) base_color: Color,
@@ -300,7 +299,7 @@ impl Window {
             id: window_id,
             handle,
             accesskit_adapter,
-            event_reducer: WindowEventReducer::default(),
+            event_reducer: NativeInput::default(),
             render_root: RenderRoot::new(
                 new_window.root_widget,
                 move |signal| {
@@ -843,7 +842,7 @@ impl NativeAppState {
         }
         for window in self.windows.values_mut() {
             window.render_root.pause_animation();
-            window.event_reducer = WindowEventReducer::default();
+            window.event_reducer = NativeInput::default();
             window
                 .render_root
                 .handle_text_event(&TextEvent::WindowFocusChange(false));
@@ -1280,14 +1279,7 @@ impl NativeAppState {
 
                 window.update_size(size);
             }
-            WinitWindowEvent::Ime(ime) => {
-                let ime = winit_ime_to_ui(ime);
-                window.render_root.handle_text_event(&TextEvent::Ime(ime));
-            }
-            WinitWindowEvent::Focused(new_focus) => {
-                window
-                    .render_root
-                    .handle_text_event(&TextEvent::WindowFocusChange(new_focus));
+            WinitWindowEvent::Focused(_) => {
                 window.sync_chrome();
             }
             WinitWindowEvent::Occluded(false) => {
@@ -1306,18 +1298,12 @@ impl NativeAppState {
         event: &WinitWindowEvent,
         clipboard: &mut NativeClipboard,
     ) {
-        if !matches!(
-            event,
-            WinitWindowEvent::KeyboardInput {
-                is_synthetic: true,
-                ..
-            }
-        ) && let Some(wet) = window
+        if let Some(input) = window
             .event_reducer
             .reduce(window.handle.scale_factor(), event)
         {
-            match wet {
-                WindowEventTranslation::Keyboard(k) => {
+            match input {
+                NativeEvent::Keyboard { event: k, .. } => {
                     // TODO - Detect in Masonry code instead
                     let action_mod = if cfg!(target_os = "macos") {
                         k.modifiers.meta()
@@ -1345,8 +1331,11 @@ impl NativeAppState {
                             .handle_text_event(&TextEvent::Keyboard(k));
                     }
                 }
-                WindowEventTranslation::Pointer(p) => {
+                NativeEvent::Pointer(p) => {
                     window.render_root.handle_pointer_event(&p);
+                }
+                NativeEvent::Text(event) => {
+                    window.render_root.handle_text_event(&event);
                 }
             }
         }

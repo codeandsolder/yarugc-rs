@@ -152,6 +152,12 @@ HTML/SVG and managed GPU canvas hosts. Reset, coordinate invalidation and
 surface loss release the same leases, without a second host-side contact set.
 Hosts retain listener, focus and event-loop ownership.
 
+NativeInput in yarugc-native-input extends the common Winit reducer with
+retained focus and IME events and filters synthetic keyboard edges once.
+Winit's widget host and the profiler consume the same translation while
+retaining their own shortcut, committed-text and clipboard policies.
+The adapter is independent of GPU resource ownership.
+
 ## Retained animation timing
 
 RenderRoot owns the monotonic animation clock. Winit and composited UI roots

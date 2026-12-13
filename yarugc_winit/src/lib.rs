@@ -105,5 +105,5 @@ pub mod app {
     pub use yarugc_upload::device::{Capability, DeviceRequest, LimitPolicy};
     pub use yarugc_upload::device_health::{DeviceFailure, DeviceHealth};
 
-    pub(crate) use super::convert_winit_event::{ui_resize_direction_to_winit, winit_ime_to_ui};
+    pub(crate) use super::convert_winit_event::ui_resize_direction_to_winit;
 }
