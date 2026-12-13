@@ -333,11 +333,8 @@ impl Runtime {
     }
 
     pub(super) fn set_settings_open(&self, open: bool) -> Result<(), JsValue> {
-        let (changed, was_dragging) = {
-            let mut state = self.state.borrow_mut();
-            let state = &mut *state;
+        let changed = self.mutate_input(|state| {
             let was_modal = state.modal();
-            let was_dragging = state.controls.dragging();
             let viewport = state.viewport.as_mut().ok_or_else(|| {
                 error(
                     state
@@ -347,12 +344,9 @@ impl Runtime {
                 )
             })?;
             viewport.set_settings_open(&mut state.controls, open);
-            (was_modal != viewport.settings_open(), was_dragging)
-        };
+            Ok::<_, JsValue>(was_modal != viewport.settings_open())
+        })?;
         if changed {
-            if was_dragging {
-                self.emit(CanvasEvent::Dragging(false));
-            }
             self.emit(CanvasEvent::Modal(open));
             let still_open = self.state.borrow().modal();
             if open && still_open {
@@ -368,22 +362,14 @@ impl Runtime {
         {
             self.emit(CanvasEvent::DrawError(message(&cause)));
         }
-        let (pick, dragging) = {
-            let mut state = self.state.borrow_mut();
-            let state = &mut *state;
-            let before = state.controls.dragging();
-            let pick = if let Some(viewport) = &mut state.viewport {
+        let pick = self.mutate_input(|state| {
+            if let Some(viewport) = &mut state.viewport {
                 viewport.pointer_pick(&mut state.controls, event)
             } else {
                 state.controls.pointer(event);
                 Ok(None)
-            };
-            let dragging = state.controls.dragging();
-            (pick, (before != dragging).then_some(dragging))
-        };
-        if let Some(dragging) = dragging {
-            self.emit(CanvasEvent::Dragging(dragging));
-        }
+            }
+        });
         match pick {
             Ok(Some(pick)) => self.read_pick(pick),
             Ok(None) => {}
@@ -412,24 +398,20 @@ impl Runtime {
 
     fn wheel(&self, event: &WheelEvent) {
         event.prevent_default();
-        {
-            let mut state = self.state.borrow_mut();
-            let state = &mut *state;
+        self.mutate_input(|state| {
             if let Some(viewport) = &mut state.viewport {
                 viewport.wheel(&mut state.controls, event);
             } else {
                 state.controls.wheel(event);
             }
-        }
+        });
         self.schedule();
     }
 
     fn keyboard(&self, event: &KeyboardEvent) {
-        let (was_modal, modal, action) = {
-            let mut state = self.state.borrow_mut();
-            let state = &mut *state;
+        let Some((was_modal, modal, action)) = self.mutate_input(|state| {
             let Some(viewport) = &mut state.viewport else {
-                return;
+                return None;
             };
             let was_modal = viewport.settings_open();
             if !was_modal
@@ -440,10 +422,12 @@ impl Runtime {
                     .as_ref()
                     != Some(self.canvas.as_ref())
             {
-                return;
+                return None;
             }
             let action = viewport.keyboard(&mut state.controls, event);
-            (was_modal, viewport.settings_open(), action)
+            Some((was_modal, viewport.settings_open(), action))
+        }) else {
+            return;
         };
         if was_modal || action.is_some() {
             if !event.is_composing() {
@@ -463,20 +447,13 @@ impl Runtime {
     }
 
     fn focus(&self, focused: bool) {
-        let was_dragging = {
-            let mut state = self.state.borrow_mut();
-            let state = &mut *state;
-            let was_dragging = state.controls.dragging();
+        self.mutate_input(|state| {
             if let Some(viewport) = &mut state.viewport {
                 viewport.focus(&mut state.controls, focused);
             } else {
                 state.controls.focus(focused);
             }
-            was_dragging
-        };
-        if !focused && was_dragging {
-            self.emit(CanvasEvent::Dragging(false));
-        }
+        });
         self.schedule();
     }
 }
