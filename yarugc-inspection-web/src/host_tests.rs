@@ -228,6 +228,75 @@ async fn qualify_input(fixture: &Fixture) -> Result<(), JsValue> {
     Ok(())
 }
 
+async fn qualify_contact_retirement(fixture: &Fixture) -> Result<(), JsValue> {
+    let host = &fixture.host;
+    let canvas = &fixture.canvas.0;
+    // The preceding modal dismissal invalidates the displayed scene.
+    // Let the host publish its next frame before initiating a scene gesture.
+    frame().await?;
+    for reason in ["blur", "modal", "resize"] {
+        fixture.events.borrow_mut().clear();
+        pointer(canvas, "pointerdown", 64, 153, 1)?;
+        until("contact starts a navigation gesture", || {
+            fixture.has(|event| matches!(event, CanvasEvent::Dragging(true)))
+        })
+        .await?;
+        match reason {
+            "blur" => {
+                let _ = window()?.dispatch_event(&web_sys::Event::new("blur")?)?;
+            }
+            "modal" => {
+                host.set_settings_open(true)?;
+                host.set_settings_open(false)?;
+            }
+            _ => {
+                canvas.set_attribute(
+                    "style",
+                    "position:absolute;left:0;top:0;width:288px;height:288px;touch-action:none",
+                )?;
+            }
+        }
+        until("retirement ends the gesture", || {
+            fixture.has(|event| matches!(event, CanvasEvent::Dragging(false)))
+        })
+        .await?;
+        frame().await?;
+        let camera = host
+            .camera_state()
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>();
+        fixture.events.borrow_mut().clear();
+        pointer(canvas, "pointermove", 180, 190, 1)?;
+        pointer(canvas, "pointerup", 180, 190, 0)?;
+        frame().await?;
+        assert_eq!(
+            host.camera_state()
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            camera,
+            "{reason}: stale contact cannot move the camera"
+        );
+        assert!(
+            !fixture
+                .has(|event| matches!(event, CanvasEvent::Dragging(true) | CanvasEvent::Pick(_))),
+            "{reason}: stale contact cannot start a gesture or pick"
+        );
+        // Verify a fresh contact is accepted rather than leaving the stream
+        // permanently disabled after retirement.
+        pointer(canvas, "pointerdown", 64, 153, 1)?;
+        until("fresh contact accepted", || {
+            fixture.has(|event| matches!(event, CanvasEvent::Dragging(true)))
+        })
+        .await?;
+        let _ = window()?.dispatch_event(&web_sys::Event::new("blur")?)?;
+        frame().await?;
+    }
+    fixture.assert_healthy();
+    Ok(())
+}
+
 async fn qualify_projection_and_loss(fixture: &Fixture) -> Result<(), JsValue> {
     let host = &fixture.host;
     let before = host
@@ -305,6 +374,7 @@ async fn managed_canvas_owns_frames_input_loss_and_cleanup() -> Result<(), JsVal
     })
     .await?;
     qualify_input(&fixture).await?;
+    qualify_contact_retirement(&fixture).await?;
     qualify_projection_and_loss(&fixture).await?;
     let Fixture {
         host,
