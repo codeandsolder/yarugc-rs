@@ -157,6 +157,8 @@ RGBA8 intermediate texture, view and content alpha representation. Both the
 retained compositor and Winit allocate through this checked boundary. Empty or
 oversized dimensions are rejected before creating a WGPU resource; a failed
 native resize preserves the previous intermediate target and presentation extent.
+The renderer consumes the owned target directly and rejects incompatible
+frame extents or alpha representations before invoking a backend.
 
 The shared imaging `select_surface_alpha` negotiates the compositor's supported alpha representation; platform-specific fallback policy is supplied by the host. `TextureBlitter` encodes one-to-one presentation with explicit straight/premultiplied alpha conversion. Native windows reuse its source binding until their intermediate texture is reallocated. Browser and native GPU pixel-readback contracts verify the same conversion and rebinding. It is independent of window/canvas ownership and does not resample or color-manage textures.
 

@@ -3,8 +3,8 @@
 
 //! Host-neutral texture rendering helpers.
 //!
-//! This module owns backend state for rendering Masonry paint output into a caller-provided WGPU
-//! texture target. It does not own window surfaces or presentation.
+//! This module owns backend state and retained intermediate targets for rendering Masonry paint
+//! output. It does not own window surfaces or presentation.
 
 use wgpu;
 
@@ -130,21 +130,6 @@ impl RetainedTarget {
     }
 }
 
-/// GPU target that Masonry content should be rendered into.
-#[derive(Clone, Copy, Debug)]
-pub struct RenderTarget<'a> {
-    /// Adapter used to create the device.
-    pub adapter: &'a wgpu::Adapter,
-    /// Device used for rendering commands.
-    pub device: &'a wgpu::Device,
-    /// Queue used for submitting rendering commands and uploads.
-    pub queue: &'a wgpu::Queue,
-    /// Texture backing the render target.
-    pub texture: &'a wgpu::Texture,
-    /// View of the render target texture.
-    pub view: &'a wgpu::TextureView,
-}
-
 /// A texture-rendering implementation. Cargo features determine availability,
 /// not the backend selected by a host.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -216,6 +201,16 @@ pub enum Error {
         frame: [u32; 2],
         /// Actual backing texture dimensions.
         target: [u32; 2],
+    },
+    /// The target declares an alpha representation different from the backend output.
+    #[error("renderer {backend:?} outputs {expected:?} alpha, target declares {actual:?}")]
+    TargetAlpha {
+        /// Selected renderer implementation.
+        backend: Backend,
+        /// Alpha representation emitted by that renderer.
+        expected: AlphaMode,
+        /// Alpha representation declared by the target.
+        actual: AlphaMode,
     },
     /// The selected renderer could not paint the frame.
     #[error("rendering with {backend:?} failed: {source}")]
@@ -354,10 +349,14 @@ impl Renderer {
 
     /// Render the given Masonry paint output into the provided target texture.
     /// # Errors
-    /// Returns an error if backend initialization or rendering fails.
+    /// Returns an error if the frame extent or target alpha representation does not match,
+    /// or if backend initialization or rendering fails. The adapter and queue must belong
+    /// to the device that owns the target.
     pub fn render_to_texture(
         &mut self,
-        target: RenderTarget<'_>,
+        target: &RetainedTarget,
+        adapter: &wgpu::Adapter,
+        queue: &wgpu::Queue,
         frame: PreparedFrame<'_>,
     ) -> Result<(), Error> {
         #[cfg(not(any(
@@ -366,7 +365,7 @@ impl Renderer {
             all(feature = "imaging_skia", not(target_arch = "wasm32"))
         )))]
         {
-            let _ = (target, frame);
+            let _ = (target, adapter, queue, frame);
             match self.0 {}
         }
         #[cfg(any(
@@ -375,35 +374,46 @@ impl Renderer {
             all(feature = "imaging_skia", not(target_arch = "wasm32"))
         ))]
         {
-            let texture_extent = [target.texture.width(), target.texture.height()];
+            let texture_extent = target.extent();
             if frame.extent() != texture_extent {
                 return Err(Error::TargetExtent {
                     frame: frame.extent(),
                     target: texture_extent,
                 });
             }
+            let backend = self.backend();
+            let expected = backend.output_alpha();
+            if target.alpha_mode() != expected {
+                return Err(Error::TargetAlpha {
+                    backend,
+                    expected,
+                    actual: target.alpha_mode(),
+                });
+            }
+            // Only Skia needs the adapter; compute/raster Vello use the target's device.
+            let _ = adapter;
             match &mut self.0 {
                 #[cfg(feature = "imaging_vello")]
                 Inner::Vello(renderer) => {
-                    renderer.render_view(target, frame, Backend::Vello, |device, queue| {
+                    renderer.render_view(target, queue, frame, Backend::Vello, |device, queue| {
                         imaging_vello::VelloRenderer::new(device, queue).map_err(Error::CreateVello)
                     })
                 }
                 #[cfg(feature = "imaging_vello_hybrid")]
-                Inner::VelloHybrid(renderer) => {
-                    renderer.render_view(target, frame, Backend::VelloHybrid, |device, queue| {
+                Inner::VelloHybrid(renderer) => renderer.render_view(
+                    target,
+                    queue,
+                    frame,
+                    Backend::VelloHybrid,
+                    |device, queue| {
                         Ok(imaging_vello_hybrid::VelloHybridRenderer::new(
                             device, queue,
                         ))
-                    })
-                }
+                    },
+                ),
                 #[cfg(all(feature = "imaging_skia", not(target_arch = "wasm32")))]
                 Inner::Skia(renderer) => renderer.render(
-                    (
-                        target.adapter.clone(),
-                        target.device.clone(),
-                        target.queue.clone(),
-                    ),
+                    (adapter.clone(), target.device.clone(), queue.clone()),
                     |(adapter, device, queue)| {
                         imaging_skia::SkiaRenderer::new(
                             adapter.clone(),
@@ -484,18 +494,19 @@ mod cache {
     impl<R: TextureRenderer<TextureTarget = imaging_wgpu::TextureViewTarget>> ViewRenderer<R> {
         pub(super) fn render_view(
             &mut self,
-            target: super::RenderTarget<'_>,
+            target: &super::RetainedTarget,
+            queue: &wgpu::Queue,
             frame: PreparedFrame<'_>,
             backend: Backend,
             create: impl FnOnce(wgpu::Device, wgpu::Queue) -> Result<R, Error>,
         ) -> Result<(), Error> {
             let [width, height] = frame.extent();
             self.render(
-                (target.device.clone(), target.queue.clone()),
+                (target.device.clone(), queue.clone()),
                 |(device, queue)| create(device.clone(), queue.clone()),
                 backend,
                 frame,
-                imaging_wgpu::TextureViewTarget::new(target.view, width, height),
+                imaging_wgpu::TextureViewTarget::new(target.view(), width, height),
             )
         }
     }

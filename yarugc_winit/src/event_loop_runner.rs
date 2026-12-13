@@ -18,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, OwnedDisplayHandle};
 use winit::window::{
     Window as WindowHandle, WindowAttributes, WindowButtons, WindowId as HandleId,
 };
-use yarugc_imaging::texture_render::{Backend, RenderTarget as ImagingRenderTarget};
+use yarugc_imaging::texture_render::Backend;
 use yarugc_ui_core::app::{
     PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
@@ -1107,23 +1107,17 @@ impl NativeAppState {
                 Ok(texture) => texture,
                 Err(outcome) => return outcome,
             };
-        let device = &handle.device;
         let queue = &handle.queue;
         let _render_span = tracing::info_span!(
             "Rendering Masonry window",
             backend = handle.renderer.backend().name()
         )
         .entered();
-        if let Err(err) = handle.renderer.render_to_texture(
-            ImagingRenderTarget {
-                adapter: &handle.adapter,
-                device,
-                queue,
-                texture: surface.target.texture(),
-                view: surface.target.view(),
-            },
-            frame,
-        ) {
+        if let Err(err) =
+            handle
+                .renderer
+                .render_to_texture(&surface.target, &handle.adapter, queue, frame)
+        {
             tracing::error!(
                 backend = handle.renderer.backend().name(),
                 "Couldn't render Masonry content into target texture: {err}"

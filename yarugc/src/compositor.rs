@@ -20,6 +20,10 @@ pub struct Surface {
 }
 
 impl Surface {
+    pub(crate) const fn retained_target(&self) -> &RetainedTarget {
+        &self.target
+    }
+
     pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
         self.target.belongs_to(device)
     }
