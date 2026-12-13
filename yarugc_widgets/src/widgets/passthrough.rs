@@ -75,9 +75,9 @@ impl<Data: 'static> Passthrough<Data> {
         child: NewWidget<impl Widget + ?Sized>,
         data: Data,
     ) {
-        let old = std::mem::replace(&mut this.widget.inner, child.erased().into_pod());
         this.widget.data = data;
-        this.ctx.remove_child(old);
+        this.ctx
+            .replace_child(&mut this.widget.inner, child.erased().into_pod());
     }
 
     /// Returns the [`WidgetId`] of the hosted child.

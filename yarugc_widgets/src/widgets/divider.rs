@@ -10,9 +10,9 @@ use tracing::{Span, trace_span};
 use yarugc_ui_core::debug_panic;
 
 use crate::core::{
-    AccessCtx, ArcStr, ChildrenIds, FromDynWidget, LayoutCtx, MeasureCtx, NewWidget, NoAction,
-    PaintCtx, PropertiesMut, PropertiesRef, Property, RegisterCtx, Update, UpdateCtx, UsesProperty,
-    Widget, WidgetId, WidgetMut, WidgetPod,
+    AccessCtx, ArcStr, ChildrenIds, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
+    PropertiesMut, PropertiesRef, Property, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget,
+    WidgetId, WidgetMut, WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Cap, Join, Line, Size, Stroke};
@@ -416,20 +416,7 @@ impl Divider {
         this.ctx.request_layout();
     }
 
-    /// Sets the `content`.
-    pub fn set_content(this: &mut WidgetMut<'_, Self>, content: NewWidget<impl Widget + ?Sized>) {
-        if let Some(old_content) = this.widget.content.replace(content.erased().into_pod()) {
-            this.ctx.remove_child(old_content);
-        }
-        this.ctx.children_changed();
-    }
-
-    /// Removes any existing content.
-    pub fn clear_content(this: &mut WidgetMut<'_, Self>) {
-        if let Some(old_content) = this.widget.content.take() {
-            this.ctx.remove_child(old_content);
-        }
-    }
+    optional_child_accessors!(content, set_content, clear_content, content_mut);
 
     /// Sets the `pad`.
     ///
@@ -440,16 +427,6 @@ impl Divider {
     pub fn set_pad(this: &mut WidgetMut<'_, Self>, pad: Length) {
         this.widget.pad = pad;
         this.ctx.request_layout();
-    }
-
-    /// Returns a mutable reference to the content widget.
-    pub fn content_mut<'t, W: Widget + FromDynWidget + ?Sized>(
-        this: &'t mut WidgetMut<'_, Self>,
-    ) -> Option<WidgetMut<'t, W>> {
-        this.widget
-            .content
-            .as_ref()
-            .and_then(|c| this.ctx.get_mut(c.id()))
     }
 }
 

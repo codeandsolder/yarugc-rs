@@ -8,8 +8,8 @@ use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
 use crate::core::{
-    ChildrenIds, FromDynWidget, LayoutCtx, MeasureCtx, NewWidget, NoAction, PropertiesRef,
-    RegisterCtx, UpdateCtx, Widget, WidgetId, WidgetMut, WidgetPod,
+    ChildrenIds, LayoutCtx, MeasureCtx, NewWidget, NoAction, PropertiesRef, RegisterCtx, UpdateCtx,
+    Widget, WidgetId, WidgetMut, WidgetPod,
 };
 use crate::kurbo::{Axis, Point, Size};
 use crate::layout::{LayoutSize, LenReq, Length};
@@ -143,23 +143,7 @@ impl SizedBox {
 
 // --- MARK: WIDGETMUT
 impl SizedBox {
-    /// Replaces the child widget with a new one.
-    pub fn set_child(this: &mut WidgetMut<'_, Self>, child: NewWidget<impl Widget + ?Sized>) {
-        if let Some(child) = this.widget.child.take() {
-            this.ctx.remove_child(child);
-        }
-        this.widget.child = Some(child.erased().into_pod());
-        this.ctx.children_changed();
-    }
-
-    /// Removes the child widget.
-    ///
-    /// (If this widget has no child, this method does nothing.)
-    pub fn remove_child(this: &mut WidgetMut<'_, Self>) {
-        if let Some(child) = this.widget.child.take() {
-            this.ctx.remove_child(child);
-        }
-    }
+    optional_child_accessors!(child, set_child, remove_child, child_mut);
 
     /// Sets container's width.
     pub fn set_width(this: &mut WidgetMut<'_, Self>, width: Length) {
@@ -206,14 +190,6 @@ impl SizedBox {
     pub fn set_raw_height(this: &mut WidgetMut<'_, Self>, height: Option<Length>) {
         this.widget.height = height;
         this.ctx.request_layout();
-    }
-
-    /// Returns mutable reference to the child widget, if any.
-    pub fn child_mut<'t, W: Widget + FromDynWidget + ?Sized>(
-        this: &'t mut WidgetMut<'_, Self>,
-    ) -> Option<WidgetMut<'t, W>> {
-        let child = this.widget.child.as_mut()?;
-        this.ctx.get_mut(child.id())
     }
 }
 
@@ -313,7 +289,50 @@ mod tests {
     use crate::theme::test_property_set;
     use crate::widgets::Label;
 
-    // TODO - Add WidgetMut tests
+    #[test]
+    fn optional_child_edits_register_only_the_final_child() {
+        let widget = SizedBox::empty().prepare();
+        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 100));
+
+        let first = Label::new("first").prepare();
+        let first_id = first.id();
+        harness
+            .edit_root_widget(|mut host| SizedBox::set_child(&mut host, first))
+            .unwrap();
+        assert!(
+            harness.get_widget_with_id(first_id).is_some(),
+            "insertion registers the child"
+        );
+
+        let intermediate = Label::new("intermediate").prepare();
+        let intermediate_id = intermediate.id();
+        let replacement = Label::new("replacement").prepare();
+        let replacement_id = replacement.id();
+        harness
+            .edit_root_widget(|mut host| {
+                SizedBox::set_child(&mut host, intermediate);
+                SizedBox::remove_child(&mut host);
+                SizedBox::remove_child(&mut host);
+                SizedBox::set_child(&mut host, replacement);
+            })
+            .unwrap();
+        assert!(harness.get_widget_with_id(first_id).is_none());
+        assert!(harness.get_widget_with_id(intermediate_id).is_none());
+        let root = harness.root_widget().unwrap();
+        assert_eq!(
+            root.children()
+                .iter()
+                .map(|child| child.id())
+                .collect::<Vec<_>>(),
+            [replacement_id]
+        );
+
+        harness
+            .edit_root_widget(|mut host| SizedBox::remove_child(&mut host))
+            .unwrap();
+        assert!(harness.get_widget_with_id(replacement_id).is_none());
+        assert!(harness.root_widget().unwrap().children().is_empty());
+    }
 
     #[test]
     fn empty_box() {

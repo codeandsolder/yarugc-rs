@@ -207,8 +207,8 @@ macro_rules! child_accessors {
             this: &mut $crate::core::WidgetMut<'_, Self>,
             child: $crate::core::NewWidget<impl $crate::core::Widget + ?Sized>,
         ) {
-            let old = std::mem::replace(&mut this.widget.$field, child.erased().into_pod());
-            this.ctx.remove_child(old);
+            this.ctx
+                .replace_child(&mut this.widget.$field, child.erased().into_pod());
         }
 
         /// Returns a mutable handle to a registered child of the requested type.
@@ -224,8 +224,8 @@ macro_rules! child_accessors {
             this: &mut $crate::core::WidgetMut<'_, Self>,
             child: $crate::core::NewWidget<$ty>,
         ) {
-            let old = std::mem::replace(&mut this.widget.$field, child.into_pod());
-            this.ctx.remove_child(old);
+            this.ctx
+                .replace_child(&mut this.widget.$field, child.into_pod());
         }
 
         /// Returns a mutable handle to the child if registered.
@@ -233,6 +233,33 @@ macro_rules! child_accessors {
             this: &'t mut $crate::core::WidgetMut<'_, Self>,
         ) -> Option<$crate::core::WidgetMut<'t, $ty>> {
             this.ctx.get_mut(this.widget.$field.id())
+        }
+    };
+}
+
+// Optional child hosts share insertion, replacement, clearing and typed lookup.
+macro_rules! optional_child_accessors {
+    ($field:ident, $setter:ident, $clear:ident, $getter:ident) => {
+        /// Inserts or replaces the optional child widget.
+        pub fn $setter(
+            this: &mut $crate::core::WidgetMut<'_, Self>,
+            child: $crate::core::NewWidget<impl $crate::core::Widget + ?Sized>,
+        ) {
+            this.ctx
+                .replace_optional_child(&mut this.widget.$field, Some(child.erased().into_pod()));
+        }
+
+        /// Removes the child widget, if present.
+        pub fn $clear(this: &mut $crate::core::WidgetMut<'_, Self>) {
+            this.ctx
+                .replace_optional_child(&mut this.widget.$field, None);
+        }
+
+        /// Returns a mutable handle to the registered child of the requested type.
+        pub fn $getter<'t, W: $crate::core::Widget + $crate::core::FromDynWidget + ?Sized>(
+            this: &'t mut $crate::core::WidgetMut<'_, Self>,
+        ) -> Option<$crate::core::WidgetMut<'t, W>> {
+            this.ctx.get_mut(this.widget.$field.as_ref()?.id())
         }
     };
 }
