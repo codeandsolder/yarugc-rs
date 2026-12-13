@@ -127,6 +127,7 @@ impl Lifecycle {
             &mut self.state.render_cx,
             &mut self.state.surfaces,
             window,
+            window.render_root.size(),
             &mut self.driver,
         ) else {
             unreachable!("test window {id:?} must have a render surface");

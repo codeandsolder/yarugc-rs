@@ -488,10 +488,13 @@ fn verify_composition_cache<'a>(gpu: &'a HostGpu<'_>, target: &'a Surface) -> Lo
             assert_pixel(&pixels, 4, 4, expected);
         }
         let layers = [Layer::at(&red, [4.0, 4.0])];
-        let composition = cache
+        let _ = cache
             .prepare(compositor, EXTENT, &layers)?
             .ok_or("visible composition")?;
         write_dynamic(gpu.queue, &red, [255, 255, 0, 255])?;
+        let composition = cache
+            .prepare(compositor, EXTENT, &layers)?
+            .ok_or("updated composition")?;
         let pixels =
             read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
         assert_pixel(&pixels, 4, 4, [255, 255, 0, 255]);
@@ -503,6 +506,30 @@ fn verify_composition_cache<'a>(gpu: &'a HostGpu<'_>, target: &'a Surface) -> Lo
         let pixels =
             read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
         assert_pixel(&pixels, 4, 4, [0, 255, 0, 255]);
+        let clipped = [Layer {
+            surface: &green,
+            placement: layers[0]
+                .placement
+                .clone()
+                .clipped(yarugc_ui_core::kurbo::Rect::new(5.0, 4.0, 6.0, 6.0)),
+        }];
+        let composition = cache
+            .prepare(compositor, EXTENT, &clipped)?
+            .ok_or("clipped composition")?;
+        let pixels =
+            read_composition(gpu.device, gpu.queue, compositor, composition, target).await?;
+        assert_pixel(&pixels, 4, 4, [0, 0, 255, 255]);
+        assert_pixel(&pixels, 5, 4, [0, 255, 0, 255]);
+        let smaller_extent = [EXTENT[0], EXTENT[1] / 2];
+        let smaller = compositor
+            .create_surface(smaller_extent, AlphaMode::Premultiplied)
+            .ok_or("smaller target")?;
+        let composition = cache
+            .prepare(compositor, smaller_extent, &clipped)?
+            .ok_or("resized composition")?;
+        let pixels =
+            read_composition(gpu.device, gpu.queue, compositor, composition, &smaller).await?;
+        assert_pixel(&pixels, 5, 4, [0, 255, 0, 255]);
         assert!(
             cache.prepare(compositor, EXTENT, &[])?.is_none(),
             "hiding all layers cannot retain stale visible geometry"

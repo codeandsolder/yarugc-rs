@@ -975,9 +975,14 @@ impl NativeAppState {
             return;
         }
 
-        let Some(surface) =
-            Self::prepare_surface(&mut self.render_cx, &mut self.surfaces, window, app_driver)
-        else {
+        let [width, height] = recorded.extent();
+        let Some(surface) = Self::prepare_surface(
+            &mut self.render_cx,
+            &mut self.surfaces,
+            window,
+            PhysicalSize::new(width, height),
+            app_driver,
+        ) else {
             window.render_root.pause_animation();
             return;
         };
@@ -1021,12 +1026,12 @@ impl NativeAppState {
         render_cx: &mut RenderContext,
         surfaces: &'a mut HashMap<HandleId, RenderSurface<'static>>,
         window: &Window,
+        size: PhysicalSize<u32>,
         app_driver: &mut dyn AppDriver,
     ) -> Option<&'a mut RenderSurface<'static>> {
         use std::collections::hash_map::Entry;
 
         let id = window.handle.id();
-        let size = window.render_root.size();
         if surfaces
             .get(&id)
             .is_some_and(|surface| render_cx.devices[&surface.dev_id].is_lost())
