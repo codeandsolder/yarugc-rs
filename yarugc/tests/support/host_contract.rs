@@ -407,6 +407,53 @@ pub(super) fn new_test_window() -> CachedWindow {
     )
 }
 
+fn verify_retained_target_contract(
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    compositor: &Compositor,
+    renderer: &mut Renderer,
+) -> TestResult {
+    use yarugc_imaging::texture_render::{Error, RetainedTarget};
+    use yarugc_ui_core::{
+        app::{PreparedFrame, VisualLayerPlan},
+        kurbo::Affine,
+    };
+    let limit = device.limits().max_texture_dimension_2d;
+    for extent in [[0, 1], [1, 0], [limit + 1, 1], [1, limit + 1]] {
+        assert!(
+            compositor
+                .create_surface(extent, AlphaMode::Premultiplied)
+                .is_none(),
+            "invalid retained target extent {extent:?} must be rejected before allocation"
+        );
+    }
+    let target = RetainedTarget::new(device, EXTENT, AlphaMode::Premultiplied)
+        .ok_or("test target extent must be supported")?;
+    let plan = VisualLayerPlan { layers: vec![] };
+    let frame = PreparedFrame::new(EXTENT, Color::TRANSPARENT, Affine::IDENTITY, &plan)?;
+    assert!(
+        matches!(
+            renderer.render_to_texture(&target, adapter, queue, frame),
+            Err(Error::TargetAlpha { .. })
+        ),
+        "a Vello target must declare straight alpha"
+    );
+    let target = RetainedTarget::new(device, EXTENT, AlphaMode::Straight)
+        .ok_or("test target extent must be supported")?;
+    let frame = PreparedFrame::new([1, 1], Color::TRANSPARENT, Affine::IDENTITY, &plan)?;
+    assert!(
+        matches!(
+            renderer.render_to_texture(&target, adapter, queue, frame),
+            Err(Error::TargetExtent { .. })
+        ),
+        "a frame must match its backing extent"
+    );
+    let frame = PreparedFrame::new(EXTENT, Color::TRANSPARENT, Affine::IDENTITY, &plan)?;
+    renderer.render_to_texture(&target, adapter, queue, frame)?;
+    Ok(())
+}
+
 pub(super) fn exercise<'a>(
     adapter: &'a wgpu::Adapter,
     device: &'a wgpu::Device,
@@ -415,6 +462,7 @@ pub(super) fn exercise<'a>(
     Box::pin(async move {
         let compositor = Compositor::new(device, wgpu::TextureFormat::Rgba8Unorm);
         let mut renderer = Renderer::new(Backend::Vello)?;
+        verify_retained_target_contract(adapter, device, queue, &compositor, &mut renderer)?;
         let mut window = new_test_window();
         let gpu = HostGpu {
             adapter,

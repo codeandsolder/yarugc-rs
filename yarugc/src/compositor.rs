@@ -9,46 +9,47 @@ use yarugc_upload::DeviceUploadExt;
 
 use yarugc_ui_core::kurbo::Rect;
 
-use yarugc_imaging::AlphaMode;
+use yarugc_imaging::{AlphaMode, texture_render::RetainedTarget};
 
 /// Persistent RGBA8 content, in physical pixels.
 #[derive(Debug)]
 pub struct Surface {
-    device: wgpu::Device,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
+    target: RetainedTarget,
     binding: wgpu::BindGroup,
-    alpha_mode: AlphaMode,
     coverage: Coverage,
 }
 
 impl Surface {
+    pub(crate) const fn retained_target(&self) -> &RetainedTarget {
+        &self.target
+    }
+
     pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
-        &self.device == device
+        self.target.belongs_to(device)
     }
 
     /// Texture for the host's own GPU rendering or copying.
     #[must_use = "Use the retained texture."]
     pub const fn texture(&self) -> &wgpu::Texture {
-        &self.texture
+        self.target.texture()
     }
 
     /// View suitable for a render or compute target. Content must use the alpha representation specified at allocation.
     #[must_use = "Use the retained texture view."]
     pub const fn view(&self) -> &wgpu::TextureView {
-        &self.view
+        self.target.view()
     }
 
     /// Alpha representation of the texture content.
     #[must_use = "Use the alpha representation."]
     pub const fn alpha_mode(&self) -> AlphaMode {
-        self.alpha_mode
+        self.target.alpha_mode()
     }
 
     /// Physical pixel extent.
     #[must_use = "Use the physical extent."]
     pub fn size(&self) -> [u32; 2] {
-        [self.texture.width(), self.texture.height()]
+        self.target.extent()
     }
 }
 
@@ -211,37 +212,14 @@ impl Compositor {
         [width, height]: [u32; 2],
         alpha_mode: AlphaMode,
     ) -> Option<Surface> {
-        let max = self.device.limits().max_texture_dimension_2d;
-        if width == 0 || height == 0 || width > max || height > max {
-            return None;
-        }
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("yarugc retained surface"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let target = RetainedTarget::new(&self.device, [width, height], alpha_mode)?;
         let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("yarugc retained surface binding"),
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(target.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -250,11 +228,8 @@ impl Compositor {
             ],
         });
         Some(Surface {
-            device: self.device.clone(),
-            texture,
-            view,
+            target,
             binding,
-            alpha_mode,
             coverage: Coverage::Full,
         })
     }
@@ -411,7 +386,7 @@ impl Compositor {
 fn sample_transform(layer: &Layer<'_>) -> Option<[f32; 7]> {
     let inverse = layer.placement.transform().inverse();
     let [xx, yx, xy, yy, tx, ty] = inverse.as_coeffs().map(|value| value as f32);
-    let straight = f32::from(u8::from(layer.surface.alpha_mode == AlphaMode::Straight));
+    let straight = f32::from(u8::from(layer.surface.alpha_mode() == AlphaMode::Straight));
     let values = [xx, xy, tx, yx, yy, ty, straight];
     values
         .iter()

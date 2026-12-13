@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use peniko::Color;
-use yarugc_imaging::texture_render::{Backend, RenderTarget, Renderer};
+use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::accesskit::TreeUpdate;
 use yarugc_ui_core::app::{
     PreparedFrame, RenderRoot, RenderRootOptions, RenderRootSignal, UnresolvedExternalLayer,
@@ -200,16 +200,7 @@ impl CachedWindow {
         )
         .map_err(RefreshError::ExternalLayer)?;
         renderer
-            .render_to_texture(
-                RenderTarget {
-                    adapter,
-                    device,
-                    queue,
-                    texture: target.texture(),
-                    view: target.view(),
-                },
-                frame,
-            )
+            .render_to_texture(target.retained_target(), adapter, queue, frame)
             .map_err(RefreshError::Render)?;
         if let Some(surface) = replacement {
             self.surface = Some(surface);

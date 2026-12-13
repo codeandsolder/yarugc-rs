@@ -18,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, OwnedDisplayHandle};
 use winit::window::{
     Window as WindowHandle, WindowAttributes, WindowButtons, WindowId as HandleId,
 };
-use yarugc_imaging::texture_render::{Backend, RenderTarget as ImagingRenderTarget};
+use yarugc_imaging::texture_render::Backend;
 use yarugc_ui_core::app::{
     PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
@@ -1049,10 +1049,12 @@ impl NativeAppState {
         let surface = match surfaces.entry(id) {
             Entry::Occupied(entry) => {
                 let surface = entry.into_mut();
-                if surface.swapchain.config().width != size.width
-                    || surface.swapchain.config().height != size.height
+                if (surface.swapchain.config().width != size.width
+                    || surface.swapchain.config().height != size.height)
+                    && let Err(err) = render_cx.resize_surface(surface, size.width, size.height)
                 {
-                    render_cx.resize_surface(surface, size.width, size.height);
+                    tracing::error!(%err, "Cannot resize render surface");
+                    return None;
                 }
                 surface
             }
@@ -1105,23 +1107,17 @@ impl NativeAppState {
                 Ok(texture) => texture,
                 Err(outcome) => return outcome,
             };
-        let device = &handle.device;
         let queue = &handle.queue;
         let _render_span = tracing::info_span!(
             "Rendering Masonry window",
             backend = handle.renderer.backend().name()
         )
         .entered();
-        if let Err(err) = handle.renderer.render_to_texture(
-            ImagingRenderTarget {
-                adapter: &handle.adapter,
-                device,
-                queue,
-                texture: &surface.target_texture,
-                view: &surface.target_view,
-            },
-            frame,
-        ) {
+        if let Err(err) =
+            handle
+                .renderer
+                .render_to_texture(&surface.target, &handle.adapter, queue, frame)
+        {
             tracing::error!(
                 backend = handle.renderer.backend().name(),
                 "Couldn't render Masonry content into target texture: {err}"

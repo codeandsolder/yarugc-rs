@@ -10,13 +10,15 @@ use std::collections::BTreeMap;
 
 use wgpu::{
     self, Device, Instance, MemoryBudgetThresholds, PresentMode, Surface, SurfaceConfiguration,
-    Texture, TextureFormat, TextureUsages, TextureView,
+    TextureFormat, TextureUsages,
 };
 use winit::event_loop::OwnedDisplayHandle;
 
 use crate::app_driver::GpuDeviceId;
 use crate::event_loop_runner::{EventLoopProxy, NativeUserEvent};
-use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_surface_alpha};
+use yarugc_imaging::texture_render::{
+    Backend, Renderer, RetainedTarget, TextureBlitter, select_surface_alpha,
+};
 
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
@@ -30,6 +32,7 @@ pub(crate) enum RenderSurfaceError {
     CreateSurface(wgpu::CreateSurfaceError),
     RequestAdapter(Box<dyn std::error::Error + Send + Sync>),
     RequestDevice(Box<dyn std::error::Error + Send + Sync>),
+    UnsupportedExtent([u32; 2]),
     UnsupportedSurfaceFormat,
     UnsupportedPresentationMode,
     DeviceFailed(DeviceFailure),
@@ -42,6 +45,7 @@ impl core::fmt::Display for RenderSurfaceError {
             Self::CreateSurface(err) => write!(f, "creating surface failed: {err}"),
             Self::RequestAdapter(err) => write!(f, "requesting WGPU adapter failed: {err}"),
             Self::RequestDevice(err) => write!(f, "requesting WGPU device failed: {err}"),
+            Self::UnsupportedExtent(extent) => write!(f, "unsupported render extent {extent:?}"),
             Self::UnsupportedSurfaceFormat => write!(f, "unsupported surface format"),
             Self::UnsupportedPresentationMode => write!(f, "no compatible presentation mode"),
             Self::DeviceFailed(err) => err.fmt(f),
@@ -55,7 +59,9 @@ impl std::error::Error for RenderSurfaceError {
         match self {
             Self::CreateSurface(err) => Some(err),
             Self::RequestAdapter(err) | Self::RequestDevice(err) => Some(err.as_ref()),
-            Self::UnsupportedSurfaceFormat | Self::UnsupportedPresentationMode => None,
+            Self::UnsupportedExtent(_)
+            | Self::UnsupportedSurfaceFormat
+            | Self::UnsupportedPresentationMode => None,
             Self::DeviceFailed(err) => Some(err),
             Self::Renderer(err) => Some(err),
         }
@@ -184,12 +190,13 @@ impl RenderContext {
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        let (target_texture, target_view) = create_targets(width, height, &device_handle.device);
+        let target = RetainedTarget::new(&device_handle.device, [width, height], source_alpha)
+            .ok_or(RenderSurfaceError::UnsupportedExtent([width, height]))?;
 
         let blitter = TextureBlitter::new(
             &device_handle.device,
             format,
-            &target_view,
+            target.view(),
             source_alpha,
             target_alpha,
         );
@@ -202,8 +209,7 @@ impl RenderContext {
                 &device_handle.health,
             ),
             dev_id,
-            target_texture,
-            target_view,
+            target,
             blitter,
             resizing: false,
         };
@@ -224,16 +230,25 @@ impl RenderContext {
         Ok(surface)
     }
 
-    /// Resizes the surface to the new dimensions.
-    pub(crate) fn resize_surface(&self, surface: &mut RenderSurface<'_>, width: u32, height: u32) {
-        let (texture, view) = create_targets(width, height, &self.devices[&surface.dev_id].device);
-        // TODO: Use clever resize semantics to avoid thrashing the memory allocator during a resize
-        // especially important on metal.
-        surface.target_texture = texture;
-        surface.target_view = view;
-        surface.blitter.set_source(&surface.target_view);
-        surface.swapchain.resize([width, height]);
+    /// Resize only after a replacement intermediate target has been allocated.
+    pub(crate) fn resize_surface(
+        &self,
+        surface: &mut RenderSurface<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<(), RenderSurfaceError> {
+        let extent = [width, height];
+        let target = RetainedTarget::new(
+            &self.devices[&surface.dev_id].device,
+            extent,
+            surface.target.alpha_mode(),
+        )
+        .ok_or(RenderSurfaceError::UnsupportedExtent(extent))?;
+        surface.blitter.set_source(target.view());
+        surface.target = target;
+        surface.swapchain.resize(extent);
         Self::configure_surface(surface);
+        Ok(())
     }
 
     /// Handles changes of the window resizing state for a surface.
@@ -348,41 +363,11 @@ const fn preferred_modes(requested: PresentMode) -> [PresentMode; 2] {
     ]
 }
 
-/// Masonry renders into an intermediate texture because surface textures are not suitable for all
-/// backend paths directly.
-///
-/// The Vello path needs storage binding for compute-based rendering, while the Vello Hybrid path
-/// renders through a color attachment. We therefore provision one intermediate texture that
-/// supports both backends and then blit to the surface.
-fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, TextureView) {
-    let target_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        usage: TextureUsages::STORAGE_BINDING
-            | TextureUsages::TEXTURE_BINDING
-            | TextureUsages::COPY_DST
-            | TextureUsages::RENDER_ATTACHMENT,
-        format: TextureFormat::Rgba8Unorm,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let target_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (target_texture, target_view)
-}
-
 /// Combination of surface and its configuration.
 pub(crate) struct RenderSurface<'s> {
     pub swapchain: Swapchain<'s>,
     pub dev_id: GpuDeviceId,
-    pub target_texture: Texture,
-    pub target_view: TextureView,
+    pub target: RetainedTarget,
     pub blitter: TextureBlitter,
     pub resizing: bool,
 }
@@ -392,8 +377,7 @@ impl std::fmt::Debug for RenderSurface<'_> {
         f.debug_struct("RenderSurface")
             .field("swapchain", &self.swapchain)
             .field("dev_id", &self.dev_id)
-            .field("target_texture", &self.target_texture)
-            .field("target_view", &self.target_view)
+            .field("target", &self.target)
             .field("blitter", &"(Not Debug)")
             .field("resizing", &self.resizing)
             .finish()

@@ -143,6 +143,32 @@ impl Lifecycle {
         let Some(surface) = self.state.surfaces.get_mut(&handle_id) else {
             unreachable!("native swapchain probe surface");
         };
+        // A failed resize must leave both the old render target and the
+        // presentation extent intact, so the existing surface can still draw.
+        let old_extent = surface.target.extent();
+        let limit = handle.device.limits().max_texture_dimension_2d;
+        for [width, height] in [[0, 1], [limit + 1, 1], [1, limit + 1]] {
+            assert!(
+                self.state
+                    .render_cx
+                    .resize_surface(surface, width, height)
+                    .is_err(),
+                "invalid resize {width}x{height} must fail before replacing resources"
+            );
+            assert_eq!(
+                surface.target.extent(),
+                old_extent,
+                "rejected resize retains the original target extent"
+            );
+            assert_eq!(
+                [
+                    surface.swapchain.config().width,
+                    surface.swapchain.config().height
+                ],
+                old_extent,
+                "rejected resize retains the original swapchain configuration"
+            );
+        }
         let swapchain = &mut surface.swapchain;
         let extent = [swapchain.config().width, swapchain.config().height];
         // A minimized extent must be suppressed without configuring WGPU.
