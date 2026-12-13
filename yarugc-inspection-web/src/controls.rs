@@ -26,10 +26,11 @@ pub(crate) fn orientation_from_rows(rows: &[f32]) -> Result<Orientation, JsValue
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct InspectionControls {
-    pub(crate) navigation: InspectionNavigation,
+    navigation: InspectionNavigation,
     canvas: web_sys::HtmlCanvasElement,
     input: CapturedBrowserInput,
     extent: [u32; 2],
+    input_revision: u64,
 }
 
 impl InspectionControls {
@@ -40,9 +41,32 @@ impl InspectionControls {
         }
     }
 
+    pub(crate) const fn navigation(&self) -> &InspectionNavigation {
+        &self.navigation
+    }
+
+    fn sync_contacts(&mut self) {
+        let revision = self.navigation.input_revision();
+        if self.input_revision != revision {
+            self.input_revision = revision;
+            let _ = self.input.retire_contacts();
+        }
+    }
+
+    /// Every shared navigation/session mutation synchronizes translator
+    /// ownership, including failed operations that invalidate geometry.
+    pub(crate) fn with_navigation<T>(
+        &mut self,
+        operation: impl FnOnce(&mut InspectionNavigation) -> T,
+    ) -> T {
+        self.sync_contacts();
+        let result = operation(&mut self.navigation);
+        self.sync_contacts();
+        result
+    }
+
     pub(crate) fn reset(&mut self) {
-        self.navigation.cancel();
-        let _ = self.input.retire_contacts();
+        self.with_navigation(InspectionNavigation::cancel);
     }
 
     pub(crate) fn translate_pointer(
@@ -50,11 +74,13 @@ impl InspectionControls {
         event: &web_sys::PointerEvent,
     ) -> Option<PointerEvent> {
         self.sync_extent([self.canvas.width(), self.canvas.height()]);
+        self.sync_contacts();
         self.input.pointer(event)
     }
 
     pub(crate) fn translate_wheel(&mut self, event: &web_sys::WheelEvent) -> Option<PointerEvent> {
         self.sync_extent([self.canvas.width(), self.canvas.height()]);
+        self.sync_contacts();
         BrowserInput::wheel(&self.canvas, event)
     }
 
@@ -69,7 +95,7 @@ impl InspectionControls {
                 .panel_at([state.position.x, state.position.y])
                 .map(|(_, view)| view)
         });
-        self.navigation.pointer(event, viewport)
+        self.with_navigation(|navigation| navigation.pointer(event, viewport))
     }
 }
 
@@ -87,6 +113,7 @@ impl InspectionControls {
         Ok(Self {
             navigation: InspectionNavigation::new(slots),
             extent: [canvas.width(), canvas.height()],
+            input_revision: 0,
             input: CapturedBrowserInput::for_canvas(canvas.clone()),
             canvas,
         })
@@ -98,7 +125,8 @@ impl InspectionControls {
     /// Invalid active panel.
     pub fn set_view(&mut self, active: i32) -> Result<(), JsValue> {
         let selection = u32::try_from(active).map_or(PanelSelection::All, PanelSelection::Single);
-        self.navigation.set_selection(selection).map_err(error)
+        self.with_navigation(|navigation| navigation.set_selection(selection))
+            .map_err(error)
     }
 
     /// Current camera as yaw, pitch, zoom and normalized-device pan.
@@ -122,15 +150,16 @@ impl InspectionControls {
         let &[yaw, pitch, zoom, x, y] = state else {
             return Err(error("expected five camera values"));
         };
-        self.navigation
-            .set_camera(Camera {
+        self.with_navigation(|navigation| {
+            navigation.set_camera(Camera {
                 yaw,
                 pitch,
                 zoom,
                 pan: [x, y],
-                ..self.navigation.camera()
+                ..navigation.camera()
             })
-            .map_err(error)
+        })
+        .map_err(error)
     }
 
     /// Orient the model when the GPU viewport is unavailable.
@@ -138,19 +167,19 @@ impl InspectionControls {
     /// # Errors
     /// The nine row-major floats must describe a finite proper rotation.
     pub fn set_orientation(&mut self, rows: &[f32]) -> Result<(), JsValue> {
-        self.navigation
-            .set_orientation(orientation_from_rows(rows)?);
+        let orientation = orientation_from_rows(rows)?;
+        self.with_navigation(|navigation| navigation.set_orientation(orientation));
         Ok(())
     }
 
     /// Reset to the fitted camera.
     pub fn fit(&mut self) {
-        self.navigation.fit();
+        self.with_navigation(InspectionNavigation::fit);
     }
 
     /// Change camera magnification.
     pub fn zoom(&mut self, factor: f64) {
-        let _ = self.navigation.zoom(factor);
+        let _ = self.with_navigation(|navigation| navigation.zoom(factor));
     }
 
     /// Current wireframe setting.
@@ -164,12 +193,8 @@ impl InspectionControls {
     }
 
     /// Toggle wireframe presentation.
-    #[expect(
-        clippy::missing_const_for_fn,
-        reason = "wasm-bindgen rejects const exported methods."
-    )]
     pub fn set_wireframe(&mut self, enabled: bool) {
-        self.navigation.set_wireframe(enabled);
+        self.with_navigation(|navigation| navigation.set_wireframe(enabled));
     }
 
     /// Whether a contact owns the scene camera.
