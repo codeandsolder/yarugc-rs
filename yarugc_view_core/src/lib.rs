@@ -79,9 +79,9 @@ pub use self::view_ctx::{RouteGeneration, ViewId, ViewPathTracker};
 pub use self::view_sequence::{Count, ViewSequence};
 pub use self::view_sequences::{ResetOnKey, WithoutElements, reset_on_key, without_elements};
 pub use self::views::{
-    ActionMapper, Fork, Lens, MapMessage, MapState, Memoize, MessageMapper, OrphanView, RunOnce,
-    fork, frozen, lens, map_action, map_message_result, map_state, memoize, one_of, run_once,
-    run_once_raw,
+    ActionMapper, CancelTask, Fork, Lens, MapMessage, MapState, Memoize, MessageMapper, OrphanView,
+    RunOnce, TaskLifetime, TaskView, fork, frozen, lens, map_action, map_message_result, map_state,
+    memoize, one_of, run_once, run_once_raw, task_view,
 };
 
 // TODO - Remove this re-export and rewrite code importing it

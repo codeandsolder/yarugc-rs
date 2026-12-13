@@ -4,7 +4,7 @@
 //! Async views, allowing concurrent operations, like fetching data from a server
 
 mod task;
-pub use task::{ShutdownSignal, Task, TaskProxy, TaskState, task, task_raw};
+pub use task::{BrowserTask, ShutdownSignal, TaskProxy, TaskState, task, task_raw};
 
 mod interval;
 pub use interval::{Interval, IntervalState, interval};
