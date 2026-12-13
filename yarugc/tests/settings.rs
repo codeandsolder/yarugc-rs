@@ -324,23 +324,10 @@ fn exercise_overlay_graphics(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn exercise_overlay_keyboard(
+fn verify_modal_focus(
     overlay: &mut yarugc::settings::SettingsOverlay,
     finger: yarugc_ui_core::core::PointerInfo,
-    origin: [f64; 2],
-    scale: f64,
-) -> Result<(), String> {
-    use yarugc_ui_core::core::keyboard::{Code, KeyState, KeyboardEvent};
-    let mut position = overlay_position(overlay, "Key bindings", origin, scale)?;
-    overlay_press(overlay, finger, position, true);
-    overlay_press(overlay, finger, position, false);
-    position = overlay_position(overlay, "Unbound", origin, scale)?;
-    overlay_press(overlay, finger, position, true);
-    overlay_press(overlay, finger, position, false);
-    assert!(
-        overlay.window().editor().capturing(),
-        "unbound row enters shortcut capture"
-    );
+) {
     overlay_press(
         overlay,
         finger,
@@ -375,6 +362,27 @@ fn exercise_overlay_keyboard(
         overlay.window().window().root().window_focused(),
         "host focus restores modal root"
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn exercise_overlay_keyboard(
+    overlay: &mut yarugc::settings::SettingsOverlay,
+    finger: yarugc_ui_core::core::PointerInfo,
+    origin: [f64; 2],
+    scale: f64,
+) -> Result<(), String> {
+    use yarugc_ui_core::core::keyboard::{Code, KeyState, KeyboardEvent};
+    let mut position = overlay_position(overlay, "Key bindings", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
+    position = overlay_position(overlay, "Unbound", origin, scale)?;
+    overlay_press(overlay, finger, position, true);
+    overlay_press(overlay, finger, position, false);
+    assert!(
+        overlay.window().editor().capturing(),
+        "unbound row enters shortcut capture"
+    );
+    verify_modal_focus(overlay, finger);
     position = overlay_position(overlay, "Unbound", origin, scale)?;
     overlay_press(overlay, finger, position, true);
     overlay_press(overlay, finger, position, false);
