@@ -93,128 +93,60 @@ impl IndexedStack {
 }
 
 // --- MARK: COLLECTIONWIDGET
-impl CollectionWidget<()> for IndexedStack {
-    collection_accessors!(child => child.id());
+impl super::collection::SlotCollection for IndexedStack {
+    type Slot = WidgetPod<dyn Widget>;
+    type Params = ();
 
-    /// Appends a child widget to the collection.
-    fn add(
-        this: &mut WidgetMut<'_, Self>,
-        child: NewWidget<impl Widget + ?Sized>,
-        _params: impl Into<()>,
-    ) {
-        this.widget.children.push(child.erased().into_pod());
-        this.widget.laid_out_active = None;
-        this.ctx.children_changed();
+    fn slots(&self) -> &[Self::Slot] {
+        &self.children
     }
 
-    /// Inserts a child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
-    fn insert(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        _params: impl Into<()>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let had_children = !this.widget.children.is_empty();
-        this.widget.children.insert(idx, child.erased().into_pod());
-        this.widget.laid_out_active = None;
-        if had_children && this.widget.active_child >= idx {
-            // adjust index to keep the same widget active
-            this.widget.active_child += 1;
+    fn slots_mut(&mut self) -> &mut Vec<Self::Slot> {
+        &mut self.children
+    }
+
+    fn make_slot(child: NewWidget<impl Widget + ?Sized>, _params: Self::Params) -> Self::Slot {
+        child.erased().into_pod()
+    }
+
+    fn edited(&mut self, edit: super::collection::Edit) {
+        use super::collection::Edit;
+        self.laid_out_active = None;
+        match edit {
+            Edit::Insert(index) => {
+                if self.children.len() > 1 && self.active_child >= index {
+                    self.active_child += 1;
+                }
+            }
+            Edit::Swap(a, b) => {
+                if self.active_child == a {
+                    self.active_child = b;
+                } else if self.active_child == b {
+                    self.active_child = a;
+                }
+            }
+            Edit::Remove(index) => {
+                if self.active_child == index {
+                    self.active_child = 0;
+                } else if self.active_child > index {
+                    self.active_child -= 1;
+                }
+            }
+            Edit::Clear => self.active_child = 0,
+            Edit::Replace => {}
         }
-        this.ctx.children_changed();
-        Ok(())
     }
+}
 
-    /// Replaces the child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn set(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        _params: impl Into<()>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let old_child =
-            std::mem::replace(&mut this.widget.children[idx], child.erased().into_pod());
-        this.widget.laid_out_active = None;
-        this.ctx.remove_child(old_child);
-        Ok(())
-    }
+impl CollectionWidget<()> for IndexedStack {
+    collection_methods!(());
 
-    /// Not applicable.
     fn set_params(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
         _params: impl Into<()>,
     ) -> Result<(), crate::core::CollectionError> {
         crate::check_slot(idx, this.widget.children.len())
-    }
-
-    /// Swaps the index of two children.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `a` or `b` are out of bounds.
-    fn swap(
-        this: &mut WidgetMut<'_, Self>,
-        a: usize,
-        b: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::swap_slots(&mut this.widget.children, a, b)?;
-        if a == b {
-            return Ok(());
-        }
-        this.widget.laid_out_active = None;
-        if this.widget.active_child == a {
-            this.widget.active_child = b;
-        } else if this.widget.active_child == b {
-            this.widget.active_child = a;
-        }
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Removes the child at the given index.
-    ///
-    /// If the active child is removed, the first child in the stack will be selected as active.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn remove(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = this.widget.children.remove(idx);
-        this.widget.laid_out_active = None;
-        if idx == this.widget.active_child {
-            // This is valid even if we are removing the last child,
-            // since `active_child` must be 0 in that case
-            this.widget.active_child = 0;
-        } else if this.widget.active_child > idx {
-            // correct the index to prevent the active element changing
-            this.widget.active_child -= 1;
-        }
-        this.ctx.remove_child(child);
-        Ok(())
-    }
-
-    /// Removes all children.
-    fn clear(this: &mut WidgetMut<'_, Self>) {
-        for child in this.widget.children.drain(..) {
-            this.ctx.remove_child(child);
-        }
-        this.widget.active_child = 0; // 0 is valid for the childrenless case
-        this.widget.laid_out_active = None;
     }
 }
 
@@ -223,9 +155,7 @@ impl Widget for IndexedStack {
     type Action = NoAction;
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
-        for child in &mut self.children {
-            ctx.register_child(child);
-        }
+        super::collection::register(self, ctx);
     }
 
     fn measure(
@@ -291,7 +221,7 @@ impl Widget for IndexedStack {
     }
 
     fn children_ids(&self) -> ChildrenIds {
-        self.children.iter().map(WidgetPod::id).collect()
+        super::collection::children_ids(self)
     }
 
     fn make_trace_span(&self, id: WidgetId) -> Span {

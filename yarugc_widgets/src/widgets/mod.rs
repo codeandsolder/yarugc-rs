@@ -10,6 +10,7 @@ mod button;
 mod canvas;
 mod checkbox;
 mod collapse_panel;
+mod collection;
 mod disclosure_button;
 mod divider;
 mod flex;

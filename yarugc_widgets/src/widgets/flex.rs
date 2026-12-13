@@ -7,6 +7,8 @@ use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
+use super::collection::ChildSlot;
+
 use crate::core::{
     AccessCtx, ChildrenIds, CollectionWidget, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
     PropertiesRef, RegisterCtx, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut, WidgetPod,
@@ -111,7 +113,7 @@ fn effective_basis(basis: Option<FlexBasis>, flex: f64) -> FlexBasis {
 //       However, having the compiler enforce that by using a local variable would be much better.
 //       Problems arise if e.g. measure() writes and then layout() reads-before-writing.
 #[derive(Debug)]
-enum Child {
+pub(super) enum Child {
     Widget {
         widget: WidgetPod<dyn Widget>,
         alignment: Option<CrossAxisAlignment>,
@@ -207,12 +209,7 @@ impl Flex {
     /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
     #[must_use = "Use the returned value."]
     pub fn with_fixed_spacer(mut self, len: Length) -> Self {
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
+        let new_child = new_spacer(0., len);
         self.children.push(new_child);
         self
     }
@@ -227,13 +224,7 @@ impl Flex {
     /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
     #[must_use = "Use the returned value."]
     pub fn with_spacer(mut self, flex: f64) -> Self {
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
+        let new_child = new_spacer(flex, Length::ZERO);
         self.children.push(new_child);
         self
     }
@@ -265,23 +256,14 @@ impl Flex {
     ///
     /// [`with_fixed`]: Flex::with_fixed
     pub fn add_fixed(this: &mut WidgetMut<'_, Self>, child: NewWidget<impl Widget + ?Sized>) {
-        let child = new_child(0., child.erased().into_pod());
-        this.widget.children.push(child);
-        this.ctx.children_changed();
+        Self::add(this, child, 0.);
     }
 
     /// Adds an empty spacer child with the given size.
     ///
     /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
     pub fn add_fixed_spacer(this: &mut WidgetMut<'_, Self>, len: Length) {
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.push(new_child);
-        this.ctx.request_layout();
+        super::collection::append(this, new_spacer(0., len));
     }
 
     /// Adds an empty spacer child with a specific `flex` factor.
@@ -293,15 +275,7 @@ impl Flex {
     ///
     /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
     pub fn add_spacer(this: &mut WidgetMut<'_, Self>, flex: f64) {
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.push(new_child);
-        this.ctx.request_layout();
+        super::collection::append(this, new_spacer(flex, Length::ZERO));
     }
 
     /// Inserts a non-flex child widget at the given index.
@@ -329,16 +303,7 @@ impl Flex {
         idx: usize,
         len: Length,
     ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.insert(idx, new_child);
-        this.ctx.request_layout();
-        Ok(())
+        super::collection::insert(this, idx, || new_spacer(0., len))
     }
 
     /// Adds an empty spacer child with a specific `flex` factor.
@@ -358,17 +323,7 @@ impl Flex {
         idx: usize,
         flex: f64,
     ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.insert(idx, new_child);
-        this.ctx.request_layout();
-        Ok(())
+        super::collection::insert(this, idx, || new_spacer(flex, Length::ZERO))
     }
 
     /// Replaces the child widget at the given index with a new non-flex one.
@@ -396,19 +351,7 @@ impl Flex {
         idx: usize,
         len: Length,
     ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        let old_child = std::mem::replace(&mut this.widget.children[idx], new_child);
-        if let Child::Widget { widget, .. } = old_child {
-            this.ctx.remove_child(widget);
-        }
-        this.ctx.request_layout();
-        Ok(())
+        super::collection::replace(this, idx, || new_spacer(0., len))
     }
 
     /// Replaces the child widget at the given index
@@ -429,88 +372,54 @@ impl Flex {
         idx: usize,
         flex: f64,
     ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        let old_child = std::mem::replace(&mut this.widget.children[idx], new_child);
-        if let Child::Widget { widget, .. } = old_child {
-            this.ctx.remove_child(widget);
+        super::collection::replace(this, idx, || new_spacer(flex, Length::ZERO))
+    }
+}
+
+impl ChildSlot for Child {
+    fn widget(&self) -> Option<&WidgetPod<dyn Widget>> {
+        match self {
+            Self::Widget { widget, .. } => Some(widget),
+            Self::Spacer { .. } => None,
         }
-        this.ctx.request_layout();
-        Ok(())
+    }
+
+    fn widget_mut(&mut self) -> Option<&mut WidgetPod<dyn Widget>> {
+        match self {
+            Self::Widget { widget, .. } => Some(widget),
+            Self::Spacer { .. } => None,
+        }
+    }
+
+    fn into_widget(self) -> Option<WidgetPod<dyn Widget>> {
+        match self {
+            Self::Widget { widget, .. } => Some(widget),
+            Self::Spacer { .. } => None,
+        }
     }
 }
 
 // --- MARK: COLLECTIONWIDGET
+impl super::collection::SlotCollection for Flex {
+    type Slot = Child;
+    type Params = FlexParams;
+
+    fn slots(&self) -> &[Self::Slot] {
+        &self.children
+    }
+
+    fn slots_mut(&mut self) -> &mut Vec<Self::Slot> {
+        &mut self.children
+    }
+
+    fn make_slot(child: NewWidget<impl Widget + ?Sized>, params: Self::Params) -> Self::Slot {
+        new_child(params, child.erased().into_pod())
+    }
+}
+
 impl CollectionWidget<FlexParams> for Flex {
-    collection_accessors!(child => match child { Child::Widget { widget, .. } => widget.id(), Child::Spacer { .. } => return None });
+    collection_methods!(FlexParams);
 
-    /// Appends a child widget to the collection.
-    fn add(
-        this: &mut WidgetMut<'_, Self>,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<FlexParams>,
-    ) {
-        let child = child.erased().into_pod();
-        let child = new_child(params, child);
-
-        this.widget.children.push(child);
-        this.ctx.children_changed();
-    }
-
-    /// Inserts a child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
-    fn insert(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<FlexParams>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let child = child.erased().into_pod();
-        let child = new_child(params, child);
-        this.widget.children.insert(idx, child);
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Replaces the child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn set(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<FlexParams>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = child.erased().into_pod();
-        let child = new_child(params, child);
-        let old_child = std::mem::replace(&mut this.widget.children[idx], child);
-        if let Child::Widget { widget, .. } = old_child {
-            this.ctx.remove_child(widget);
-        }
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Sets the child params at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    ///
-    /// Returns an error if `idx` contains a spacer instead of a widget.
     fn set_params(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
@@ -534,54 +443,6 @@ impl CollectionWidget<FlexParams> for Flex {
         *basis_resolved = Length::ZERO;
         this.ctx.request_layout();
         Ok(())
-    }
-
-    /// Swaps the index of two children.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `a` or `b` are out of bounds.
-    fn swap(
-        this: &mut WidgetMut<'_, Self>,
-        a: usize,
-        b: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::swap_slots(&mut this.widget.children, a, b)?;
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Removes the child at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn remove(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = this.widget.children.remove(idx);
-        if let Child::Widget { widget, .. } = child {
-            this.ctx.remove_child(widget);
-        } else {
-            // We need to explicitly request layout in case of spacer removal
-            this.ctx.request_layout();
-        }
-        Ok(())
-    }
-
-    /// Removes all children.
-    fn clear(this: &mut WidgetMut<'_, Self>) {
-        if !this.widget.children.is_empty() {
-            for child in this.widget.children.drain(..) {
-                if let Child::Widget { widget, .. } = child {
-                    this.ctx.remove_child(widget);
-                }
-            }
-            // We need to explicitly request layout in case we had any spacers
-            this.ctx.request_layout();
-        }
     }
 }
 
@@ -638,19 +499,14 @@ impl Child {
     const fn is_widget(&self) -> bool {
         matches!(self, Self::Widget { .. })
     }
+}
 
-    fn widget_mut(&mut self) -> Option<&mut WidgetPod<dyn Widget>> {
-        match self {
-            Self::Widget { widget, .. } => Some(widget),
-            Self::Spacer { .. } => None,
-        }
-    }
-
-    fn widget(&self) -> Option<&WidgetPod<dyn Widget>> {
-        match self {
-            Self::Widget { widget, .. } => Some(widget),
-            Self::Spacer { .. } => None,
-        }
+fn new_spacer(flex: f64, basis: Length) -> Child {
+    Child::Spacer {
+        flex: flex.sanitize("spacer flex factor"),
+        basis,
+        basis_resolved: Length::ZERO,
+        length_resolved: Length::ZERO,
     }
 }
 
@@ -1040,9 +896,7 @@ impl Widget for Flex {
     type Action = NoAction;
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
-        for child in self.children.iter_mut().filter_map(|x| x.widget_mut()) {
-            ctx.register_child(child);
-        }
+        super::collection::register(self, ctx);
     }
 
     fn property_changed(&mut self, ctx: &mut UpdateCtx<'_>, property_type: TypeId) {
@@ -1228,11 +1082,7 @@ impl Widget for Flex {
     }
 
     fn children_ids(&self) -> ChildrenIds {
-        self.children
-            .iter()
-            .filter_map(|child| child.widget())
-            .map(WidgetPod::id)
-            .collect()
+        super::collection::children_ids(self)
     }
 
     fn make_trace_span(&self, id: WidgetId) -> Span {

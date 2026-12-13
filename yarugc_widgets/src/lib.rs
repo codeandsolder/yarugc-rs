@@ -237,23 +237,72 @@ macro_rules! child_accessors {
     };
 }
 
-// A collection's slot projection determines which indices contain widgets.
-macro_rules! collection_accessors {
-    ($child:ident => $id:expr) => {
+// Delegate the public collection interface to one structural editing policy.
+macro_rules! collection_methods {
+    ($params:ty) => {
         fn len(&self) -> usize {
-            self.children.len()
+            super::collection::len(self)
         }
 
         fn is_empty(&self) -> bool {
-            self.children.is_empty()
+            self.len() == 0
         }
 
         fn get_mut<'t, W: $crate::core::Widget + $crate::core::FromDynWidget + ?Sized>(
             this: &'t mut $crate::core::WidgetMut<'_, Self>,
             idx: usize,
         ) -> Option<$crate::core::WidgetMut<'t, W>> {
-            let $child = this.widget.children.get(idx)?;
-            this.ctx.get_mut($id)
+            super::collection::get_mut(this, idx)
+        }
+
+        fn add(
+            this: &mut $crate::core::WidgetMut<'_, Self>,
+            child: $crate::core::NewWidget<impl $crate::core::Widget + ?Sized>,
+            params: impl Into<$params>,
+        ) {
+            let slot = <Self as super::collection::SlotCollection>::make_slot(child, params.into());
+            super::collection::append(this, slot);
+        }
+
+        fn insert(
+            this: &mut $crate::core::WidgetMut<'_, Self>,
+            idx: usize,
+            child: $crate::core::NewWidget<impl $crate::core::Widget + ?Sized>,
+            params: impl Into<$params>,
+        ) -> Result<(), $crate::core::CollectionError> {
+            super::collection::insert(this, idx, || {
+                <Self as super::collection::SlotCollection>::make_slot(child, params.into())
+            })
+        }
+
+        fn set(
+            this: &mut $crate::core::WidgetMut<'_, Self>,
+            idx: usize,
+            child: $crate::core::NewWidget<impl $crate::core::Widget + ?Sized>,
+            params: impl Into<$params>,
+        ) -> Result<(), $crate::core::CollectionError> {
+            super::collection::replace(this, idx, || {
+                <Self as super::collection::SlotCollection>::make_slot(child, params.into())
+            })
+        }
+
+        fn swap(
+            this: &mut $crate::core::WidgetMut<'_, Self>,
+            a: usize,
+            b: usize,
+        ) -> Result<(), $crate::core::CollectionError> {
+            super::collection::swap(this, a, b)
+        }
+
+        fn remove(
+            this: &mut $crate::core::WidgetMut<'_, Self>,
+            idx: usize,
+        ) -> Result<(), $crate::core::CollectionError> {
+            super::collection::remove(this, idx)
+        }
+
+        fn clear(this: &mut $crate::core::WidgetMut<'_, Self>) {
+            super::collection::clear(this);
         }
     };
 }

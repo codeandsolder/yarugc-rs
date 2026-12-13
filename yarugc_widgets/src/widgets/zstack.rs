@@ -14,7 +14,7 @@ use crate::kurbo::{Axis, Rect, Size};
 use crate::layout::{LayoutSize, LenReq, Length, SizeDef, UnitPoint};
 
 #[derive(Debug)]
-struct Child {
+pub(super) struct Child {
     widget: WidgetPod<dyn Widget>,
     alignment: ChildAlignment,
 }
@@ -109,62 +109,41 @@ impl ZStack {
     }
 }
 
+impl super::collection::ChildSlot for Child {
+    fn widget(&self) -> Option<&WidgetPod<dyn Widget>> {
+        Some(&self.widget)
+    }
+
+    fn widget_mut(&mut self) -> Option<&mut WidgetPod<dyn Widget>> {
+        Some(&mut self.widget)
+    }
+
+    fn into_widget(self) -> Option<WidgetPod<dyn Widget>> {
+        Some(self.widget)
+    }
+}
+
 // --- MARK: COLLECTIONWIDGET
+impl super::collection::SlotCollection for ZStack {
+    type Slot = Child;
+    type Params = ChildAlignment;
+
+    fn slots(&self) -> &[Self::Slot] {
+        &self.children
+    }
+
+    fn slots_mut(&mut self) -> &mut Vec<Self::Slot> {
+        &mut self.children
+    }
+
+    fn make_slot(child: NewWidget<impl Widget + ?Sized>, params: Self::Params) -> Self::Slot {
+        Child::new(child.erased().into_pod(), params)
+    }
+}
+
 impl CollectionWidget<ChildAlignment> for ZStack {
-    collection_accessors!(child => child.widget.id());
+    collection_methods!(ChildAlignment);
 
-    /// Appends a child widget to the collection.
-    fn add(
-        this: &mut WidgetMut<'_, Self>,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<ChildAlignment>,
-    ) {
-        let child = Child::new(child.erased().into_pod(), params.into());
-        this.widget.children.push(child);
-        this.ctx.children_changed();
-    }
-
-    /// Inserts a child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
-    fn insert(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<ChildAlignment>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let child = Child::new(child.erased().into_pod(), params.into());
-        this.widget.children.insert(idx, child);
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Replaces the child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn set(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<ChildAlignment>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = Child::new(child.erased().into_pod(), params.into());
-        let old_child = std::mem::replace(&mut this.widget.children[idx], child);
-        this.ctx.remove_child(old_child.widget);
-        Ok(())
-    }
-
-    /// Sets the child alignment at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
     fn set_params(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
@@ -175,43 +154,6 @@ impl CollectionWidget<ChildAlignment> for ZStack {
         child.update_alignment(params.into());
         this.ctx.request_layout();
         Ok(())
-    }
-
-    /// Swaps the index of two children.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `a` or `b` are out of bounds.
-    fn swap(
-        this: &mut WidgetMut<'_, Self>,
-        a: usize,
-        b: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::swap_slots(&mut this.widget.children, a, b)?;
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Removes the child at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn remove(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = this.widget.children.remove(idx);
-        this.ctx.remove_child(child.widget);
-        Ok(())
-    }
-
-    /// Removes all children.
-    fn clear(this: &mut WidgetMut<'_, Self>) {
-        for child in this.widget.children.drain(..) {
-            this.ctx.remove_child(child.widget);
-        }
     }
 }
 
@@ -282,17 +224,11 @@ impl Widget for ZStack {
     }
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
-        for child in self.children.iter_mut().map(|x| &mut x.widget) {
-            ctx.register_child(child);
-        }
+        super::collection::register(self, ctx);
     }
 
     fn children_ids(&self) -> ChildrenIds {
-        self.children
-            .iter()
-            .map(|child| &child.widget)
-            .map(WidgetPod::id)
-            .collect()
+        super::collection::children_ids(self)
     }
 
     fn accessibility_role(&self) -> Role {
