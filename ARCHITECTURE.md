@@ -152,6 +152,24 @@ HTML/SVG and managed GPU canvas hosts. Reset, coordinate invalidation and
 surface loss release the same leases, without a second host-side contact set.
 Hosts retain listener, focus and event-loop ownership.
 
+InspectionNavigation exposes an input revision for global contact retirement
+distinct from ordinary contact completion. Session layout, mesh, modal and
+surface invalidation advance it, as do programmatic camera/selection changes.
+Browser controls synchronize capture leases at the shared navigation mutation
+boundary, including errors that invalidate geometry. Individual pointer
+cancellation does not retire other contacts. Successful mesh uploads cancel
+held interaction immediately; rejected uploads and visual-only selection
+updates preserve it. Managed host callbacks report programmatic drag
+retirement outside the mutable state borrow.
+
+NativeInput in yarugc-native-input extends the common Winit reducer with
+retained focus and IME events and filters synthetic keyboard edges once.
+Winit's widget host and the profiler consume the same translation while
+retaining their own shortcut and committed-text routing policies.
+The same native text service maps editor paste shortcuts and root IME/
+clipboard commands to the actual selected display. It is independent of
+GPU resource ownership.
+
 ## Retained animation timing
 
 RenderRoot owns the monotonic animation clock. Winit and composited UI roots
@@ -205,5 +223,13 @@ and the compositor's shared load/store overlay pass; no caller tracks manual
 texture-reallocation flags to decide whether composition is valid.
 
 ### Managed browser inspection host
+
+Asynchronous comparison picks use revocable one-shot ownership. Scene
+supersession closes the current query's retirement channel and wakes an
+already suspended staging map instead of waiting for GPU completion. The
+shared device-health guard wakes all pending operations on the original
+terminal failure; dropping unfinished work releases its staging map.
+Native polling and asynchronous browser completion use the same retirement
+identity and never publish a superseded result.
 
 InspectionHost in yarugc-inspection-web owns the canvas, retained navigation, animation-frame coalescing, resize observation, input capture, modal routing, and the optional GPU viewport. Applications supply model data and chrome, persist settings, and consume typed CanvasEvent notifications (or the corresponding JavaScript callback). Callbacks run outside the retained-state borrow; asynchronous picks are qualified against the current frame and GPU incarnation. Terminal device loss retires only the renderer, preserving CPU projection and navigation. Dropping the host removes its DOM listeners, resize observer and scheduled animation frame. Manual inspection clients can use the lower-level viewport and typed pick API.

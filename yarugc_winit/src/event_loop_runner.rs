@@ -6,10 +6,8 @@ use std::fmt::Debug;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, mpsc};
 
-use crate::clipboard::NativeClipboard;
 use accesskit_winit::Adapter;
 use tracing::{info, info_span, trace};
-use ui_events_winit::{WindowEventReducer, WindowEventTranslation};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, PhysicalSize};
 use winit::error::{EventLoopError, OsError};
@@ -19,11 +17,11 @@ use winit::window::{
     Window as WindowHandle, WindowAttributes, WindowButtons, WindowId as HandleId,
 };
 use yarugc_imaging::texture_render::Backend;
+use yarugc_native_input::{NativeClipboard, NativeEvent, NativeInput, NativeTextCommand};
 use yarugc_ui_core::app::{
     PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
 };
-use yarugc_ui_core::core::keyboard::{Key, KeyState};
 use yarugc_ui_core::core::{
     DefaultProperties, ErasedAction, NewWidget, TextEvent, Widget, WidgetId, WindowEvent,
 };
@@ -35,7 +33,6 @@ use yarugc_widgets::widgets::{
 
 use crate::app::{
     AppDriver, DeviceRequest, DriverCtx, GpuDeviceId, WgpuContext, ui_resize_direction_to_winit,
-    winit_ime_to_ui,
 };
 use crate::app_driver::WindowId;
 use crate::vello_util::{DeviceHandle, RenderContext, RenderSurface, RenderSurfaceError};
@@ -272,7 +269,7 @@ pub struct Window {
     id: WindowId,
     pub(crate) handle: Arc<WindowHandle>,
     pub(crate) accesskit_adapter: Adapter,
-    event_reducer: WindowEventReducer,
+    event_reducer: NativeInput,
     pub(crate) render_root: RenderRoot,
     chrome: Option<NativeChrome>,
     pub(crate) base_color: Color,
@@ -300,7 +297,7 @@ impl Window {
             id: window_id,
             handle,
             accesskit_adapter,
-            event_reducer: WindowEventReducer::default(),
+            event_reducer: NativeInput::default(),
             render_root: RenderRoot::new(
                 new_window.root_widget,
                 move |signal| {
@@ -660,7 +657,7 @@ impl ApplicationHandler<NativeUserEvent> for MainState {
         self.native_app_state.handle_window_event(
             event_loop,
             handle_id,
-            event,
+            &event,
             self.app_driver.as_mut(),
         );
     }
@@ -843,7 +840,7 @@ impl NativeAppState {
         }
         for window in self.windows.values_mut() {
             window.render_root.pause_animation();
-            window.event_reducer = WindowEventReducer::default();
+            window.event_reducer = NativeInput::default();
             window
                 .render_root
                 .handle_text_event(&TextEvent::WindowFocusChange(false));
@@ -1202,7 +1199,7 @@ impl NativeAppState {
         &mut self,
         event_loop: &ActiveEventLoop,
         handle_id: HandleId,
-        event: WinitWindowEvent,
+        event: &WinitWindowEvent,
         app_driver: &mut dyn AppDriver,
     ) {
         if self.is_suspended {
@@ -1229,9 +1226,9 @@ impl NativeAppState {
         }
         window
             .accesskit_adapter
-            .process_event(&window.handle, &event);
+            .process_event(&window.handle, event);
 
-        Self::translate_input(window, &event, &mut self.clipboard_cx);
+        Self::translate_input(window, event, &mut self.clipboard_cx);
 
         // On macOS, interactive resizing needs special presentation behavior on Metal to avoid
         // visible jitter.
@@ -1255,7 +1252,7 @@ impl NativeAppState {
             WinitWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 window
                     .render_root
-                    .handle_window_event(WindowEvent::Rescale(scale_factor));
+                    .handle_window_event(WindowEvent::Rescale(*scale_factor));
                 window.update_size(window_size(&window.handle));
             }
             WinitWindowEvent::RedrawRequested => {
@@ -1278,16 +1275,9 @@ impl NativeAppState {
                     }
                 }
 
-                window.update_size(size);
+                window.update_size(*size);
             }
-            WinitWindowEvent::Ime(ime) => {
-                let ime = winit_ime_to_ui(ime);
-                window.render_root.handle_text_event(&TextEvent::Ime(ime));
-            }
-            WinitWindowEvent::Focused(new_focus) => {
-                window
-                    .render_root
-                    .handle_text_event(&TextEvent::WindowFocusChange(new_focus));
+            WinitWindowEvent::Focused(_) => {
                 window.sync_chrome();
             }
             WinitWindowEvent::Occluded(false) => {
@@ -1306,47 +1296,22 @@ impl NativeAppState {
         event: &WinitWindowEvent,
         clipboard: &mut NativeClipboard,
     ) {
-        if !matches!(
-            event,
-            WinitWindowEvent::KeyboardInput {
-                is_synthetic: true,
-                ..
-            }
-        ) && let Some(wet) = window
+        if let Some(input) = window
             .event_reducer
             .reduce(window.handle.scale_factor(), event)
         {
-            match wet {
-                WindowEventTranslation::Keyboard(k) => {
-                    // TODO - Detect in Masonry code instead
-                    let action_mod = if cfg!(target_os = "macos") {
-                        k.modifiers.meta()
-                    } else {
-                        k.modifiers.ctrl()
-                    };
-                    if let Key::Character(c) = &k.key
-                        && c.as_str().eq_ignore_ascii_case("v")
-                        && action_mod
-                        && k.state == KeyState::Down
-                    {
-                        match clipboard.get_contents() {
-                            Ok(text) => {
-                                window
-                                    .render_root
-                                    .handle_text_event(&TextEvent::ClipboardPaste(text));
-                            }
-                            Err(error) => {
-                                tracing::warn!(?error, "Unable to read clipboard contents");
-                            }
-                        }
-                    } else {
-                        window
-                            .render_root
-                            .handle_text_event(&TextEvent::Keyboard(k));
+            match input {
+                NativeEvent::Keyboard { event, .. } => match clipboard.keyboard(event) {
+                    Ok(text) => {
+                        window.render_root.handle_text_event(&text);
                     }
-                }
-                WindowEventTranslation::Pointer(p) => {
+                    Err(error) => tracing::warn!(?error, "Unable to read clipboard contents"),
+                },
+                NativeEvent::Pointer(p) => {
                     window.render_root.handle_pointer_event(&p);
+                }
+                NativeEvent::Text(event) => {
+                    window.render_root.handle_text_event(&event);
                 }
             }
         }
@@ -1487,6 +1452,15 @@ impl NativeAppState {
         };
         let handle = &window.handle;
 
+        let signal = match NativeTextCommand::try_from(signal) {
+            Ok(command) => {
+                if let Err(error) = command.apply(handle, &mut self.clipboard_cx) {
+                    tracing::warn!(?error, "Unable to service native text input");
+                }
+                return;
+            }
+            Err(signal) => signal,
+        };
         match signal {
             RenderRootSignal::Action(action, widget_id) => {
                 if let Some(action) = window.chrome_action(widget_id, &action) {
@@ -1511,19 +1485,11 @@ impl NativeAppState {
                     action,
                 );
             }
-            RenderRootSignal::StartIme => {
-                handle.set_ime_allowed(true);
-            }
-            RenderRootSignal::EndIme => {
-                handle.set_ime_allowed(false);
-            }
-            RenderRootSignal::ImeMoved(position, size) => {
-                handle.set_ime_cursor_area(position, size);
-            }
-            RenderRootSignal::ClipboardStore(text) => {
-                if let Err(err) = self.clipboard_cx.set_contents(text) {
-                    tracing::warn!(?err, "Unable to write clipboard contents");
-                }
+            RenderRootSignal::StartIme
+            | RenderRootSignal::EndIme
+            | RenderRootSignal::ImeMoved(..)
+            | RenderRootSignal::ClipboardStore(_) => {
+                // All native text commands were consumed above.
             }
             RenderRootSignal::RequestRedraw | RenderRootSignal::RequestAnimFrame => {
                 need_redraw.insert(*handle_id);
