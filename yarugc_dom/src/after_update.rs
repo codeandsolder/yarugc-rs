@@ -70,7 +70,9 @@ impl<State, Action, E, H> Lifecycle<State, Action, E, H> {
 }
 
 /// Invokes the callback after the inner DOM node was created, with its
-/// currently accumulated properties applied. Outer modifiers may still add
+/// currently accumulated properties applied.
+///
+/// Outer modifiers may still add
 /// more properties, and the node need not yet be attached to the document.
 ///
 /// Direct DOM access is an escape hatch for operations not supported by the
