@@ -152,15 +152,21 @@ impl Lifecycle {
                 self.state
                     .render_cx
                     .resize_surface(surface, width, height)
-                    .is_err()
+                    .is_err(),
+                "invalid resize {width}x{height} must fail before replacing resources"
             );
-            assert_eq!(surface.target.extent(), old_extent);
+            assert_eq!(
+                surface.target.extent(),
+                old_extent,
+                "rejected resize retains the original target extent"
+            );
             assert_eq!(
                 [
                     surface.swapchain.config().width,
                     surface.swapchain.config().height
                 ],
-                old_extent
+                old_extent,
+                "rejected resize retains the original swapchain configuration"
             );
         }
         let swapchain = &mut surface.swapchain;
