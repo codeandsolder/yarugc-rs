@@ -231,6 +231,9 @@ async fn qualify_input(fixture: &Fixture) -> Result<(), JsValue> {
 async fn qualify_contact_retirement(fixture: &Fixture) -> Result<(), JsValue> {
     let host = &fixture.host;
     let canvas = &fixture.canvas.0;
+    // The preceding modal dismissal invalidates the displayed scene.
+    // Let the host publish its next frame before initiating a scene gesture.
+    frame().await?;
     for reason in ["blur", "modal", "resize"] {
         fixture.events.borrow_mut().clear();
         pointer(canvas, "pointerdown", 64, 153, 1)?;
