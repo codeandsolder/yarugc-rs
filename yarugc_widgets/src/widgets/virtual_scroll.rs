@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use understory_virtual_list::{ScrollAlign, SparsePrefixSumExtentModel, VirtualList};
 
+use crate::core::ScrollPolicy;
 use crate::core::keyboard::{Key, KeyState, NamedKey};
 use crate::core::{
     AccessCtx, AccessEvent, ChildrenIds, ComposeCtx, EventCtx, FromDynWidget, KeyboardEvent,
@@ -14,7 +15,6 @@ use crate::core::{
     PropertiesRef, RegisterCtx, ScrollDelta, TextEvent, Update, UpdateCtx, Widget, WidgetMut,
     WidgetPod,
 };
-use crate::dpi::PhysicalPosition;
 use crate::kurbo::{Axis, Size};
 use crate::layout::{LenDef, LenReq, Length, SizeDef};
 
@@ -744,20 +744,11 @@ impl Widget for VirtualScroll {
         event: &PointerEvent,
     ) {
         if let PointerEvent::Scroll(PointerScrollEvent { delta, .. }) = event {
-            let content_box = ctx.content_box();
-            let scale_factor = ctx.scale_factor();
-            let line_px = PhysicalPosition {
-                x: 120.0 * scale_factor,
-                y: 120.0 * scale_factor,
+            let Some(delta_px) =
+                ScrollPolicy::widget(ctx.content_box().size()).logical(*delta, ctx.scale_factor())
+            else {
+                return;
             };
-            let page_px = PhysicalPosition {
-                x: content_box.width() * scale_factor,
-                y: content_box.height() * scale_factor,
-            };
-
-            let delta_px = delta
-                .to_pixel_delta(line_px, page_px)
-                .to_logical::<f64>(scale_factor);
             // Keep pixel gestures on their actual axis. A traditional vertical
             // line wheel can also operate a horizontal list without a trackpad.
             let visual_delta = match self.direction.axis() {

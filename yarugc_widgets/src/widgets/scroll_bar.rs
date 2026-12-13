@@ -7,6 +7,7 @@ use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
+use crate::core::WIDGET_SCROLL_LINE;
 use crate::core::keyboard::{Key, KeyState, NamedKey};
 use crate::core::{
     AccessCtx, AccessEvent, AllowRawMut, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx,
@@ -356,7 +357,7 @@ impl Widget for ScrollBar {
         if event.state != KeyState::Down || !ctx.is_focus_target() {
             return;
         }
-        let line = 120.0;
+        let line = WIDGET_SCROLL_LINE;
         let page = self.portal_size.get();
 
         let changed = match (&event.key, self.axis) {
@@ -409,7 +410,7 @@ impl Widget for ScrollBar {
         } else {
             accesskit::ScrollUnit::Item
         };
-        let line = 120.0;
+        let line = WIDGET_SCROLL_LINE;
         let page = self.portal_size.get();
         let amount = match unit {
             accesskit::ScrollUnit::Item => line,

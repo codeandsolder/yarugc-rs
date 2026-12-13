@@ -170,6 +170,13 @@ The same native text service maps editor paste shortcuts and root IME/
 clipboard commands to the actual selected display. It is independent of
 GPU resource ownership.
 
+ScrollPolicy resolves normalized content-motion scroll deltas into logical
+vectors. Pixel input divides by the destination scale; line and page policies
+remain in logical units, so DPI is not applied twice. Portal, VirtualScroll,
+Canvas, selector menus and inspection navigation use the same conversion
+and reject nonfinite/overflowed input; widgets retain their own axis and
+boundary routing, while scene zoom retains its distinct sensitivity.
+
 ## Retained animation timing
 
 RenderRoot owns the monotonic animation clock. Winit and composited UI roots
