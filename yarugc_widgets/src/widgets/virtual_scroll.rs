@@ -784,11 +784,11 @@ impl Widget for VirtualScroll {
 
         // To get to this state, you currently need to press "tab" to focus this widget in the
         // example.
-        let TextEvent::Keyboard(KeyboardEvent {
+        let Some(KeyboardEvent {
             state: KeyState::Down,
             key: Key::Named(key),
             ..
-        }) = event
+        }) = event.command_key()
         else {
             return;
         };

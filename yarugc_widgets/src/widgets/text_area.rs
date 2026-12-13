@@ -705,7 +705,8 @@ impl<const EDITABLE: bool> TextArea<EDITABLE> {
     }
 
     fn handle_keyboard(&mut self, ctx: &mut EventCtx<'_>, key_event: &crate::core::KeyboardEvent) {
-        if key_event.state != KeyState::Down || self.editor.is_composing() {
+        if key_event.state != KeyState::Down || key_event.is_composing || self.editor.is_composing()
+        {
             return;
         }
         let (shift, action_mod) = (
@@ -1471,6 +1472,41 @@ mod tests {
         harness.mouse_button_release(Some(PointerButton::Primary));
 
         assert_render_snapshot!(harness, "text_area_selection");
+    }
+
+    #[test]
+    fn composing_key_before_preedit_does_not_insert_or_submit() {
+        use crate::core::keyboard::{Code, KeyState, KeyboardEvent};
+        let area = NewWidget::new(TextArea::new_editable("old"));
+        let mut harness = TestHarness::create(test_property_set(), area);
+        harness.focus_on(Some(harness.root_id()));
+        for (key, code) in [
+            (Key::Character("x".into()), Code::KeyX),
+            (Key::Named(NamedKey::Enter), Code::Enter),
+            (Key::Named(NamedKey::Escape), Code::Escape),
+        ] {
+            harness.process_text_event(&TextEvent::Keyboard(KeyboardEvent {
+                key,
+                code,
+                state: KeyState::Down,
+                is_composing: true,
+                ..Default::default()
+            }));
+        }
+        assert_eq!(
+            harness.root_widget().unwrap().text(),
+            "old",
+            "composing key is not committed text"
+        );
+        assert!(
+            harness.pop_action_erased().is_none(),
+            "composing Enter/Escape cannot submit or cancel editor"
+        );
+        harness.process_text_event(&TextEvent::Ime(Ime::Commit("確定".into())));
+        assert!(
+            harness.pop_action::<TextAction>().unwrap().is_some(),
+            "IME commit is still delivered"
+        );
     }
 
     #[test]

@@ -715,6 +715,68 @@ fn tab_focus() {
     assert_eq!(harness.focused_widget_id(), Some(child_5_id));
 }
 
+#[test]
+fn composing_keys_do_not_activate_widgets_or_move_focus() {
+    use crate::core::keyboard::{Code, KeyState, KeyboardEvent};
+    let first = WidgetTag::named("first");
+    let second = WidgetTag::named("second");
+    let parent = Flex::column()
+        .with_fixed(NewWidget::new(Button::with_text("first")).with_tag(first))
+        .with_fixed(NewWidget::new(Button::with_text("second")).with_tag(second))
+        .prepare();
+    let mut harness = TestHarness::create(test_property_set(), parent);
+    let first = harness.get_widget(first).unwrap().id();
+    let second = harness.get_widget(second).unwrap().id();
+    harness.focus_on(Some(first));
+    let event = |key, code, state, is_composing| {
+        TextEvent::Keyboard(KeyboardEvent {
+            key,
+            code,
+            state,
+            is_composing,
+            ..Default::default()
+        })
+    };
+    let space = Key::Character(" ".into());
+    harness.process_text_event(&event(space.clone(), Code::Space, KeyState::Down, false));
+    harness.process_text_event(&event(space.clone(), Code::Space, KeyState::Up, true));
+    harness.process_text_event(&event(space.clone(), Code::Space, KeyState::Up, false));
+    assert!(
+        harness.pop_action_erased().is_none(),
+        "IME-owned release retires earlier activation"
+    );
+    harness.process_text_event(&event(space.clone(), Code::Space, KeyState::Down, true));
+    harness.process_text_event(&event(space.clone(), Code::Space, KeyState::Up, true));
+    assert!(
+        harness.pop_action_erased().is_none(),
+        "composing space cannot activate a button"
+    );
+    harness.process_text_event(&event(
+        Key::Named(NamedKey::Tab),
+        Code::Tab,
+        KeyState::Down,
+        true,
+    ));
+    assert_eq!(
+        harness.focused_widget_id(),
+        Some(first),
+        "composing Tab cannot move focus"
+    );
+    harness.process_text_event(&event(space.clone(), Code::Space, KeyState::Down, false));
+    harness.process_text_event(&event(space, Code::Space, KeyState::Up, false));
+    assert_eq!(
+        harness.pop_action::<ButtonPress>().unwrap(),
+        Some((ButtonPress { button: None }, first)),
+        "ordinary activation works after composition"
+    );
+    harness.press_tab_key(false);
+    assert_eq!(
+        harness.focused_widget_id(),
+        Some(second),
+        "ordinary Tab works after composition"
+    );
+}
+
 // ACCESS EVENTS
 
 #[test]

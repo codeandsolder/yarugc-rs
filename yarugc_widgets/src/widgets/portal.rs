@@ -499,7 +499,7 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
         let scrollbar_target =
             target == self.scrollbar_vertical.id() || target == self.scrollbar_horizontal.id();
 
-        if let TextEvent::Keyboard(event) = event
+        if let Some(event) = event.command_key()
             && event.state.is_down()
             // Avoid scrolling the portal when the focused widget is one of its scrollbars.
             // Scrollbars are focusable for keyboard users, and in that case they should own

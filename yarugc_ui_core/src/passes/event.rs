@@ -394,6 +394,26 @@ pub(crate) fn run_on_text_event_pass(root: &mut RenderRoot, event: &TextEvent) -
         return Handled::No;
     }
 
+    if matches!(event, TextEvent::Keyboard(key) if key.is_composing) {
+        // Only the focused control may observe an IME-owned key, for
+        // example to retire a pending keyboard activation. Do not bubble
+        // it to scroll containers or fall through to global shortcuts.
+        if let Some(owner) = root.global_state.focused_widget
+            && root.is_still_interactive(owner)
+        {
+            run_event_pass(
+                root,
+                Some(owner),
+                event,
+                EventRoute::TargetOnly,
+                None,
+                Widget::on_text_event,
+                true,
+            );
+        }
+        return Handled::Yes;
+    }
+
     if matches!(event, TextEvent::WindowFocusChange(false)) {
         end_ime_session(root);
         run_on_pointer_event_pass(
@@ -447,7 +467,7 @@ pub(crate) fn run_on_text_event_pass(root: &mut RenderRoot, event: &TextEvent) -
 }
 
 fn handle_global_shortcut(root: &mut RenderRoot, event: &TextEvent) -> Handled {
-    let TextEvent::Keyboard(key) = event else {
+    let Some(key) = event.command_key() else {
         return Handled::No;
     };
     if key.state != KeyState::Down {
