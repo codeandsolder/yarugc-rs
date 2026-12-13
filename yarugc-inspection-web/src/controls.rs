@@ -26,7 +26,7 @@ pub(crate) fn orientation_from_rows(rows: &[f32]) -> Result<Orientation, JsValue
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct InspectionControls {
-    pub(crate) navigation: InspectionNavigation,
+    navigation: InspectionNavigation,
     canvas: web_sys::HtmlCanvasElement,
     input: CapturedBrowserInput,
     extent: [u32; 2],
@@ -39,6 +39,10 @@ impl InspectionControls {
             self.extent = extent;
             self.reset();
         }
+    }
+
+    pub(crate) const fn navigation(&self) -> &InspectionNavigation {
+        &self.navigation
     }
 
     fn sync_contacts(&mut self) {
@@ -175,7 +179,7 @@ impl InspectionControls {
 
     /// Change camera magnification.
     pub fn zoom(&mut self, factor: f64) {
-        let _ = self.navigation.zoom(factor);
+        let _ = self.with_navigation(|navigation| navigation.zoom(factor));
     }
 
     /// Current wireframe setting.
@@ -189,12 +193,8 @@ impl InspectionControls {
     }
 
     /// Toggle wireframe presentation.
-    #[expect(
-        clippy::missing_const_for_fn,
-        reason = "wasm-bindgen rejects const exported methods."
-    )]
     pub fn set_wireframe(&mut self, enabled: bool) {
-        self.navigation.set_wireframe(enabled);
+        self.with_navigation(|navigation| navigation.set_wireframe(enabled));
     }
 
     /// Whether a contact owns the scene camera.

@@ -410,9 +410,7 @@ impl Runtime {
 
     fn keyboard(&self, event: &KeyboardEvent) {
         let Some((was_modal, modal, action)) = self.mutate_input(|state| {
-            let Some(viewport) = &mut state.viewport else {
-                return None;
-            };
+            let viewport = state.viewport.as_mut()?;
             let was_modal = viewport.settings_open();
             if !was_modal
                 && self

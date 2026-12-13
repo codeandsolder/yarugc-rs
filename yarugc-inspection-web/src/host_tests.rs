@@ -228,6 +228,33 @@ async fn qualify_input(fixture: &Fixture) -> Result<(), JsValue> {
     Ok(())
 }
 
+async fn qualify_nonretiring_updates(fixture: &Fixture) -> Result<(), JsValue> {
+    let host = &fixture.host;
+    let canvas = &fixture.canvas.0;
+    frame().await?;
+    fixture.events.borrow_mut().clear();
+    pointer(canvas, "pointerdown", 64, 153, 1)?;
+    assert!(fixture.has(|event| matches!(event, CanvasEvent::Dragging(true))));
+    assert!(
+        host.set_mesh(0, &STREAM, &[], 64).is_err(),
+        "invalid mesh rejected"
+    );
+    host.select(0, &[31])?;
+    host.set_wireframe(true)?;
+    host.set_wireframe(false)?;
+    assert!(
+        !fixture.has(|event| matches!(event, CanvasEvent::Dragging(false))),
+        "visual changes and rejected mesh updates keep held contact"
+    );
+    pointer(canvas, "pointerup", 64, 153, 0)?;
+    assert!(
+        fixture.has(|event| matches!(event, CanvasEvent::Dragging(false))),
+        "ordinary release finishes the original contact"
+    );
+    frame().await?;
+    Ok(())
+}
+
 async fn qualify_contact_retirement(fixture: &Fixture) -> Result<(), JsValue> {
     let host = &fixture.host;
     let canvas = &fixture.canvas.0;
@@ -376,6 +403,7 @@ async fn managed_canvas_owns_frames_input_loss_and_cleanup() -> Result<(), JsVal
     })
     .await?;
     qualify_input(&fixture).await?;
+    qualify_nonretiring_updates(&fixture).await?;
     qualify_contact_retirement(&fixture).await?;
     qualify_projection_and_loss(&fixture).await?;
     let Fixture {

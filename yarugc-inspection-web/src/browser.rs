@@ -488,7 +488,7 @@ impl InspectionViewport {
                     device: &self.device,
                     queue: &self.queue,
                 },
-                &controls.navigation,
+                controls.navigation(),
                 &mut recording,
                 &view,
             )
