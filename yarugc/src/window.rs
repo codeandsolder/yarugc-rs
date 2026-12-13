@@ -8,10 +8,9 @@ use peniko::Color;
 use yarugc_imaging::texture_render::{Backend, Renderer};
 use yarugc_ui_core::accesskit::TreeUpdate;
 use yarugc_ui_core::app::{
-    PreparedFrame, RenderRoot, RenderRootOptions, RenderRootSignal, UnresolvedExternalLayer,
+    RenderRoot, RenderRootOptions, RenderRootSignal, UnresolvedExternalLayer,
 };
 use yarugc_ui_core::core::{NewWidget, Widget};
-use yarugc_ui_core::kurbo::Affine;
 
 use crate::{Compositor, Surface};
 
@@ -120,7 +119,8 @@ impl CachedWindow {
     /// Whether this window requests another animation frame from its host.
     #[must_use = "Schedule another host frame while animation is pending."]
     pub fn needs_animation(&self) -> bool {
-        self.root.needs_anim()
+        let size = self.root.size();
+        size.width != 0 && size.height != 0 && self.root.needs_anim()
     }
 
     /// Resolve a GPU instrument slot after layout has been refreshed.
@@ -158,6 +158,7 @@ impl CachedWindow {
         let alpha_mode = backend.output_alpha();
         let needs_rewrite = self.root.needs_rewrite_passes();
         if extent.contains(&0) && !needs_rewrite {
+            self.root.pause_animation();
             self.surface = None;
             self.dirty.set(true);
             return Ok(Refresh::Hidden);
@@ -176,10 +177,10 @@ impl CachedWindow {
         // it before selecting a surface or deciding that the window is hidden.
         // A failed redraw/render must remain retryable.
         self.dirty.set(true);
-        let plan = self.root.redraw_visual();
-        let size = self.root.size();
-        let extent = [size.width, size.height];
+        let recorded = self.root.record_frame();
+        let extent = recorded.extent();
         if extent.contains(&0) {
+            self.root.pause_animation();
             self.surface = None;
             return Ok(Refresh::Hidden);
         }
@@ -199,13 +200,9 @@ impl CachedWindow {
             .as_ref()
             .or(self.surface.as_ref())
             .ok_or(RefreshError::InvalidExtent)?;
-        let frame = PreparedFrame::new(
-            extent,
-            Color::TRANSPARENT,
-            Affine::scale(self.root.scale_factor()),
-            &plan,
-        )
-        .map_err(RefreshError::ExternalLayer)?;
+        let frame = recorded
+            .prepare(Color::TRANSPARENT)
+            .map_err(RefreshError::ExternalLayer)?;
         renderer
             .render_to_texture(target.retained_target(), adapter, queue, frame)
             .map_err(RefreshError::Render)?;

@@ -959,34 +959,41 @@ impl NativeAppState {
         };
         window.sync_chrome();
         let size = window.render_root.size();
-        if size.width == 0 || size.height == 0 {
+        if (size.width == 0 || size.height == 0) && !window.render_root.needs_rewrite_passes() {
             window.render_root.pause_animation();
-            // Surface can't have a dimension of zero, remove the stale surface to save memory.
             self.surfaces.remove(&handle_id);
             return;
         }
 
-        let Some(surface) =
-            Self::prepare_surface(&mut self.render_cx, &mut self.surfaces, window, app_driver)
-        else {
+        // Animation and rewrite can change geometry. The same recorded
+        // physical extent must determine both allocation and rasterization.
+        window.render_root.advance_animation(Instant::now());
+        let recorded = window.render_root.record_frame();
+        if recorded.extent().contains(&0) {
+            window.render_root.pause_animation();
+            self.surfaces.remove(&handle_id);
+            return;
+        }
+
+        let [width, height] = recorded.extent();
+        let Some(surface) = Self::prepare_surface(
+            &mut self.render_cx,
+            &mut self.surfaces,
+            window,
+            PhysicalSize::new(width, height),
+            app_driver,
+        ) else {
+            window.render_root.pause_animation();
             return;
         };
-
-        window.render_root.advance_animation(Instant::now());
 
         #[cfg(target_os = "macos")]
         if self.resized_window == Some(handle_id) {
             RenderContext::on_window_resize_state_change(surface, true);
         }
 
-        let (visual_layers, tree_update) = window.render_root.redraw();
-        let size = window.render_root.size();
-        let outcome = match PreparedFrame::new(
-            [size.width, size.height],
-            window.base_color,
-            yarugc_ui_core::kurbo::Affine::scale(window.render_root.scale_factor()),
-            &visual_layers,
-        ) {
+        let tree_update = window.render_root.take_accessibility_update();
+        let outcome = match recorded.prepare(window.base_color) {
             Ok(frame) => Self::render(surface, window, frame, &mut self.render_cx),
             Err(error) => {
                 tracing::error!(%error, "Cannot flatten the window's visual layers");
@@ -1001,6 +1008,7 @@ impl NativeAppState {
                 window.handle.request_redraw();
             }
             FrameOutcome::SurfaceLost => {
+                window.render_root.pause_animation();
                 self.surfaces.remove(&handle_id);
                 if window.surface_recovery.begin() {
                     window.handle.request_redraw();
@@ -1018,12 +1026,12 @@ impl NativeAppState {
         render_cx: &mut RenderContext,
         surfaces: &'a mut HashMap<HandleId, RenderSurface<'static>>,
         window: &Window,
+        size: PhysicalSize<u32>,
         app_driver: &mut dyn AppDriver,
     ) -> Option<&'a mut RenderSurface<'static>> {
         use std::collections::hash_map::Entry;
 
         let id = window.handle.id();
-        let size = window.render_root.size();
         if surfaces
             .get(&id)
             .is_some_and(|surface| render_cx.devices[&surface.dev_id].is_lost())

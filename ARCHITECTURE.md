@@ -173,6 +173,19 @@ frame extents or alpha representations before invoking a backend.
 
 The shared imaging `select_surface_alpha` negotiates the compositor's supported alpha representation; platform-specific fallback policy is supplied by the host. `TextureBlitter` encodes one-to-one presentation with explicit straight/premultiplied alpha conversion. Native windows reuse its source binding until their intermediate texture is reallocated. Browser and native GPU pixel-readback contracts verify the same conversion and rebinding. It is independent of window/canvas ownership and does not resample or color-manage textures.
 
+RenderRoot records the visual layer plan, physical extent and DPI in a
+RootFrame after rewrite passes. Both native and composited hosts allocate
+and flatten from that same snapshot; native animation/layout now runs before
+surface selection, avoiding intermediate targets sized for a previous frame.
+Hidden roots retain pending widget animation without driving the host loop.
+
+CompositionCache derives invalidation from the compositor identity, target
+extent, ordered surface bindings and complete affine placements, including
+clips. Content changes alone keep the prepared geometry. Empty targets and
+layer lists retire old bindings. Settings and action overlays use this cache
+and the compositor's shared load/store overlay pass; no caller tracks manual
+texture-reallocation flags to decide whether composition is valid.
+
 ### Managed browser inspection host
 
 InspectionHost in yarugc-inspection-web owns the canvas, retained navigation, animation-frame coalescing, resize observation, input capture, modal routing, and the optional GPU viewport. Applications supply model data and chrome, persist settings, and consume typed CanvasEvent notifications (or the corresponding JavaScript callback). Callbacks run outside the retained-state borrow; asynchronous picks are qualified against the current frame and GPU incarnation. Terminal device loss retires only the renderer, preserving CPU projection and navigation. Dropping the host removes its DOM listeners, resize observer and scheduled animation frame. Manual inspection clients can use the lower-level viewport and typed pick API.

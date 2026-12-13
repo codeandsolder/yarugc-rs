@@ -67,7 +67,47 @@ impl Widget for Probe {
     }
 }
 
+fn verify_recorded_geometry() {
+    use yarugc_ui_core::{app::RenderRoot, core::WindowEvent, peniko::Color};
+    use yarugc_widgets::widgets::SizedBox;
+    let widget = NewWidget::new(SizedBox::empty().size(Length::px(4.0), Length::px(2.0)));
+    let mut root = RenderRoot::new(
+        widget,
+        |_| {},
+        RenderRootOptions {
+            default_properties: Arc::new(DefaultProperties::new()),
+            diagnostics: RenderDiagnostics::default(),
+            font_context: yarugc_ui_core::app::empty_font_context(),
+            size_policy: WindowSizePolicy::Content,
+            size: PhysicalSize::new(0, 0),
+            scale_factor: 1.0,
+        },
+    );
+    let initial = root.record_frame();
+    assert_eq!(
+        initial.extent(),
+        [4, 2],
+        "recorded content layout determines the allocation"
+    );
+    root.handle_window_event(WindowEvent::Rescale(2.0));
+    let scaled = root.record_frame();
+    assert_eq!(
+        scaled.extent(),
+        [8, 4],
+        "DPI-only changes determine the next physical allocation"
+    );
+    assert!(
+        matches!(initial.prepare(Color::TRANSPARENT), Ok(frame) if frame.extent() == [4, 2]),
+        "a recorded frame retains its original geometry"
+    );
+    assert!(
+        matches!(scaled.prepare(Color::TRANSPARENT), Ok(frame) if frame.extent() == [8, 4]),
+        "flattening uses the same extent as allocation"
+    );
+}
+
 pub(super) fn exercise_animation() {
+    verify_recorded_geometry();
     let elapsed = Rc::new(RefCell::new(Vec::new()));
     let continuing = Rc::new(Cell::new(true));
     let widget = NewWidget::new(Probe {
@@ -99,11 +139,25 @@ pub(super) fn exercise_animation() {
         &[0, 16_000_000],
         "only chronological continuing frames dispatch"
     );
-    window.root().pause_animation();
+    window
+        .root()
+        .handle_window_event(yarugc_ui_core::core::WindowEvent::Resize(
+            PhysicalSize::new(0, 0),
+        ));
+    window.root().advance_animation(time(200));
     assert!(
-        window.needs_animation(),
-        "pausing preserves pending animation"
+        !window.needs_animation(),
+        "a hidden window must not request frames"
     );
+    assert!(
+        window.root().needs_anim(),
+        "hiding preserves pending widget animation"
+    );
+    window
+        .root()
+        .handle_window_event(yarugc_ui_core::core::WindowEvent::Resize(
+            PhysicalSize::new(16, 16),
+        ));
     window.root().advance_animation(time(10_000));
     continuing.set(false);
     window.root().advance_animation(time(10_010));

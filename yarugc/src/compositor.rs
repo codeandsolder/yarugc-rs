@@ -83,6 +83,73 @@ pub struct Composition {
     bindings: Vec<(std::ops::Range<u32>, wgpu::BindGroup)>,
 }
 
+/// Cache prepared painter-order composition geometry.
+///
+/// Retain it while extent, compositor, layer allocations and placements
+/// remain unchanged. Texture contents can change independently.
+#[derive(Debug, Default)]
+pub struct CompositionCache {
+    entry: Option<CachedComposition>,
+}
+
+#[derive(Debug)]
+struct CachedComposition {
+    pipeline: wgpu::RenderPipeline,
+    extent: [u32; 2],
+    layers: Vec<(wgpu::BindGroup, Placement)>,
+    composition: Composition,
+}
+
+impl CompositionCache {
+    /// Release cached bindings and geometry, e.g. when hiding an overlay.
+    pub fn clear(&mut self) {
+        self.entry = None;
+    }
+
+    /// Return the composition for the current ordered layer list. Empty targets
+    /// or layer lists retire the previous composition. A failed preparation
+    /// does not publish replacement cache state or return stale geometry.
+    ///
+    /// # Errors
+    /// Invalid or incompatible composition resources or failed GPU uploads.
+    pub fn prepare(
+        &mut self,
+        compositor: &Compositor,
+        extent: [u32; 2],
+        layers: &[Layer<'_>],
+    ) -> Result<Option<&Composition>, CompositionError> {
+        if extent.contains(&0) || layers.is_empty() {
+            self.clear();
+            return Ok(None);
+        }
+        let reusable = self.entry.as_ref().is_some_and(|entry| {
+            entry.pipeline == compositor.pipeline
+                && entry.extent == extent
+                && entry.layers.len() == layers.len()
+                && entry
+                    .layers
+                    .iter()
+                    .zip(layers)
+                    .all(|((binding, placement), layer)| {
+                        *binding == layer.surface.binding && *placement == layer.placement
+                    })
+        });
+        if !reusable {
+            let composition = compositor.prepare(extent, layers)?;
+            self.entry = Some(CachedComposition {
+                pipeline: compositor.pipeline.clone(),
+                extent,
+                layers: layers
+                    .iter()
+                    .map(|layer| (layer.surface.binding.clone(), layer.placement.clone()))
+                    .collect(),
+                composition,
+            });
+        }
+        Ok(self.entry.as_ref().map(|entry| &entry.composition))
+    }
+}
+
 /// A failure to prepare or draw a retained composition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompositionError {
@@ -345,6 +412,38 @@ impl Compositor {
             buffers,
             bindings,
         })
+    }
+
+    /// Encode a load/store overlay pass over an already rendered host target.
+    /// The caller retains command submission and presentation ownership.
+    ///
+    /// # Errors
+    /// The composition belongs to a different device.
+    pub fn encode_overlay(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        composition: &Composition,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) -> Result<(), CompositionError> {
+        if self.device != composition.device {
+            return Err(CompositionError::DifferentDevice);
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("yarugc retained overlay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        self.draw(&mut pass, composition)
     }
 
     /// Draw cached layers over the current host frame. The host controls load/store

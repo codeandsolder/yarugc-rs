@@ -13,8 +13,8 @@ use parley::{FontContext, LayoutContext};
 use tracing::{debug, info_span, warn};
 use tree_arena::{ArenaMut, TreeArena};
 
-use crate::app::VisualLayerPlan;
 use crate::app::layer_stack::LayerStack;
+use crate::app::{RootFrame, VisualLayerPlan};
 use crate::core::{
     AccessCtx, AccessEvent, BrushIndex, CursorIcon, DefaultProperties, ErasedAction, FromDynWidget,
     Handled, Ime, LayerPlacement, NewWidget, PointerButton, PointerEvent, PointerInfo,
@@ -647,6 +647,19 @@ impl RenderRoot {
         run_paint_pass(self)
     }
 
+    /// Record the visual layers and geometry after all current rewrite passes.
+    /// Accessibility remains pending until explicitly consumed by the host.
+    #[must_use = "Use the recorded frame to choose its render target."]
+    pub fn record_frame(&mut self) -> RootFrame {
+        let layers = self.redraw_visual();
+        let size = self.size();
+        RootFrame {
+            layers,
+            extent: [size.width, size.height],
+            scale_factor: self.scale_factor(),
+        }
+    }
+
     /// Consume the current accessibility update if the accessibility tree is enabled.
     ///
     /// Unlike [`Self::redraw`], this does not run layout or paint. Call after
@@ -1107,7 +1120,8 @@ impl RenderRoot {
     /// not charged to it. Repeated or stale timestamps in a continuing
     /// animation do not dispatch twice.
     pub fn advance_animation(&mut self, now: crate::util::Instant) {
-        if !self.needs_anim() {
+        let size = self.size();
+        if size.width == 0 || size.height == 0 || !self.needs_anim() {
             self.pause_animation();
             return;
         }
