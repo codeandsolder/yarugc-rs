@@ -56,10 +56,10 @@ impl View<(), Action, TestCtx> for RebuildView {
 
     fn message(
         &self,
-        _: &mut (),
+        (): &mut (),
         _: &mut MessageCtx,
         _: &mut TestElement,
-        _: &mut (),
+        (): &mut (),
     ) -> MessageResult<Action> {
         MessageResult::RequestRebuild
     }
