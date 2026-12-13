@@ -341,8 +341,18 @@ fn exercise_overlay_keyboard(
         overlay.window().editor().capturing(),
         "unbound row enters shortcut capture"
     );
-    overlay_press(overlay, finger, [0.0, 0.0], true);
-    overlay_press(overlay, finger, [0.0, 0.0], false);
+    overlay_press(
+        overlay,
+        finger,
+        yarugc_ui_core::dpi::PhysicalPosition::new(0.0, 0.0),
+        true,
+    );
+    overlay_press(
+        overlay,
+        finger,
+        yarugc_ui_core::dpi::PhysicalPosition::new(0.0, 0.0),
+        false,
+    );
     assert!(
         overlay.window().window().root().window_focused(),
         "a press outside the modal does not transfer keyboard focus to the scene"
