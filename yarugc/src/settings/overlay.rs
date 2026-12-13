@@ -119,7 +119,7 @@ impl SettingsOverlay {
     }
 
     /// Reset the elapsed-time origin while the host surface is hidden.
-    pub fn pause_animation(&mut self) {
+    pub const fn pause_animation(&mut self) {
         self.window.window().root().pause_animation();
     }
 
