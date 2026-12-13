@@ -181,7 +181,10 @@ Hidden roots retain pending widget animation without driving the host loop.
 
 InputRouter reports both the selected UI root and widget handling. A blank
 or clipped overlay cannot pass a hit to the underlying host scene; capture
-and cancellation remain routed by the same root identity.
+and cancellation remain routed by the same root identity. Independent
+contacts in different roots cannot cancel each other through keyboard
+focus transfer; explicit host blur cancels all captures. Modal routers
+retain keyboard focus on a miss while the host suppresses scene input.
 
 Reconstructed scrollable panels initialize the Portal with their previous
 logical viewport position. The first layout clamps it to the new content

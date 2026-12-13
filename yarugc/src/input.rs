@@ -85,9 +85,21 @@ impl PointerDispatch {
 #[derive(Debug, Default)]
 pub struct InputRouter {
     focused: Option<WidgetId>,
+    retain_focus_on_miss: bool,
 }
 
 impl InputRouter {
+    /// Route a modal that retains keyboard focus when a press misses its roots.
+    ///
+    /// The host must still suppress scene input for the entire modal lifetime.
+    #[must_use = "Use this router for the modal roots."]
+    pub const fn modal() -> Self {
+        Self {
+            focused: None,
+            retain_focus_on_miss: true,
+        }
+    }
+
     /// The root currently receiving keyboard, clipboard and IME events.
     #[must_use = "Inspect the focused root."]
     pub const fn focused(&self) -> Option<WidgetId> {
@@ -187,6 +199,7 @@ impl InputRouter {
         // root blur cancels its interaction. Independent roots can still
         // receive pointer input while keyboard focus stays with the first.
         if matches!(&event, PointerEvent::Down(_))
+            && (target_id.is_some() || !self.retain_focus_on_miss)
             && !windows
                 .iter()
                 .any(|w| w.root.pointer_capture_target().is_some())

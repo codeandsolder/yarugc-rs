@@ -88,7 +88,7 @@ impl SettingsOverlay {
             compositor: Compositor::new(device, format),
             rasterizer: Renderer::new(backend)?,
             composition: CompositionCache::default(),
-            router: InputRouter::default(),
+            router: InputRouter::modal(),
             extent: [1, 1],
             viewport: [1, 1],
             origin: [0.0; 2],
