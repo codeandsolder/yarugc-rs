@@ -96,12 +96,7 @@ fn simulate(
         physics.encode(device, commands, terrain, batch)?;
     }
     let snapshot = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = snapshot.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let output = pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("physics readback unfinished"))?;
+    let output = yarugc_engine_tools::read_snapshots(device, queue, recording, snapshot)?;
     // Completion is the committed simulation time, not simply a submitted
     // dispatch fence. A stopped body's tick counter must be considered.
     let actual = output
@@ -181,23 +176,8 @@ fn check_presentation(
         snapshots.push(history.snapshot(device, commands)?);
     }
     let final_state = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue)?;
-    let mut pending: Vec<_> = snapshots
-        .into_iter()
-        .map(yarugc_engine::readback::RecordedReadback::begin)
-        .collect::<io::Result<_>>()?;
-    let mut final_state = final_state.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let poses = pending
-        .iter_mut()
-        .map(|p| {
-            p.try_take()?
-                .ok_or_else(|| io::Error::other("missing render pose"))
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    let final_state = final_state
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing final physics state"))?;
+    let (poses, final_state) =
+        yarugc_engine_tools::read_snapshots(device, queue, recording, (snapshots, final_state))?;
     verify_presentation(epoch, &poses, &final_state);
     Ok(())
 }
@@ -262,12 +242,7 @@ fn check_prediction(
         },
     )?;
     let predicted = predictor.snapshot(device, prediction_commands)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = predicted.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let predicted = pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("prediction unfinished"))?;
+    let predicted = yarugc_engine_tools::read_snapshots(device, queue, recording, predicted)?;
     assert_eq!(
         predicted[0].metadata[2], 3,
         "Prediction must stop with the first-contact status"
@@ -342,7 +317,8 @@ fn check_compliance(
         },
     )?;
     let state = physics.snapshot(device, commands)?;
-    let (events, state) = yarugc_engine_tools::read_pair(device, queue, recording, events, state)?;
+    let (events, state) =
+        yarugc_engine_tools::read_snapshots(device, queue, recording, (events, state))?;
     assert_eq!(
         events.len(),
         416,
@@ -608,12 +584,7 @@ fn check_slope(device: &wgpu::Device, queue: &wgpu::Queue, sphere: &[Collider]) 
         }],
     )?;
     let snapshot = sloped.snapshot(device, commands, 0)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = snapshot.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let grid = pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing slope terrain samples"))?;
+    let grid = yarugc_engine_tools::read_snapshots(device, queue, recording, snapshot)?;
     let mut rolling = body([32.0, 32.0, 106.0], [0.0; 3], 1);
     rolling.clock = [u32::MAX - 100, 15, 0, 0];
     let start = rolling.completed_tick();

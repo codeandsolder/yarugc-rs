@@ -16,9 +16,7 @@ mod regeneration;
 use std::{error::Error, io, path::Path, time::Instant};
 use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::i_love_proland::terrain::{Reach, Region, RegionCell, RegionChart, Section};
-use yarugc_engine::terrain::{
-    CollisionGrid, TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest,
-};
+use yarugc_engine::terrain::{TerrainGpu, TerrainGridBounds, TerrainPointRequest, TerrainRequest};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -87,16 +85,6 @@ fn encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
     })
 }
 
-fn wait(
-    device: &wgpu::Device,
-    mut pending: yarugc_engine::terrain::PendingTerrain,
-) -> Result<CollisionGrid> {
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok(pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("readback not complete"))?)
-}
-
 fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let region = synthetic()?;
     let mut gpu = TerrainGpu::new(device, &region, 65, 3)?;
@@ -137,19 +125,12 @@ fn check_overlap(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     };
     gpu.encode(device, commands, &[reused])?;
     let fourth = gpu.snapshot(device, commands, 0)?;
-    let _ = recording.submit(queue)?;
-    let pending = [
-        first.begin()?,
-        second.begin()?,
-        third.begin()?,
-        fourth.begin()?,
-    ];
-    let [a, b, c, d]: [CollisionGrid; 4] = pending
-        .map(|p| wait(device, p))
-        .into_iter()
-        .collect::<Result<Vec<_>>>()?
-        .try_into()
-        .map_err(|_| io::Error::other("four snapshots expected"))?;
+    let ((a, b), (c, d)) = yarugc_engine_tools::read_snapshots(
+        device,
+        queue,
+        recording,
+        ((first, second), (third, fourth)),
+    )?;
     reference::compare(&region, &a)?;
     assert_eq!(
         a.request, coarse,
@@ -249,17 +230,12 @@ fn check_explicit_points(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         gpu.snapshot(device, commands, 2).is_ok(),
         "Regular grid remains available after point dispatch"
     );
-    let _ = recording.submit(queue)?;
-    let mut pending = [expected.begin()?, ordered.begin()?, unordered.begin()?];
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let [expected, ordered, reversed] = pending.each_mut().map(|value| {
-        value
-            .try_take()
-            .and_then(|result| result.ok_or_else(|| io::Error::other("point readback unfinished")))
-    });
-    let expected = expected?;
-    let ordered = ordered?;
-    let mut reversed = reversed?;
+    let (expected, (ordered, mut reversed)) = yarugc_engine_tools::read_snapshots(
+        device,
+        queue,
+        recording,
+        (expected, (ordered, unordered)),
+    )?;
     assert_eq!(
         expected.len(),
         addresses.len(),
@@ -364,8 +340,7 @@ fn profile(device: &wgpu::Device, queue: &wgpu::Queue, region: &Region, side: u1
     let mut recording = Recording::new(encoder(device));
     let commands = &mut recording;
     let snapshot = gpu.snapshot(device, commands, 0)?;
-    let _ = recording.submit(queue)?;
-    let data = wait(device, snapshot.begin()?)?;
+    let data = yarugc_engine_tools::read_snapshots(device, queue, recording, snapshot)?;
     reference::compare(region, &data)?;
     let wet = data.samples.iter().filter(|s| s.water_kind == 2).count();
     println!(

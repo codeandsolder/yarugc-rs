@@ -6,36 +6,126 @@
 
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
-use std::{error::Error, io};
+#[cfg(test)]
+use std::error::Error;
+use std::io;
 #[cfg(test)]
 use yarugc_engine::upload::{DeviceUploadExt, QueueUploadExt};
-use yarugc_engine::{gpu_work::Recording, readback::RecordedReadback};
+use yarugc_engine::{
+    gpu_work::Recording,
+    readback::{PendingReadback, RecordedReadback},
+    terrain::{CollisionGrid, PendingTerrain, TerrainSnapshot},
+};
 
+#[cfg(test)]
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Submit one encoder and retrieve both snapshots after a single device wait.
+/// A recorded diagnostic snapshot or a batch of snapshots.
+///
+/// All maps are started before a single device wait. Batch shapes preserve
+/// order and allow heterogeneous results without erasing their types.
+pub trait DiagnosticSnapshot {
+    /// Mapping handles kept alive until the device completes.
+    type Pending;
+    /// Decoded snapshot values, in the same shape as the recorded inputs.
+    type Output;
+
+    /// Start mapping after the recording has been submitted.
+    ///
+    /// # Errors
+    /// Reports an invalid or unsubmitted snapshot.
+    fn begin_mapping(self) -> io::Result<Self::Pending>;
+
+    /// Consume the mapped results after the device has been polled.
+    ///
+    /// # Errors
+    /// Reports invalid data, a failed map, or an unfinished callback.
+    fn take_mapped(pending: Self::Pending) -> io::Result<Self::Output>;
+}
+
+fn completed<T>(value: Option<T>) -> io::Result<T> {
+    value.ok_or_else(|| io::Error::other("diagnostic snapshot unfinished"))
+}
+
+impl<T: bytemuck::Pod> DiagnosticSnapshot for RecordedReadback<T> {
+    type Pending = PendingReadback<T>;
+    type Output = Vec<T>;
+
+    fn begin_mapping(self) -> io::Result<Self::Pending> {
+        self.begin()
+    }
+
+    fn take_mapped(mut pending: Self::Pending) -> io::Result<Self::Output> {
+        completed(pending.try_take()?)
+    }
+}
+
+impl DiagnosticSnapshot for TerrainSnapshot {
+    type Pending = PendingTerrain;
+    type Output = CollisionGrid;
+
+    fn begin_mapping(self) -> io::Result<Self::Pending> {
+        self.begin()
+    }
+
+    fn take_mapped(mut pending: Self::Pending) -> io::Result<Self::Output> {
+        completed(pending.try_take()?)
+    }
+}
+
+impl<S: DiagnosticSnapshot> DiagnosticSnapshot for Vec<S> {
+    type Pending = Vec<S::Pending>;
+    type Output = Vec<S::Output>;
+
+    fn begin_mapping(self) -> io::Result<Self::Pending> {
+        self.into_iter().map(S::begin_mapping).collect()
+    }
+
+    fn take_mapped(pending: Self::Pending) -> io::Result<Self::Output> {
+        pending.into_iter().map(S::take_mapped).collect()
+    }
+}
+
+impl<A: DiagnosticSnapshot, B: DiagnosticSnapshot> DiagnosticSnapshot for (A, B) {
+    type Pending = (A::Pending, B::Pending);
+    type Output = (A::Output, B::Output);
+
+    fn begin_mapping(self) -> io::Result<Self::Pending> {
+        Ok((self.0.begin_mapping()?, self.1.begin_mapping()?))
+    }
+
+    fn take_mapped(pending: Self::Pending) -> io::Result<Self::Output> {
+        Ok((A::take_mapped(pending.0)?, B::take_mapped(pending.1)?))
+    }
+}
+
+/// Map and collect already submitted diagnostic snapshots after one device wait.
 ///
 /// # Errors
-/// Returns submission completion or mapping errors, or missing snapshots.
-pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
+/// Returns polling, mapping, decoding, or incomplete callback errors.
+pub fn wait_snapshots<S: DiagnosticSnapshot>(
+    device: &wgpu::Device,
+    snapshots: S,
+) -> io::Result<S::Output> {
+    let pending = snapshots.begin_mapping()?;
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(io::Error::other)?;
+    S::take_mapped(pending)
+}
+
+/// Submit one recording and retrieve all its diagnostic snapshots.
+///
+/// # Errors
+/// Returns submission, polling, mapping, or incomplete callback errors.
+pub fn read_snapshots<S: DiagnosticSnapshot>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     recording: Recording,
-    first: RecordedReadback<A>,
-    second: RecordedReadback<B>,
-) -> Result<(Vec<A>, Vec<B>)> {
+    snapshots: S,
+) -> io::Result<S::Output> {
     let _ = recording.submit(queue)?;
-    let mut first = first.begin()?;
-    let mut second = second.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok((
-        first
-            .try_take()?
-            .ok_or_else(|| io::Error::other("first diagnostic snapshot unfinished"))?,
-        second
-            .try_take()?
-            .ok_or_else(|| io::Error::other("second diagnostic snapshot unfinished"))?,
-    ))
+    wait_snapshots(device, snapshots)
 }
 
 #[cfg(test)]
@@ -739,6 +829,77 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
+    fn diagnostic_snapshot_batch_preserves_order_and_grid_identity() -> Result<()> {
+        use yarugc_engine::terrain::{TerrainGpu, TerrainRequest};
+        let (device, queue) = vulkan_device()?;
+        let mut terrain = TerrainGpu::new(&device, &regional_fixture()?, 9, 1)?;
+        let first = TerrainRequest {
+            origin_ticks: [160, 320],
+            spacing_ticks: 16,
+            slot: 0,
+        };
+        let second = TerrainRequest {
+            origin_ticks: [3200, 3200],
+            ..first
+        };
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        terrain.encode(&device, &mut recording, &[first])?;
+        let first_grid = terrain.snapshot(&device, &mut recording, 0)?;
+        let first_sample = terrain.snapshot_sample(&device, &mut recording, 0, 0)?;
+        terrain.encode(&device, &mut recording, &[second])?;
+        let second_grid = terrain.snapshot(&device, &mut recording, 0)?;
+        let second_sample = terrain.snapshot_sample(&device, &mut recording, 0, 0)?;
+        let (grids, samples) = read_snapshots(
+            &device,
+            &queue,
+            recording,
+            (
+                vec![first_grid, second_grid],
+                vec![first_sample, second_sample],
+            ),
+        )?;
+        assert_eq!(grids.len(), 2);
+        assert_eq!(samples.len(), 2);
+        assert_eq!(grids[0].request, first);
+        assert_eq!(grids[1].request, second);
+        for (grid, sample) in grids.iter().zip(&samples) {
+            assert_eq!(grid.samples.len(), 81);
+            assert_eq!(sample.as_slice(), &grid.samples[..1]);
+        }
+        assert_ne!(
+            samples[0], samples[1],
+            "the two positions have different terrain"
+        );
+
+        let mut recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let submitted = terrain.snapshot(&device, &mut recording, 0)?;
+        let _ = recording.submit(&queue)?;
+        let mut abandoned = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let invalid = terrain.snapshot_sample(&device, &mut abandoned, 0, 0)?;
+        drop(abandoned);
+        assert!(
+            wait_snapshots(&device, (submitted, invalid)).is_err(),
+            "a batch must not return partial data from an abandoned recording"
+        );
+        let mut retry = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        let snapshot = terrain.snapshot_sample(&device, &mut retry, 0, 0)?;
+        assert_eq!(
+            read_snapshots(&device, &queue, retry, snapshot)?,
+            samples[1]
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
     fn abandoned_raw_terrain_replacement_preserves_submitted_slots() -> Result<()> {
         use yarugc_engine::terrain::{
             TerrainGpu, TerrainPointRequest, TerrainRequest, physics::ContactGrid,
@@ -822,23 +983,10 @@ mod tests {
         independent_snapshot: yarugc_engine::terrain::TerrainSnapshot,
         explicit: RecordedReadback<TerrainSample>,
     ) -> Result<()> {
-        let mut before = before.begin()?;
-        let mut recovered = recovered.begin()?;
-        let mut independent = independent_snapshot.begin()?;
-        let mut explicit = explicit.begin()?;
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        let before = before
-            .try_take()?
-            .ok_or_else(|| io::Error::other("missing initial grid"))?;
-        let recovered = recovered
-            .try_take()?
-            .ok_or_else(|| io::Error::other("missing recovered grid"))?;
-        let independent = independent
-            .try_take()?
-            .ok_or_else(|| io::Error::other("missing independent grid"))?;
-        let explicit = explicit
-            .try_take()?
-            .ok_or_else(|| io::Error::other("missing point samples"))?;
+        let ((before, recovered), (independent, explicit)) = wait_snapshots(
+            device,
+            ((before, recovered), (independent_snapshot, explicit)),
+        )?;
         assert_eq!(
             before.request, recovered.request,
             "Recovered snapshot must retain its address"
@@ -921,15 +1069,7 @@ mod tests {
         );
         let updated = terrain.snapshot(&device, writer, 0)?;
         let _ = write_recording.submit(&queue)?;
-        let mut old = snapshot.begin()?;
-        let mut new = updated.begin()?;
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        let old = old
-            .try_take()?
-            .ok_or_else(|| io::Error::other("missing initial read"))?;
-        let new = new
-            .try_take()?
-            .ok_or_else(|| io::Error::other("missing replacement read"))?;
+        let (old, new) = wait_snapshots(&device, (snapshot, updated))?;
         assert_eq!(
             old.request, grid,
             "Reader retains the original grid address"
