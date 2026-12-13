@@ -29,22 +29,20 @@ fn device(name: Option<&str>) -> Result<(wgpu::Device, wgpu::Queue)> {
         AdapterSelection::Power(wgpu::PowerPreference::HighPerformance),
         AdapterSelection::Name,
     );
-    let adapter = pollster::block_on(instance.select(selection, None, wgpu::Features::empty()))?;
-    println!("GPU_TERRAIN adapter={}", adapter.get_info().name);
-    Ok(pollster::block_on(
-        DeviceRequest {
-            descriptor: wgpu::DeviceDescriptor {
-                label: Some("GPU terrain probe"),
-                required_limits: wgpu::Limits {
-                    max_storage_buffers_per_shader_stage: 10,
-                    ..Default::default()
-                },
+    let request = DeviceRequest {
+        descriptor: wgpu::DeviceDescriptor {
+            label: Some("GPU terrain probe"),
+            required_limits: wgpu::Limits {
+                max_storage_buffers_per_shader_stage: 10,
                 ..Default::default()
             },
             ..Default::default()
-        }
-        .open(&adapter),
-    )?)
+        },
+        ..Default::default()
+    };
+    let adapter = pollster::block_on(instance.select(selection, None, &request))?;
+    println!("GPU_TERRAIN adapter={}", adapter.get_info().name);
+    Ok(pollster::block_on(request.open(&adapter))?)
 }
 
 fn synthetic() -> io::Result<Region> {

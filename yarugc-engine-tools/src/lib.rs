@@ -65,48 +65,64 @@ mod tests {
     };
 
     use yarugc_engine::device::{
-        AdapterSelection, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
+        AdapterSelection, Capability, DeviceRequest, ENCODER_TIMESTAMPS, NativeInstance,
     };
 
     fn vulkan_device() -> Result<(wgpu::Device, wgpu::Queue)> {
         let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let request = DeviceRequest::default();
         let adapter = pollster::block_on(instance.select(
             AdapterSelection::Power(wgpu::PowerPreference::None),
             None,
-            wgpu::Features::empty(),
+            &request,
         ))?;
-        Ok(pollster::block_on(DeviceRequest::default().open(&adapter))?)
+        Ok(pollster::block_on(request.open(&adapter))?)
     }
 
     #[test]
     #[ignore = "requires a Vulkan adapter"]
     fn native_adapter_and_device_requirements_are_enforced() -> Result<()> {
         let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let request = DeviceRequest {
+            optional_capabilities: vec![Capability::new(ENCODER_TIMESTAMPS)],
+            limit_policy: yarugc_engine::device::LimitPolicy::BufferCapacity,
+            ..Default::default()
+        };
         let adapter = pollster::block_on(instance.select(
             AdapterSelection::Power(wgpu::PowerPreference::None),
             None,
-            wgpu::Features::empty(),
+            &request,
         ))?;
         let info = adapter.get_info();
         let named = pollster::block_on(instance.select(
             AdapterSelection::Name(&info.name),
             None,
-            wgpu::Features::empty(),
+            &request,
         ))?;
         assert_eq!(named.get_info().name, info.name);
         assert!(
-            pollster::block_on(instance.select(
-                AdapterSelection::Name(""),
-                None,
-                wgpu::Features::empty()
-            ))
-            .is_err()
+            pollster::block_on(instance.select(AdapterSelection::Name(""), None, &request))
+                .is_err()
         );
-        let request = DeviceRequest {
-            optional_feature_groups: &[ENCODER_TIMESTAMPS],
-            limit_policy: yarugc_engine::device::LimitPolicy::BufferCapacity,
+        let impossible = DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits {
+                    max_texture_dimension_2d: u32::MAX,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
             ..Default::default()
         };
+        assert!(
+            pollster::block_on(instance.select(
+                AdapterSelection::Name(&info.name),
+                None,
+                &impossible
+            ))
+            .is_err(),
+            "explicit adapter selection must reject unmet limits before device creation"
+        );
         let (device, _) = pollster::block_on(request.open(&adapter))?;
         assert_eq!(
             device.limits().max_buffer_size,
@@ -200,21 +216,19 @@ mod tests {
     fn timestamp_ring_reservations_release_and_preserve_metadata() -> Result<()> {
         use yarugc_engine::timing::{TimestampRing, timestamp_buffers};
         let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+        let request = DeviceRequest {
+            descriptor: wgpu::DeviceDescriptor {
+                required_features: ENCODER_TIMESTAMPS,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let adapter = pollster::block_on(instance.select(
             AdapterSelection::Power(wgpu::PowerPreference::None),
             None,
-            ENCODER_TIMESTAMPS,
+            &request,
         ))?;
-        let (device, queue) = pollster::block_on(
-            DeviceRequest {
-                descriptor: wgpu::DeviceDescriptor {
-                    required_features: ENCODER_TIMESTAMPS,
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-            .open(&adapter),
-        )?;
+        let (device, queue) = pollster::block_on(request.open(&adapter))?;
         assert!(
             timestamp_buffers(&device, 0, "invalid").is_err(),
             "zero queries rejected"

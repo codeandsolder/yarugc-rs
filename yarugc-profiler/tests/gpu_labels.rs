@@ -37,10 +37,13 @@ fn device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: LeasePlacement::optional_features(&adapter),
-        ..Default::default()
-    }))?;
+    let (device, queue) = pollster::block_on(
+        yarugc_engine::device::DeviceRequest {
+            optional_capabilities: vec![LeasePlacement::CAPABILITY],
+            ..Default::default()
+        }
+        .open(&adapter),
+    )?;
     Ok((adapter, device, queue))
 }
 

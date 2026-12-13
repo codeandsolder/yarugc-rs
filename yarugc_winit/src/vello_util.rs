@@ -20,7 +20,7 @@ use yarugc_imaging::texture_render::{Backend, Renderer, TextureBlitter, select_s
 
 use yarugc_imaging::AlphaMode;
 use yarugc_upload::{
-    device::DeviceRequest,
+    device::{AdapterSelection, DeviceRequest, NativeInstance},
     device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
     swapchain::{Swapchain, supports_present_mode},
 };
@@ -28,7 +28,7 @@ use yarugc_upload::{
 #[derive(Debug)]
 pub(crate) enum RenderSurfaceError {
     CreateSurface(wgpu::CreateSurfaceError),
-    RequestAdapter(wgpu::RequestAdapterError),
+    RequestAdapter(Box<dyn std::error::Error + Send + Sync>),
     RequestDevice(Box<dyn std::error::Error + Send + Sync>),
     UnsupportedSurfaceFormat,
     UnsupportedPresentationMode,
@@ -54,8 +54,7 @@ impl std::error::Error for RenderSurfaceError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::CreateSurface(err) => Some(err),
-            Self::RequestAdapter(err) => Some(err),
-            Self::RequestDevice(err) => Some(err.as_ref()),
+            Self::RequestAdapter(err) | Self::RequestDevice(err) => Some(err.as_ref()),
             Self::UnsupportedSurfaceFormat | Self::UnsupportedPresentationMode => None,
             Self::DeviceFailed(err) => Some(err),
             Self::Renderer(err) => Some(err),
@@ -65,7 +64,7 @@ impl std::error::Error for RenderSurfaceError {
 
 /// Simple render context that maintains wgpu state for rendering the pipeline.
 pub(crate) struct RenderContext {
-    pub instance: Instance,
+    pub instance: NativeInstance,
     /// Devices keyed by never-reused identities. A device is removed only
     /// after every surface referencing it has been detached.
     pub devices: BTreeMap<GpuDeviceId, DeviceHandle>,
@@ -101,7 +100,7 @@ impl RenderContext {
             wgpu::Backends::from_env().unwrap_or_else(Instance::enabled_backend_features);
         let flags = wgpu::InstanceFlags::from_build_config().with_env();
         let backend_options = wgpu::BackendOptions::from_env_or_default();
-        let instance = Instance::new(wgpu::InstanceDescriptor {
+        let instance = NativeInstance::from_descriptor(wgpu::InstanceDescriptor {
             backends,
             flags,
             backend_options,
@@ -119,7 +118,7 @@ impl RenderContext {
         }
     }
 
-    pub(crate) const fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
+    pub(crate) fn set_device_request(&mut self, request: DeviceRequest<'static>) -> bool {
         if self.device_options_locked {
             return false;
         }
@@ -137,6 +136,7 @@ impl RenderContext {
     ) -> Result<RenderSurface<'w>, RenderSurfaceError> {
         self.create_render_surface(
             self.instance
+                .instance()
                 .create_surface(window.into())
                 .map_err(RenderSurfaceError::CreateSurface)?,
             width,
@@ -293,16 +293,24 @@ impl RenderContext {
         &mut self,
         compatible_surface: &Surface<'_>,
     ) -> Result<GpuDeviceId, RenderSurfaceError> {
-        let adapter = pollster::block_on(wgpu::util::initialize_adapter_from_env_or_default(
-            &self.instance,
-            Some(compatible_surface),
-        ))
-        .map_err(RenderSurfaceError::RequestAdapter)?;
         let renderer = Renderer::new(self.backend).map_err(RenderSurfaceError::Renderer)?;
         let mut request = self.device_request.clone();
         // The retained renderer can benefit from CLEAR_TEXTURE, but it is
         // not an application requirement on devices without the feature.
         request.optional_features |= wgpu::Features::CLEAR_TEXTURE;
+        // Preserve the host's WGPU selection preferences, but select using
+        // the same capability requirements that will open the device.
+        let name = std::env::var("WGPU_ADAPTER_NAME").ok();
+        let selection = name.as_deref().map_or_else(
+            || AdapterSelection::Power(wgpu::PowerPreference::from_env().unwrap_or_default()),
+            AdapterSelection::Name,
+        );
+        let adapter = pollster::block_on(self.instance.select(
+            selection,
+            Some(compatible_surface),
+            &request,
+        ))
+        .map_err(|error| RenderSurfaceError::RequestAdapter(error.into()))?;
         let (device, queue) = pollster::block_on(request.open(&adapter))
             .map_err(|error| RenderSurfaceError::RequestDevice(error.into()))?;
         let dev_id = GpuDeviceId::next();

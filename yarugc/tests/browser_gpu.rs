@@ -558,11 +558,19 @@ fn open_browser_device(
     adapter: &wgpu::Adapter,
 ) -> host_contract::LocalFuture<'_, (wgpu::Device, wgpu::Queue)> {
     Box::pin(async move {
-        use yarugc::upload::device::{DeviceRequest, ENCODER_TIMESTAMPS, LimitPolicy};
+        use yarugc::upload::device::{Capability, DeviceRequest, ENCODER_TIMESTAMPS, LimitPolicy};
         let optional = wgpu::Features::TEXTURE_COMPRESSION_BC;
+        let limits = adapter.limits();
+        let layers = limits.max_texture_array_layers;
         let (device, queue) = DeviceRequest {
             optional_features: optional,
-            optional_feature_groups: &[ENCODER_TIMESTAMPS],
+            optional_capabilities: vec![
+                Capability::new(ENCODER_TIMESTAMPS),
+                Capability::new(wgpu::Features::empty()).with_minimum_limits(wgpu::Limits {
+                    max_texture_array_layers: layers,
+                    ..wgpu::Limits::default()
+                }),
+            ],
             limit_policy: LimitPolicy::BufferCapacity,
             ..Default::default()
         }
@@ -591,6 +599,11 @@ fn open_browser_device(
             device.limits().max_storage_buffer_binding_size,
             adapter.limits().max_storage_buffer_binding_size,
             "WebGPU uses the same storage binding policy"
+        );
+        assert_eq!(
+            device.limits().max_texture_array_layers,
+            layers,
+            "a limit-bearing optional capability is negotiated on a real WebGPU device"
         );
         Ok((device, queue))
     })

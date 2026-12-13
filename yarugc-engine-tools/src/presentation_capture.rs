@@ -141,21 +141,19 @@ fn measure(
 
 fn main() -> Result<()> {
     let instance = NativeInstance::new(wgpu::Backends::VULKAN);
+    let request = DeviceRequest {
+        descriptor: wgpu::DeviceDescriptor {
+            required_features: ENCODER_TIMESTAMPS,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let adapter = pollster::block_on(instance.select(
         AdapterSelection::Power(wgpu::PowerPreference::None),
         None,
-        ENCODER_TIMESTAMPS,
+        &request,
     ))?;
-    let (device, queue) = pollster::block_on(
-        DeviceRequest {
-            descriptor: wgpu::DeviceDescriptor {
-                required_features: ENCODER_TIMESTAMPS,
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-        .open(&adapter),
-    )?;
+    let (device, queue) = pollster::block_on(request.open(&adapter))?;
     let mut out = io::stdout().lock();
     writeln!(out, "CAPTURE_GPU_DEVICE {:?}", adapter.get_info())?;
     for bodies in [1, 64, 1_024, 16_384, 131_072] {

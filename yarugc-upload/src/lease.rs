@@ -32,22 +32,19 @@ pub enum LeasePlacement {
 }
 
 impl LeasePlacement {
-    /// Request this optional feature at device creation on integrated GPUs.
-    /// No feature is required for the portable staging path.
-    #[must_use = "Include supported features when requesting the host device"]
-    pub fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
-        if adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu {
-            adapter.features() & wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
-        } else {
-            wgpu::Features::empty()
-        }
-    }
+    /// Optional shared-memory write path. Other adapters use portable staging.
+    pub const CAPABILITY: crate::device::Capability =
+        crate::device::Capability::new(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+            .on_device_type(wgpu::DeviceType::IntegratedGpu);
 
-    /// Select placement using the actual adapter and enabled device features.
+    /// Select placement using the actual adapter class and enabled device features.
     #[must_use = "Use the selected buffer placement"]
     pub fn for_device(adapter: &wgpu::Adapter, device: &wgpu::Device) -> Self {
-        let feature = Self::optional_features(adapter);
-        if !feature.is_empty() && device.features().contains(feature) {
+        if adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu
+            && device
+                .features()
+                .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
+        {
             Self::Shared
         } else {
             Self::Staging

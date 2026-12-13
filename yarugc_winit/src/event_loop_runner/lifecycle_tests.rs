@@ -4,7 +4,7 @@
 use super::*;
 use winit::platform::x11::EventLoopBuilderExtX11;
 use yarugc_upload::{
-    device::{ENCODER_TIMESTAMPS, LimitPolicy},
+    device::{Capability, ENCODER_TIMESTAMPS, LimitPolicy},
     device_health::{DeviceFailure, DeviceHealth},
 };
 use yarugc_widgets::{properties::ContentColor, widgets::Label};
@@ -27,7 +27,7 @@ impl AppDriver for Driver {
         self.starts += 1;
         assert!(
             state.set_device_request(DeviceRequest {
-                optional_feature_groups: &[ENCODER_TIMESTAMPS],
+                optional_capabilities: vec![Capability::new(ENCODER_TIMESTAMPS)],
                 limit_policy: LimitPolicy::BufferCapacity,
                 ..Default::default()
             }),
@@ -237,7 +237,7 @@ impl Lifecycle {
         // Explicit destruction follows the same WGPU callback path as a lost
         // physical device. Poll to drain callbacks before delivering the event.
         device.destroy();
-        let _ = self.state.render_cx.instance.poll_all(true);
+        let _ = self.state.render_cx.instance.instance().poll_all(true);
         assert!(
             self.state.render_cx.devices[&old].is_lost(),
             "destroying the GPU device must trigger its loss callback"

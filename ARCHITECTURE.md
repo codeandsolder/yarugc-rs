@@ -46,12 +46,17 @@ so mapping failure cannot publish an initialized destination.
 The shared GPU boundary owns `DeviceRequest`, independent of the retained
 UI and simulation engine. Native Winit, headless engine tools and WebGPU use
 the same explicit requirements, independently optional features, indivisible
-optional feature groups and limit expansion policy. Required limits are
+required and optional capability profiles and limit expansion policy. A profile enables its
+required feature group, minimum limits, adapter-class restriction and optional
+extensions together. Trace capture declares shared-memory leases, timestamp
+queries and descriptor-array capacity through the same request; no host
+needs to independently negotiate trace features and limits. Required limits are
 validated before expansion; requesting maximum buffer capacity or all adapter
 limits cannot conceal an unmet minimum. Winit freezes the application request
 on first creation, reuses it across device incarnations and adds only its own
-optional renderer capability. Platform adapter selection and event-loop
-ownership remain host policy.
+optional renderer capability. Native adapter selection, including Winit's display-backed instance, uses the same
+request as creation, including required limits and capability profiles; an explicit adapter name/type never weakens
+requirements. Event-loop and surface ownership remain host policy.
 
 ## Device incarnation health
 
