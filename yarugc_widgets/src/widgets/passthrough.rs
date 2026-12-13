@@ -38,8 +38,9 @@ use crate::core::{NewWidget, NoAction, Widget, WidgetId, WidgetPod};
 /// [`Dimensions::fixed`]: crate::properties::Dimensions::fixed
 /// [`Dimensions::MAX`]: crate::properties::Dimensions::MAX
 #[derive(Debug)]
-pub struct Passthrough {
+pub struct Passthrough<Data = ()> {
     inner: WidgetPod<dyn Widget>,
+    data: Data,
 }
 
 // --- MARK: BUILDERS
@@ -47,14 +48,38 @@ impl Passthrough {
     /// Creates a new `Passthrough` with the given initial child.
     #[must_use = "Use the returned value."]
     pub fn new(child: NewWidget<impl Widget + ?Sized>) -> Self {
-        Self {
-            inner: child.erased().into_pod(),
-        }
+        Self::with_data(child, ())
     }
 }
 
 // --- MARK: METHODS
-impl Passthrough {
+impl<Data: 'static> Passthrough<Data> {
+    /// Creates a single-child host with metadata describing its current child.
+    #[must_use]
+    pub fn with_data(child: NewWidget<impl Widget + ?Sized>, data: Data) -> Self {
+        Self {
+            inner: child.erased().into_pod(),
+            data,
+        }
+    }
+
+    /// Returns the metadata associated with the current child.
+    #[must_use]
+    pub const fn data(&self) -> &Data {
+        &self.data
+    }
+
+    /// Replaces the child and its metadata together.
+    pub fn replace(
+        this: &mut crate::core::WidgetMut<'_, Self>,
+        child: NewWidget<impl Widget + ?Sized>,
+        data: Data,
+    ) {
+        let old = std::mem::replace(&mut this.widget.inner, child.erased().into_pod());
+        this.widget.data = data;
+        this.ctx.remove_child(old);
+    }
+
     /// Returns the [`WidgetId`] of the hosted child.
     #[must_use = "Use the returned value."]
     pub fn inner_id(&self) -> WidgetId {
@@ -64,11 +89,26 @@ impl Passthrough {
 
 // --- MARK: WIDGETMUT
 impl Passthrough {
-    child_accessors!(inner, set_child, child_mut, erased);
+    /// Replaces the hosted child.
+    pub fn set_child(
+        this: &mut crate::core::WidgetMut<'_, Self>,
+        child: NewWidget<impl Widget + ?Sized>,
+    ) {
+        Self::replace(this, child, ());
+    }
+}
+
+impl<Data: 'static> Passthrough<Data> {
+    /// Returns a mutable handle to the registered child of the requested type.
+    pub fn child_mut<'t, W: Widget + crate::core::FromDynWidget + ?Sized>(
+        this: &'t mut crate::core::WidgetMut<'_, Self>,
+    ) -> Option<crate::core::WidgetMut<'t, W>> {
+        this.ctx.get_mut(this.widget.inner.id())
+    }
 }
 
 // --- MARK: IMPL WIDGET
-impl Widget for Passthrough {
+impl<Data: 'static> Widget for Passthrough<Data> {
     type Action = NoAction;
 
     yarugc_ui_core::single_child_container!(inner, fill);

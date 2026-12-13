@@ -29,6 +29,32 @@ macro_rules! one_of_downcasts {
     };
 }
 
+fn upcast_pod<
+    N1: DomNode,
+    N2: DomNode,
+    N3: DomNode,
+    N4: DomNode,
+    N5: DomNode,
+    N6: DomNode,
+    N7: DomNode,
+    N8: DomNode,
+    N9: DomNode,
+>(
+    elem: OneOf<Pod<N1>, Pod<N2>, Pod<N3>, Pod<N4>, Pod<N5>, Pod<N6>, Pod<N7>, Pod<N8>, Pod<N9>>,
+) -> Pod<OneOf<N1, N2, N3, N4, N5, N6, N7, N8, N9>> {
+    match elem {
+        OneOf::A(e) => Pod::new(OneOf::A(e.node), OneOf::A(e.props), e.flags),
+        OneOf::B(e) => Pod::new(OneOf::B(e.node), OneOf::B(e.props), e.flags),
+        OneOf::C(e) => Pod::new(OneOf::C(e.node), OneOf::C(e.props), e.flags),
+        OneOf::D(e) => Pod::new(OneOf::D(e.node), OneOf::D(e.props), e.flags),
+        OneOf::E(e) => Pod::new(OneOf::E(e.node), OneOf::E(e.props), e.flags),
+        OneOf::F(e) => Pod::new(OneOf::F(e.node), OneOf::F(e.props), e.flags),
+        OneOf::G(e) => Pod::new(OneOf::G(e.node), OneOf::G(e.props), e.flags),
+        OneOf::H(e) => Pod::new(OneOf::H(e.node), OneOf::H(e.props), e.flags),
+        OneOf::I(e) => Pod::new(OneOf::I(e.node), OneOf::I(e.props), e.flags),
+    }
+}
+
 impl<N1, N2, N3, N4, N5, N6, N7, N8, N9>
     OneOfCtx<Pod<N1>, Pod<N2>, Pod<N3>, Pod<N4>, Pod<N5>, Pod<N6>, Pod<N7>, Pod<N8>, Pod<N9>>
     for ViewCtx
@@ -59,17 +85,7 @@ where
             Pod<N9>,
         >,
     ) -> Self::OneOfElement {
-        match elem {
-            OneOf::A(e) => Pod::new(OneOf::A(e.node), OneOf::A(e.props), e.flags),
-            OneOf::B(e) => Pod::new(OneOf::B(e.node), OneOf::B(e.props), e.flags),
-            OneOf::C(e) => Pod::new(OneOf::C(e.node), OneOf::C(e.props), e.flags),
-            OneOf::D(e) => Pod::new(OneOf::D(e.node), OneOf::D(e.props), e.flags),
-            OneOf::E(e) => Pod::new(OneOf::E(e.node), OneOf::E(e.props), e.flags),
-            OneOf::F(e) => Pod::new(OneOf::F(e.node), OneOf::F(e.props), e.flags),
-            OneOf::G(e) => Pod::new(OneOf::G(e.node), OneOf::G(e.props), e.flags),
-            OneOf::H(e) => Pod::new(OneOf::H(e.node), OneOf::H(e.props), e.flags),
-            OneOf::I(e) => Pod::new(OneOf::I(e.node), OneOf::I(e.props), e.flags),
-        }
+        upcast_pod(elem)
     }
 
     fn update_one_of_element_mut(
@@ -93,17 +109,8 @@ where
         {
             parent.replace_child(new_node, old_node).unwrap_throw();
         }
-        (*elem_mut.node, *elem_mut.props, *elem_mut.flags) = match new_elem {
-            OneOf::A(e) => (OneOf::A(e.node), OneOf::A(e.props), e.flags),
-            OneOf::B(e) => (OneOf::B(e.node), OneOf::B(e.props), e.flags),
-            OneOf::C(e) => (OneOf::C(e.node), OneOf::C(e.props), e.flags),
-            OneOf::D(e) => (OneOf::D(e.node), OneOf::D(e.props), e.flags),
-            OneOf::E(e) => (OneOf::E(e.node), OneOf::E(e.props), e.flags),
-            OneOf::F(e) => (OneOf::F(e.node), OneOf::F(e.props), e.flags),
-            OneOf::G(e) => (OneOf::G(e.node), OneOf::G(e.props), e.flags),
-            OneOf::H(e) => (OneOf::H(e.node), OneOf::H(e.props), e.flags),
-            OneOf::I(e) => (OneOf::I(e.node), OneOf::I(e.props), e.flags),
-        };
+        let pod = upcast_pod(new_elem);
+        (*elem_mut.node, *elem_mut.props, *elem_mut.flags) = (pod.node, pod.props, pod.flags);
     }
 
     one_of_downcasts!(
