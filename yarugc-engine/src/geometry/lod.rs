@@ -56,7 +56,7 @@ impl LodThresholds {
     }
 }
 
-use super::{cross, dot};
+use super::vector::{cross, dot};
 
 fn norm(vector: [f64; 3]) -> f64 {
     dot(vector, vector).sqrt()

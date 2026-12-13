@@ -128,13 +128,9 @@ impl Attributes {
         prev: &AttributeModifier,
         next: &AttributeModifier,
     ) {
-        if this.flags.was_created() {
-            Self::push(this, next.clone());
-        } else if next != prev {
-            Self::mutate(this, |modifier| *modifier = next.clone());
-        } else {
-            Self::skip(this, 1);
-        }
+        this.modifier
+            .0
+            .update(this.flags, || next != prev, || next.clone());
     }
 
     /// Updates the next modifier, based on the diff of `prev` and `next`, this can be used only when the previous modifier has the same name `key`, and only its value has changed.
@@ -144,13 +140,9 @@ impl Attributes {
         prev: &Value,
         next: &Value,
     ) {
-        if this.flags.was_created() {
-            Self::push(this, (key, next.clone()));
-        } else if next != prev {
-            Self::mutate(this, |modifier| *modifier = (key, next.clone()).into());
-        } else {
-            Self::skip(this, 1);
-        }
+        this.modifier
+            .0
+            .update(this.flags, || next != prev, || (key, next.clone()).into());
     }
 }
 

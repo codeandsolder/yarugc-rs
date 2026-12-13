@@ -262,13 +262,9 @@ impl Styles {
     #[inline]
     /// Updates the next modifier, based on the diff of `prev` and `next`.
     pub fn update(this: &mut Modifier<'_, Self>, prev: &StyleModifier, next: &StyleModifier) {
-        if this.flags.was_created() {
-            Self::push(this, next.clone());
-        } else if next != prev {
-            Self::mutate(this, |modifier| *modifier = next.clone());
-        } else {
-            Self::skip(this, 1);
-        }
+        this.modifier
+            .0
+            .update(this.flags, || next != prev, || next.clone());
     }
 
     #[inline]
