@@ -150,8 +150,7 @@ impl InspectionViewport {
         };
         let extent = controls.extent();
         if let NavigationEffect::Pick([x, y]) =
-            self.session
-                .pointer(&mut controls.navigation, extent, event)
+            controls.with_navigation(|navigation| self.session.pointer(navigation, extent, event))
         {
             self.request_pick(x, y)
         } else {
@@ -287,8 +286,9 @@ impl InspectionViewport {
         controls: &mut InspectionControls,
         rows: &[f32],
     ) -> Result<(), JsValue> {
-        self.session
-            .set_orientation(&mut controls.navigation, orientation_from_rows(rows)?)
+        let orientation = orientation_from_rows(rows)?;
+        controls
+            .with_navigation(|navigation| self.session.set_orientation(navigation, orientation))
             .map_err(error)
     }
 
@@ -297,22 +297,28 @@ impl InspectionViewport {
     /// Rejects invalid panel indices or geometry streams.
     pub fn set_mesh(
         &mut self,
+        controls: &mut InspectionControls,
         panel: u32,
         stream: &[f32],
         ids: &[u32],
         groups: u32,
     ) -> Result<(), JsValue> {
         check_gpu(&self.health)?;
-        self.session
-            .set_mesh(&self.device, panel, stream, ids, groups)
+        controls
+            .with_navigation(|navigation| {
+                self.session
+                    .set_mesh(&self.device, navigation, panel, stream, ids, groups)
+            })
             .map_err(error)
     }
 
     /// Release all uploaded geometry.
     /// # Errors
     /// A comparison recording is still open.
-    pub fn clear(&mut self) -> Result<(), JsValue> {
-        self.session.clear().map_err(error)
+    pub fn clear(&mut self, controls: &mut InspectionControls) -> Result<(), JsValue> {
+        controls
+            .with_navigation(|navigation| self.session.clear(navigation))
+            .map_err(error)
     }
 
     /// Update the selection flags of a panel.
@@ -355,12 +361,8 @@ impl InspectionViewport {
 
     /// Show or hide the shared modal settings window.
     pub fn set_settings_open(&mut self, controls: &mut InspectionControls, open: bool) {
-        if self
-            .session
-            .set_settings_open(&mut controls.navigation, open)
-        {
-            controls.reset();
-        }
+        let _ =
+            controls.with_navigation(|navigation| self.session.set_settings_open(navigation, open));
     }
 
     /// Whether the settings modal owns input.
@@ -403,16 +405,14 @@ impl InspectionViewport {
     pub fn wheel(&mut self, controls: &mut InspectionControls, event: &web_sys::WheelEvent) {
         if let Some(event) = controls.translate_wheel(event) {
             let extent = controls.extent();
-            let _ = self
-                .session
-                .pointer(&mut controls.navigation, extent, event);
+            let _ = controls
+                .with_navigation(|navigation| self.session.pointer(navigation, extent, event));
         }
     }
 
     /// Forward host focus changes independently of modal visibility.
     pub fn focus(&mut self, controls: &mut InspectionControls, focused: bool) {
-        self.session.focus(&mut controls.navigation, focused);
-        controls.focus(focused);
+        controls.with_navigation(|navigation| self.session.focus(navigation, focused));
     }
 
     /// Route a DOM keyboard event to the shared modal or resolve a host shortcut.
@@ -422,12 +422,7 @@ impl InspectionViewport {
         event: &web_sys::KeyboardEvent,
     ) -> Option<String> {
         let event = web_input::keyboard(event)?;
-        let was_open = self.session.settings_open();
-        let action = self.session.keyboard(&mut controls.navigation, event);
-        if was_open != self.session.settings_open() {
-            controls.reset();
-        }
-        action
+        controls.with_navigation(|navigation| self.session.keyboard(navigation, event))
     }
 
     /// Present the current panel selection and shared camera.
@@ -449,14 +444,9 @@ impl InspectionViewport {
         };
         self.surface.resize(output.extent);
         controls.sync_extent(output.extent);
-        let was_open = self.session.settings_open();
-        let drawable = self
-            .session
-            .prepare(&self.device, &mut controls.navigation, output)
+        let drawable = controls
+            .with_navigation(|navigation| self.session.prepare(&self.device, navigation, output))
             .map_err(error)?;
-        if was_open != self.session.settings_open() {
-            controls.reset();
-        }
         if !drawable {
             return Ok(false);
         }
@@ -464,13 +454,11 @@ impl InspectionViewport {
             Acquisition::Ready(frame) => frame,
             Acquisition::Timeout => return Ok(true),
             Acquisition::Hidden => {
-                self.session.hide(&mut controls.navigation);
-                controls.reset();
+                controls.with_navigation(|navigation| self.session.hide(navigation));
                 return Ok(false);
             }
             Acquisition::Outdated { retry } => {
-                self.session.hide(&mut controls.navigation);
-                controls.reset();
+                controls.with_navigation(|navigation| self.session.hide(navigation));
                 if retry {
                     return Ok(true);
                 }
@@ -479,8 +467,7 @@ impl InspectionViewport {
                 ));
             }
             Acquisition::Lost { retry } => {
-                self.session.hide(&mut controls.navigation);
-                controls.reset();
+                controls.with_navigation(|navigation| self.session.hide(navigation));
                 if retry {
                     return Ok(true);
                 }
@@ -501,7 +488,7 @@ impl InspectionViewport {
                     device: &self.device,
                     queue: &self.queue,
                 },
-                &controls.navigation,
+                controls.navigation(),
                 &mut recording,
                 &view,
             )

@@ -152,8 +152,9 @@ impl InspectionHost {
         ids: &[u32],
         groups: u32,
     ) -> Result<(), JsValue> {
-        self.runtime
-            .gpu_mut(|viewport| viewport.set_mesh(panel, stream, ids, groups))?;
+        self.runtime.gpu_mut(|viewport, controls| {
+            viewport.set_mesh(controls, panel, stream, ids, groups)
+        })?;
         self.invalidate()
     }
 
@@ -170,7 +171,7 @@ impl InspectionHost {
     /// GPU unavailable, invalid group or scheduling failure.
     pub fn select(&self, panel: u32, groups: &[u32]) -> Result<(), JsValue> {
         self.runtime
-            .gpu_mut(|viewport| viewport.select(panel, groups))?;
+            .gpu_mut(|viewport, _| viewport.select(panel, groups))?;
         self.invalidate()
     }
 
@@ -178,7 +179,8 @@ impl InspectionHost {
     /// # Errors
     /// Invalid panel or scheduling failure.
     pub fn set_view(&self, panel: i32) -> Result<(), JsValue> {
-        self.runtime.state.borrow_mut().controls.set_view(panel)?;
+        self.runtime
+            .mutate_input(|state| state.controls.set_view(panel))?;
         self.invalidate()
     }
 
@@ -186,15 +188,13 @@ impl InspectionHost {
     /// # Errors
     /// Invalid orientation or scheduling failure.
     pub fn set_orientation(&self, rows: &[f32]) -> Result<(), JsValue> {
-        {
-            let mut state = self.runtime.state.borrow_mut();
-            let state = &mut *state;
+        self.runtime.mutate_input(|state| {
             if let Some(viewport) = &mut state.viewport {
-                viewport.set_orientation(&mut state.controls, rows)?;
+                viewport.set_orientation(&mut state.controls, rows)
             } else {
-                state.controls.set_orientation(rows)?;
+                state.controls.set_orientation(rows)
             }
-        }
+        })?;
         self.invalidate()
     }
 
@@ -209,10 +209,7 @@ impl InspectionHost {
     /// Invalid camera or scheduling failure.
     pub fn set_camera(&self, camera: &[f32]) -> Result<(), JsValue> {
         self.runtime
-            .state
-            .borrow_mut()
-            .controls
-            .set_camera(camera)?;
+            .mutate_input(|state| state.controls.set_camera(camera))?;
         self.invalidate()
     }
 
@@ -220,7 +217,7 @@ impl InspectionHost {
     /// # Errors
     /// The browser rejected frame scheduling.
     pub fn fit(&self) -> Result<(), JsValue> {
-        self.runtime.state.borrow_mut().controls.fit();
+        self.runtime.mutate_input(|state| state.controls.fit());
         self.invalidate()
     }
 

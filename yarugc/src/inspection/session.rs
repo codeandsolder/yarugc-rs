@@ -59,6 +59,7 @@ pub struct InspectionSession {
     output: Option<InspectionOutput>,
     displayed: Option<DisplayedOutput>,
     updated_settings: Option<Settings>,
+    input_revision: Option<u64>,
 }
 
 impl InspectionSession {
@@ -77,6 +78,7 @@ impl InspectionSession {
             output: None,
             displayed: None,
             updated_settings,
+            input_revision: None,
         })
     }
 
@@ -99,8 +101,9 @@ impl InspectionSession {
     }
 
     /// Show or hide settings, cancelling the scene gesture and pending picks.
-    /// Returns true if the host must reset its translated held contacts.
-    #[must_use = "Reset the host event translator when modal ownership changes."]
+    /// Returns whether modal ownership changed. The navigation revision
+    /// communicates contact retirement to the host.
+    #[must_use = "Observe whether modal ownership changed."]
     pub fn set_settings_open(&mut self, navigation: &mut InspectionNavigation, open: bool) -> bool {
         if self.settings.is_open() == open {
             return false;
@@ -126,6 +129,7 @@ impl InspectionSession {
         navigation: &mut InspectionNavigation,
         event: KeyboardEvent,
     ) -> Option<String> {
+        self.sync_contacts(navigation);
         if self.settings.is_open() {
             self.settings.keyboard(event);
             if !self.settings.is_open() {
@@ -142,9 +146,29 @@ impl InspectionSession {
             .map(str::to_owned)
     }
 
-    fn cancel_geometry(&mut self, navigation: &mut InspectionNavigation) {
+    fn cancel_contacts(&mut self, navigation: &mut InspectionNavigation) {
         navigation.cancel();
+        self.input_revision = Some(navigation.input_revision());
         self.settings.cancel_pointers();
+    }
+
+    // Programmatic navigation changes use the same retirement revision.
+    // Invalidate the previous presentation without incrementing it again.
+    fn sync_contacts(&mut self, navigation: &InspectionNavigation) {
+        let revision = navigation.input_revision();
+        if self
+            .input_revision
+            .replace(revision)
+            .is_some_and(|previous| previous != revision)
+        {
+            self.settings.cancel_pointers();
+            self.scene.hide();
+            self.displayed = None;
+        }
+    }
+
+    fn cancel_geometry(&mut self, navigation: &mut InspectionNavigation) {
+        self.cancel_contacts(navigation);
         self.scene.hide();
         self.displayed = None;
     }
@@ -168,6 +192,7 @@ impl InspectionSession {
         extent: [u32; 2],
         event: PointerEvent,
     ) -> NavigationEffect {
+        self.sync_contacts(navigation);
         let Some(displayed) = self
             .displayed
             .filter(|frame| frame.output.extent == extent)
@@ -179,8 +204,7 @@ impl InspectionSession {
         if !displayed.mesh_current {
             // A press/release must never select geometry that was replaced.
             // Keep the displayed viewport for independent camera-only input.
-            navigation.cancel();
-            self.settings.cancel_pointers();
+            self.cancel_contacts(navigation);
             if self.settings.is_open()
                 || !matches!(event, PointerEvent::Scroll(_) | PointerEvent::Gesture(_))
             {
@@ -213,6 +237,7 @@ impl InspectionSession {
         navigation: &mut InspectionNavigation,
         output: InspectionOutput,
     ) -> Result<bool> {
+        self.sync_contacts(navigation);
         if !output.scale.is_finite() || output.scale <= 0. {
             self.hide(navigation);
             return Err("invalid inspection UI scale".into());
@@ -262,10 +287,10 @@ impl InspectionSession {
 
     // A held gesture must never finish against replacement geometry, even
     // when the replacement is rendered before the next pointer event.
-    fn invalidate_geometry(&mut self) {
+    fn invalidate_geometry(&mut self, navigation: &mut InspectionNavigation) {
         self.output = None;
         self.displayed = None;
-        self.settings.cancel_pointers();
+        self.cancel_contacts(navigation);
     }
 
     /// Replace or clear one resident mesh slot. Prepare the next frame before
@@ -276,6 +301,7 @@ impl InspectionSession {
     pub fn set_mesh(
         &mut self,
         device: &wgpu::Device,
+        navigation: &mut InspectionNavigation,
         slot: u32,
         stream: &[f32],
         ids: &[u32],
@@ -286,7 +312,7 @@ impl InspectionSession {
         if let Some(frame) = &mut self.displayed {
             frame.mesh_current = false;
         }
-        self.settings.cancel_pointers();
+        self.cancel_contacts(navigation);
         Ok(())
     }
 
@@ -294,9 +320,9 @@ impl InspectionSession {
     ///
     /// # Errors
     /// An earlier recording is unfinished.
-    pub fn clear(&mut self) -> Result<()> {
+    pub fn clear(&mut self, navigation: &mut InspectionNavigation) -> Result<()> {
         self.scene.clear()?;
-        self.invalidate_geometry();
+        self.invalidate_geometry(navigation);
         Ok(())
     }
 
@@ -323,7 +349,7 @@ impl InspectionSession {
         if navigation.camera().orientation != orientation {
             self.scene.invalidate()?;
             navigation.set_orientation(orientation);
-            self.invalidate_geometry();
+            self.invalidate_geometry(navigation);
         }
         Ok(())
     }
