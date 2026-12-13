@@ -286,16 +286,15 @@ impl ProfilerWindow {
             _ => match self.input.reduce(self.window.scale_factor(), event) {
                 Some(NativeEvent::Pointer(pointer)) => self.panel.pointer_event(&pointer),
                 Some(NativeEvent::Keyboard { event, committed }) => {
-                    self.panel.keyboard_event(&event, committed)?
+                    self.panel.keyboard_event(&event, committed)?;
                 }
                 Some(NativeEvent::Text(TextEvent::WindowFocusChange(false))) => {
-                    self.panel.cancel_pointer()
+                    self.panel.cancel_pointer();
                 }
                 Some(NativeEvent::Text(TextEvent::Ime(Ime::Commit(text)))) => {
-                    self.panel.text_input(&text)
+                    self.panel.text_input(&text);
                 }
-                Some(NativeEvent::Text(_)) => return Ok(WindowAction::Continue),
-                None => return Ok(WindowAction::Continue),
+                Some(NativeEvent::Text(_)) | None => return Ok(WindowAction::Continue),
             },
         }
         self.request_redraw();

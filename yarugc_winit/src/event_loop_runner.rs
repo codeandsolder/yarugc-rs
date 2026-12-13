@@ -657,7 +657,7 @@ impl ApplicationHandler<NativeUserEvent> for MainState {
         self.native_app_state.handle_window_event(
             event_loop,
             handle_id,
-            event,
+            &event,
             self.app_driver.as_mut(),
         );
     }
@@ -1199,7 +1199,7 @@ impl NativeAppState {
         &mut self,
         event_loop: &ActiveEventLoop,
         handle_id: HandleId,
-        event: WinitWindowEvent,
+        event: &WinitWindowEvent,
         app_driver: &mut dyn AppDriver,
     ) {
         if self.is_suspended {
@@ -1226,9 +1226,9 @@ impl NativeAppState {
         }
         window
             .accesskit_adapter
-            .process_event(&window.handle, &event);
+            .process_event(&window.handle, event);
 
-        Self::translate_input(window, &event, &mut self.clipboard_cx);
+        Self::translate_input(window, event, &mut self.clipboard_cx);
 
         // On macOS, interactive resizing needs special presentation behavior on Metal to avoid
         // visible jitter.
@@ -1252,7 +1252,7 @@ impl NativeAppState {
             WinitWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 window
                     .render_root
-                    .handle_window_event(WindowEvent::Rescale(scale_factor));
+                    .handle_window_event(WindowEvent::Rescale(*scale_factor));
                 window.update_size(window_size(&window.handle));
             }
             WinitWindowEvent::RedrawRequested => {
@@ -1275,7 +1275,7 @@ impl NativeAppState {
                     }
                 }
 
-                window.update_size(size);
+                window.update_size(*size);
             }
             WinitWindowEvent::Focused(_) => {
                 window.sync_chrome();
