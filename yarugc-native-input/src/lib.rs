@@ -82,6 +82,7 @@ pub enum NativeEvent<'a> {
 pub struct NativeInput {
     reducer: WindowEventReducer,
     composing: bool,
+    unfocused: bool,
 }
 
 impl NativeInput {
@@ -101,12 +102,19 @@ impl NativeInput {
         let translated = self.reducer.reduce(scale, event);
         match event {
             WindowEvent::Focused(focused) => {
+                self.unfocused = !focused;
                 if !focused {
                     self.composing = false;
                 }
                 Some(NativeEvent::Text(TextEvent::WindowFocusChange(*focused)))
             }
             WindowEvent::Ime(ime) => {
+                // Blur already retires the logical text owner. A delayed
+                // platform notification must not revive its composition or
+                // deliver a commit into another editor.
+                if self.unfocused {
+                    return None;
+                }
                 self.composing = matches!(ime, WinitIme::Preedit(text, _) if !text.is_empty());
                 Some(NativeEvent::Text(TextEvent::Ime(match ime {
                     WinitIme::Enabled => Ime::Enabled,
@@ -217,6 +225,37 @@ mod tests {
                 "retiring preedit restores ordinary input"
             );
         }
+    }
+
+    #[test]
+    fn retired_window_ignores_late_ime_events() {
+        use yarugc_ui_core::core::keyboard::{Code, Key};
+        let key = KeyboardEvent::key_down(Key::Character("x".into()), Code::KeyX);
+        let mut input = NativeInput::default();
+        let _ = input.reduce(1., &WindowEvent::Focused(true));
+        let _ = input.reduce(1., &WindowEvent::Ime(WinitIme::Preedit("仮".into(), None)));
+        let _ = input.reduce(1., &WindowEvent::Focused(false));
+        for ime in [
+            WinitIme::Enabled,
+            WinitIme::Preedit("遅".into(), None),
+            WinitIme::Commit("遅".into()),
+            WinitIme::Disabled,
+        ] {
+            assert!(
+                input.reduce(1., &WindowEvent::Ime(ime)).is_none(),
+                "retired window cannot receive stale text"
+            );
+        }
+        let _ = input.reduce(1., &WindowEvent::Focused(true));
+        assert!(
+            matches!(input.keyboard(key.clone(), Some("x")), NativeEvent::Keyboard { event, committed: Some("x") } if !event.is_composing),
+            "new focus does not inherit retired preedit"
+        );
+        let _ = input.reduce(1., &WindowEvent::Ime(WinitIme::Preedit("新".into(), None)));
+        assert!(
+            matches!(input.keyboard(key, Some("x")), NativeEvent::Keyboard { event, committed: None } if event.is_composing),
+            "fresh composition still works"
+        );
     }
 
     #[test]
