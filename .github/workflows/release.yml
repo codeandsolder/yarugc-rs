@@ -1,0 +1,91 @@
+name: Release CI
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  stable-features:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: ""
+          - runner: macos-latest
+            target: ""
+          - runner: ubuntu-24.04
+            target: ""
+          - runner: ubuntu-26.04
+            target: wasm32-unknown-unknown
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
+    with:
+      runner: ${{ matrix.runner }}
+      validation-tier: release
+      rust-toolchain: "1.100.0"
+      rust-components: clippy
+      rust-targets: ${{ matrix.target }}
+      runtime-packages: ${{ matrix.target == '' }}
+      rustflags: ""
+      ci-tools: cargo-hack
+      command: bash .github/release-ci.sh clippy ${{ matrix.target }}
+
+  msrv-features:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: ""
+          - runner: macos-latest
+            target: ""
+          - runner: ubuntu-24.04
+            target: ""
+          - runner: ubuntu-26.04
+            target: wasm32-unknown-unknown
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
+    with:
+      runner: ${{ matrix.runner }}
+      validation-tier: release
+      rust-toolchain: "1.96"
+      rust-targets: ${{ matrix.target }}
+      runtime-packages: ${{ matrix.target == '' }}
+      rustflags: ""
+      ci-tools: cargo-hack
+      command: bash .github/release-ci.sh check ${{ matrix.target }}
+
+  platform-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, macos-latest]
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
+    with:
+      runner: ${{ matrix.runner }}
+      rustflags: ""
+      ci-tools: cargo-nextest
+      command: bash .github/release-ci.sh test
+      failure-artifact-path: '**/screenshots/*.png'
+      failure-artifact-name: yarugc_widgets-snapshot-tests-${{ matrix.runner }}
+
+  miri:
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
+    with:
+      runner: ubuntu-26.04
+      rustflags: ""
+      rust-components: miri
+      command: cargo miri test -p tree_arena --locked --no-default-features --no-fail-fast
+
+  doc:
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@a50cdf4a07c93f46c1562916d5b3bc55858b1184 # ci-release
+    with:
+      runner: ubuntu-26.04
+      rustflags: ""
+      command: bash .github/release-ci.sh doc
