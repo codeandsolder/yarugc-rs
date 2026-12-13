@@ -17,7 +17,7 @@ use yarugc_widgets::layout::{AsUnit, Dim};
 
 fn app_logic(data: &mut EmojiPagination) -> impl WidgetView<EmojiPagination> + use<> {
     flex_col((
-        FlexSpacer::Fixed(50.px()), // Padding because of the info bar on Android
+        FlexSpacer::new(50.px()), // Padding because of the info bar on Android
         flex_row((
             // TODO: Expose that this is a "zoom out" button accessibly
             text_button("🔍-", |data: &mut EmojiPagination| {
@@ -38,7 +38,7 @@ fn app_logic(data: &mut EmojiPagination) -> impl WidgetView<EmojiPagination> + u
         .map_state(|state: &mut EmojiPagination| &mut state.start_index),
         data.last_selected
             .map(|idx| label(format!("Selected: {}", data.emoji[idx].display)).text_size(40.)),
-        FlexSpacer::Fixed(10.px()),
+        FlexSpacer::new(10.px()),
     ))
 }
 

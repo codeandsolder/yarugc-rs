@@ -190,7 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let main_widget = Flex::column()
         .with_spacer(1.)
         .with_fixed(overlay_box.prepare())
-        .with_fixed_spacer(80.px())
+        .with_spacer(80.px())
         .with_fixed(selector.prepare())
         .with_spacer(1.);
 

@@ -150,10 +150,10 @@ fn app_logic(state: &mut AppState) -> impl WidgetView<AppState> + use<> {
             )
             .main_axis_alignment(MainAxisAlignment::Center)
             .gap(20.px()),
-            FlexSpacer::Flex(1.0),
+            FlexSpacer::new(1.0),
         ))
         .gap(15.px()),
-        FlexSpacer::Fixed(10.px()),
+        FlexSpacer::new(10.px()),
         // Color preview box
         canvas(|_, _, _, _| {})
             .dims(Dim::Stretch)

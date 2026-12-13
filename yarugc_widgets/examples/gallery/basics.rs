@@ -34,9 +34,9 @@ impl DemoPage for BasicsDemo {
                     .with_style(StyleProperty::FontSize(18.0))
                     .prepare(),
             )
-            .with_fixed_spacer(yarugc_widgets::layout::length!(12.0))
+            .with_spacer(yarugc_widgets::layout::length!(12.0))
             .with_fixed(Button::with_text("A button").prepare())
-            .with_fixed_spacer(yarugc_widgets::layout::length!(6.0))
+            .with_spacer(yarugc_widgets::layout::length!(6.0))
             .with_fixed(Button::with_text("Another button").prepare());
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

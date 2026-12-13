@@ -41,7 +41,7 @@ struct TimeZone {
 fn app_logic(data: &Clocks, runtime: &tokio::runtime::Handle) -> impl WidgetView<Clocks> + use<> {
     let view = flex_col((
         // HACK: We add a spacer at the top for Android. See https://github.com/rust-windowing/winit/issues/2308
-        FlexSpacer::Fixed(40.px()),
+        FlexSpacer::new(40.px()),
         local_time(data),
         controls(),
         portal(
@@ -134,7 +134,7 @@ impl TimeZone {
         flex_col((
             flex_row((
                 inline_prose(self.region),
-                FlexSpacer::Flex(1.),
+                FlexSpacer::new(1.),
                 label(format!("UTC{}", self.offset)).color(
                     if data.local_offset.is_ok_and(|it| it == self.offset) {
                         // TODO: Consider accessibility here.
@@ -157,7 +157,7 @@ impl TimeZone {
                 // Use the roboto flex we have just loaded.
                 .font("Roboto Flex")
                 .target_weight(data.weight, 400.),
-                FlexSpacer::Flex(1.0),
+                FlexSpacer::new(1.0),
                 (data.local_now().date() != date_time_in_self.date()).then(|| {
                     label(
                         date_time_in_self

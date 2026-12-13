@@ -137,7 +137,7 @@ fn typed_child_lookup_respects_registration_and_collection_slots() {
     let new_tag = WidgetTag::named("new-label");
     let parent = Flex::row()
         .with_fixed(NewWidget::new(Label::new("old")).with_tag(label_tag))
-        .with_fixed_spacer(10.px())
+        .with_spacer(10.px())
         .prepare();
     let mut harness = TestHarness::create(test_property_set(), parent);
     let old_id = harness.get_widget(label_tag).unwrap().id();
@@ -182,7 +182,7 @@ fn rejected_collection_mutations_leave_slots_and_widgets_intact() {
     let tag = WidgetTag::named("retained-child");
     let parent = Flex::row()
         .with_fixed(NewWidget::new(Label::new("original")).with_tag(tag))
-        .with_fixed_spacer(17.px())
+        .with_spacer(17.px())
         .prepare();
     let mut harness = TestHarness::create(test_property_set(), parent);
     let original = harness.get_widget(tag).unwrap().id();
@@ -204,7 +204,7 @@ fn rejected_collection_mutations_leave_slots_and_widgets_intact() {
                 Flex::set_params(&mut parent, 1, 2.),
                 Err(CollectionError::Spacer { index: 1 })
             );
-            assert_eq!(Flex::set_fixed_spacer(&mut parent, 3, 1.px()), Err(error));
+            assert_eq!(Flex::set_spacer(&mut parent, 3, 1.px()), Err(error));
             assert_eq!(
                 Flex::get_mut::<Label>(&mut parent, 0).unwrap().id(),
                 original
@@ -244,6 +244,29 @@ fn indexed_stack_insert_into_empty_and_swap_keep_a_valid_active_child() {
         .unwrap();
 }
 
+fn assert_collection_tree<W, P>(harness: &TestHarness<W>, expected: &[crate::core::WidgetId])
+where
+    W: crate::core::CollectionWidget<P>,
+{
+    let root = harness.root_widget().unwrap();
+    assert_eq!(
+        root.children_ids().as_slice(),
+        expected,
+        "ordered child declarations"
+    );
+    assert_eq!(
+        root.len(),
+        expected.len(),
+        "number of occupied widget slots"
+    );
+    for &id in expected {
+        assert!(
+            harness.get_widget_with_id(id).is_some(),
+            "child {id:?} must be registered"
+        );
+    }
+}
+
 // Exercise the public mutation contract through actual registration and retirement,
 // not the internal slot-storage implementation.
 fn collection_lifecycle<W, P>(widget: W, params: P)
@@ -251,7 +274,7 @@ where
     W: crate::core::CollectionWidget<P>,
     P: Copy,
 {
-    use crate::core::{CollectionError, WidgetId};
+    use crate::core::CollectionError;
     use crate::widgets::Label;
 
     let mut harness = TestHarness::create(test_property_set(), widget.prepare());
@@ -277,26 +300,7 @@ where
         })
         .unwrap();
 
-    let assert_tree = |harness: &TestHarness<W>, expected: &[WidgetId]| {
-        let root = harness.root_widget().unwrap();
-        assert_eq!(
-            root.children_ids().as_slice(),
-            expected,
-            "ordered child declarations"
-        );
-        assert_eq!(
-            root.len(),
-            expected.len(),
-            "number of occupied widget slots"
-        );
-        for &id in expected {
-            assert!(
-                harness.get_widget_with_id(id).is_some(),
-                "child {id:?} must be registered"
-            );
-        }
-    };
-    assert_tree(&harness, &[a_id, c_id, b_id]);
+    assert_collection_tree::<W, P>(&harness, &[a_id, c_id, b_id]);
     assert!(
         harness.get_widget_with_id(transient_id).is_none(),
         "transient child must not register"
@@ -339,7 +343,7 @@ where
             );
         })
         .unwrap();
-    assert_tree(&harness, &[b_id, replacement_id, a_id]);
+    assert_collection_tree::<W, P>(&harness, &[b_id, replacement_id, a_id]);
     assert!(
         harness.get_widget_with_id(c_id).is_none(),
         "replaced child must stay retired"
@@ -349,7 +353,7 @@ where
             W::remove(&mut root, 0).unwrap();
         })
         .unwrap();
-    assert_tree(&harness, &[replacement_id, a_id]);
+    assert_collection_tree::<W, P>(&harness, &[replacement_id, a_id]);
     assert!(
         harness.get_widget_with_id(b_id).is_none(),
         "removed child must stay retired"
@@ -360,7 +364,7 @@ where
             W::clear(&mut root);
         })
         .unwrap();
-    assert_tree(&harness, &[]);
+    assert_collection_tree::<W, P>(&harness, &[]);
     for id in [replacement_id, a_id] {
         assert!(
             harness.get_widget_with_id(id).is_none(),
@@ -394,7 +398,7 @@ fn flex_spacer_replacement_registers_and_retires_only_real_widgets() {
 
     let mut harness = TestHarness::create(
         test_property_set(),
-        Flex::row().with_fixed_spacer(10.px()).prepare(),
+        Flex::row().with_spacer(10.px()).prepare(),
     );
     let child = Label::new("real").prepare();
     let id = child.id();
@@ -405,7 +409,7 @@ fn flex_spacer_replacement_registers_and_retires_only_real_widgets() {
                 Err(CollectionError::OutOfBounds { index: 2, len: 1 }),
                 "out-of-range inputs are rejected before converting spacer parameters"
             );
-            Flex::set_fixed(&mut root, 0, child).unwrap();
+            Flex::set(&mut root, 0, child, 0.).unwrap();
         })
         .unwrap();
     assert!(
@@ -419,8 +423,8 @@ fn flex_spacer_replacement_registers_and_retires_only_real_widgets() {
     );
     harness
         .edit_root_widget(|mut root| {
-            Flex::set_fixed_spacer(&mut root, 0, 24.px()).unwrap();
-            Flex::add_fixed_spacer(&mut root, 8.px());
+            Flex::set_spacer(&mut root, 0, 24.px()).unwrap();
+            Flex::add_spacer(&mut root, 8.px());
             assert_eq!(root.widget.len(), 2, "spacers remain ordered slots");
             assert!(
                 root.widget.children_ids().is_empty(),

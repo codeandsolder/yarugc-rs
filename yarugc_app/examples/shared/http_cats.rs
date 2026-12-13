@@ -86,7 +86,7 @@ impl HttpCats {
         fork(
             flex_col((
                 // Add padding to the top for Android. Still a horrible hack
-                FlexSpacer::Fixed(40.px()),
+                FlexSpacer::new(40.px()),
                 split(portal(left_column), info_area)
                     .split_point(0.4)
                     .flex(1.),
@@ -137,7 +137,7 @@ impl Status {
             // TODO: Reduce allocations here?
             inline_prose(self.code.to_string()),
             inline_prose(self.message),
-            FlexSpacer::Flex(1.),
+            FlexSpacer::new(1.),
             // TODO: Spinner if image pending?
             // TODO: Tick if image loaded?
             text_button("Select", move |state: &mut HttpCats| {
@@ -160,7 +160,7 @@ impl Status {
 
                 state.selected_code = Some(code);
             }),
-            FlexSpacer::Fixed(Length::px(yarugc_widgets::theme::SCROLLBAR_WIDTH)),
+            FlexSpacer::new(Length::px(yarugc_widgets::theme::SCROLLBAR_WIDTH)),
         ))
     }
 
@@ -203,7 +203,7 @@ impl Status {
             prose(self.message)
                 .text_size(20.)
                 .text_alignment(TextAlign::Center),
-            FlexSpacer::Fixed(10.px()),
+            FlexSpacer::new(10.px()),
             image.flex(1.),
         ))
         .main_axis_alignment(yarugc_app::view::MainAxisAlignment::Start)

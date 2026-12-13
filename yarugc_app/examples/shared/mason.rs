@@ -155,9 +155,9 @@ fn dynamic_items(data: &AppData) -> impl yarugc_app::view::FlexSequence<AppData>
                     data.count += x;
                 })) as Box<AnyWidgetView<AppData>>,
                 if data.active {
-                    FlexSpacer::Flex(f64::from(x))
+                    FlexSpacer::new(f64::from(x))
                 } else {
-                    FlexSpacer::Fixed(Length::px(f64::from(count - x)))
+                    FlexSpacer::new(Length::px(f64::from(count - x)))
                 },
             )
         })
@@ -170,7 +170,7 @@ fn dynamic_items(data: &AppData) -> impl yarugc_app::view::FlexSequence<AppData>
             })
             .into_any_flex()
         } else {
-            FlexSpacer::Fixed(Length::px(10.0 * f64::from(c.0))).into_any_flex()
+            FlexSpacer::new(Length::px(10.0 * f64::from(c.0))).into_any_flex()
         }
     });
 

@@ -106,7 +106,7 @@
 //!             NewWidget::new(Flex::row().with(text_input, 1.0).with_fixed(button))
 //!                 .with_props(PropertySet::new().with(Padding::all(WIDGET_SPACING))),
 //!         )
-//!         .with_fixed_spacer(WIDGET_SPACING);
+//!         .with_spacer(WIDGET_SPACING);
 //!
 //!     NewWidget::new(Portal::new(NewWidget::new(list).with_tag(LIST_TAG)))
 //! }

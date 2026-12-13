@@ -962,7 +962,7 @@ mod tests {
                 .with_fixed(button("Item 12", 20., None))
                 .with_fixed(button("Item 13", 20., Some(last_button)))
                 .with_fixed(button("Item 14", 20., None))
-                .with_fixed_spacer(10.px()),
+                .with_spacer(10.px()),
         ))
         .prepare();
 
@@ -988,9 +988,9 @@ mod tests {
 
         let widget = Portal::new(
             Flex::column()
-                .with_fixed_spacer(500.px())
+                .with_spacer(500.px())
                 .with_fixed(NewWidget::new(Button::with_text("Fully visible")).with_tag(button_tag))
-                .with_fixed_spacer(500.px())
+                .with_spacer(500.px())
                 .prepare(),
         )
         .prepare();
@@ -1004,7 +1004,7 @@ mod tests {
 
     #[test]
     fn autohidden_scrollbar() {
-        let widget = Portal::new(Flex::column().with_fixed_spacer(1000.px()).prepare())
+        let widget = Portal::new(Flex::column().with_spacer(1000.px()).prepare())
             .prepare()
             .with_props(AutoHideScrollBar(true));
 
@@ -1154,7 +1154,7 @@ mod tests {
         let target = WidgetTag::named("nested-scroll-target");
         let inner = WidgetTag::named("inner-portal");
         let inner_content = Flex::column()
-            .with_fixed_spacer(300.px())
+            .with_spacer(300.px())
             .with_fixed(
                 SizedBox::empty()
                     .size(40.px(), 30.px())
@@ -1162,11 +1162,11 @@ mod tests {
                     .with_transform(Affine::translate((0.0, 20.0)))
                     .with_tag(target),
             )
-            .with_fixed_spacer(300.px())
+            .with_spacer(300.px())
             .prepare()
             .with_props(Gap::new(Length::ZERO));
         let outer_content = Flex::column()
-            .with_fixed_spacer(260.px())
+            .with_spacer(260.px())
             .with_fixed(
                 Portal::new(inner_content)
                     .constrain_horizontal(true)
@@ -1174,7 +1174,7 @@ mod tests {
                     .with_props(Dimensions::fixed(80.px(), 120.px()))
                     .with_tag(inner),
             )
-            .with_fixed_spacer(400.px())
+            .with_spacer(400.px())
             .prepare()
             .with_props(Gap::new(Length::ZERO));
         let root = Portal::new(outer_content)
@@ -1279,7 +1279,7 @@ mod tests {
         let bottom = WidgetTag::named("scroll-bottom");
         let content = Flex::column()
             .with_fixed(NewWidget::new(SizedBox::empty().size(20.px(), 20.px())).with_tag(top))
-            .with_fixed_spacer(400.px())
+            .with_spacer(400.px())
             .with_fixed(NewWidget::new(SizedBox::empty().size(20.px(), 20.px())).with_tag(bottom))
             .prepare();
         let portal = Portal::new(content)

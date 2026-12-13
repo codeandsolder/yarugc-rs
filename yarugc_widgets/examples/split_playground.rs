@@ -105,9 +105,9 @@ fn make_widget_tree() -> NewWidget<impl yarugc_widgets::core::Widget> {
 
     let controls = Flex::row()
         .with_fixed(NewWidget::new(Button::with_text("Fraction")).with_tag(FRACTION_BTN))
-        .with_fixed_spacer(SPACING)
+        .with_spacer(SPACING)
         .with_fixed(NewWidget::new(Button::with_text("From start")).with_tag(START_BTN))
-        .with_fixed_spacer(SPACING)
+        .with_spacer(SPACING)
         .with_fixed(NewWidget::new(Button::with_text("From end")).with_tag(END_BTN));
 
     let status = NewWidget::new(Label::new(
@@ -141,9 +141,9 @@ fn make_widget_tree() -> NewWidget<impl yarugc_widgets::core::Widget> {
     NewWidget::new(
         Flex::column()
             .with_fixed(controls.prepare())
-            .with_fixed_spacer(SPACING)
+            .with_spacer(SPACING)
             .with_fixed(status)
-            .with_fixed_spacer(SPACING)
+            .with_spacer(SPACING)
             .with(split, 1.0),
     )
 }

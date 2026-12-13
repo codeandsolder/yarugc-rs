@@ -5,9 +5,8 @@ use std::marker::PhantomData;
 
 use yarugc_widgets::core::{CollectionWidget, FromDynWidget, Widget, WidgetMut};
 use yarugc_widgets::kurbo::Axis;
-use yarugc_widgets::layout::Length;
 pub use yarugc_widgets::properties::types::{CrossAxisAlignment, MainAxisAlignment};
-pub use yarugc_widgets::widgets::FlexParams;
+pub use yarugc_widgets::widgets::{FlexParams, SpacerParams};
 use yarugc_widgets::widgets::{self};
 
 use crate::core::{
@@ -61,17 +60,17 @@ use crate::{AnyWidgetView, Pod, ViewCtx, WidgetView};
 ///
 /// fn app_logic(data: &mut i32) -> impl WidgetView<i32> + use<> {
 ///     flex(Axis::Horizontal, (
-///         FlexSpacer::Fixed(30.px()),
+///         FlexSpacer::new(30.px()),
 ///         big_button("-", |data| {
 ///             *data -= 1;
 ///         }),
-///         FlexSpacer::Flex(1.0),
+///         FlexSpacer::new(1.0),
 ///         label(format!("count: {}", data)).text_size(32.).flex(5.0),
-///         FlexSpacer::Flex(1.0),
+///         FlexSpacer::new(1.0),
 ///         big_button("+", |data| {
 ///             *data += 1;
 ///         }),
-///         FlexSpacer::Fixed(30.px()),
+///         FlexSpacer::new(30.px()),
 ///     ))
 ///     .main_axis_alignment(MainAxisAlignment::Center)
 ///     .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -189,8 +188,7 @@ where
         for child in elements.drain() {
             widget = match child {
                 FlexElement::Child(child, params) => widget.with(child.new_widget, params),
-                FlexElement::FixedSpacer(size) => widget.with_fixed_spacer(size),
-                FlexElement::FlexSpacer(flex) => widget.with_spacer(flex),
+                FlexElement::Spacer(params) => widget.with_spacer(params),
             }
         }
         let pod = Pod::new(widget);
@@ -230,10 +228,8 @@ where
 pub enum FlexElement {
     /// Child widget.
     Child(Box<Pod<dyn Widget>>, FlexParams),
-    /// Child spacer with fixed size.
-    FixedSpacer(Length),
-    /// Child spacer with flex size.
-    FlexSpacer(f64),
+    /// Child spacer.
+    Spacer(SpacerParams),
 }
 
 /// A mutable reference to a [`FlexElement`], used internally by Xilem traits.
@@ -270,8 +266,7 @@ fn insert_flex_element(
         FlexElement::Child(child, params) => {
             widgets::Flex::insert(parent, idx, child.new_widget, params)
         }
-        FlexElement::FixedSpacer(len) => widgets::Flex::insert_fixed_spacer(parent, idx, len),
-        FlexElement::FlexSpacer(flex) => widgets::Flex::insert_spacer(parent, idx, flex),
+        FlexElement::Spacer(params) => widgets::Flex::insert_spacer(parent, idx, params),
     }
 }
 
@@ -340,9 +335,9 @@ pub trait FlexExt<State: 'static, Action>: WidgetView<State, Action> {
     /// # fn view<State: 'static>() -> impl WidgetView<State> {
     /// flex(Axis::Vertical, (
     ///     text_button("click me", |_| ()).flex(2.0),
-    ///     FlexSpacer::Fixed(2.px()),
+    ///     FlexSpacer::new(2.px()),
     ///     label("a label").flex(CrossAxisAlignment::Stretch),
-    ///     FlexSpacer::Fixed(2.px()),
+    ///     FlexSpacer::new(2.px()),
     /// ))
     /// # }
     ///
@@ -367,7 +362,7 @@ pub trait FlexExt<State: 'static, Action>: WidgetView<State, Action> {
     /// # use yarugc_app::WidgetView;
     ///
     /// # fn view<State: 'static>() -> impl WidgetView<State> {
-    /// flex(Axis::Vertical, [label("a label").into_any_flex(), AnyFlexChild::Spacer(FlexSpacer::Fixed(1.px()))])
+    /// flex(Axis::Vertical, [label("a label").into_any_flex(), AnyFlexChild::Spacer(FlexSpacer::new(1.px()))])
     /// # }
     ///
     /// ```
@@ -407,9 +402,9 @@ crate::core::impl_view_debug!(FlexItem<V, State, Action> {
 /// # fn view<State: 'static>() -> impl WidgetView<State> {
 /// flex(Axis::Vertical, (
 ///     flex_item(text_button("click me", |_| ()), 2.0),
-///     FlexSpacer::Fixed(2.px()),
+///     FlexSpacer::new(2.px()),
 ///     flex_item(label("a label"), CrossAxisAlignment::Stretch),
-///     FlexSpacer::Fixed(2.px()),
+///     FlexSpacer::new(2.px()),
 /// ))
 /// # }
 ///
@@ -465,11 +460,14 @@ where
 
 /// A spacer that can be used within a [`Flex`] [`View`]
 #[derive(Debug, Copy, Clone, PartialEq)]
-pub enum FlexSpacer {
-    /// Fixed length along the flex container's main axis.
-    Fixed(Length),
-    /// Relative weight for distributing remaining main-axis space.
-    Flex(f64),
+pub struct FlexSpacer(SpacerParams);
+
+impl FlexSpacer {
+    /// Constructs a spacer with a fixed length, flex factor, or both.
+    #[must_use]
+    pub fn new(params: impl Into<SpacerParams>) -> Self {
+        Self(params.into())
+    }
 }
 
 impl<State, Action> From<FlexSpacer> for AnyFlexChild<State, Action> {
@@ -487,11 +485,7 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for FlexSpacer {
     type ViewState = ();
 
     fn build(&self, _ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
-        let el = match self {
-            Self::Fixed(len) => FlexElement::FixedSpacer(*len),
-            Self::Flex(flex) => FlexElement::FlexSpacer(*flex),
-        };
-        (el, ())
+        (FlexElement::Spacer(self.0), ())
     }
 
     fn rebuild(
@@ -503,22 +497,11 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for FlexSpacer {
         _: &mut State,
     ) {
         if self != prev {
-            match self {
-                Self::Fixed(len) => {
-                    super::collection_succeeded(widgets::Flex::set_fixed_spacer(
-                        &mut element.parent,
-                        element.idx,
-                        *len,
-                    ));
-                }
-                Self::Flex(flex) => {
-                    super::collection_succeeded(widgets::Flex::set_spacer(
-                        &mut element.parent,
-                        element.idx,
-                        *flex,
-                    ));
-                }
-            }
+            super::collection_succeeded(widgets::Flex::set_spacer(
+                &mut element.parent,
+                element.idx,
+                self.0,
+            ));
         }
     }
 
@@ -565,7 +548,7 @@ impl FlexSpacer {
     /// # use yarugc_app::WidgetView;
     ///
     /// # fn view<State: 'static>() -> impl WidgetView<State> {
-    /// flex(Axis::Vertical, FlexSpacer::Fixed(2.px()).into_any_flex())
+    /// flex(Axis::Vertical, FlexSpacer::new(2.px()).into_any_flex())
     /// # }
     ///
     /// ```
@@ -676,24 +659,11 @@ where
                 view_state.inner = None;
 
                 view_state.generation.advance();
-                let (spacer_element, ()) = View::<(), (), ViewCtx>::build(new_spacer, ctx, &mut ());
-                match spacer_element {
-                    FlexElement::FixedSpacer(len) => {
-                        super::collection_succeeded(widgets::Flex::set_fixed_spacer(
-                            &mut element.parent,
-                            element.idx,
-                            len,
-                        ));
-                    }
-                    FlexElement::FlexSpacer(len) => {
-                        super::collection_succeeded(widgets::Flex::set_spacer(
-                            &mut element.parent,
-                            element.idx,
-                            len,
-                        ));
-                    }
-                    FlexElement::Child(_, _) => unreachable!(),
-                }
+                super::collection_succeeded(widgets::Flex::set_spacer(
+                    &mut element.parent,
+                    element.idx,
+                    new_spacer.0,
+                ));
             }
             (Self::Spacer(prev_spacer), Self::Item(new_flex_item)) => {
                 View::<(), (), ViewCtx>::teardown(

@@ -44,7 +44,7 @@ impl DemoPage for SwitchDemo {
                 NewWidget::new(Label::new("On: false").with_style(StyleProperty::FontSize(13.0)))
                     .with_tag(self.state_label),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(switch);
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

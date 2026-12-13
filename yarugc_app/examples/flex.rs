@@ -21,20 +21,20 @@ fn big_button<F: Fn(&mut i32) + Send + Sync + 'static>(
 fn app_logic(data: &mut i32) -> impl WidgetView<i32> + use<> {
     // This is the flex view, alternatives are `flex_col` or `flex` which allows dynamically switching the axis
     flex_row((
-        FlexSpacer::Flex(1.0),
+        FlexSpacer::new(1.0),
         big_button("-", |data| {
             *data -= 1;
         }),
-        FlexSpacer::Fixed(30.px()),
+        FlexSpacer::new(30.px()),
         label(format!("count: {data}"))
             .text_size(32.)
             .text_alignment(TextAlign::Center)
             .flex(5.0),
-        FlexSpacer::Fixed(30.px()),
+        FlexSpacer::new(30.px()),
         big_button("+", |data| {
             *data += 1;
         }),
-        FlexSpacer::Flex(1.0),
+        FlexSpacer::new(1.0),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Center)
     .main_axis_alignment(MainAxisAlignment::Center)

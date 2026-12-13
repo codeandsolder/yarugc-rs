@@ -95,6 +95,35 @@ pub struct FlexParams {
     alignment: Option<CrossAxisAlignment>,
 }
 
+/// A spacer's fixed main-axis basis and relative share of remaining space.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct SpacerParams {
+    basis: Length,
+    flex: f64,
+}
+
+impl SpacerParams {
+    /// Creates a spacer with both a fixed basis and a flex factor.
+    ///
+    /// The factor must be finite and non-negative when used in a container.
+    #[must_use]
+    pub const fn new(basis: Length, flex: f64) -> Self {
+        Self { basis, flex }
+    }
+}
+
+impl From<Length> for SpacerParams {
+    fn from(basis: Length) -> Self {
+        Self::new(basis, 0.)
+    }
+}
+
+impl From<f64> for SpacerParams {
+    fn from(flex: f64) -> Self {
+        Self::new(Length::ZERO, flex)
+    }
+}
+
 /// Returns the in-effect basis.
 ///
 /// Either unwraps the given `basis`, or gives a reasonable default.
@@ -186,10 +215,8 @@ impl Flex {
     ///
     /// Convenient for assembling a group of widgets in a single expression.
     #[must_use = "Use the returned value."]
-    pub fn with_fixed(mut self, child: NewWidget<impl Widget + ?Sized>) -> Self {
-        let child = new_child(0., child.erased().into_pod());
-        self.children.push(child);
-        self
+    pub fn with_fixed(self, child: NewWidget<impl Widget + ?Sized>) -> Self {
+        self.with(child, 0.)
     }
 
     /// Builder-style method to add a flexible child to the container.
@@ -204,28 +231,14 @@ impl Flex {
         self
     }
 
-    /// Builder-style method for adding a fixed-size spacer child to the container.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
-    #[must_use = "Use the returned value."]
-    pub fn with_fixed_spacer(mut self, len: Length) -> Self {
-        let new_child = new_spacer(0., len);
-        self.children.push(new_child);
-        self
-    }
-
-    /// Builder-style method for adding a `flex` spacer child to the container.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
+    /// Adds a spacer specified by a fixed length, flex factor, or both.
     ///
     /// # Panics
     ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
+    /// Panics for an invalid flex factor when debug assertions are enabled.
     #[must_use = "Use the returned value."]
-    pub fn with_spacer(mut self, flex: f64) -> Self {
-        let new_child = new_spacer(flex, Length::ZERO);
-        self.children.push(new_child);
+    pub fn with_spacer(mut self, params: impl Into<SpacerParams>) -> Self {
+        self.children.push(new_spacer(params));
         self
     }
 }
@@ -259,120 +272,47 @@ impl Flex {
         Self::add(this, child, 0.);
     }
 
-    /// Adds an empty spacer child with the given size.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
-    pub fn add_fixed_spacer(this: &mut WidgetMut<'_, Self>, len: Length) {
-        super::collection::append(this, new_spacer(0., len));
-    }
-
-    /// Adds an empty spacer child with a specific `flex` factor.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
+    /// Appends a spacer specified by a fixed length, flex factor, or both.
     ///
     /// # Panics
     ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
-    pub fn add_spacer(this: &mut WidgetMut<'_, Self>, flex: f64) {
-        super::collection::append(this, new_spacer(flex, Length::ZERO));
+    /// Panics for an invalid flex factor when debug assertions are enabled.
+    pub fn add_spacer(this: &mut WidgetMut<'_, Self>, params: impl Into<SpacerParams>) {
+        super::collection::append(this, new_spacer(params));
     }
 
-    /// Inserts a non-flex child widget at the given index.
+    /// Inserts a spacer at the given index.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// Returns an error if `idx` is larger than the number of children.
-    pub fn insert_fixed(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-    ) -> Result<(), crate::core::CollectionError> {
-        Self::insert(this, idx, child, 0.)
-    }
-
-    /// Inserts an empty spacer child with the given size at the given index.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
+    /// Panics for an invalid flex factor when debug assertions are enabled.
     ///
     /// # Errors
     ///
     /// Returns an error if the index exceeds the number of children.
-    pub fn insert_fixed_spacer(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        len: Length,
-    ) -> Result<(), crate::core::CollectionError> {
-        super::collection::insert(this, idx, || new_spacer(0., len))
-    }
-
-    /// Adds an empty spacer child with a specific `flex` factor.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
     pub fn insert_spacer(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
-        flex: f64,
+        params: impl Into<SpacerParams>,
     ) -> Result<(), crate::core::CollectionError> {
-        super::collection::insert(this, idx, || new_spacer(flex, Length::ZERO))
+        super::collection::insert(this, idx, || new_spacer(params))
     }
 
-    /// Replaces the child widget at the given index with a new non-flex one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    pub fn set_fixed(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-    ) -> Result<(), crate::core::CollectionError> {
-        Self::set(this, idx, child, 0.)
-    }
-
-    /// Replaces the child widget at the given index with an empty spacer.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    pub fn set_fixed_spacer(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        len: Length,
-    ) -> Result<(), crate::core::CollectionError> {
-        super::collection::replace(this, idx, || new_spacer(0., len))
-    }
-
-    /// Replaces the child widget at the given index
-    /// with an empty spacer with a specific `flex` factor.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
+    /// Replaces the child at the given index with a spacer.
     ///
     /// # Panics
     ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
+    /// Panics for an invalid flex factor when debug assertions are enabled.
     ///
     /// # Errors
     ///
-    /// Returns an error if `idx` is out of bounds.
+    /// Returns an error if the index is out of bounds.
     pub fn set_spacer(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
-        flex: f64,
+        params: impl Into<SpacerParams>,
     ) -> Result<(), crate::core::CollectionError> {
-        super::collection::replace(this, idx, || new_spacer(flex, Length::ZERO))
+        super::collection::replace(this, idx, || new_spacer(params))
     }
 }
 
@@ -501,7 +441,8 @@ impl Child {
     }
 }
 
-fn new_spacer(flex: f64, basis: Length) -> Child {
+fn new_spacer(params: impl Into<SpacerParams>) -> Child {
+    let SpacerParams { basis, flex } = params.into();
     Child::Spacer {
         flex: flex.sanitize("spacer flex factor"),
         basis,
@@ -1629,6 +1570,43 @@ mod tests {
     }
 
     #[test]
+    fn spacer_basis_and_flex_share_are_additive() {
+        let marker = || SizedBox::empty().width(10.px()).height(10.px()).prepare();
+        let widget = Flex::row()
+            .with_fixed(marker())
+            .with_spacer(SpacerParams::new(20.px(), 1.))
+            .with_fixed(marker())
+            .with_spacer(1.)
+            .with_fixed(marker())
+            .prepare()
+            .with_props(Gap::new(0.px()));
+        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 50));
+        let positions = |harness: &TestHarness<Flex>| {
+            harness
+                .root_widget()
+                .unwrap()
+                .children()
+                .iter()
+                .map(|child| {
+                    child
+                        .ctx()
+                        .local_to_window(child.ctx().border_box().origin())
+                        .x
+                })
+                .collect::<Vec<_>>()
+        };
+        // Three 10px widgets and a 20px basis leave 50px, split equally.
+        assert_eq!(positions(&harness), [0., 55., 90.]);
+        harness
+            .edit_root_widget(|mut flex| {
+                Flex::set_spacer(&mut flex, 1, 20.px()).unwrap();
+            })
+            .unwrap();
+        // The entire remainder now goes to the second spacer.
+        assert_eq!(positions(&harness), [0., 30., 90.]);
+    }
+
+    #[test]
     fn edit_flex_container() {
         let window_size = (50, 300);
 
@@ -1646,7 +1624,7 @@ mod tests {
 
             harness
                 .edit_root_widget(|mut flex| {
-                    Flex::set_fixed(&mut flex, 0, Label::new("a").prepare()).unwrap();
+                    Flex::set(&mut flex, 0, Label::new("a").prepare(), 0.).unwrap();
                     // -> abwd
                     Flex::set(&mut flex, 2, Label::new("c").prepare(), 0.).unwrap();
                     // -> abcd
@@ -1656,15 +1634,15 @@ mod tests {
                     // -> acdx
                     Flex::add(&mut flex, Label::new("y").prepare(), 2.0);
                     // -> acdxy
-                    Flex::add_fixed_spacer(&mut flex, 5.px());
+                    Flex::add_spacer(&mut flex, 5.px());
                     // -> acdxy_
                     Flex::add_spacer(&mut flex, 1.0);
                     // -> acdxy__
-                    Flex::insert_fixed(&mut flex, 2, Label::new("i").prepare()).unwrap();
+                    Flex::insert(&mut flex, 2, Label::new("i").prepare(), 0.).unwrap();
                     // -> acidxy__
                     Flex::insert(&mut flex, 2, Label::new("j").prepare(), 2.0).unwrap();
                     // -> acjidxy__
-                    Flex::insert_fixed_spacer(&mut flex, 2, 5.px()).unwrap();
+                    Flex::insert_spacer(&mut flex, 2, 5.px()).unwrap();
                     // -> ac_jidxy__
                     Flex::insert_spacer(&mut flex, 2, 1.0).unwrap();
                     // -> ac__jidxy__
@@ -1679,13 +1657,13 @@ mod tests {
                 .with_fixed(Label::new("a").prepare())
                 .with_fixed(Label::new("c").prepare())
                 .with_spacer(1.0)
-                .with_fixed_spacer(5.px())
+                .with_spacer(5.px())
                 .with(Label::new("j").prepare(), 2.0)
                 .with_fixed(Label::new("i").prepare())
                 .with_fixed(Label::new("d").prepare())
                 .with_fixed(Label::new("x").prepare())
                 .with(Label::new("y").prepare(), 2.0)
-                .with_fixed_spacer(5.px())
+                .with_spacer(5.px())
                 .with_spacer(1.0)
                 .prepare();
 
@@ -1703,7 +1681,7 @@ mod tests {
         let widget = Flex::column()
             .with_fixed(Label::new("hello").prepare())
             .with_fixed(Label::new("world").prepare())
-            .with_fixed_spacer(1.px())
+            .with_spacer(1.px())
             .prepare();
 
         let mut harness = TestHarness::create_with_size(test_property_set(), widget, (200, 150));

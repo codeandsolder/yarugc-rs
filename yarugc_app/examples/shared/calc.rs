@@ -205,7 +205,7 @@ fn app_logic(data: &mut Calculator) -> impl WidgetView<Calculator> + use<> {
     grid((
         // Display
         centered_flex_row((
-            FlexSpacer::Flex(0.1),
+            FlexSpacer::new(0.1),
             display_label(data.numbers[0].as_ref()),
             data.operation
                 .map(|operation| display_label(operation.as_str())),
@@ -214,7 +214,7 @@ fn app_logic(data: &mut Calculator) -> impl WidgetView<Calculator> + use<> {
             data.result
                 .as_ref()
                 .map(|result| display_label(result.as_ref())),
-            FlexSpacer::Flex(0.1),
+            FlexSpacer::new(0.1),
         ))
         .grid_params(GridParams::new().with_width(4)),
         // Top row

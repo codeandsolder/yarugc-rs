@@ -82,9 +82,9 @@ impl DemoPage for ProgressDemo {
                 NewWidget::new(Label::new("Value: 35%").with_style(StyleProperty::FontSize(13.0)))
                     .with_tag(self.value_label),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(slider)
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(indeterminate);
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

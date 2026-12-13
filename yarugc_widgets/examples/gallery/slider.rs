@@ -82,9 +82,9 @@ impl DemoPage for SliderDemo {
                 )
                 .with_tag(self.value_label),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(slider)
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(
                 Flex::row()
                     .with_fixed(desc("Thumb Radius"))
@@ -96,7 +96,7 @@ impl DemoPage for SliderDemo {
                     )
                     .prepare(),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(
                 Flex::row()
                     .with_fixed(desc("Thumb Color"))
@@ -108,7 +108,7 @@ impl DemoPage for SliderDemo {
                     )
                     .prepare(),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(
                 Flex::row()
                     .with_fixed(desc("Track Thickness"))
@@ -120,7 +120,7 @@ impl DemoPage for SliderDemo {
                     )
                     .prepare(),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(
                 Flex::row()
                     .with_fixed(desc("Track Active Color"))
@@ -132,7 +132,7 @@ impl DemoPage for SliderDemo {
                     )
                     .prepare(),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(
                 Flex::row()
                     .with_fixed(desc("Track Inactive Color"))
