@@ -232,11 +232,12 @@ impl BrowserInput {
 
     /// Retire the current element's active contacts and clear tap history.
     /// The surviving view must deliver each returned identity as a Cancel.
-    /// The caller still owns release of any physical capture leases.
-    #[must_use = "Cancel the returned contacts in the surviving view."]
-    pub fn retire_contacts(&mut self) -> Vec<PointerInfo> {
+    /// Each pair contains the raw DOM id for releasing physical capture and
+    /// the stable translated contact identity for cancellation.
+    #[must_use = "Release and cancel the returned contacts in the surviving view."]
+    pub fn retire_contacts(&mut self) -> Vec<(i32, PointerInfo)> {
         self.taps.reset();
-        std::mem::take(&mut self.active).into_values().collect()
+        std::mem::take(&mut self.active).into_iter().collect()
     }
 
     fn cancel(&mut self, id: i32) -> Option<PointerEvent> {

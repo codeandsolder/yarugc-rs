@@ -143,8 +143,11 @@ the retained GPU graph in DOM-only applications. HTML/SVG uses viewport CSS
 coordinates at unit scale; GPU canvas mapping uses its actual framebuffer.
 BrowserInput owns logical DOM contact retirement, so implicit capture loss
 after release preserves completed tap history and late releases/chords do not
-resurrect cancelled contacts. Platform hosts retain physical capture, focus
-and event-loop ownership.
+resurrect cancelled contacts. HTML/SVG pointer views retire contacts and release
+physical capture on owner-window blur, element replacement or teardown.
+Surviving views receive each stable cancellation identity; late events from
+the retired registration cannot affect the replacement. Platform hosts retain
+physical capture, focus and event-loop ownership.
 
 ## Retained animation timing
 
