@@ -346,10 +346,10 @@ impl Runtime {
     }
 
     fn pointer(self: &Rc<Self>, event: &PointerEvent) {
-        if event.type_() == "pointerdown" {
-            if let Err(cause) = dom::focus(&self.canvas) {
-                self.emit(CanvasEvent::DrawError(message(&cause)));
-            }
+        if event.type_() == "pointerdown"
+            && let Err(cause) = dom::focus(&self.canvas)
+        {
+            self.emit(CanvasEvent::DrawError(message(&cause)));
         }
         let (pick, dragging) = {
             let mut state = self.state.borrow_mut();
@@ -457,10 +457,8 @@ impl Runtime {
             }
             was_dragging
         };
-        if !focused {
-            if was_dragging {
-                self.emit(CanvasEvent::Dragging(false));
-            }
+        if !focused && was_dragging {
+            self.emit(CanvasEvent::Dragging(false));
         }
         self.schedule();
     }
