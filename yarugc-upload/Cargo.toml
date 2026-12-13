@@ -12,6 +12,7 @@ categories = ["graphics", "rendering", "development-tools::profiling"]
 [dependencies]
 anyhow = "1"
 bytemuck = "1.25.0"
+event-listener = "5.4.1"
 wgpu.workspace = true
 tracing = { workspace = true, features = ["std"] }
 

@@ -216,4 +216,12 @@ texture-reallocation flags to decide whether composition is valid.
 
 ### Managed browser inspection host
 
+Asynchronous comparison picks use revocable one-shot ownership. Scene
+supersession closes the current query's retirement channel and wakes an
+already suspended staging map instead of waiting for GPU completion. The
+shared device-health guard wakes all pending operations on the original
+terminal failure; dropping unfinished work releases its staging map.
+Native polling and asynchronous browser completion use the same retirement
+identity and never publish a superseded result.
+
 InspectionHost in yarugc-inspection-web owns the canvas, retained navigation, animation-frame coalescing, resize observation, input capture, modal routing, and the optional GPU viewport. Applications supply model data and chrome, persist settings, and consume typed CanvasEvent notifications (or the corresponding JavaScript callback). Callbacks run outside the retained-state borrow; asynchronous picks are qualified against the current frame and GPU incarnation. Terminal device loss retires only the renderer, preserving CPU projection and navigation. Dropping the host removes its DOM listeners, resize observer and scheduled animation frame. Manual inspection clients can use the lower-level viewport and typed pick API.
