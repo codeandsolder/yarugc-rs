@@ -3,13 +3,11 @@
 
 use std::any::TypeId;
 
-use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
-use tracing::{Span, trace_span};
 
 use crate::core::{
-    AccessCtx, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PropertiesMut,
-    PropertiesRef, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut,
+    ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, PaintCtx, PropertiesMut, PropertiesRef,
+    RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetMut,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Circle, Join, Point, Rect, Size, Stroke};
@@ -271,34 +269,11 @@ impl Widget for Switch {
         }
     }
 
-    fn accessibility_role(&self) -> Role {
-        Role::Switch
-    }
-
-    fn accessibility(
-        &mut self,
-        _ctx: &mut AccessCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        node: &mut Node,
-    ) {
-        super::selection_control::Activation::describe_toggle(node, self.on);
-    }
-
     fn children_ids(&self) -> ChildrenIds {
         ChildrenIds::new()
     }
 
-    fn make_trace_span(&self, id: WidgetId) -> Span {
-        trace_span!("Switch", id = id.trace())
-    }
-
-    fn get_debug_text(&self) -> Option<String> {
-        if self.on {
-            Some("[ON]".to_string())
-        } else {
-            Some("[OFF]".to_string())
-        }
-    }
+    super::selection_control::toggle_metadata!(Switch, on, "Switch", "[ON]", "[OFF]");
 }
 
 // --- MARK: TESTS

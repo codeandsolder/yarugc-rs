@@ -191,6 +191,34 @@ macro_rules! activation_methods {
 }
 pub(super) use activation_methods;
 
+// Toggle controls expose the same metadata contract. Keep distinct roles,
+// trace names and diagnostic labels while sharing the implementation.
+macro_rules! toggle_metadata {
+    ($role:ident, $field:ident, $name:literal, $on:literal, $off:literal) => {
+        fn accessibility_role(&self) -> accesskit::Role {
+            accesskit::Role::$role
+        }
+
+        fn accessibility(
+            &mut self,
+            _ctx: &mut $crate::core::AccessCtx<'_>,
+            _props: &$crate::core::PropertiesRef<'_>,
+            node: &mut accesskit::Node,
+        ) {
+            super::selection_control::Activation::describe_toggle(node, self.$field);
+        }
+
+        fn make_trace_span(&self, id: $crate::core::WidgetId) -> tracing::Span {
+            tracing::trace_span!($name, id = id.trace())
+        }
+
+        fn get_debug_text(&self) -> Option<String> {
+            Some(if self.$field { $on } else { $off }.to_owned())
+        }
+    };
+}
+pub(super) use toggle_metadata;
+
 // Keep the indicator at its preferred size unless the actual available
 // content box is smaller. Reserve the same prefix in layout and painting.
 pub(super) const fn indicator_side(size: Size) -> f64 {

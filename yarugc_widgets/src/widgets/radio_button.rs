@@ -3,15 +3,13 @@
 
 use std::any::TypeId;
 
-use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
-use tracing::{Span, trace_span};
 
 use super::selection_control::{indicator_border, indicator_side};
 use crate::core::{
-    AccessCtx, ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx,
-    PropertiesMut, PropertiesRef, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetId,
-    WidgetMut, WidgetPod,
+    ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx, PropertiesMut,
+    PropertiesRef, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut,
+    WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Circle, Size, Stroke};
@@ -214,34 +212,11 @@ impl Widget for RadioButton {
         }
     }
 
-    fn accessibility_role(&self) -> Role {
-        Role::RadioButton
-    }
-
-    fn accessibility(
-        &mut self,
-        _ctx: &mut AccessCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        node: &mut Node,
-    ) {
-        super::selection_control::Activation::describe_toggle(node, self.selected);
-    }
-
     fn children_ids(&self) -> ChildrenIds {
         ChildrenIds::from_slice(&[self.label.id()])
     }
 
-    fn make_trace_span(&self, id: WidgetId) -> Span {
-        trace_span!("RadioButton", id = id.trace())
-    }
-
-    fn get_debug_text(&self) -> Option<String> {
-        if self.selected {
-            Some("(X)".to_string())
-        } else {
-            Some("( )".to_string())
-        }
-    }
+    super::selection_control::toggle_metadata!(RadioButton, selected, "RadioButton", "(X)", "( )");
 }
 
 // --- MARK: TESTS
