@@ -21,7 +21,7 @@ yarugc-upload.workspace = true
 num-traits.workspace = true
 nalgebra = "0.35.0"
 bytemuck = { version = "1.23", features = ["derive"] }
-i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "0102284f81e10a02df8ee0030eabbe7e3c75f30d", default-features = false }
+i-love-proland = { git = "https://github.com/codeandsolder/i-love-proland", rev = "7a35a4c8c94b873b291875b9d52ac0666dcd68d6", default-features = false }
 anyhow = "1"
 thiserror = "2.0.18"
 serde = { version = "1", features = ["derive"], optional = true }
