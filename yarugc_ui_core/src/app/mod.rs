@@ -13,7 +13,8 @@ pub use render_root::{
     empty_font_context,
 };
 pub use visual_layers::{
-    PreparedFrame, UnresolvedExternalLayer, VisualLayer, VisualLayerKind, VisualLayerPlan,
+    PreparedFrame, RootFrame, UnresolvedExternalLayer, VisualLayer, VisualLayerKind,
+    VisualLayerPlan,
 };
 
 pub(crate) use render_root::{

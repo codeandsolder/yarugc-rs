@@ -192,23 +192,21 @@ pub(super) fn draw_over_host_scene(
 ) -> TestResult {
     // A real host would already have drawn its scene. Clear in an independent
     // pass and load it in the compositor pass to test the actual integration.
-    for load in [wgpu::LoadOp::Clear(wgpu::Color::BLUE), wgpu::LoadOp::Load] {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+    {
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
-                    load,
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLUE),
                     store: wgpu::StoreOp::Store,
                 },
             })],
             ..Default::default()
         });
-        if load == wgpu::LoadOp::Load {
-            compositor.draw(&mut pass, composition)?;
-        }
     }
+    compositor.encode_overlay(encoder, target, composition, None)?;
     Ok(())
 }
 

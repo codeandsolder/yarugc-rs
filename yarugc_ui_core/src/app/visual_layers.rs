@@ -66,6 +66,44 @@ impl core::fmt::Display for UnresolvedExternalLayer {
 
 impl core::error::Error for UnresolvedExternalLayer {}
 
+/// Visual layers and physical geometry recorded at the same root rewrite boundary.
+///
+/// A host chooses its retained target from this extent, then flattens the layers
+/// using the recorded DPI rather than reading a possibly changed root.
+#[derive(Debug)]
+pub struct RootFrame {
+    pub(crate) layers: VisualLayerPlan,
+    pub(crate) extent: [u32; 2],
+    pub(crate) scale_factor: f64,
+}
+
+impl RootFrame {
+    /// Physical extent of the recorded layout.
+    #[must_use = "Allocate the render target for this extent."]
+    pub const fn extent(&self) -> [u32; 2] {
+        self.extent
+    }
+
+    /// Retained paint output for hosts that resolve external layers themselves.
+    #[must_use = "Use the recorded layers."]
+    pub const fn layers(&self) -> &VisualLayerPlan {
+        &self.layers
+    }
+
+    /// Flatten the recorded layout into a single target at its physical DPI.
+    ///
+    /// # Errors
+    /// An external layer still requires host composition.
+    pub fn prepare(&self, background: Color) -> Result<PreparedFrame<'_>, UnresolvedExternalLayer> {
+        PreparedFrame::new(
+            self.extent,
+            background,
+            Affine::scale(self.scale_factor),
+            &self.layers,
+        )
+    }
+}
+
 /// A borrowed, validated-for-flattening frame source shared by all rasterizers.
 ///
 /// The host supplies the physical extent, background and window-to-target transform.

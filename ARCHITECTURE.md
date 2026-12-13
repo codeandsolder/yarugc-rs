@@ -173,6 +173,12 @@ frame extents or alpha representations before invoking a backend.
 
 The shared imaging `select_surface_alpha` negotiates the compositor's supported alpha representation; platform-specific fallback policy is supplied by the host. `TextureBlitter` encodes one-to-one presentation with explicit straight/premultiplied alpha conversion. Native windows reuse its source binding until their intermediate texture is reallocated. Browser and native GPU pixel-readback contracts verify the same conversion and rebinding. It is independent of window/canvas ownership and does not resample or color-manage textures.
 
+RenderRoot records the visual layer plan, physical extent and DPI in a
+RootFrame after rewrite passes. Both native and composited hosts allocate
+and flatten from that same snapshot; native animation/layout now runs before
+surface selection, avoiding intermediate targets sized for a previous frame.
+Hidden roots retain pending widget animation without driving the host loop.
+
 CompositionCache derives invalidation from the compositor identity, target
 extent, ordered surface bindings and complete affine placements, including
 clips. Content changes alone keep the prepared geometry. Empty targets and
