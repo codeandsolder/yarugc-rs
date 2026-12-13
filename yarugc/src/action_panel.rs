@@ -203,28 +203,20 @@ impl<A: Clone> PanelControls<A> {
     }
 
     fn pointer_event(&mut self, event: PointerEvent) -> (bool, Vec<A>) {
-        let (pointer, state) = pointer_event_state(&event);
-        let inside = state.is_some_and(|state| {
-            (0.0..f64::from(self.extent[0])).contains(&state.position.x)
-                && (0.0..f64::from(self.extent[1])).contains(&state.position.y)
-        });
+        let (pointer, _) = pointer_event_state(&event);
         let root = self.window.root();
         let captured = root.captures_pointer(&pointer);
         let initial_capture = root.pointer_capture_target().is_some();
-        let visible = root.has_pointer_position_for(pointer);
         let release = matches!(&event, PointerEvent::Up(_));
         let cancel = matches!(&event, PointerEvent::Cancel(_));
         let placement = self.placement();
-        let handled = self
-            .router
-            .pointer(
-                &mut [PlacedWindow {
-                    root: self.window.root(),
-                    placement: &placement,
-                }],
-                event,
-            )
-            .is_handled();
+        let dispatch = self.router.pointer(
+            &mut [PlacedWindow {
+                root: self.window.root(),
+                placement: &placement,
+            }],
+            event,
+        );
         let remaining_capture = self.window.root().pointer_capture_target().is_some();
         let mut pending = self.actions.borrow_mut();
         if (initial_capture && !remaining_capture && !(captured && release))
@@ -234,10 +226,7 @@ impl<A: Clone> PanelControls<A> {
         }
         let actions = pending.take(&mut self.commands, !remaining_capture);
         drop(pending);
-        (
-            inside || captured || handled || (cancel && visible),
-            actions,
-        )
+        (dispatch.consumed(), actions)
     }
 
     fn text_event(&mut self, event: &TextEvent) -> (bool, Vec<A>) {

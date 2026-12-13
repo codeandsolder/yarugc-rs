@@ -102,7 +102,13 @@ pub(super) fn exercise_input() {
         },
     ];
     let mut router = InputRouter::default();
-    router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], true));
+    let dispatch = router.pointer(&mut windows, press(MOUSE, [190.0, 160.0], true));
+    assert_eq!(
+        dispatch.target,
+        Some(front_id),
+        "topmost clipped root owns the press"
+    );
+    assert!(dispatch.consumed(), "a UI hit cannot reach the scene");
     assert_eq!(
         router.focused(),
         Some(front_id),
@@ -143,7 +149,16 @@ pub(super) fn exercise_input() {
     );
     // The front window extends to x=292 but its clip ends at x=260.
     router.pointer(&mut windows, press(MOUSE, [240.0, 160.0], true));
-    router.pointer(&mut windows, press(MOUSE, [275.0, 160.0], false));
+    let dispatch = router.pointer(&mut windows, press(MOUSE, [275.0, 160.0], false));
+    assert_eq!(
+        dispatch.target,
+        Some(front_id),
+        "capture owns the release outside its visible clip"
+    );
+    assert!(
+        dispatch.consumed(),
+        "captured release cannot reach the scene"
+    );
     assert_eq!(
         front_actions.get(),
         1,
@@ -152,6 +167,27 @@ pub(super) fn exercise_input() {
     assert!(
         windows[1].root.pointer_capture_target().is_none(),
         "clip does not swallow release"
+    );
+    let dispatch = router.pointer(&mut windows, movement([400.0, 400.0]));
+    assert_eq!(dispatch.target, None, "outside motion has no UI owner");
+    let mut unknown = press(MOUSE, [190.0, 160.0], true);
+    if let PointerEvent::Down(event) = &mut unknown {
+        event.button = None;
+    }
+    let dispatch = router.pointer(&mut windows, unknown);
+    assert_eq!(
+        dispatch.target,
+        Some(front_id),
+        "unknown edge remains occluded"
+    );
+    assert!(dispatch.consumed(), "unknown edge cannot click through");
+    assert!(
+        !dispatch.handled.is_handled(),
+        "unknown edge is not dispatched as a primary click"
+    );
+    assert!(
+        windows[1].root.pointer_capture_target().is_none(),
+        "unknown edge does not acquire capture"
     );
     // Another contact cannot release the first contact's capture.
     let other = PointerInfo {
