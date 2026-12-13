@@ -1,33 +1,3 @@
-env:
-  # Release compatibility only; routine CI uses rust-toolchain.toml.
-  RUST_STABLE_VER: "1.100.0"
-  # List of packages that can not target Wasm.
-  NO_WASM_PKGS: >-
-    --exclude yarugc_ui_core
-    --exclude yarugc_ui_testing
-    --exclude yarugc_widgets
-    --exclude yarugc_winit
-    --exclude yarugc_app
-    --exclude yarugc_views
-    --exclude demo_support
-    --exclude renderer-comparisons
-    --exclude yarugc-engine-tools
-    --exclude yarugc-profiler
-    --exclude yarugc-native-input
-  # Only some of our examples support Android (primarily due to extra required boilerplate).
-  ANDROID_TARGETS: >-
-    -p yarugc_app
-    --example mason_android
-    --example calc_android
-    --example stopwatch_android
-    --example variable_clock_android
-    --example http_cats_android
-    --example to_do_mvc_android
-    --example emoji_picker_android
-    --example widgets_android
-  # Whether the workspace contains Rust code using the debug_assertions configuration option.
-  USING_DEBUG_ASSERTIONS: "true"
-
 name: CI
 
 on:
@@ -46,175 +16,66 @@ permissions:
 
 jobs:
   native:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
     with:
       rustflags: ""
-      rust-targets: wasm32-unknown-unknown
+      ci-tools: rg
       sccache-cache-scope: yarugc-native-ci
       strict-suites: |
         [
           {"name":"native","cargo":["--locked","--workspace","--all-targets","--all-features","--keep-going"],"allow-test-panics":true},
-          {"name":"unsafe-arena","cargo":["--locked","-p","tree_arena","--all-targets","--no-default-features"],"allow-test-panics":true,"dependency-quality":false},
-          {"name":"wasm","cargo":["--locked","--workspace","--all-targets","--all-features","--target","wasm32-unknown-unknown","--exclude","yarugc_ui_testing","--exclude","yarugc_widgets","--exclude","yarugc_winit","--exclude","yarugc_app","--exclude","yarugc_views","--exclude","demo_support","--exclude","renderer-comparisons","--exclude","yarugc-engine-tools","--exclude","yarugc-profiler","--exclude","yarugc-native-input"],"allow-test-panics":true,"dependency-quality":false}
+          {"name":"unsafe-arena","cargo":["--locked","-p","tree_arena","--all-targets","--no-default-features"],"allow-test-panics":true,"dependency-quality":false}
+        ]
+      plain-test-suites: |
+        [
+          {"name":"workspace","profile":"ci","cargo":["--workspace","--locked","--all-features","--config","env.CHECK_DOC_PATHS=\"true\""],"doctests":["--workspace","--locked","--all-features"]},
+          {"name":"unsafe-arena","profile":"ci","cargo":["-p","tree_arena","--locked","--no-default-features"]}
         ]
       command: bash .github/native-ci.sh
       failure-artifact-path: '**/screenshots/*.png'
       failure-artifact-name: yarugc_widgets-snapshot-tests-ubuntu-24.04
 
+  wasm:
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    with:
+      runner: ubuntu-26.04
+      rustflags: ""
+      rust-targets: wasm32-unknown-unknown
+      runtime-packages: false
+      apt-packages: mesa-vulkan-drivers vulkan-tools
+      wasm-bindgen-lockfile: Cargo.lock
+      sccache-cache-scope: yarugc-wasm-ci
+      strict-suites: |
+        [
+          {"name":"wasm","cargo":["--locked","--workspace","--all-targets","--all-features","--target","wasm32-unknown-unknown","--exclude","yarugc_ui_testing","--exclude","yarugc_widgets","--exclude","yarugc_winit","--exclude","yarugc_app","--exclude","yarugc_views","--exclude","demo_support","--exclude","renderer-comparisons","--exclude","yarugc-engine-tools","--exclude","yarugc-profiler","--exclude","yarugc-native-input"],"allow-test-panics":true,"dependency-quality":false}
+        ]
+      command: bash .github/wasm-ci.sh
+
   source-quality:
-    uses: codeandsolder/ci-workflows/.github/workflows/source-quality.yml@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/source-quality.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
     with:
       clone-regression: true
+      toml-format: true
+      spelling: true
+      command: |
+        bash .github/copyright.sh
+        bash .github/upload-boundary.sh
+        bash .github/debug_assertions.sh true
 
-  static-checks:
-    name: formatting and static checks
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Taplo
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
-        with:
-          tool: taplo@0.10.0
-
-      - name: Run taplo fmt
-        run: taplo fmt --check --diff
-
-      - name: Ensure ripgrep is available
-        run: |
-          if ! command -v rg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ripgrep
-          fi
-
-      - name: Check copyright headers
-        run: bash .github/copyright.sh
-
-      - name: Check central GPU upload boundary
-        run: bash .github/upload-boundary.sh
-
-      - name: Check debug_assertions presence
-        run: bash .github/debug_assertions.sh
-
-      - name: Check typos
-        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
-
-  test-wasm:
-    name: cargo test (wasm32)
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Resolve compiler
-        id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
-
-      - name: Install resolved Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: ${{ steps.compiler.outputs.channel }}
-          targets: wasm32-unknown-unknown
-
-      - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
-        with:
-          rust-toolchain: ${{ steps.compiler.outputs.channel }}
-
-      # Compile the full WASM test suite; exercise the Web lifecycle in Chromium below.
-      - name: Run cargo test --no-run
-        run: cargo test --workspace ${{ env.NO_WASM_PKGS }} --locked --profile ci --target wasm32-unknown-unknown --all-features --no-run
-
-      - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
-        with:
-          tool: wasm-bindgen@0.2.130
-
-      - name: Run Web browser lifecycle regression
-        env:
-          CHROMEDRIVER: chromedriver
-          WASM_BINDGEN_TEST_TIMEOUT: "120"
-        run: cargo test --locked --profile ci --target wasm32-unknown-unknown -p yarugc_dom --test browser_lifecycle --config 'target.wasm32-unknown-unknown.runner="wasm-bindgen-test-runner"'
-
-      # Both GPU suites exercise real canvas presentation, which requires the Vulkan-backed configuration.
-      - name: Install software Vulkan driver for WebGPU presentation
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
-          vulkaninfo --summary
-
-      - name: Run shared WebGPU host contract in Chromium
-        env:
-          CHROMEDRIVER: chromedriver
-          WASM_BINDGEN_TEST_TIMEOUT: "120"
-          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/.github/webdriver/vulkan.json
-        run: cargo test --locked --profile ci --target wasm32-unknown-unknown -p yarugc --features readouts,web-input --test browser_gpu --config 'target.wasm32-unknown-unknown.runner="wasm-bindgen-test-runner"'
-
-      - name: Run inspection viewport GPU picking in Chromium
-        env:
-          CHROMEDRIVER: chromedriver
-          WASM_BINDGEN_TEST_TIMEOUT: "120"
-          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/.github/webdriver/vulkan.json
-        run: cargo test --locked --profile ci --target wasm32-unknown-unknown -p yarugc-inspection-web --lib --config 'target.wasm32-unknown-unknown.runner="wasm-bindgen-test-runner"'
-
-      - name: Finalize mandatory sccache
-        if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
-
-  check-stable-android:
+  android:
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || startsWith(github.ref, 'refs/tags/') }}
-    name: cargo check (aarch64-android)
-    env:
-      RUSTFLAGS: '-D warnings'
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-
-      - name: Resolve compiler
-        id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
-        with:
-          validation-tier: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'routine' }}
-          rust-toolchain: ${{ startsWith(github.ref, 'refs/tags/') && env.RUST_STABLE_VER || '' }}
-
-      - name: Install resolved Rust toolchain
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: ${{ steps.compiler.outputs.channel }}
-      - name: Select Android validation scope
-        id: scope
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_EVENT_NAME" == merge_group ]]; then
-            echo "check=true" >> "$GITHUB_OUTPUT"
-          else
-            check=$(bash .github/android-scope.sh HEAD^1 HEAD)
-            echo "check=$check" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Install Android Rust target
-        if: steps.scope.outputs.check == 'true'
-        run: rustup target add aarch64-linux-android --toolchain ${{ steps.compiler.outputs.channel }}
-
-      - name: Setup mandatory sccache
-        if: steps.scope.outputs.check == 'true'
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
-        with:
-          rust-toolchain: ${{ steps.compiler.outputs.channel }}
-
-      - name: Install cargo-apk
-        if: steps.scope.outputs.check == 'true'
-        run: cargo install cargo-apk --locked
-
-      - name: Run cargo apk check
-        if: steps.scope.outputs.check == 'true'
-        run: cargo apk check --features async,svg ${{ env.ANDROID_TARGETS }}
-
-      - name: Finalize mandatory sccache
-        if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@8b9a64f2405701b5a8cef955fe54f702d02eb7b1 # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-sccache.yml@8858e119943d34808c9fa0b363bf44869c3ce076 # ci-release
+    with:
+      runner: ubuntu-26.04
+      validation-tier: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'routine' }}
+      rust-toolchain: ${{ startsWith(github.ref, 'refs/tags/') && '1.100.0' || '' }}
+      rustflags: -D warnings
+      rust-targets: aarch64-linux-android
+      runtime-packages: false
+      affected-package: yarugc_app
+      ci-tools: cargo-apk
+      command: >-
+        cargo apk check --features async,svg -p yarugc_app
+        --example mason_android --example calc_android --example stopwatch_android
+        --example variable_clock_android --example http_cats_android
+        --example to_do_mvc_android --example emoji_picker_android --example widgets_android

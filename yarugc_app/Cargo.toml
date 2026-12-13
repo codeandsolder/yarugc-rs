@@ -101,7 +101,7 @@ doc-scrape-examples = false
 name = "http_cats"
 required-features = ["async"]
 
-# Also add to ANDROID_TARGETS in .github/ci.yml if adding a new Android example
+# Also add to the Android command in .github/workflows/ci.yml if adding a new Android example
 # and update the list in yarugc_app/examples/android/README.md.
 # A custom example target which uses the same `mason.rs` file but for android
 [[example]]

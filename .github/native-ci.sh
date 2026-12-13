@@ -2,12 +2,6 @@
 # Native CI shares the strict runner's toolchain, cache and Cargo target.
 set -euo pipefail
 
-nextest=$(bash .ci-workflows/languages/tools/install.sh cargo-nextest "$RUNNER_TEMP/ci-nextest")
-export PATH="${nextest%/*}:$PATH"
-
-# Retain the exact previous feature and test selectors.
-CHECK_DOC_PATHS=true SKIP_RENDER_TESTS="" cargo nextest run --workspace --locked --cargo-profile ci --all-features --no-fail-fast
-
 # Distinguish an absent dependency from a failed graph/pattern check.
 reject_dependencies() {
     local graph=$1 pattern=$2 message=$3 result=0
@@ -48,5 +42,3 @@ xvfb-run -a cargo test -p yarugc_winit --locked --profile ci --lib native_window
 xvfb-run -a cargo test -p yarugc-profiler --locked --profile ci --lib failed_profiler_device_rejects_visible_and_trace_only_frames -- --ignored
 cargo test --workspace --locked --profile ci --all-features --test host_gpu --test reconstruction_gpu --test settings -- --ignored --test-threads=1
 cargo test -p yarugc-engine-tools --locked --profile ci --lib -- --ignored --test-threads=1
-cargo nextest run -p tree_arena --locked --cargo-profile ci --no-fail-fast --no-default-features
-cargo test --doc --workspace --locked --profile ci --all-features --no-fail-fast
