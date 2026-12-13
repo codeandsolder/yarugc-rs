@@ -6,9 +6,6 @@
 
 //! Shared blocking readbacks for native GPU diagnostics, not the engine runtime.
 
-mod texture_capture;
-pub use texture_capture::capture_texture;
-
 use std::{error::Error, io};
 #[cfg(test)]
 use yarugc_engine::upload::{DeviceUploadExt, QueueUploadExt};
@@ -40,6 +37,9 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
             .ok_or_else(|| io::Error::other("second diagnostic snapshot unfinished"))?,
     ))
 }
+
+mod texture_capture;
+pub use texture_capture::capture_texture;
 
 #[cfg(test)]
 mod tests {
