@@ -102,6 +102,17 @@ pub struct ButtonPress {
     pub button: Option<PointerButton>,
 }
 
+impl ButtonPress {
+    /// Whether this press activates an ordinary button.
+    ///
+    /// Primary pointer contacts and keyboard/accessibility actions activate
+    /// ordinary buttons; secondary and auxiliary buttons are opt-in.
+    #[must_use = "Use this predicate when dispatching ordinary button actions."]
+    pub const fn is_primary_activation(&self) -> bool {
+        matches!(self.button, None | Some(PointerButton::Primary))
+    }
+}
+
 // --- MARK: IMPL WIDGET
 impl Widget for Button {
     type Action = ButtonPress;

@@ -120,6 +120,18 @@ impl<W: Widget + ?Sized> Portal<W> {
         }
     }
 
+    /// Set the initial scroll position in logical pixels.
+    ///
+    /// The first layout clamps it to the measured content and viewport,
+    /// including constrained axes, before any paint or hit testing.
+    #[must_use = "Use the returned portal."]
+    pub const fn with_viewport_pos(mut self, position: Point) -> Self {
+        if position.x.is_finite() && position.y.is_finite() {
+            self.viewport_pos = position;
+        }
+        self
+    }
+
     /// Builder-style method for constraining the child vertically.
     ///
     /// The default is `false`.
