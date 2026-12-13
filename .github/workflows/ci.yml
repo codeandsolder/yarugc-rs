@@ -14,6 +14,7 @@ env:
     --exclude renderer-comparisons
     --exclude yarugc-engine-tools
     --exclude yarugc-profiler
+    --exclude yarugc-native-input
   # Only some of our examples support Android (primarily due to extra required boilerplate).
   ANDROID_TARGETS: >-
     -p yarugc_app
@@ -62,7 +63,7 @@ jobs:
     uses: codeandsolder/rust-skills2/.github/workflows/strict-rust.yml@a21636e450c930a1fe986d423e86a4b172edcc7f # main
     with:
       rust-targets: wasm32-unknown-unknown
-      cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude yarugc_ui_testing --exclude yarugc_widgets --exclude yarugc_winit --exclude yarugc_app --exclude yarugc_views --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools --exclude yarugc-profiler
+      cargo-args: --locked --workspace --all-targets --all-features --target wasm32-unknown-unknown --exclude yarugc_ui_testing --exclude yarugc_widgets --exclude yarugc_winit --exclude yarugc_app --exclude yarugc_views --exclude demo_support --exclude renderer-comparisons --exclude yarugc-engine-tools --exclude yarugc-profiler --exclude yarugc-native-input
       allow-test-panics: true
       dependency-quality: false
 
@@ -479,7 +480,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/* || "$GITHUB_EVENT_NAME" == merge_group ]] ||
-             ! git diff --quiet HEAD^1 HEAD -- yarugc_app yarugc_widgets yarugc_ui_core yarugc_winit yarugc_ui_testing yarugc_imaging yarugc_diagnostics yarugc_view_core yarugc_views tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
+             ! git diff --quiet HEAD^1 HEAD -- yarugc-native-input yarugc_app yarugc_widgets yarugc_ui_core yarugc_winit yarugc_ui_testing yarugc_imaging yarugc_diagnostics yarugc_view_core yarugc_views tree_arena demo_support include_doc_path Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
             echo "check=true" >> "$GITHUB_OUTPUT"
           else
             echo "check=false" >> "$GITHUB_OUTPUT"

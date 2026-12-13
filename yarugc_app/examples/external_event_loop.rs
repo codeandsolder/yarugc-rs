@@ -65,7 +65,7 @@ impl ApplicationHandler<NativeUserEvent> for ExternalApp {
         self.native_app_state.handle_window_event(
             event_loop,
             window_id,
-            event,
+            &event,
             self.app_driver.as_mut(),
         );
     }

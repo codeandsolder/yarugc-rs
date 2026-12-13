@@ -6745,6 +6745,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "yarugc-native-input"
+version = "0.4.0"
+dependencies = [
+ "copypasta",
+ "smithay-clipboard",
+ "tracing",
+ "ui-events-winit",
+ "winit",
+ "yarugc_ui_core",
+]
+
+[[package]]
 name = "yarugc-profiler"
 version = "0.4.0"
 dependencies = [
@@ -6753,11 +6765,11 @@ dependencies = [
  "num-traits",
  "peniko",
  "pollster",
- "ui-events-winit",
  "wgpu",
  "winit",
  "yarugc",
  "yarugc-engine",
+ "yarugc-native-input",
 ]
 
 [[package]]
@@ -6766,6 +6778,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "event-listener",
  "tracing",
  "wgpu",
 ]
@@ -6922,15 +6935,13 @@ name = "yarugc_winit"
 version = "0.4.0"
 dependencies = [
  "accesskit_winit",
- "copypasta",
  "parley",
  "pollster",
- "smithay-clipboard",
  "tracing",
  "tracing-tracy",
- "ui-events-winit",
  "wgpu",
  "winit",
+ "yarugc-native-input",
  "yarugc-upload",
  "yarugc_diagnostics",
  "yarugc_imaging",
