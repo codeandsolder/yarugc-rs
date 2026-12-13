@@ -8,10 +8,12 @@
 //! comparison scene, identically on native GPU and WebGPU hosts.
 
 use anyhow::{Context, Result, ensure};
+use futures_channel::oneshot;
 use num_traits::ToPrimitive;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    future::{Future, poll_fn},
+    pin::pin,
+    task::Poll,
 };
 
 use super::{Camera, InspectionFrame, InspectionMesh, InspectionRenderer, PendingPick, PickQuery};
@@ -313,25 +315,25 @@ enum PickReadback {
 #[derive(Debug)]
 pub struct PendingComparisonPick {
     readback: Option<PickReadback>,
-    current: Arc<AtomicBool>,
+    retirement: oneshot::Receiver<()>,
     slot: u32,
 }
 
 impl PendingComparisonPick {
-    fn is_current(&self) -> bool {
-        self.current.load(Ordering::Acquire)
+    fn retired(&mut self) -> bool {
+        !matches!(self.retirement.try_recv(), Ok(None))
     }
 
-    fn outcome(&self, group: std::io::Result<u32>) -> std::io::Result<PickOutcome> {
-        if self.is_current() {
+    fn outcome(&mut self, group: std::io::Result<u32>) -> std::io::Result<PickOutcome> {
+        if self.retired() {
+            Ok(PickOutcome::Superseded)
+        } else {
             group.map(|group| {
                 PickOutcome::Hit(InspectionHit {
                     slot: self.slot,
                     group,
                 })
             })
-        } else {
-            Ok(PickOutcome::Superseded)
         }
     }
 
@@ -340,12 +342,12 @@ impl PendingComparisonPick {
     /// # Errors
     /// A current query failed, or its result was already consumed.
     pub fn try_take(&mut self) -> std::io::Result<Option<PickOutcome>> {
-        let current = self.is_current();
+        let retired = self.retired();
         let readback = self
             .readback
             .as_mut()
             .ok_or_else(|| std::io::Error::other("pick already consumed"))?;
-        if !current {
+        if retired {
             self.readback = None;
             return Ok(Some(PickOutcome::Superseded));
         }
@@ -377,15 +379,39 @@ impl PendingComparisonPick {
             .readback
             .take()
             .ok_or_else(|| std::io::Error::other("pick already consumed"))?;
-        if !self.is_current() {
-            return Ok(PickOutcome::Superseded);
+        let result = await_current(&mut self.retirement, async {
+            match readback {
+                PickReadback::Mesh(pick) => pick.read().await,
+                PickReadback::Empty => Ok(0),
+            }
+        })
+        .await;
+        match result {
+            Some(group) => self.outcome(group),
+            None => Ok(PickOutcome::Superseded),
         }
-        let result = match readback {
-            PickReadback::Mesh(pick) => pick.read().await,
-            PickReadback::Empty => Ok(0),
-        };
-        self.outcome(result)
     }
+}
+
+// A sender is retained by the scene only while this query is current.
+// Closing it wakes an already suspended readback; it must not wait for
+// the GPU mapping callback to observe retirement.
+async fn await_current<T>(
+    retirement: &mut oneshot::Receiver<()>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        if std::pin::Pin::new(&mut *retirement).poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        let result = work.as_mut().poll(cx);
+        if !matches!(retirement.try_recv(), Ok(None)) {
+            return Poll::Ready(None);
+        }
+        result.map(Some)
+    })
+    .await
 }
 
 /// Host-independent retained scene. The host supplies the final target and
@@ -402,7 +428,7 @@ pub struct ComparisonScene {
     panels: Vec<Panel>,
     meshes: Vec<Option<InspectionMesh>>,
     presented: Option<PresentedFrame>,
-    latest_pick: Option<Arc<AtomicBool>>,
+    latest_pick: Option<oneshot::Sender<()>>,
     last_recording: Option<SubmissionStamp>,
     previous_camera: Option<Camera>,
     previous_wireframe: bool,
@@ -646,9 +672,8 @@ impl ComparisonScene {
     }
 
     fn invalidate_pick(&mut self) {
-        if let Some(current) = self.latest_pick.take() {
-            current.store(false, Ordering::Release);
-        }
+        // Dropping the sender retires and wakes the independently owned query.
+        self.latest_pick = None;
     }
 
     /// Suppress picks from the displayed frame (e.g. modal or hidden surface).
@@ -711,11 +736,11 @@ impl ComparisonScene {
             )?),
             None => PickReadback::Empty,
         };
-        let current = Arc::new(AtomicBool::new(true));
-        self.latest_pick = Some(Arc::clone(&current));
+        let (current, retirement) = oneshot::channel();
+        self.latest_pick = Some(current);
         Ok(Some(PendingComparisonPick {
             readback: Some(readback),
-            current,
+            retirement,
             slot,
         }))
     }
@@ -848,6 +873,43 @@ impl RecordedComparison<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suspended_pick_retires_without_waiting_for_gpu_map() {
+        use std::{
+            future::pending,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            task::{Context, Wake, Waker},
+        };
+        struct Woken(AtomicBool);
+        impl Wake for Woken {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let (current, mut retirement) = oneshot::channel();
+        let woken = Arc::new(Woken(AtomicBool::new(false)));
+        let waker = Waker::from(Arc::clone(&woken));
+        let mut cx = Context::from_waker(&waker);
+        let mut query = pin!(await_current(&mut retirement, pending::<u32>()));
+        assert!(
+            query.as_mut().poll(&mut cx).is_pending(),
+            "GPU map is still pending"
+        );
+        drop(current);
+        assert!(
+            woken.0.load(Ordering::Relaxed),
+            "retirement wakes the suspended query"
+        );
+        assert_eq!(
+            query.as_mut().poll(&mut cx),
+            Poll::Ready(None),
+            "superseded query completes before the GPU map"
+        );
+    }
 
     #[test]
     fn exact_partition_lookup_matches_every_pixel() -> Result<()> {

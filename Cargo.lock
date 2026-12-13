@@ -6766,6 +6766,7 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "event-listener",
  "tracing",
  "wgpu",
 ]

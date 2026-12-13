@@ -98,8 +98,11 @@ impl BrowserPick {
         reason = "WebGPU readbacks are confined to the browser event loop"
     )]
     pub async fn read(self) -> Result<Option<InspectionHit>, JsValue> {
-        let outcome = self.pending.read().await;
-        check_gpu(&self.health)?;
+        let outcome = self
+            .health
+            .guard(self.pending.read())
+            .await
+            .map_err(|failure| gpu_error(&failure))?;
         match outcome.map_err(error)? {
             PickOutcome::Superseded => Ok(None),
             PickOutcome::Hit(hit) => Ok(Some(hit)),
