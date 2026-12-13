@@ -142,7 +142,11 @@ impl<T> OptionalRoute<T> {
     ///
     /// Invalidate the generation before invoking user code so a panicking
     /// teardown cannot accidentally revive a route when the slot is reused.
-    pub fn retire<C: ViewPathTracker>(&mut self, ctx: &mut C, teardown: impl FnOnce(&mut C, T)) {
+    pub fn retire<C: ViewPathTracker>(
+        &mut self,
+        ctx: &mut C,
+        teardown: impl FnOnce(&mut C, &mut T),
+    ) {
         if let Some(mut state) = self.state.take() {
             let id = self.generation.id();
             self.generation.advance();
