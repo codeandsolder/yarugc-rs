@@ -145,8 +145,7 @@ mod tests {
     fn badge_text_and_count_share_retained_label() {
         let mut ctx = view_context();
         let initial = badge_count(100, BadgeCountOverflow::default());
-        let (pod, mut state) =
-            <BadgeText as View<(), (), ViewCtx>>::build(&initial, &mut ctx, &mut ());
+        let (pod, ()) = <BadgeText as View<(), (), ViewCtx>>::build(&initial, &mut ctx, &mut ());
         let id = pod.new_widget.id();
         let (mut root, _) = render_root(pod.new_widget, (120, 60));
         let current = |root: &yarugc_widgets::app::RenderRoot| {
@@ -168,7 +167,7 @@ mod tests {
                 <BadgeText as View<(), (), ViewCtx>>::rebuild(
                     &updated,
                     &previous,
-                    &mut state,
+                    &mut (),
                     &mut ctx,
                     element,
                     &mut (),
