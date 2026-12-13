@@ -13,7 +13,7 @@ use crate::core::{
     PointerScrollEvent, PropertiesMut, PropertiesRef, Property, RegisterCtx, TextEvent, Update,
     UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut, WidgetPod,
 };
-use crate::dpi::{LogicalPosition, PhysicalPosition};
+use crate::core::{ScrollPolicy, WIDGET_SCROLL_LINE};
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Point, Rect, Size, Vec2};
 use crate::layout::{AsUnit, LayoutSize, LenDef, LenReq, Length, SizeDef};
@@ -452,28 +452,12 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
 
         match *event {
             PointerEvent::Scroll(PointerScrollEvent { delta, .. }) => {
-                let scale_factor = ctx.scale_factor();
-                let line_px = PhysicalPosition {
-                    x: 120.0 * scale_factor,
-                    y: 120.0 * scale_factor,
+                let Some(delta) =
+                    ScrollPolicy::widget(portal_size).logical(delta, ctx.scale_factor())
+                else {
+                    return;
                 };
-                let page_px = PhysicalPosition {
-                    x: portal_size.width * scale_factor,
-                    y: portal_size.height * scale_factor,
-                };
-                let delta_px = delta.to_pixel_delta(line_px, page_px);
-                let LogicalPosition { x, y } = delta_px.to_logical::<f64>(scale_factor);
-                let mut delta = -Vec2 { x, y };
-
-                // Ignore scroll deltas in directions that are constrained
-                if self.constraints.constrain_horizontal {
-                    delta.x = 0.;
-                }
-                if self.constraints.constrain_vertical {
-                    delta.y = 0.;
-                }
-
-                if self.pan_viewport_by_event_ctx(ctx, portal_size, content_size, delta) {
+                if self.pan_viewport_by_event_ctx(ctx, portal_size, content_size, -delta) {
                     ctx.set_handled();
                     if auto_hide_scroll_bar {
                         self.reveal_scrollbars(ctx);
@@ -506,7 +490,7 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
             // the arrow/page/home/end keys.
             && !scrollbar_target
         {
-            let line = 120.0;
+            let line = WIDGET_SCROLL_LINE;
             let page_y = portal_size.height;
 
             let mut did_scroll = false;
@@ -610,7 +594,7 @@ impl<W: Widget + FromDynWidget + ?Sized> Widget for Portal<W> {
             } else {
                 accesskit::ScrollUnit::Item
             };
-            let line = 120.0;
+            let line = WIDGET_SCROLL_LINE;
             let amount = match unit {
                 accesskit::ScrollUnit::Item => line,
                 accesskit::ScrollUnit::Page => match event.action {

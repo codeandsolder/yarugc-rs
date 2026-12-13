@@ -4,6 +4,7 @@
 use accesskit::{Action, Node, Role};
 use tracing::{Span, trace_span};
 
+use crate::core::ScrollPolicy;
 use crate::core::keyboard::NamedKey;
 use crate::core::{
     AccessCtx, AccessEvent, ActionCtx, ChildrenIds, ComposeCtx, ErasedAction, EventCtx, Layer,
@@ -11,7 +12,6 @@ use crate::core::{
     PointerScrollEvent, PropertiesMut, PropertiesRef, RegisterCtx, Update, UpdateCtx, UsesProperty,
     Widget, WidgetId, WidgetMut, WidgetPod,
 };
-use crate::dpi::PhysicalPosition;
 use crate::kurbo::{Axis, Point, Rect, Size, Vec2};
 use crate::layout::{AsUnit, LayoutSize, LenDef, LenReq, Length, SizeDef};
 use crate::properties::Gap;
@@ -251,11 +251,12 @@ impl Widget for SelectorMenu {
                 ctx.set_handled();
             }
             PointerEvent::Scroll(PointerScrollEvent { delta, .. }) => {
-                let scale = ctx.scale_factor();
-                let line = PhysicalPosition::new(0.0, 120.0 * scale);
-                let page = PhysicalPosition::new(0.0, self.viewport_height * scale);
-                let delta = delta.to_pixel_delta(line, page).to_logical::<f64>(scale).y;
-                if self.scroll_to(self.scroll - delta) {
+                let Some(delta) = ScrollPolicy::widget(Size::new(0., self.viewport_height))
+                    .logical(*delta, ctx.scale_factor())
+                else {
+                    return;
+                };
+                if self.scroll_to(self.scroll - delta.y) {
                     ctx.request_compose();
                     ctx.request_accessibility_update();
                 }
