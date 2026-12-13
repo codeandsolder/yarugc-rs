@@ -138,7 +138,7 @@ impl NativeInput {
 
     // Winit's converter has no IME lifetime information. A nonempty
     // preedit owns key commands until it is cleared, committed or retired.
-    fn keyboard<'a>(
+    const fn keyboard<'a>(
         &self,
         mut event: KeyboardEvent,
         committed: Option<&'a str>,
