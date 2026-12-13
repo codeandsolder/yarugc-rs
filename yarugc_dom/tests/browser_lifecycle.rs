@@ -327,6 +327,41 @@ fn exercise_initial_pointer(pointer: &Element) -> Result<(), JsValue> {
     Ok(())
 }
 
+async fn exercise_pointer_blur() -> Result<(), JsValue> {
+    let pointer = node::<Element>("pointer-target");
+    let before = text("pointer-events");
+    send_pointer(&pointer, "pointerdown", 21, 1)?;
+    send_pointer(&pointer, "pointerdown", 22, 1)?;
+    let window = pointer
+        .owner_document()
+        .and_then(|document| document.default_view())
+        .ok_or("no owner window")?;
+    let _ = window.dispatch_event(&web_sys::Event::new("blur")?)?;
+    let expected = before + "D4:1;D5:1;C4:0;C5:0;";
+    until(|| text("pointer-events") == expected).await?;
+    // Late browser notifications cannot deliver a second cancellation or
+    // resurrect a contact whose physical lease was released by blur.
+    for id in [21, 22] {
+        send_pointer(&pointer, "lostpointercapture", id, 0)?;
+        send_pointer(&pointer, "pointerup", id, 0)?;
+        send_pointer(&pointer, "pointermove", id, 3)?;
+    }
+    let _ = window.dispatch_event(&web_sys::Event::new("blur")?)?;
+    assert_eq!(
+        text("pointer-events"),
+        expected,
+        "retired contacts ignore late edges and repeated blur"
+    );
+    send_pointer(&pointer, "pointerdown", 21, 1)?;
+    send_pointer(&pointer, "pointerup", 21, 0)?;
+    assert_eq!(
+        text("pointer-events"),
+        expected + "D4:1;U4:0;",
+        "new interaction works after blur"
+    );
+    Ok(())
+}
+
 struct Geometry {
     circle: SvgCircleElement,
     line: SvgLineElement,
@@ -670,6 +705,7 @@ async fn browser_lifecycle() -> Result<(), JsValue> {
     forms.after_advance()?;
     geometry.retained()?;
     let current = replacement_and_events(&old, &pointer).await?;
+    exercise_pointer_blur().await?;
     assert_eq!(
         forms.select.value(),
         "second",
