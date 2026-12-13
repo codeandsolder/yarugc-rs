@@ -158,6 +158,33 @@ fn record_pointer(state: &mut State, event: SharedPointerEvent) {
     let _ = write!(state.pointer_events, "{kind}{label}:{mask};");
 }
 
+fn lifecycle_fixture(
+    phase: usize,
+    hooks: Rc<RefCell<Vec<(&'static str, String)>>>,
+) -> impl DomFragment<State> {
+    (phase < 2).then(|| {
+        html::div(())
+            .attr("data-phase", phase.to_string())
+            .after_build(|state: &mut State, node| {
+                state
+                    .hooks
+                    .borrow_mut()
+                    .push(("build", node.get_attribute("data-phase").unwrap_throw()));
+            })
+            .after_rebuild(|state: &mut State, node| {
+                state
+                    .hooks
+                    .borrow_mut()
+                    .push(("rebuild", node.get_attribute("data-phase").unwrap_throw()));
+            })
+            .before_teardown(move |node| {
+                hooks
+                    .borrow_mut()
+                    .push(("teardown", node.get_attribute("data-phase").unwrap_throw()));
+            })
+    })
+}
+
 fn view(state: &mut State) -> impl DomFragment<State> + use<> {
     let tag = if state.phase == 0 { "button" } else { "span" };
     let event = if state.phase == 2 {
@@ -172,28 +199,7 @@ fn view(state: &mut State) -> impl DomFragment<State> + use<> {
     };
 
     let requests = Rc::clone(&state.requests);
-    let teardown_log = Rc::clone(&state.hooks);
-    let lifecycle = (state.phase < 2).then(|| {
-        html::div(())
-            .attr("data-phase", state.phase.to_string())
-            .after_build(|state: &mut State, node| {
-                state
-                    .hooks
-                    .borrow_mut()
-                    .push(("build", node.get_attribute("data-phase").unwrap_throw()));
-            })
-            .after_rebuild(|state: &mut State, node| {
-                state
-                    .hooks
-                    .borrow_mut()
-                    .push(("rebuild", node.get_attribute("data-phase").unwrap_throw()));
-            })
-            .before_teardown(move |node| {
-                teardown_log
-                    .borrow_mut()
-                    .push(("teardown", node.get_attribute("data-phase").unwrap_throw()));
-            })
-    });
+    let lifecycle = lifecycle_fixture(state.phase, Rc::clone(&state.hooks));
     yarugc_dom::core::fork(
         html::div((
             html::button("advance")
