@@ -24,27 +24,30 @@ where
 
 /// A badge containing a styled text label.
 pub fn badge_text(text: impl Into<ArcStr>) -> BadgeText {
-    BadgeText { text: text.into() }
+    BadgeText {
+        label: widgets::BadgeLabel::Text(text.into()),
+    }
 }
 
-/// A badge displaying a numeric count.
-///
-/// When `max_count` is `Some(max)`, numbers greater than `max` display as `max+`.
-/// When `max_count` is `None`, Masonry's default overflow formatting (`99+`) is used.
-pub fn badge_count(count: u32, max_count: Option<u32>) -> BadgeCount {
-    let overflow = max_count.map_or_else(widgets::BadgeCountOverflow::default, |max| {
-        widgets::BadgeCountOverflow::Cap {
-            max,
-            show_plus: true,
-        }
-    });
-    BadgeCount { count, overflow }
+/// A badge displaying a numeric count using an explicit overflow policy.
+#[must_use = "Use the returned view."]
+pub const fn badge_count(count: u32, overflow: widgets::BadgeCountOverflow) -> BadgeText {
+    BadgeText {
+        label: widgets::BadgeLabel::count(count, overflow),
+    }
 }
 
 /// Like [`badge_count`], but returns `None` if `count == 0`.
 #[must_use = "Use the returned value."]
-pub fn badge_count_nonzero(count: u32) -> Option<BadgeCount> {
-    (count != 0).then(|| badge_count(count, None))
+pub const fn badge_count_nonzero(
+    count: u32,
+    overflow: widgets::BadgeCountOverflow,
+) -> Option<BadgeText> {
+    if count == 0 {
+        None
+    } else {
+        Some(badge_count(count, overflow))
+    }
 }
 
 /// The [`View`] created by [`badge`].
@@ -77,18 +80,11 @@ where
     single_child_view_lifecycle!(Badge, child, rebuild);
 }
 
-/// The [`View`] created by [`badge_text`].
+/// The [`View`] created by [`badge_text`] and [`badge_count`].
 #[must_use = "View values do nothing until mounted in a view tree."]
+#[derive(Debug)]
 pub struct BadgeText {
-    text: ArcStr,
-}
-
-impl std::fmt::Debug for BadgeText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BadgeText")
-            .field("text_bytes", &self.text.len())
-            .finish_non_exhaustive()
-    }
+    label: widgets::BadgeLabel,
 }
 
 impl ViewMarker for BadgeText {}
@@ -97,7 +93,7 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for BadgeText {
     type ViewState = ();
 
     fn build(&self, _ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
-        (Pod::new(widgets::Badge::with_text(self.text.clone())), ())
+        (Pod::new(widgets::Badge::with_text(self.label.text())), ())
     }
 
     fn rebuild(
@@ -108,11 +104,11 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for BadgeText {
         mut element: Mut<'_, Self::Element>,
         _: &mut State,
     ) {
-        if prev.text != self.text {
+        if prev.label != self.label {
             let Some(mut label) = widgets::Badge::child_mut::<widgets::Label>(&mut element) else {
                 return;
             };
-            widgets::Label::set_text(&mut label, self.text.clone());
+            widgets::Label::set_text(&mut label, self.label.text());
         }
     }
 
@@ -139,87 +135,60 @@ impl<State: 'static, Action> View<State, Action, ViewCtx> for BadgeText {
     }
 }
 
-/// The [`View`] created by [`badge_count`].
-#[must_use = "View values do nothing until mounted in a view tree."]
-#[derive(Debug)]
-pub struct BadgeCount {
-    count: u32,
-    overflow: widgets::BadgeCountOverflow,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{render_root, view_context};
+    use widgets::BadgeCountOverflow;
 
-impl BadgeCount {
-    /// Sets the overflow formatting for the count.
-    pub const fn overflow(mut self, overflow: widgets::BadgeCountOverflow) -> Self {
-        self.overflow = overflow;
-        self
-    }
-}
-
-fn format_count(count: u32, overflow: widgets::BadgeCountOverflow) -> ArcStr {
-    match overflow {
-        widgets::BadgeCountOverflow::Exact => count.to_string().into(),
-        widgets::BadgeCountOverflow::Cap { max, show_plus } => {
-            if count > max {
-                if show_plus {
-                    format!("{max}+").into()
-                } else {
-                    max.to_string().into()
-                }
-            } else {
-                count.to_string().into()
-            }
-        }
-    }
-}
-
-impl ViewMarker for BadgeCount {}
-impl<State: 'static, Action> View<State, Action, ViewCtx> for BadgeCount {
-    type Element = Pod<widgets::Badge>;
-    type ViewState = ArcStr;
-
-    fn build(&self, _ctx: &mut ViewCtx, _: &mut State) -> (Self::Element, Self::ViewState) {
-        let text = format_count(self.count, self.overflow);
-        (Pod::new(widgets::Badge::with_text(text.clone())), text)
-    }
-
-    fn rebuild(
-        &self,
-        prev: &Self,
-        text: &mut Self::ViewState,
-        _ctx: &mut ViewCtx,
-        mut element: Mut<'_, Self::Element>,
-        _: &mut State,
-    ) {
-        if prev.count == self.count && prev.overflow == self.overflow {
-            return;
-        }
-
-        *text = format_count(self.count, self.overflow);
-        let Some(mut label) = widgets::Badge::child_mut::<widgets::Label>(&mut element) else {
-            return;
+    #[test]
+    fn badge_text_and_count_share_retained_label() {
+        let mut ctx = view_context();
+        let initial = badge_count(100, BadgeCountOverflow::default());
+        let (pod, mut state) =
+            <BadgeText as View<(), (), ViewCtx>>::build(&initial, &mut ctx, &mut ());
+        let id = pod.new_widget.id();
+        let (mut root, _) = render_root(pod.new_widget, (120, 60));
+        let current = |root: &yarugc_widgets::app::RenderRoot| {
+            let badge = root.get_widget(id).unwrap();
+            let children = badge.children();
+            let child = children[0].downcast::<widgets::Label>().unwrap();
+            (child.id(), child.text().clone())
         };
-        widgets::Label::set_text(&mut label, text.clone());
-    }
-
-    fn teardown(
-        &self,
-        _text: &mut Self::ViewState,
-        _ctx: &mut ViewCtx,
-        _element: Mut<'_, Self::Element>,
-    ) {
-    }
-
-    fn message(
-        &self,
-        _text: &mut Self::ViewState,
-        message: &mut MessageCtx,
-        _element: Mut<'_, Self::Element>,
-        _app_state: &mut State,
-    ) -> MessageResult<Action> {
-        tracing::error!(
-            ?message,
-            "Message arrived in BadgeCount::message, but BadgeCount doesn't consume any messages, this is a bug"
+        let (label_id, original_text) = current(&root);
+        assert_eq!(original_text.as_ref(), "99+", "initial overflow");
+        let mut previous = initial;
+        for (updated, expected) in [
+            (badge_count(101, BadgeCountOverflow::default()), "99+"),
+            (badge_count(101, BadgeCountOverflow::Exact), "101"),
+            (badge_count(2, BadgeCountOverflow::default()), "2"),
+            (badge_text("New"), "New"),
+        ] {
+            root.edit_base_layer(|element| {
+                <BadgeText as View<(), (), ViewCtx>>::rebuild(
+                    &updated,
+                    &previous,
+                    &mut state,
+                    &mut ctx,
+                    element,
+                    &mut (),
+                );
+            })
+            .unwrap();
+            let (current_id, text) = current(&root);
+            assert_eq!(current_id, label_id, "updates retain the original label");
+            assert_eq!(text.as_ref(), expected, "visible text");
+            if expected == "99+" {
+                assert!(
+                    std::sync::Arc::ptr_eq(&original_text, &text),
+                    "unchanged capped count retains text allocation"
+                );
+            }
+            previous = updated;
+        }
+        assert!(
+            badge_count_nonzero(0, BadgeCountOverflow::Exact).is_none(),
+            "zero count is hidden"
         );
-        MessageResult::Stale
     }
 }
