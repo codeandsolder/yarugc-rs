@@ -10,6 +10,57 @@ use ui_events_winit::{WindowEventReducer, WindowEventTranslation};
 use winit::event::{Ime as WinitIme, WindowEvent};
 use yarugc_ui_core::core::{Ime, PointerEvent, TextEvent, keyboard::KeyboardEvent};
 
+mod clipboard;
+pub use clipboard::NativeClipboard;
+
+/// Platform text services requested by a retained root.
+#[derive(Debug)]
+pub enum NativeTextCommand {
+    /// Enable or disable native IME.
+    ImeAllowed(bool),
+    /// Update the IME candidate area in window logical coordinates.
+    ImeArea(
+        winit::dpi::LogicalPosition<f64>,
+        winit::dpi::LogicalSize<f64>,
+    ),
+    /// Store text in the native clipboard.
+    ClipboardStore(String),
+}
+
+impl TryFrom<yarugc_ui_core::app::RenderRootSignal> for NativeTextCommand {
+    type Error = yarugc_ui_core::app::RenderRootSignal;
+
+    fn try_from(signal: Self::Error) -> Result<Self, Self::Error> {
+        use yarugc_ui_core::app::RenderRootSignal;
+        match signal {
+            RenderRootSignal::StartIme => Ok(Self::ImeAllowed(true)),
+            RenderRootSignal::EndIme => Ok(Self::ImeAllowed(false)),
+            RenderRootSignal::ImeMoved(position, size) => Ok(Self::ImeArea(position, size)),
+            RenderRootSignal::ClipboardStore(text) => Ok(Self::ClipboardStore(text)),
+            other => Err(other),
+        }
+    }
+}
+
+impl NativeTextCommand {
+    /// Perform the platform operation for the owning native window.
+    ///
+    /// # Errors
+    /// The clipboard rejected a store request.
+    pub fn apply(
+        self,
+        window: &winit::window::Window,
+        clipboard: &mut NativeClipboard,
+    ) -> std::io::Result<()> {
+        match self {
+            Self::ImeAllowed(allowed) => window.set_ime_allowed(allowed),
+            Self::ImeArea(position, size) => window.set_ime_cursor_area(position, size),
+            Self::ClipboardStore(text) => return clipboard.set_contents(text),
+        }
+        Ok(())
+    }
+}
+
 /// A translated native input event.
 #[derive(Debug)]
 pub enum NativeEvent<'a> {

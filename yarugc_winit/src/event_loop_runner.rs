@@ -6,7 +6,6 @@ use std::fmt::Debug;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, mpsc};
 
-use crate::clipboard::NativeClipboard;
 use accesskit_winit::Adapter;
 use tracing::{info, info_span, trace};
 use winit::application::ApplicationHandler;
@@ -18,12 +17,11 @@ use winit::window::{
     Window as WindowHandle, WindowAttributes, WindowButtons, WindowId as HandleId,
 };
 use yarugc_imaging::texture_render::Backend;
-use yarugc_native_input::{NativeEvent, NativeInput};
+use yarugc_native_input::{NativeClipboard, NativeEvent, NativeInput, NativeTextCommand};
 use yarugc_ui_core::app::{
     PreparedFrame, RenderDiagnostics, RenderRoot, RenderRootOptions, RenderRootSignal,
     WindowSizePolicy,
 };
-use yarugc_ui_core::core::keyboard::{Key, KeyState};
 use yarugc_ui_core::core::{
     DefaultProperties, ErasedAction, NewWidget, TextEvent, Widget, WidgetId, WindowEvent,
 };
@@ -1303,34 +1301,12 @@ impl NativeAppState {
             .reduce(window.handle.scale_factor(), event)
         {
             match input {
-                NativeEvent::Keyboard { event: k, .. } => {
-                    // TODO - Detect in Masonry code instead
-                    let action_mod = if cfg!(target_os = "macos") {
-                        k.modifiers.meta()
-                    } else {
-                        k.modifiers.ctrl()
-                    };
-                    if let Key::Character(c) = &k.key
-                        && c.as_str().eq_ignore_ascii_case("v")
-                        && action_mod
-                        && k.state == KeyState::Down
-                    {
-                        match clipboard.get_contents() {
-                            Ok(text) => {
-                                window
-                                    .render_root
-                                    .handle_text_event(&TextEvent::ClipboardPaste(text));
-                            }
-                            Err(error) => {
-                                tracing::warn!(?error, "Unable to read clipboard contents");
-                            }
-                        }
-                    } else {
-                        window
-                            .render_root
-                            .handle_text_event(&TextEvent::Keyboard(k));
+                NativeEvent::Keyboard { event, .. } => match clipboard.keyboard(event) {
+                    Ok(text) => {
+                        window.render_root.handle_text_event(&text);
                     }
-                }
+                    Err(error) => tracing::warn!(?error, "Unable to read clipboard contents"),
+                },
                 NativeEvent::Pointer(p) => {
                     window.render_root.handle_pointer_event(&p);
                 }
@@ -1476,6 +1452,15 @@ impl NativeAppState {
         };
         let handle = &window.handle;
 
+        let signal = match NativeTextCommand::try_from(signal) {
+            Ok(command) => {
+                if let Err(error) = command.apply(handle, &mut self.clipboard_cx) {
+                    tracing::warn!(?error, "Unable to service native text input");
+                }
+                return;
+            }
+            Err(signal) => signal,
+        };
         match signal {
             RenderRootSignal::Action(action, widget_id) => {
                 if let Some(action) = window.chrome_action(widget_id, &action) {
@@ -1500,19 +1485,11 @@ impl NativeAppState {
                     action,
                 );
             }
-            RenderRootSignal::StartIme => {
-                handle.set_ime_allowed(true);
-            }
-            RenderRootSignal::EndIme => {
-                handle.set_ime_allowed(false);
-            }
-            RenderRootSignal::ImeMoved(position, size) => {
-                handle.set_ime_cursor_area(position, size);
-            }
-            RenderRootSignal::ClipboardStore(text) => {
-                if let Err(err) = self.clipboard_cx.set_contents(text) {
-                    tracing::warn!(?err, "Unable to write clipboard contents");
-                }
+            RenderRootSignal::StartIme
+            | RenderRootSignal::EndIme
+            | RenderRootSignal::ImeMoved(..)
+            | RenderRootSignal::ClipboardStore(_) => {
+                // All native text commands were consumed above.
             }
             RenderRootSignal::RequestRedraw | RenderRootSignal::RequestAnimFrame => {
                 need_redraw.insert(*handle_id);

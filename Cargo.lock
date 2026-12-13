@@ -6748,6 +6748,9 @@ dependencies = [
 name = "yarugc-native-input"
 version = "0.4.0"
 dependencies = [
+ "copypasta",
+ "smithay-clipboard",
+ "tracing",
  "ui-events-winit",
  "winit",
  "yarugc_ui_core",
@@ -6931,10 +6934,8 @@ name = "yarugc_winit"
 version = "0.4.0"
 dependencies = [
  "accesskit_winit",
- "copypasta",
  "parley",
  "pollster",
- "smithay-clipboard",
  "tracing",
  "tracing-tracy",
  "wgpu",

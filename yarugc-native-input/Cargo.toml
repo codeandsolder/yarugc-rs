@@ -14,6 +14,15 @@ yarugc_ui_core.workspace = true
 ui-events-winit.workspace = true
 winit.workspace = true
 
+tracing = { workspace = true, features = ["std"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+copypasta = { version = "0.10.2", default-features = false, features = ["x11"] }
+smithay-clipboard = { version = "0.7.3", default-features = false, features = ["dlopen"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+copypasta = { version = "0.10.2", default-features = false }
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dev-dependencies]
 winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
 
