@@ -179,6 +179,11 @@ and flatten from that same snapshot; native animation/layout now runs before
 surface selection, avoiding intermediate targets sized for a previous frame.
 Hidden roots retain pending widget animation without driving the host loop.
 
+Reconstructed scrollable panels initialize the Portal with their previous
+logical viewport position. The first layout clamps it to the new content
+bounds; hit testing and the first paint see the restored geometry. No
+intermediate GPU paint at the unscrolled position is required.
+
 CompositionCache derives invalidation from the compositor identity, target
 extent, ordered surface bindings and complete affine placements, including
 clips. Content changes alone keep the prepared geometry. Empty targets and
