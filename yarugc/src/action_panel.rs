@@ -11,8 +11,8 @@ use yarugc_ui_core::parley::FontContext;
 use yarugc_ui_core::{
     app::{RenderDiagnostics, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
     core::{
-        ErasedAction, NewWidget, PointerButton, PointerEvent, PointerInfo, PointerType, TextEvent,
-        WidgetId, pointer_event_state,
+        ErasedAction, NewWidget, PointerEvent, PointerInfo, PointerType, TextEvent, WidgetId,
+        pointer_event_state,
     },
     dpi::PhysicalSize,
     properties::{Background, Dimensions, Padding},
@@ -94,7 +94,7 @@ impl PendingActions {
             }
             Err(action) => {
                 if let Ok(press) = action.downcast::<ButtonPress>()
-                    && matches!(press.button, None | Some(PointerButton::Primary))
+                    && press.is_primary_activation()
                 {
                     self.buttons.push(id);
                 }
@@ -494,6 +494,7 @@ mod font_fixture;
 mod tests {
     use super::font_fixture::test_font_context;
     use super::*;
+    use yarugc_ui_core::core::PointerButton;
 
     #[test]
     fn header_remains_visible_and_fixed_when_body_scrolls() -> Result<()> {
