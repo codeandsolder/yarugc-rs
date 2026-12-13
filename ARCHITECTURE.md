@@ -152,6 +152,16 @@ HTML/SVG and managed GPU canvas hosts. Reset, coordinate invalidation and
 surface loss release the same leases, without a second host-side contact set.
 Hosts retain listener, focus and event-loop ownership.
 
+InspectionNavigation exposes an input revision for global contact retirement
+distinct from ordinary contact completion. Session layout, mesh, modal and
+surface invalidation advance it, as do programmatic camera/selection changes.
+Browser controls synchronize capture leases at the shared navigation mutation
+boundary, including errors that invalidate geometry. Individual pointer
+cancellation does not retire other contacts. Successful mesh uploads cancel
+held interaction immediately; rejected uploads and visual-only selection
+updates preserve it. Managed host callbacks report programmatic drag
+retirement outside the mutable state borrow.
+
 NativeInput in yarugc-native-input extends the common Winit reducer with
 retained focus and IME events and filters synthetic keyboard edges once.
 Winit's widget host and the profiler consume the same translation while

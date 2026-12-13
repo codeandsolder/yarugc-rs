@@ -103,6 +103,55 @@ fn close(a: f32, b: f32) {
 }
 
 #[test]
+fn input_revision_distinguishes_global_retirement_from_contact_completion()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut nav = nav();
+    let viewport = Viewport::horizontal_panel([300, 300], 3, 0)?;
+    let revision = nav.input_revision();
+    press(&mut nav, [20., 100.], 1., viewport, Modifiers::empty());
+    let _ = release(&mut nav, [20., 100.], 1.);
+    assert_eq!(
+        nav.input_revision(),
+        revision,
+        "normal release preserves other contacts and tap history"
+    );
+    press(&mut nav, [20., 100.], 1., viewport, Modifiers::empty());
+    let _ = nav.pointer(&PointerEvent::Cancel(PRIMARY), None);
+    assert!(!nav.dragging());
+    assert_eq!(
+        nav.input_revision(),
+        revision,
+        "one cancelled contact does not retire other contacts"
+    );
+    nav.set_camera(nav.camera())?;
+    assert_eq!(
+        nav.input_revision(),
+        revision,
+        "unchanged camera preserves input and picks"
+    );
+    nav.set_selection(PanelSelection::Single(1))?;
+    assert_ne!(
+        nav.input_revision(),
+        revision,
+        "layout change retires even without a scene drag"
+    );
+    let revision = nav.input_revision();
+    nav.set_wireframe(true);
+    assert_eq!(
+        nav.input_revision(),
+        revision,
+        "visual-only settings do not retire input"
+    );
+    nav.cancel();
+    assert_ne!(
+        nav.input_revision(),
+        revision,
+        "host blur retires modal contacts as well"
+    );
+    Ok(())
+}
+
+#[test]
 fn clicks_do_not_orbit_and_drag_threshold_is_sticky() -> Result<(), Box<dyn std::error::Error>> {
     let mut nav = nav();
     let viewport = Viewport::horizontal_panel([257, 256], 3, 0)?;

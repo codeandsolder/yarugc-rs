@@ -139,6 +139,7 @@ pub struct InspectionNavigation {
     selection: PanelSelection,
     wireframe: bool,
     drag: Option<Drag>,
+    input_revision: u64,
 }
 
 impl InspectionNavigation {
@@ -151,6 +152,7 @@ impl InspectionNavigation {
             selection: PanelSelection::All,
             wireframe: false,
             drag: None,
+            input_revision: 0,
         }
     }
 
@@ -209,8 +211,10 @@ impl InspectionNavigation {
         if !camera.is_valid() {
             return Err(NavigationError::InvalidCamera);
         }
-        self.camera = camera;
-        self.cancel();
+        if self.camera != camera || self.drag.is_some() {
+            self.camera = camera;
+            self.cancel();
+        }
         Ok(())
     }
 
@@ -236,9 +240,19 @@ impl InspectionNavigation {
         self.wireframe = enabled;
     }
 
+    /// Revision of the coordinate and interaction ownership boundary.
+    ///
+    /// Hosts must retire translated contacts when this changes, even when
+    /// no camera drag was active (a modal or another contact may own capture).
+    #[must_use = "Retire host contacts when the revision changes."]
+    pub const fn input_revision(&self) -> u64 {
+        self.input_revision
+    }
+
     /// Cancel held contacts on focus loss, modal entry, or a layout change.
     pub const fn cancel(&mut self) {
         self.drag = None;
+        self.input_revision = self.input_revision.wrapping_add(1);
     }
 
     /// Resolve the exact output partition for the current model selection.
@@ -396,12 +410,14 @@ impl InspectionNavigation {
             PointerEvent::Up(release) => self.release(release),
             PointerEvent::Move(update) => self.motion(update),
             PointerEvent::Cancel(pointer) => {
-                if pointer.pointer_id.is_none()
-                    || self
-                        .drag
-                        .is_some_and(|drag| same_pointer(drag.pointer, *pointer))
-                {
+                if pointer.pointer_id.is_none() {
                     self.cancel();
+                } else if self
+                    .drag
+                    .is_some_and(|drag| same_pointer(drag.pointer, *pointer))
+                {
+                    // Individual contact retirement does not retire other contacts.
+                    self.drag = None;
                 }
                 NavigationEffect::None
             }
