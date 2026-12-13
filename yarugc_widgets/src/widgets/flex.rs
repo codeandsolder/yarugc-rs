@@ -1561,9 +1561,9 @@ mod tests {
     fn constrained_cross_measurement_matches_layout_with_mixed_spacers() {
         // A widget whose preferred height is exactly the offered width.
         let square = ModularWidget::new(())
-            .measure_fn(|_, _, _, axis, _, cross| match axis {
+            .measure_fn(|(), _, _, axis, _, cross| match axis {
                 Axis::Horizontal => 0.px(),
-                Axis::Vertical => cross.unwrap_or(0.px()),
+                Axis::Vertical => cross.unwrap_or_else(|| 0.px()),
             })
             .prepare();
         let row = Flex::row()

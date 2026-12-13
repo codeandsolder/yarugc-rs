@@ -65,9 +65,12 @@ where
         match (self, prev) {
             (None, None) => {}
             (Some(seq), Some(prev)) => {
-                assert!(seq_state.update(ctx, |ctx, state| {
-                    seq.seq_rebuild(prev, state, ctx, elements, app_state);
-                }));
+                assert!(
+                    seq_state.update(ctx, |ctx, state| {
+                        seq.seq_rebuild(prev, state, ctx, elements, app_state);
+                    }),
+                    "Optional sequence must retain its mounted state during rebuild"
+                );
             }
             (Some(seq), None) => {
                 seq_state.mount(ctx, |ctx| {

@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(
             root.children()
                 .iter()
-                .map(|child| child.id())
+                .map(yarugc_ui_core::core::WidgetRef::id)
                 .collect::<Vec<_>>(),
             [replacement_id]
         );
