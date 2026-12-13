@@ -11,8 +11,8 @@ use yarugc_ui_core::parley::FontContext;
 use yarugc_ui_core::{
     app::{RenderDiagnostics, RenderRootOptions, RenderRootSignal, WindowSizePolicy},
     core::{
-        ErasedAction, NewWidget, PointerButton, PointerEvent, PointerInfo, PointerType, TextEvent,
-        WidgetId, pointer_event_state,
+        ErasedAction, NewWidget, PointerEvent, PointerInfo, PointerType, TextEvent, WidgetId,
+        pointer_event_state,
     },
     dpi::PhysicalSize,
     properties::{Background, Dimensions, Padding},
@@ -94,7 +94,7 @@ impl PendingActions {
             }
             Err(action) => {
                 if let Ok(press) = action.downcast::<ButtonPress>()
-                    && matches!(press.button, None | Some(PointerButton::Primary))
+                    && press.is_primary_activation()
                 {
                     self.buttons.push(id);
                 }
@@ -160,7 +160,6 @@ pub struct ActionPanel<A> {
     rasterizer: Renderer,
     viewport: [u32; 2],
     fonts: FontContext,
-    pending_scroll: Option<Point>,
     composition: CompositionCache,
 }
 
@@ -174,9 +173,16 @@ struct PanelControls<A> {
 }
 
 impl<A: Clone> PanelControls<A> {
-    fn new(model: PanelContent<A>, extent: [u32; 2], scale: f64, fonts: &FontContext) -> Self {
+    fn new(
+        model: PanelContent<A>,
+        extent: [u32; 2],
+        scale: f64,
+        fonts: &FontContext,
+        position: Point,
+    ) -> Self {
         let actions = Rc::new(RefCell::new(PendingActions::default()));
-        let (window, commands, portal) = build(model, extent, scale, fonts, actions.clone());
+        let (window, commands, portal) =
+            build(model, extent, scale, fonts, actions.clone(), position);
         Self {
             window,
             actions,
@@ -197,28 +203,20 @@ impl<A: Clone> PanelControls<A> {
     }
 
     fn pointer_event(&mut self, event: PointerEvent) -> (bool, Vec<A>) {
-        let (pointer, state) = pointer_event_state(&event);
-        let inside = state.is_some_and(|state| {
-            (0.0..f64::from(self.extent[0])).contains(&state.position.x)
-                && (0.0..f64::from(self.extent[1])).contains(&state.position.y)
-        });
+        let (pointer, _) = pointer_event_state(&event);
         let root = self.window.root();
         let captured = root.captures_pointer(&pointer);
         let initial_capture = root.pointer_capture_target().is_some();
-        let visible = root.has_pointer_position_for(pointer);
         let release = matches!(&event, PointerEvent::Up(_));
         let cancel = matches!(&event, PointerEvent::Cancel(_));
         let placement = self.placement();
-        let handled = self
-            .router
-            .pointer(
-                &mut [PlacedWindow {
-                    root: self.window.root(),
-                    placement: &placement,
-                }],
-                event,
-            )
-            .is_handled();
+        let dispatch = self.router.pointer(
+            &mut [PlacedWindow {
+                root: self.window.root(),
+                placement: &placement,
+            }],
+            event,
+        );
         let remaining_capture = self.window.root().pointer_capture_target().is_some();
         let mut pending = self.actions.borrow_mut();
         if (initial_capture && !remaining_capture && !(captured && release))
@@ -228,10 +226,7 @@ impl<A: Clone> PanelControls<A> {
         }
         let actions = pending.take(&mut self.commands, !remaining_capture);
         drop(pending);
-        (
-            inside || captured || handled || (cancel && visible),
-            actions,
-        )
+        (dispatch.consumed(), actions)
     }
 
     fn text_event(&mut self, event: &TextEvent) -> (bool, Vec<A>) {
@@ -319,6 +314,7 @@ fn build<A>(
     scale: f64,
     fonts: &FontContext,
     actions: Rc<RefCell<PendingActions>>,
+    position: Point,
 ) -> (CachedWindow, HashMap<WidgetId, Command<A>>, WidgetId) {
     let mut commands = HashMap::new();
     let header = (!model.header.is_empty()).then(|| build_rows(model.header, &mut commands));
@@ -330,7 +326,8 @@ fn build<A>(
     let portal = NewWidget::new(
         Portal::new(NewWidget::new(content).with_props(Padding::all(px(8.0))))
             .constrain_horizontal(true)
-            .content_must_fill(true),
+            .content_must_fill(true)
+            .with_viewport_pos(position),
     )
     .with_props(Dimensions::STRETCH);
     let id = portal.id();
@@ -386,11 +383,10 @@ impl<A: Clone> ActionPanel<A> {
     ) -> Result<Self> {
         let fonts = FontContext::new();
         Ok(Self {
-            controls: PanelControls::new(model, extent, scale, &fonts),
+            controls: PanelControls::new(model, extent, scale, &fonts, Point::ORIGIN),
             fonts,
             compositor: Compositor::new(device, format),
             rasterizer: Renderer::new(backend)?,
-            pending_scroll: None,
             composition: CompositionCache::default(),
             viewport,
         })
@@ -405,14 +401,14 @@ impl<A: Clone> ActionPanel<A> {
         extent: [u32; 2],
         scale: f64,
     ) {
-        self.pending_scroll = self
+        let position = self
             .controls
             .window
             .root()
             .get_widget(self.controls.portal)
             .and_then(|w| w.downcast::<Portal<Flex>>())
-            .map(|w| w.get_viewport_pos());
-        self.controls = PanelControls::new(model, extent, scale, &self.fonts);
+            .map_or(Point::ORIGIN, |w| w.get_viewport_pos());
+        self.controls = PanelControls::new(model, extent, scale, &self.fonts, position);
         self.viewport = viewport;
     }
 
@@ -436,8 +432,13 @@ impl<A: Clone> ActionPanel<A> {
     }
 
     /// Reset scrolling on a navigation transition instead of restoring the old page.
-    pub const fn reset_scroll(&mut self) {
-        self.pending_scroll = Some(Point::ZERO);
+    pub fn reset_scroll(&mut self) {
+        self.controls
+            .window
+            .root()
+            .edit_widget(self.controls.portal, |mut widget| {
+                Portal::<Flex>::set_viewport_pos(&mut widget, Point::ORIGIN)
+            });
     }
 
     /// Whether the panel needs another host frame for its retained animations.
@@ -469,21 +470,6 @@ impl<A: Clone> ActionPanel<A> {
             device,
             queue,
         )?;
-        if let Some(position) = self.pending_scroll.take() {
-            self.controls
-                .window
-                .root()
-                .edit_widget(self.controls.portal, |mut widget| {
-                    Portal::<Flex>::set_viewport_pos(&mut widget, position)
-                });
-            let _ = self.controls.window.refresh(
-                &self.compositor,
-                &mut self.rasterizer,
-                adapter,
-                device,
-                queue,
-            )?;
-        }
         let layer = self
             .controls
             .window
@@ -508,6 +494,7 @@ mod font_fixture;
 mod tests {
     use super::font_fixture::test_font_context;
     use super::*;
+    use yarugc_ui_core::core::PointerButton;
 
     #[test]
     fn header_remains_visible_and_fixed_when_body_scrolls() -> Result<()> {
@@ -524,6 +511,7 @@ mod tests {
             1.0,
             &fonts,
             Rc::new(RefCell::new(PendingActions::default())),
+            Point::ORIGIN,
         );
         let id = |action| {
             commands.iter().find_map(|(id, command)| {
@@ -548,6 +536,72 @@ mod tests {
     }
 
     #[test]
+    fn restored_scroll_is_clamped_and_applied_before_first_paint() -> Result<()> {
+        let model = |count| PanelContent {
+            header: vec![PanelLine::Buttons(vec![("Header".into(), 0)])],
+            body: (1..=count)
+                .map(|id| PanelLine::Buttons(vec![(format!("Item {id}"), id)]))
+                .collect(),
+        };
+        let fonts = test_font_context();
+        let create = |count, position| {
+            build(
+                model(count),
+                [360, 240],
+                1.0,
+                &fonts,
+                Rc::new(RefCell::new(PendingActions::default())),
+                position,
+            )
+        };
+        let (mut window, commands, portal) = create(30, Point::new(500.0, 10000.0));
+        let button = |action| {
+            commands.iter().find_map(|(id, command)| {
+                matches!(command, Command::Button(value) if *value == action).then_some(*id)
+            })
+        };
+        let position = window
+            .root()
+            .get_widget(portal)
+            .and_then(|w| w.downcast::<Portal<Flex>>())
+            .ok_or("portal")?
+            .get_viewport_pos();
+        assert!(
+            position.y > 0.0 && position.y < 10000.0,
+            "initial offset is clamped by first layout"
+        );
+        assert_eq!(
+            position.x, 0.0,
+            "constrained horizontal axis does not scroll"
+        );
+        assert!(
+            window.slot(button(0).ok_or("header")?).is_some(),
+            "header is visible without painting"
+        );
+        assert!(
+            window.slot(button(1).ok_or("first item")?).is_none(),
+            "first row is already scrolled away"
+        );
+        assert!(
+            window.slot(button(30).ok_or("last item")?).is_some(),
+            "last row is visible before first paint"
+        );
+        let (mut shorter, _, portal) = create(1, position);
+        let actual = shorter
+            .root()
+            .get_widget(portal)
+            .and_then(|w| w.downcast::<Portal<Flex>>())
+            .ok_or("shorter portal")?
+            .get_viewport_pos();
+        assert_eq!(
+            actual,
+            Point::ORIGIN,
+            "restoring into a shorter page clamps to its new bounds"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn long_text_and_button_labels_wrap_inside_narrow_panel() -> Result<()> {
         let marker_position = |paragraph: String, title: String| -> Result<f64> {
             let model = PanelContent {
@@ -564,6 +618,7 @@ mod tests {
                 1.0,
                 &test_font_context(),
                 Rc::new(RefCell::new(PendingActions::default())),
+                Point::ORIGIN,
             );
             let marker = commands
                 .iter()
@@ -604,7 +659,8 @@ mod tests {
                 |value| value,
             )?)],
         };
-        let mut controls = PanelControls::new(model, [360, 240], 1.0, &test_font_context());
+        let mut controls =
+            PanelControls::new(model, [360, 240], 1.0, &test_font_context(), Point::ORIGIN);
         let id = *controls.commands.keys().next().ok_or("slider")?;
         let _ = controls.window.root().redraw_visual();
         let geometry = controls.window.slot(id).ok_or("slider not visible")?;
@@ -698,7 +754,8 @@ mod tests {
             header: vec![PanelLine::Buttons(vec![("Action".to_owned(), 7)])],
             body: Vec::new(),
         };
-        let mut controls = PanelControls::new(model, [360, 240], 1.0, &test_font_context());
+        let mut controls =
+            PanelControls::new(model, [360, 240], 1.0, &test_font_context(), Point::ORIGIN);
         let id = *controls.commands.keys().next().ok_or("button")?;
         let _ = controls.window.root().redraw_visual();
         let geometry = controls.window.slot(id).ok_or("button not visible")?;
