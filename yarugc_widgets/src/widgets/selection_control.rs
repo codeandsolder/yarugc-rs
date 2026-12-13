@@ -114,6 +114,15 @@ impl Activation {
         }
     }
 
+    pub(super) fn describe_toggle(node: &mut accesskit::Node, value: bool) {
+        node.add_action(accesskit::Action::Click);
+        node.set_toggled(if value {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        });
+    }
+
     pub(super) fn access(ctx: &mut EventCtx<'_>, event: &AccessEvent) -> bool {
         if event.action == accesskit::Action::Click
             && ctx.target() == ctx.widget_id()

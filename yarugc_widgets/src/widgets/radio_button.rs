@@ -3,7 +3,7 @@
 
 use std::any::TypeId;
 
-use accesskit::{Node, Role, Toggled};
+use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
@@ -224,12 +224,7 @@ impl Widget for RadioButton {
         _props: &PropertiesRef<'_>,
         node: &mut Node,
     ) {
-        node.add_action(accesskit::Action::Click);
-        if self.selected {
-            node.set_toggled(Toggled::True);
-        } else {
-            node.set_toggled(Toggled::False);
-        }
+        super::selection_control::Activation::describe_toggle(node, self.selected);
     }
 
     fn children_ids(&self) -> ChildrenIds {
@@ -258,6 +253,7 @@ mod tests {
     use crate::testing::{TestHarness, assert_render_snapshot};
     use crate::theme::{ACCENT_COLOR, default_property_set};
     use crate::widgets::Flex;
+    use accesskit::Toggled;
 
     fn check_state(harness: &mut TestHarness<RadioGroup>, ids: &[WidgetId], expected: &[bool]) {
         let _ = harness.redraw();

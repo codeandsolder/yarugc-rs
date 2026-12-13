@@ -3,7 +3,7 @@
 
 use std::any::TypeId;
 
-use accesskit::{Node, Role, Toggled};
+use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
@@ -218,12 +218,7 @@ impl Widget for Checkbox {
         _props: &PropertiesRef<'_>,
         node: &mut Node,
     ) {
-        node.add_action(accesskit::Action::Click);
-        if self.checked {
-            node.set_toggled(Toggled::True);
-        } else {
-            node.set_toggled(Toggled::False);
-        }
+        super::selection_control::Activation::describe_toggle(node, self.checked);
     }
 
     fn children_ids(&self) -> ChildrenIds {
