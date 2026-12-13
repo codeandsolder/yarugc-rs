@@ -215,6 +215,101 @@ impl Coordinates {
     }
 }
 
+/// A browser input stream with element-owned physical capture leases.
+///
+/// Coordinate conversion and logical contact retirement are shared with
+/// [`BrowserInput`]. Capture is acquired only for an accepted new contact, and
+/// every logical retirement releases its physical lease. Hosts still decide
+/// when to retire input and where to dispatch the resulting cancellations.
+#[derive(Debug)]
+pub struct CapturedBrowserInput {
+    target: PointerTarget,
+    input: BrowserInput,
+}
+
+#[derive(Debug)]
+enum PointerTarget {
+    Canvas(web_sys::HtmlCanvasElement),
+    Viewport(web_sys::Element),
+}
+
+impl PointerTarget {
+    fn element(&self) -> &web_sys::Element {
+        match self {
+            Self::Canvas(canvas) => canvas.as_ref(),
+            Self::Viewport(element) => element,
+        }
+    }
+
+    fn release(&self, id: i32) {
+        let element = self.element();
+        if element.has_pointer_capture(id) {
+            let _ = element.release_pointer_capture(id);
+        }
+    }
+}
+
+impl CapturedBrowserInput {
+    /// Translate canvas events into its actual framebuffer coordinate space.
+    #[must_use = "Use this input stream for the canvas."]
+    pub fn for_canvas(canvas: web_sys::HtmlCanvasElement) -> Self {
+        Self {
+            target: PointerTarget::Canvas(canvas),
+            input: BrowserInput::default(),
+        }
+    }
+
+    /// Translate HTML or SVG events into viewport CSS pixels.
+    #[must_use = "Use this input stream for the element."]
+    pub fn for_viewport(element: web_sys::Element) -> Self {
+        Self {
+            target: PointerTarget::Viewport(element),
+            input: BrowserInput::default(),
+        }
+    }
+
+    /// Translate an original pointer event and synchronize capture with its
+    /// accepted logical lifetime. Synthetic or inactive pointers may not be
+    /// physically capturable, but their typed event stream remains valid.
+    #[must_use = "Dispatch the translated event."]
+    pub fn pointer(&mut self, event: &web_sys::PointerEvent) -> Option<PointerEvent> {
+        let id = event.pointer_id();
+        let was_active = self.input.active.contains_key(&id);
+        let translated = match &self.target {
+            PointerTarget::Canvas(canvas) => self.input.pointer(canvas, event),
+            PointerTarget::Viewport(_) => self.input.viewport_pointer(event),
+        };
+        match (was_active, self.input.active.contains_key(&id)) {
+            (false, true) => {
+                let _ = self.target.element().set_pointer_capture(id);
+            }
+            (true, false) => self.target.release(id),
+            _ => {}
+        }
+        translated
+    }
+
+    /// Release all physical leases, clear tap history and return stable contact
+    /// identities for cancellation by the surviving host or view.
+    #[must_use = "Cancel the returned contacts in the surviving view."]
+    pub fn retire_contacts(&mut self) -> Vec<PointerInfo> {
+        self.input
+            .take_contacts()
+            .into_iter()
+            .map(|(id, contact)| {
+                self.target.release(id);
+                contact
+            })
+            .collect()
+    }
+}
+
+impl Drop for CapturedBrowserInput {
+    fn drop(&mut self) {
+        let _ = self.retire_contacts();
+    }
+}
+
 /// Translates the browser's real pointer stream, including per-contact
 /// cancellation, button chords, and click counts for retained text widgets.
 #[derive(Debug, Default)]
@@ -226,17 +321,12 @@ pub struct BrowserInput {
 impl BrowserInput {
     /// Clear interaction history when the host loses focus or closes a modal.
     pub fn reset(&mut self) {
-        self.taps.reset();
-        self.active.clear();
+        let _ = self.take_contacts();
     }
 
-    /// Retire the current element's active contacts and clear tap history.
-    /// The surviving view must deliver each returned identity as a Cancel.
-    /// The caller still owns release of any physical capture leases.
-    #[must_use = "Cancel the returned contacts in the surviving view."]
-    pub fn retire_contacts(&mut self) -> Vec<PointerInfo> {
+    fn take_contacts(&mut self) -> BTreeMap<i32, PointerInfo> {
         self.taps.reset();
-        std::mem::take(&mut self.active).into_values().collect()
+        std::mem::take(&mut self.active)
     }
 
     fn cancel(&mut self, id: i32) -> Option<PointerEvent> {

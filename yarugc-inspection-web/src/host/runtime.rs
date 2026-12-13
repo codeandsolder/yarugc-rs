@@ -5,7 +5,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
     rc::{Rc, Weak},
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -27,8 +26,6 @@ pub(super) struct State {
     pub(super) controls: InspectionControls,
     pub(super) viewport: Option<InspectionViewport>,
     pub(super) failure: Option<String>,
-    // Physical capture leases only; logical contact lifetime belongs to BrowserInput.
-    contacts: HashSet<i32>,
     draw_failed: bool,
     last_projection: Option<f64>,
 }
@@ -76,7 +73,6 @@ impl Runtime {
                     controls,
                     viewport: None,
                     failure: None,
-                    contacts: HashSet::new(),
                     draw_failed: false,
                     last_projection: None,
                 }),
@@ -167,7 +163,6 @@ impl Runtime {
             state.controls.focus(false);
             (was_modal, was_dragging)
         };
-        self.release_contacts();
         if was_modal {
             self.emit(CanvasEvent::Modal(false));
         }
@@ -195,7 +190,7 @@ impl Runtime {
                 if let Some(runtime) = weak.upgrade() {
                     // The event class is known from the registered DOM event;
                     // avoid realm-specific instanceof checks for iframe events.
-                    runtime.pointer(name, event.unchecked_ref());
+                    runtime.pointer(event.unchecked_ref());
                 }
             })?);
         }
@@ -257,7 +252,6 @@ impl Runtime {
     fn draw(&self) {
         let output = self.output();
         let [width, height] = output.extent;
-        let resized = self.canvas.width() != width || self.canvas.height() != height;
         if self.canvas.width() != width {
             self.canvas.set_width(width);
         }
@@ -265,9 +259,6 @@ impl Runtime {
             self.canvas.set_height(height);
         }
         let (events, again, modal_changed) = self.render(output);
-        if resized || modal_changed {
-            self.release_contacts();
-        }
         for event in events {
             self.emit(event);
         }
@@ -284,6 +275,8 @@ impl Runtime {
         let was_modal = state.modal();
         let was_dragging = state.controls.dragging();
         let [width, height] = output.extent;
+        // Retire changed coordinate spaces even if GPU preparation fails.
+        state.controls.sync_extent(output.extent);
         if let Some(viewport) = &mut state.viewport {
             let rendered = viewport
                 .render(&mut state.controls, width, height, output.scale)
@@ -306,8 +299,6 @@ impl Runtime {
                     events.push(CanvasEvent::DrawError(message(&cause)));
                 }
             }
-        } else {
-            state.controls.sync_extent(output.extent);
         }
         let modal_changed = was_modal != state.modal();
         if modal_changed {
@@ -322,15 +313,6 @@ impl Runtime {
             events.push(CanvasEvent::Projection(projection));
         }
         (events, again, modal_changed)
-    }
-
-    fn release_contacts(&self) {
-        let contacts = std::mem::take(&mut self.state.borrow_mut().contacts);
-        for id in contacts {
-            if self.canvas.has_pointer_capture(id) {
-                let _ = self.canvas.release_pointer_capture(id);
-            }
-        }
     }
 
     pub(super) fn set_settings_open(&self, open: bool) -> Result<(), JsValue> {
@@ -351,7 +333,6 @@ impl Runtime {
             (was_modal != viewport.settings_open(), was_dragging)
         };
         if changed {
-            self.release_contacts();
             if was_dragging {
                 self.emit(CanvasEvent::Dragging(false));
             }
@@ -364,28 +345,15 @@ impl Runtime {
         self.invalidate()
     }
 
-    fn pointer(self: &Rc<Self>, name: &str, event: &PointerEvent) {
-        let id = event.pointer_id();
-        if name == "pointerdown" {
-            if let Err(cause) = dom::focus(&self.canvas) {
-                self.emit(CanvasEvent::DrawError(message(&cause)));
-            }
-            // An inactive/synthetic contact cannot be captured. It still
-            // receives the ordinary typed event path on the canvas itself.
-            let _ = self.canvas.set_pointer_capture(id);
+    fn pointer(self: &Rc<Self>, event: &PointerEvent) {
+        if event.type_() == "pointerdown"
+            && let Err(cause) = dom::focus(&self.canvas)
+        {
+            self.emit(CanvasEvent::DrawError(message(&cause)));
         }
         let (pick, dragging) = {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
-            match name {
-                "pointerdown" => {
-                    state.contacts.insert(id);
-                }
-                "pointerup" | "pointercancel" | "lostpointercapture" => {
-                    state.contacts.remove(&id);
-                }
-                _ => {}
-            }
             let before = state.controls.dragging();
             let pick = if let Some(viewport) = &mut state.viewport {
                 viewport.pointer_pick(&mut state.controls, event)
@@ -467,7 +435,6 @@ impl Runtime {
             event.stop_propagation();
         }
         if was_modal != modal {
-            self.release_contacts();
             self.emit(CanvasEvent::Modal(modal));
         }
         if let Some(action) = action {
@@ -490,11 +457,8 @@ impl Runtime {
             }
             was_dragging
         };
-        if !focused {
-            self.release_contacts();
-            if was_dragging {
-                self.emit(CanvasEvent::Dragging(false));
-            }
+        if !focused && was_dragging {
+            self.emit(CanvasEvent::Dragging(false));
         }
         self.schedule();
     }
@@ -507,11 +471,8 @@ impl Drop for Runtime {
         }
         drop(self.resize.get_mut().take());
         self.listeners.get_mut().clear();
-        for id in self.state.get_mut().contacts.drain() {
-            if self.canvas.has_pointer_capture(id) {
-                let _ = self.canvas.release_pointer_capture(id);
-            }
-        }
+        // Retire the input stream only after unregistering platform callbacks.
+        self.state.get_mut().controls.reset();
     }
 }
 

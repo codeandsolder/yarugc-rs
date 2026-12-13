@@ -249,7 +249,7 @@ fn exercise_capture_lifecycle(
 ) -> Result<(), wasm_bindgen::JsValue> {
     use web_sys::{PointerEvent as DomPointerEvent, PointerEventInit};
     use yarugc::ui::core::PointerEvent;
-    use yarugc::web_input::BrowserInput;
+    use yarugc::web_input::CapturedBrowserInput;
 
     let raw = |kind: &str, id: i32, device: &str, button: i16, buttons: u16| {
         let init = PointerEventInit::new();
@@ -262,11 +262,9 @@ fn exercise_capture_lifecycle(
         init.set_buttons(buttons);
         DomPointerEvent::new_with_event_init_dict(kind, &init)
     };
-    let mut input = BrowserInput::default();
+    let mut input = CapturedBrowserInput::for_canvas(canvas.clone());
     let mut send = |kind, id, device, button, buttons| {
-        Ok::<_, wasm_bindgen::JsValue>(
-            input.pointer(canvas, &raw(kind, id, device, button, buttons)?),
-        )
+        Ok::<_, wasm_bindgen::JsValue>(input.pointer(&raw(kind, id, device, button, buttons)?))
     };
     let Some(PointerEvent::Down(first)) = send("pointerdown", 31, "touch", 0, 1)? else {
         return Err("first touch down".into());
@@ -323,16 +321,24 @@ fn exercise_capture_lifecycle(
         third.state.count, 1,
         "actual cancellation breaks tap series"
     );
-    input.reset();
+    assert_eq!(
+        input.retire_contacts(),
+        vec![third.pointer],
+        "retirement releases the sole active contact with its original identity"
+    );
+    assert!(
+        input.retire_contacts().is_empty(),
+        "repeated retirement is idempotent"
+    );
     assert!(
         input
-            .pointer(canvas, &raw("pointerup", 33, "touch", 0, 0)?)
+            .pointer(&raw("pointerup", 33, "touch", 0, 0)?)
             .is_none(),
         "host reset retires the logical contact"
     );
     assert!(
         input
-            .pointer(canvas, &raw("lostpointercapture", 33, "touch", -1, 0)?)
+            .pointer(&raw("lostpointercapture", 33, "touch", -1, 0)?)
             .is_none(),
         "physical capture loss after host reset is redundant"
     );
