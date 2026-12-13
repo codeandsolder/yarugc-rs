@@ -201,7 +201,11 @@ pub(super) fn exercise_input() {
         windows[1].root.captures_pointer(&MOUSE),
         "unrelated contact cannot release capture"
     );
-    router.pointer(&mut windows, PointerEvent::Cancel(MOUSE));
+    let dispatch = router.pointer(&mut windows, PointerEvent::Cancel(MOUSE));
+    assert!(
+        dispatch.consumed(),
+        "captured contact cancellation belongs to its UI root"
+    );
     assert!(
         windows[1].root.pointer_capture_target().is_none(),
         "cancel reaches captured root"

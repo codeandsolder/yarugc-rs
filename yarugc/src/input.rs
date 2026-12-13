@@ -146,11 +146,14 @@ impl InputRouter {
     ) -> PointerDispatch {
         let (pointer, state) = pointer_event_state(&event);
         let position = state.map(PointerState::physical_point);
+        let cancel_all = matches!(&event, PointerEvent::Cancel(info) if info.pointer_id.is_none());
         let cancelled_contact = matches!(&event, PointerEvent::Cancel(_))
             && windows.iter().any(|w| {
-                w.root.captures_pointer(&pointer) || w.root.has_pointer_position_for(pointer)
+                (cancel_all && w.root.pointer_capture_target().is_some())
+                    || w.root.captures_pointer(&pointer)
+                    || w.root.has_pointer_position_for(pointer)
             });
-        if matches!(&event, PointerEvent::Cancel(info) if info.pointer_id.is_none()) {
+        if cancel_all {
             let mut handled = false;
             for window in windows.iter_mut() {
                 handled |= window.root.handle_pointer_event(&event).is_handled();
