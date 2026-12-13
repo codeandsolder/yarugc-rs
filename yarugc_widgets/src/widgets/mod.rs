@@ -26,6 +26,7 @@ mod progress_bar;
 mod prose;
 mod radio_button;
 mod radio_group;
+mod range_access;
 mod resize_observer;
 mod scroll_bar;
 mod selection_control;

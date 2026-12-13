@@ -9,6 +9,7 @@ use accesskit::{Action, Node, Role};
 use yarugc_ui_core::anymore::AnyDebug;
 use yarugc_ui_core::debug_panic;
 
+use super::range_access::{RangeAccess, RangeActions};
 use crate::core::keyboard::{Code, Key, NamedKey};
 use crate::core::{
     AccessCtx, AccessEvent, ChildrenIds, CursorIcon, EventCtx, LayoutCtx, MeasureCtx, PaintCtx,
@@ -1765,18 +1766,12 @@ impl<T: Steppable> Widget for StepInput<T> {
         // NOTE: Can't set numeric value/min/max/step because AccessKit only seems to support f64.
 
         node.set_value(self.display_value(self.value));
-        if self.min < self.max {
-            if self.wrap || self.value < self.max {
-                node.add_action(Action::Increment);
-            }
-            if self.wrap || self.value > self.min {
-                node.add_action(Action::Decrement);
-            }
+        RangeAccess {
+            min: self.min,
+            max: self.max,
+            value: self.value,
         }
-
-        // TODO: Add support for SetValue when we gain edit support.
-        //       Not trivial, because the value needs to satisfy all rules.
-        //node.add_action(Action::SetValue);
+        .add_actions(node, RangeActions::Step { wrap: self.wrap });
     }
 
     fn children_ids(&self) -> ChildrenIds {
