@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::{
     AppendVec, Count, ElementSplice, MessageCtx, MessageResult, ViewElement, ViewId,
-    ViewPathTracker, ViewSequence,
+    ViewPathTracker, ViewSequence, view_ctx::RouteGeneration,
 };
 
 /// The state used to implement `ViewSequence` for `Vec<impl ViewSequence>`
@@ -19,18 +19,18 @@ pub struct VecViewState<InnerState> {
     /// The fields of the tuple are (number of widgets to skip, `InnerState`).
     inner_states: Vec<(usize, InnerState)>,
 
-    generations: Vec<u64>,
+    generations: Vec<RouteGeneration>,
 }
 
 // Use independent path segments to avoid limiting the index or generation to 32 bits.
 fn with_child_id<Context: ViewPathTracker, R>(
     ctx: &mut Context,
     index: usize,
-    generation: u64,
+    generation: RouteGeneration,
     f: impl FnOnce(&mut Context) -> R,
 ) -> R {
     ctx.with_id(ViewId::new(index as u64), |ctx| {
-        ctx.with_id(ViewId::new(generation), f)
+        ctx.with_id(generation.id(), f)
     })
 }
 
@@ -62,7 +62,7 @@ where
         app_state: &mut State,
     ) -> Self::SeqState {
         let start_idx = elements.index();
-        let generations = alloc::vec![0; self.len()];
+        let generations = alloc::vec![RouteGeneration::INITIAL; self.len()];
         let inner_states = self
             .iter()
             .enumerate()
@@ -119,12 +119,12 @@ where
                     old_seq.seq_teardown(&mut inner_state, ctx, elements);
                 });
                 // We increment the generation on the "falling edge" by convention
-                *generation = generation.wrapping_add(1);
+                generation.advance();
             }
         } else if n > prev_n {
             // If needed, create new generations
             if n > seq_state.generations.len() {
-                seq_state.generations.resize(n, 0);
+                seq_state.generations.resize(n, RouteGeneration::INITIAL);
             }
             let outer_idx = elements.index();
             elements.with_scratch(|elements| {
@@ -179,10 +179,11 @@ where
         else {
             return MessageResult::Stale;
         };
-        let Some(generation) = message.take_first() else {
-            return MessageResult::Stale;
-        };
-        if seq_state.generations.get(index).copied() != Some(generation.routing_id()) {
+        if !seq_state
+            .generations
+            .get(index)
+            .is_some_and(|generation| generation.accept(message))
+        {
             return MessageResult::Stale;
         }
         let Some((seq, (skip, inner_state))) =

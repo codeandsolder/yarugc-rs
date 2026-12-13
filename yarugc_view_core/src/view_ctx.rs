@@ -34,6 +34,38 @@ impl ViewId {
     }
 }
 
+/// Full-width routing generation for a retained child whose identity may be retired.
+///
+/// All replaceable view and sequence implementations share the same initial
+/// identifier, retirement policy and stale-message check. The owning view
+/// decides when the old identity is retired, after tearing down the old child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteGeneration(ViewId);
+
+impl RouteGeneration {
+    /// Initial generation of a newly allocated routing slot.
+    pub const INITIAL: Self = Self(ViewId::new(0));
+
+    /// Returns the identifier to append to the routing path.
+    #[must_use]
+    pub const fn id(self) -> ViewId {
+        self.0
+    }
+
+    /// Advances to a new incarnation of this routing slot.
+    pub const fn advance(&mut self) {
+        // A collision would require a message to survive 2^64 retirements
+        // of the same child slot. Preserve the full width of the routing ID.
+        self.0 = ViewId::new(self.0.routing_id().wrapping_add(1));
+    }
+
+    /// Consumes the next path component and checks whether it identifies this incarnation.
+    #[must_use]
+    pub fn accept(self, message: &mut crate::MessageCtx) -> bool {
+        message.take_first() == Some(self.id())
+    }
+}
+
 // TODO - Rename to ViewCtx
 
 /// A tracker for view paths, used in [`View::build`] and [`View::rebuild`].

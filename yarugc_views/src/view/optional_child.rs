@@ -4,13 +4,13 @@
 use yarugc_widgets::core::{FromDynWidget, NewWidget, Widget, WidgetMut};
 use yarugc_widgets::widgets;
 
-use crate::core::{MessageCtx, MessageResult, ViewId, ViewPathTracker};
+use crate::core::{MessageCtx, MessageResult, RouteGeneration, ViewPathTracker};
 use crate::{ViewCtx, WidgetView};
 
 /// State for a dynamically present child, including its incarnation in the routing path.
 pub struct OptionalChildState<T> {
     state: Option<T>,
-    generation: u64,
+    generation: RouteGeneration,
 }
 
 impl<T> std::fmt::Debug for OptionalChildState<T> {
@@ -62,7 +62,7 @@ impl<T> OptionalChildState<T> {
     ) -> (Option<NewWidget<dyn Widget>>, Self) {
         let mut this = Self {
             state: None,
-            generation: 0,
+            generation: RouteGeneration::INITIAL,
         };
         let child = view.map(|view| this.build_child(view, ctx, app_state));
         (child, this)
@@ -74,9 +74,7 @@ impl<T> OptionalChildState<T> {
         ctx: &mut ViewCtx,
         app_state: &mut State,
     ) -> NewWidget<dyn Widget> {
-        let (child, state) = ctx.with_id(ViewId::new(self.generation), |ctx| {
-            view.build(ctx, app_state)
-        });
+        let (child, state) = ctx.with_id(self.generation.id(), |ctx| view.build(ctx, app_state));
         self.state = Some(state);
         child.new_widget.erased()
     }
@@ -95,7 +93,7 @@ impl<T> OptionalChildState<T> {
         if let (Some(view), Some(prev), Some(state)) = (view, prev, self.state.as_mut())
             && let Some(child) = P::get(element)
         {
-            ctx.with_id(ViewId::new(self.generation), |ctx| {
+            ctx.with_id(self.generation.id(), |ctx| {
                 view.rebuild(prev, state, ctx, child, app_state);
             });
             return;
@@ -104,7 +102,7 @@ impl<T> OptionalChildState<T> {
         if self.state.is_some() {
             self.teardown(prev, ctx, element);
             P::clear(element);
-            self.generation = self.generation.wrapping_add(1);
+            self.generation.advance();
         }
         if let Some(view) = view {
             let child = self.build_child(view, ctx, app_state);
@@ -122,7 +120,7 @@ impl<T> OptionalChildState<T> {
         P: OptionalChildParent,
     {
         let state = self.state.take();
-        ctx.with_id(ViewId::new(self.generation), |ctx| {
+        ctx.with_id(self.generation.id(), |ctx| {
             if let (Some(view), Some(mut state), Some(child)) = (view, state, P::get(element)) {
                 view.teardown(&mut state, ctx, child);
             } else {
@@ -142,7 +140,7 @@ impl<T> OptionalChildState<T> {
         V: WidgetView<State, Action, ViewState = T>,
         P: OptionalChildParent,
     {
-        if message.take_first() != Some(ViewId::new(self.generation)) {
+        if !self.generation.accept(message) {
             return MessageResult::Stale;
         }
         let (Some(view), Some(state), Some(child)) = (view, self.state.as_mut(), P::get(element))

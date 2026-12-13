@@ -12,7 +12,7 @@ use yarugc_widgets::widgets::{self};
 
 use crate::core::{
     AppendVec, ElementSplice, MessageCtx, MessageResult, Mut, SuperElement, View, ViewElement,
-    ViewId, ViewMarker, ViewPathTracker, ViewSequence,
+    RouteGeneration, ViewMarker, ViewPathTracker, ViewSequence,
 };
 use crate::{AnyWidgetView, Pod, ViewCtx, WidgetView};
 
@@ -155,7 +155,7 @@ impl<Seq, State, Action> Flex<Seq, State, Action> {
 }
 
 mod hidden {
-    use crate::core::state::AnyViewState;
+    use crate::core::{RouteGeneration, state::AnyViewState};
 
     /// Retained state and routing generation for a type-erased flex child.
     #[derive(Debug)]
@@ -163,7 +163,7 @@ mod hidden {
         // FlexItem forwards its child view state unchanged. A type-erased view
         // always retains AnyViewState, independent of application State/Action.
         pub(crate) inner: Option<AnyViewState>,
-        pub(crate) generation: u64,
+        pub(crate) generation: RouteGeneration,
     }
 }
 
@@ -611,10 +611,10 @@ where
     type ViewState = AnyFlexChildState;
 
     fn build(&self, ctx: &mut ViewCtx, app_state: &mut State) -> (Self::Element, Self::ViewState) {
-        let generation = 0;
+        let generation = RouteGeneration::INITIAL;
         let (element, view_state) = match self {
             Self::Item(flex_item) => {
-                let (element, state) = ctx.with_id(ViewId::new(generation), |ctx| {
+                let (element, state) = ctx.with_id(generation.id(), |ctx| {
                     flex_item.build(ctx, app_state)
                 });
                 (element, Some(state))
@@ -648,7 +648,7 @@ where
                 let Some(inner) = view_state.inner.as_mut() else {
                     return;
                 };
-                ctx.with_id(ViewId::new(view_state.generation), |ctx| {
+                ctx.with_id(view_state.generation.id(), |ctx| {
                     this.rebuild(prev, inner, ctx, element, app_state);
                 });
             }
@@ -657,7 +657,7 @@ where
             }
             (Self::Item(prev_flex_item), Self::Spacer(new_spacer)) => {
                 // Run teardown with the old path
-                ctx.with_id(ViewId::new(view_state.generation), |ctx| {
+                ctx.with_id(view_state.generation.id(), |ctx| {
                     if let Some(inner) = view_state.inner.as_mut() {
                         prev_flex_item.teardown(
                             inner,
@@ -675,11 +675,7 @@ where
                 // This choice has no impact on functionality
                 view_state.inner = None;
 
-                // Overflow handling: u64 starts at 0, incremented by 1 always.
-                // Can never realistically overflow, scale is too large.
-                // If would overflow, wrap to zero. Would need async message sent
-                // to view *exactly* `u64::MAX` versions of the view ago, which is implausible
-                view_state.generation = view_state.generation.wrapping_add(1);
+                view_state.generation.advance();
                 let (spacer_element, ()) = View::<(), (), ViewCtx>::build(new_spacer, ctx, &mut ());
                 match spacer_element {
                     FlexElement::FixedSpacer(len) => {
@@ -710,7 +706,7 @@ where
                     },
                 );
                 let (flex_item_element, child_state) = ctx
-                    .with_id(ViewId::new(view_state.generation), |ctx| {
+                    .with_id(view_state.generation.id(), |ctx| {
                         new_flex_item.build(ctx, app_state)
                     });
                 view_state.inner = Some(child_state);
@@ -736,7 +732,7 @@ where
     ) {
         match self {
             Self::Item(flex_item) => {
-                ctx.with_id(ViewId::new(view_state.generation), |ctx| {
+                ctx.with_id(view_state.generation.id(), |ctx| {
                     if let Some(inner) = view_state.inner.as_mut() {
                         flex_item.teardown(inner, ctx, element);
                     }
@@ -756,11 +752,7 @@ where
         element: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        let Some(start) = message.take_first() else {
-            return MessageResult::Stale;
-        };
-        if start.routing_id() != view_state.generation {
-            // The message was sent to a previous edition of the inner value
+        if !view_state.generation.accept(message) {
             return MessageResult::Stale;
         }
         let (Self::Item(flex_item), Some(inner)) = (self, view_state.inner.as_mut()) else {

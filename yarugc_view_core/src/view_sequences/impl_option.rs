@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    AppendVec, Count, ElementSplice, MessageCtx, MessageResult, ViewElement, ViewId,
-    ViewPathTracker, ViewSequence,
+    AppendVec, Count, ElementSplice, MessageCtx, MessageResult, ViewElement, ViewPathTracker,
+    ViewSequence, view_ctx::RouteGeneration,
 };
 
 /// The state used to implement `ViewSequence` for `Option<impl ViewSequence>`
@@ -17,7 +17,7 @@ pub struct OptionSeqState<InnerState> {
     ///
     /// If the inner sequence was `Some`, then `None`, then `Some`, the sequence
     /// is treated as a new sequence, as e.g. build has been called again.
-    generation: u64,
+    generation: RouteGeneration,
 }
 
 /// The implementation for an `Option` of a `ViewSequence`.
@@ -55,9 +55,9 @@ where
         elements: &mut AppendVec<Element>,
         app_state: &mut State,
     ) -> Self::SeqState {
-        let generation = 0;
+        let generation = RouteGeneration::INITIAL;
         let inner = self.as_ref().map(|seq| {
-            ctx.with_id(ViewId::new(generation), |ctx| {
+            ctx.with_id(generation.id(), |ctx| {
                 seq.seq_build(ctx, elements, app_state)
             })
         });
@@ -87,21 +87,21 @@ where
             }
             (Some(seq), Some((prev, inner_state))) => {
                 // Perform a normal rebuild
-                ctx.with_id(ViewId::new(seq_state.generation), |ctx| {
+                ctx.with_id(seq_state.generation.id(), |ctx| {
                     seq.seq_rebuild(prev, inner_state, ctx, elements, app_state);
                 });
             }
             (Some(seq), None) => {
                 // The sequence is newly re-added, build the inner sequence
                 // We don't increment the generation here, as that was already done in the below case
-                let inner_state = ctx.with_id(ViewId::new(seq_state.generation), |ctx| {
+                let inner_state = ctx.with_id(seq_state.generation.id(), |ctx| {
                     elements.with_scratch(|elements| seq.seq_build(ctx, elements, app_state))
                 });
                 seq_state.inner = Some(inner_state);
             }
             (None, Some((prev, inner_state))) => {
                 // Run teardown with the old path
-                ctx.with_id(ViewId::new(seq_state.generation), |ctx| {
+                ctx.with_id(seq_state.generation.id(), |ctx| {
                     prev.seq_teardown(inner_state, ctx, elements);
                 });
                 // The sequence has just been destroyed, teardown the old view
@@ -113,7 +113,7 @@ where
                 // Can never realistically overflow, scale is too large.
                 // If would overflow, wrap to zero. Would need async message sent
                 // to view *exactly* `u64::MAX` versions of the view ago, which is implausible
-                seq_state.generation = seq_state.generation.wrapping_add(1);
+                seq_state.generation.advance();
             }
         }
     }
@@ -131,7 +131,7 @@ where
             "Inconsistent ViewSequence state. Perhaps the parent is mixing up children"
         );
         if let Some((seq, inner_state)) = self.as_ref().zip(seq_state.inner.as_mut()) {
-            ctx.with_id(ViewId::new(seq_state.generation), |ctx| {
+            ctx.with_id(seq_state.generation.id(), |ctx| {
                 seq.seq_teardown(inner_state, ctx, elements);
             });
         }
@@ -145,12 +145,7 @@ where
         elements: &mut impl ElementSplice<Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        let Some(start) = message.take_first() else {
-            return MessageResult::Stale;
-        };
-
-        if start.routing_id() != seq_state.generation {
-            // The message was sent to a previous edition of the inner value
+        if !seq_state.generation.accept(message) {
             return MessageResult::Stale;
         }
         assert_eq!(
