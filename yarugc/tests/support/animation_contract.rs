@@ -96,14 +96,12 @@ fn verify_recorded_geometry() {
         [8, 4],
         "DPI-only changes determine the next physical allocation"
     );
-    assert_eq!(
-        initial.prepare(Color::TRANSPARENT).unwrap().extent(),
-        [4, 2],
+    assert!(
+        matches!(initial.prepare(Color::TRANSPARENT), Ok(frame) if frame.extent() == [4, 2]),
         "a recorded frame retains its original geometry"
     );
-    assert_eq!(
-        scaled.prepare(Color::TRANSPARENT).unwrap().extent(),
-        [8, 4],
+    assert!(
+        matches!(scaled.prepare(Color::TRANSPARENT), Ok(frame) if frame.extent() == [8, 4]),
         "flattening uses the same extent as allocation"
     );
 }
