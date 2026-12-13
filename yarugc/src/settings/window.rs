@@ -108,6 +108,12 @@ impl SettingsWindow {
         &mut self.window
     }
 
+    /// Whether the retained widgets request a future animation frame.
+    #[must_use = "Schedule the next host frame if needed."]
+    pub fn needs_animation(&self) -> bool {
+        self.window.needs_animation()
+    }
+
     /// Read settings state without invalidating the window.
     pub const fn editor(&self) -> &SettingsEditor {
         &self.editor

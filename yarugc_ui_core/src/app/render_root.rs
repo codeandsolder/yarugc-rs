@@ -54,6 +54,8 @@ const INVALID_IME_AREA: Rect = Rect::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN)
 ///
 /// This is also the type that owns the widget tree.
 pub struct RenderRoot {
+    // Timestamp of the last continuing animation frame.
+    animation_at: Option<crate::util::Instant>,
     /// Application content root, which may be inside host-owned chrome.
     content_root: WidgetId,
     /// `WidgetPod` handle for the layer stack, which holds the root widget of each layer.
@@ -365,6 +367,7 @@ impl RenderRoot {
             .into_pod();
 
         let mut root = Self {
+            animation_at: None,
             content_root,
             layer_stack,
             global_state: RenderRootState {
@@ -1097,6 +1100,33 @@ impl RenderRoot {
         }
         self.global_state.focus_fallback = id;
         true
+    }
+
+    /// Advance requested animations once at the host's monotonic frame timestamp.
+    /// A new or resumed animation starts with zero elapsed time; idle time is
+    /// not charged to it. Repeated or stale timestamps in a continuing
+    /// animation do not dispatch twice.
+    pub fn advance_animation(&mut self, now: crate::util::Instant) {
+        if !self.needs_anim() {
+            self.pause_animation();
+            return;
+        }
+        if self.animation_at.is_some_and(|last| now <= last) {
+            return;
+        }
+        let elapsed = self
+            .animation_at
+            .map_or_else(crate::util::Duration::default, |last| {
+                now.duration_since(last)
+            });
+        self.handle_window_event(WindowEvent::AnimFrame(elapsed));
+        self.animation_at = self.needs_anim().then_some(now);
+    }
+
+    /// Forget the frame timestamp when the host stops presenting this root.
+    /// Pending widget animation requests are retained for the next visible frame.
+    pub const fn pause_animation(&mut self) {
+        self.animation_at = None;
     }
 
     /// Returns true if the widget tree is waiting for an animation frame.

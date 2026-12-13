@@ -441,6 +441,12 @@ impl<A: Clone> ActionPanel<A> {
         self.pending_scroll = Some(Point::ZERO);
     }
 
+    /// Whether the panel needs another host frame for its retained animations.
+    #[must_use = "Schedule another frame while panel widgets are animating."]
+    pub fn needs_animation(&self) -> bool {
+        self.controls.window.needs_animation()
+    }
+
     /// Composite at native resolution after the host scene.
     ///
     /// # Errors
@@ -453,6 +459,10 @@ impl<A: Clone> ActionPanel<A> {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
     ) -> Result<()> {
+        self.controls
+            .window
+            .root()
+            .advance_animation(yarugc_ui_core::util::Instant::now());
         let refresh = self.controls.window.refresh(
             &self.compositor,
             &mut self.rasterizer,

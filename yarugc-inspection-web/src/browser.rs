@@ -434,7 +434,7 @@ impl InspectionViewport {
     /// Returns true while temporal history is settling or acquisition needs a retry.
     /// # Errors
     /// Rejects invalid dimensions, camera, panel or surface acquisition.
-    #[must_use = "Request another frame while temporal history settles."]
+    #[must_use = "Request another frame while temporal history settles or retained widgets animate."]
     pub fn render(
         &mut self,
         controls: &mut InspectionControls,

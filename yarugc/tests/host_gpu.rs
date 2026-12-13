@@ -17,6 +17,14 @@ use yarugc_widgets::widgets::SizedBox;
 mod host_contract;
 use host_contract::EXTENT;
 
+#[path = "support/animation_contract.rs"]
+mod animation_contract;
+
+#[test]
+fn shared_retained_animation() {
+    animation_contract::exercise_animation();
+}
+
 #[path = "support/input_contract.rs"]
 mod input_contract;
 
