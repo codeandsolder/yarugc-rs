@@ -5,12 +5,14 @@
 use num_traits::Float;
 
 /// Dot product with two fused multiply-add operations.
+#[must_use = "Use the computed vector operation."]
 #[inline]
 pub fn dot<T: Float>(a: [T; 3], b: [T; 3]) -> T {
     a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
 }
 
 /// Right-handed cross product with fused difference of products.
+#[must_use = "Use the computed vector operation."]
 #[inline]
 pub fn cross<T: Float>(a: [T; 3], b: [T; 3]) -> [T; 3] {
     [
@@ -21,6 +23,7 @@ pub fn cross<T: Float>(a: [T; 3], b: [T; 3]) -> [T; 3] {
 }
 
 /// Component-wise difference.
+#[must_use = "Use the computed vector operation."]
 #[inline]
 pub fn sub<T: Float>(a: [T; 3], b: [T; 3]) -> [T; 3] {
     std::array::from_fn(|i| a[i] - b[i])
