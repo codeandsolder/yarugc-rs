@@ -4,22 +4,15 @@
 use yarugc_widgets::core::{FromDynWidget, NewWidget, Widget, WidgetMut};
 use yarugc_widgets::widgets;
 
-use crate::core::{MessageCtx, MessageResult, RouteGeneration, ViewPathTracker};
+use crate::core::{MessageCtx, MessageResult, OptionalRoute};
 use crate::{ViewCtx, WidgetView};
 
 /// State for a dynamically present child, including its incarnation in the routing path.
-pub struct OptionalChildState<T> {
-    state: Option<T>,
-    generation: RouteGeneration,
-}
+pub struct OptionalChildState<T>(OptionalRoute<T>);
 
 impl<T> std::fmt::Debug for OptionalChildState<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OptionalChildState")
-            .field("state_type", &std::any::type_name::<T>())
-            .field("has_state", &self.state.is_some())
-            .field("generation", &self.generation)
-            .finish_non_exhaustive()
+        std::fmt::Debug::fmt(&self.0, f)
     }
 }
 
@@ -60,10 +53,7 @@ impl<T> OptionalChildState<T> {
         ctx: &mut ViewCtx,
         app_state: &mut State,
     ) -> (Option<NewWidget<dyn Widget>>, Self) {
-        let mut this = Self {
-            state: None,
-            generation: RouteGeneration::INITIAL,
-        };
+        let mut this = Self(OptionalRoute::empty());
         let child = view.map(|view| this.build_child(view, ctx, app_state));
         (child, this)
     }
@@ -74,9 +64,10 @@ impl<T> OptionalChildState<T> {
         ctx: &mut ViewCtx,
         app_state: &mut State,
     ) -> NewWidget<dyn Widget> {
-        let (child, state) = ctx.with_id(self.generation.id(), |ctx| view.build(ctx, app_state));
-        self.state = Some(state);
-        child.new_widget.erased()
+        self.0.mount(ctx, |ctx| {
+            let (child, state) = view.build(ctx, app_state);
+            (child.new_widget.erased(), state)
+        })
     }
 
     pub(super) fn rebuild<State: 'static, Action, V, P>(
@@ -90,19 +81,18 @@ impl<T> OptionalChildState<T> {
         V: WidgetView<State, Action, ViewState = T>,
         P: OptionalChildParent,
     {
-        if let (Some(view), Some(prev), Some(state)) = (view, prev, self.state.as_mut())
+        if let (Some(view), Some(prev)) = (view, prev)
             && let Some(child) = P::get(element)
-        {
-            ctx.with_id(self.generation.id(), |ctx| {
+            && self.0.update(ctx, |ctx, state| {
                 view.rebuild(prev, state, ctx, child, app_state);
-            });
+            })
+        {
             return;
         }
 
-        if self.state.is_some() {
+        if self.0.is_mounted() {
             self.teardown(prev, ctx, element);
             P::clear(element);
-            self.generation.advance();
         }
         if let Some(view) = view {
             let child = self.build_child(view, ctx, app_state);
@@ -119,10 +109,9 @@ impl<T> OptionalChildState<T> {
         V: WidgetView<State, Action, ViewState = T>,
         P: OptionalChildParent,
     {
-        let state = self.state.take();
-        ctx.with_id(self.generation.id(), |ctx| {
-            if let (Some(view), Some(mut state), Some(child)) = (view, state, P::get(element)) {
-                view.teardown(&mut state, ctx, child);
+        self.0.retire(ctx, |ctx, state| {
+            if let (Some(view), Some(child)) = (view, P::get(element)) {
+                view.teardown(state, ctx, child);
             } else {
                 ctx.remove_action_sources_under_current_path();
             }
@@ -140,11 +129,10 @@ impl<T> OptionalChildState<T> {
         V: WidgetView<State, Action, ViewState = T>,
         P: OptionalChildParent,
     {
-        if !self.generation.accept(message) {
+        let Some(state) = self.0.route(message) else {
             return MessageResult::Stale;
-        }
-        let (Some(view), Some(state), Some(child)) = (view, self.state.as_mut(), P::get(element))
-        else {
+        };
+        let (Some(view), Some(child)) = (view, P::get(element)) else {
             return MessageResult::Stale;
         };
         view.message(state, message, child, app_state)

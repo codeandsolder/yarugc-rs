@@ -66,6 +66,100 @@ impl RouteGeneration {
     }
 }
 
+/// Retained state for a child that may be absent and later recreated.
+///
+/// A mount and retirement each use the current incarnation's path. Once
+/// retired, even a new child in the same slot cannot receive old messages.
+pub struct OptionalRoute<T> {
+    state: Option<T>,
+    generation: RouteGeneration,
+}
+
+impl<T> core::fmt::Debug for OptionalRoute<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OptionalRoute")
+            .field("state_type", &core::any::type_name::<T>())
+            .field("is_mounted", &self.is_mounted())
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> Default for OptionalRoute<T> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<T> OptionalRoute<T> {
+    /// An absent child with a fresh routing identity.
+    #[must_use = "Retain the slot across child mount and retirement."]
+    pub const fn empty() -> Self {
+        Self {
+            state: None,
+            generation: RouteGeneration::INITIAL,
+        }
+    }
+
+    /// Whether this slot currently owns a retained child state.
+    #[must_use = "Use the slot's presence to decide whether to build or rebuild."]
+    pub const fn is_mounted(&self) -> bool {
+        self.state.is_some()
+    }
+
+    /// Build a child under this slot's current incarnation.
+    ///
+    /// # Panics
+    /// Panics if the previous child has not been retired.
+    pub fn mount<C: ViewPathTracker, R>(
+        &mut self,
+        ctx: &mut C,
+        build: impl FnOnce(&mut C) -> (R, T),
+    ) -> R {
+        assert!(
+            !self.is_mounted(),
+            "Retire the mounted child before replacing it"
+        );
+        let (output, state) = ctx.with_id(self.generation.id(), build);
+        self.state = Some(state);
+        output
+    }
+
+    /// Update the mounted child under its scoped path, returning whether it exists.
+    pub fn update<C: ViewPathTracker>(
+        &mut self,
+        ctx: &mut C,
+        update: impl FnOnce(&mut C, &mut T),
+    ) -> bool {
+        let Some(state) = self.state.as_mut() else {
+            return false;
+        };
+        ctx.with_id(self.generation.id(), |ctx| update(ctx, state));
+        true
+    }
+
+    /// Retire the child and run teardown under its original path, if mounted.
+    ///
+    /// Invalidate the generation before invoking user code so a panicking
+    /// teardown cannot accidentally revive a route when the slot is reused.
+    pub fn retire<C: ViewPathTracker>(&mut self, ctx: &mut C, teardown: impl FnOnce(&mut C, T)) {
+        if let Some(mut state) = self.state.take() {
+            let id = self.generation.id();
+            self.generation.advance();
+            ctx.with_id(id, |ctx| teardown(ctx, &mut state));
+        }
+    }
+
+    /// Consume the next routing component and access the matching live child.
+    pub fn route(&mut self, message: &mut crate::MessageCtx) -> Option<&mut T> {
+        if self.generation.accept(message) {
+            self.state.as_mut()
+        } else {
+            None
+        }
+    }
+}
+
 // TODO - Rename to ViewCtx
 
 /// A tracker for view paths, used in [`View::build`] and [`View::rebuild`].
@@ -107,5 +201,46 @@ struct PathScope<'a, C: ViewPathTracker + ?Sized>(&'a mut C);
 impl<C: ViewPathTracker + ?Sized> Drop for PathScope<'_, C> {
     fn drop(&mut self) {
         self.0.pop_id();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DynMessage, MessageCtx, docs::Fake};
+
+    #[test]
+    fn optional_slot_scopes_mount_update_retirement_and_rejects_retired_messages() {
+        let mut slot = OptionalRoute::empty();
+        let mut ctx = Fake::default();
+        let old_path = slot.mount(&mut ctx, |ctx| (ctx.view_path().to_vec(), 1_u32));
+        assert!(ctx.view_path().is_empty(), "mount restores parent path");
+        assert!(slot.update(&mut ctx, |ctx, state| {
+            assert_eq!(ctx.view_path(), old_path.as_slice());
+            *state += 1;
+        }));
+        let message = |path| MessageCtx::new(Environment::default(), path, DynMessage::new(()));
+        assert_eq!(slot.route(&mut message(old_path.clone())).copied(), Some(2));
+        slot.retire(&mut ctx, |ctx, state| {
+            assert_eq!(
+                ctx.view_path(),
+                old_path.as_slice(),
+                "teardown uses old path"
+            );
+            assert_eq!(*state, 2, "teardown receives current state");
+        });
+        assert!(
+            ctx.view_path().is_empty(),
+            "retirement restores parent path"
+        );
+        assert!(!slot.is_mounted());
+        assert!(slot.route(&mut message(old_path.clone())).is_none());
+        let next_path = slot.mount(&mut ctx, |ctx| (ctx.view_path().to_vec(), 3));
+        assert_ne!(
+            old_path, next_path,
+            "recreated child must get a new identity"
+        );
+        assert!(slot.route(&mut message(old_path)).is_none());
+        assert_eq!(slot.route(&mut message(next_path)).copied(), Some(3));
     }
 }

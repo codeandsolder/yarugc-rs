@@ -2,23 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    AppendVec, Count, ElementSplice, MessageCtx, MessageResult, ViewElement, ViewPathTracker,
-    ViewSequence, view_ctx::RouteGeneration,
+    AppendVec, Count, ElementSplice, MessageCtx, MessageResult, OptionalRoute, ViewElement,
+    ViewPathTracker, ViewSequence,
 };
-
-/// The state used to implement `ViewSequence` for `Option<impl ViewSequence>`
-#[derive(Debug)]
-pub struct OptionSeqState<InnerState> {
-    /// The current state.
-    ///
-    /// Will be `None` if the previous value was `None`.
-    inner: Option<InnerState>,
-    /// The generation this option is at.
-    ///
-    /// If the inner sequence was `Some`, then `None`, then `Some`, the sequence
-    /// is treated as a new sequence, as e.g. build has been called again.
-    generation: RouteGeneration,
-}
 
 /// The implementation for an `Option` of a `ViewSequence`.
 ///
@@ -35,7 +21,7 @@ where
     // We hide all the items in these implementation so that the top-level
     // comment is always shown. This lets us explain the caveats.
     #[doc(hidden)]
-    type SeqState = OptionSeqState<Seq::SeqState>;
+    type SeqState = OptionalRoute<Seq::SeqState>;
 
     #[doc(hidden)]
     const ELEMENTS_COUNT: Count = const {
@@ -55,13 +41,11 @@ where
         elements: &mut AppendVec<Element>,
         app_state: &mut State,
     ) -> Self::SeqState {
-        let generation = RouteGeneration::INITIAL;
-        let inner = self.as_ref().map(|seq| {
-            ctx.with_id(generation.id(), |ctx| {
-                seq.seq_build(ctx, elements, app_state)
-            })
-        });
-        OptionSeqState { inner, generation }
+        let mut slot = OptionalRoute::empty();
+        if let Some(seq) = self {
+            slot.mount(ctx, |ctx| ((), seq.seq_build(ctx, elements, app_state)));
+        }
+        slot
     }
 
     #[doc(hidden)]
@@ -73,47 +57,30 @@ where
         elements: &mut impl ElementSplice<Element>,
         app_state: &mut State,
     ) {
-        // If `prev` was `Some`, we set `seq_state` in reacting to it (and building the inner view)
-        // This could only fail if some malicious parent view was messing with our internal state
-        // (i.e. mixing up the state from different instances)
         assert_eq!(
             prev.is_some(),
-            seq_state.inner.is_some(),
+            seq_state.is_mounted(),
             "Inconsistent ViewSequence state. Perhaps the parent is mixing up children"
         );
-        match (self, prev.as_ref().zip(seq_state.inner.as_mut())) {
-            (None, None) => {
-                // Nothing to do, there is no corresponding element
-            }
-            (Some(seq), Some((prev, inner_state))) => {
-                // Perform a normal rebuild
-                ctx.with_id(seq_state.generation.id(), |ctx| {
-                    seq.seq_rebuild(prev, inner_state, ctx, elements, app_state);
-                });
+        match (self, prev) {
+            (None, None) => {}
+            (Some(seq), Some(prev)) => {
+                assert!(seq_state.update(ctx, |ctx, state| {
+                    seq.seq_rebuild(prev, state, ctx, elements, app_state);
+                }));
             }
             (Some(seq), None) => {
-                // The sequence is newly re-added, build the inner sequence
-                // We don't increment the generation here, as that was already done in the below case
-                let inner_state = ctx.with_id(seq_state.generation.id(), |ctx| {
-                    elements.with_scratch(|elements| seq.seq_build(ctx, elements, app_state))
+                seq_state.mount(ctx, |ctx| {
+                    (
+                        (),
+                        elements.with_scratch(|elements| seq.seq_build(ctx, elements, app_state)),
+                    )
                 });
-                seq_state.inner = Some(inner_state);
             }
-            (None, Some((prev, inner_state))) => {
-                // Run teardown with the old path
-                ctx.with_id(seq_state.generation.id(), |ctx| {
-                    prev.seq_teardown(inner_state, ctx, elements);
+            (None, Some(prev)) => {
+                seq_state.retire(ctx, |ctx, state| {
+                    prev.seq_teardown(state, ctx, elements);
                 });
-                // The sequence has just been destroyed, teardown the old view
-                // We increment the generation only on the falling edge by convention
-                // This choice has no impact on functionality
-                seq_state.inner = None;
-
-                // Overflow handling: u64 starts at 0, incremented by 1 always.
-                // Can never realistically overflow, scale is too large.
-                // If would overflow, wrap to zero. Would need async message sent
-                // to view *exactly* `u64::MAX` versions of the view ago, which is implausible
-                seq_state.generation.advance();
             }
         }
     }
@@ -127,12 +94,12 @@ where
     ) {
         assert_eq!(
             self.is_some(),
-            seq_state.inner.is_some(),
+            seq_state.is_mounted(),
             "Inconsistent ViewSequence state. Perhaps the parent is mixing up children"
         );
-        if let Some((seq, inner_state)) = self.as_ref().zip(seq_state.inner.as_mut()) {
-            ctx.with_id(seq_state.generation.id(), |ctx| {
-                seq.seq_teardown(inner_state, ctx, elements);
+        if let Some(seq) = self {
+            seq_state.retire(ctx, |ctx, state| {
+                seq.seq_teardown(state, ctx, elements);
             });
         }
     }
@@ -145,18 +112,11 @@ where
         elements: &mut impl ElementSplice<Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        if !seq_state.generation.accept(message) {
-            return MessageResult::Stale;
-        }
-        assert_eq!(
-            self.is_some(),
-            seq_state.inner.is_some(),
-            "Inconsistent ViewSequence state. Perhaps the parent is mixing up children"
-        );
-        if let Some((seq, inner_state)) = self.as_ref().zip(seq_state.inner.as_mut()) {
-            seq.seq_message(inner_state, message, elements, app_state)
+        if let Some(state) = seq_state.route(message)
+            && let Some(seq) = self
+        {
+            seq.seq_message(state, message, elements, app_state)
         } else {
-            // TODO: this should be unreachable as the generation was increased on the falling edge
             MessageResult::Stale
         }
     }
