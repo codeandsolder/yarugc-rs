@@ -8,7 +8,7 @@ use wasm_bindgen::prelude::*;
 use yarugc::{
     inspection::{InspectionNavigation, NavigationEffect},
     ui::core::{PointerEvent, pointer_event_state},
-    web_input::BrowserInput,
+    web_input::{BrowserInput, CapturedBrowserInput},
 };
 use yarugc_engine::inspection::{Camera, Orientation, PanelSelection};
 
@@ -28,7 +28,7 @@ pub(crate) fn orientation_from_rows(rows: &[f32]) -> Result<Orientation, JsValue
 pub struct InspectionControls {
     pub(crate) navigation: InspectionNavigation,
     canvas: web_sys::HtmlCanvasElement,
-    input: BrowserInput,
+    input: CapturedBrowserInput,
     extent: [u32; 2],
 }
 
@@ -42,7 +42,7 @@ impl InspectionControls {
 
     pub(crate) fn reset(&mut self) {
         self.navigation.cancel();
-        self.input.reset();
+        let _ = self.input.retire_contacts();
     }
 
     pub(crate) fn translate_pointer(
@@ -50,7 +50,7 @@ impl InspectionControls {
         event: &web_sys::PointerEvent,
     ) -> Option<PointerEvent> {
         self.sync_extent([self.canvas.width(), self.canvas.height()]);
-        self.input.pointer(&self.canvas, event)
+        self.input.pointer(event)
     }
 
     pub(crate) fn translate_wheel(&mut self, event: &web_sys::WheelEvent) -> Option<PointerEvent> {
@@ -87,8 +87,8 @@ impl InspectionControls {
         Ok(Self {
             navigation: InspectionNavigation::new(slots),
             extent: [canvas.width(), canvas.height()],
+            input: CapturedBrowserInput::for_canvas(canvas.clone()),
             canvas,
-            input: BrowserInput::default(),
         })
     }
 

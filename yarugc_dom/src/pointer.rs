@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use ui_events::pointer::{PointerEvent, PointerInfo};
 use wasm_bindgen::JsCast;
-use yarugc_web_input::BrowserInput;
+use yarugc_web_input::CapturedBrowserInput;
 
 use crate::core::{MessageCtx, MessageResult, Mut, View, ViewId, ViewMarker, ViewPathTracker};
 use crate::events::EventListener;
@@ -38,9 +38,8 @@ crate::core::impl_view_debug!(Pointer<V, T, A, F> {
 pub struct PointerViewState<S> {
     listeners: Vec<EventListener>,
     registration: Rc<()>,
-    element: web_sys::Element,
     thunk: MessageThunk,
-    input: BrowserInput,
+    input: CapturedBrowserInput,
     child_state: S,
 }
 
@@ -51,23 +50,6 @@ impl<S> std::fmt::Debug for PointerViewState<S> {
             .field("has_listeners", &!self.listeners.is_empty())
             .field("input", &self.input)
             .finish_non_exhaustive()
-    }
-}
-
-impl<S> PointerViewState<S> {
-    // Drain logical contacts first: synchronous lostpointercapture callbacks
-    // caused by releasing leases must not cancel the same contact again.
-    fn retire(&mut self) -> Vec<PointerInfo> {
-        self.input
-            .retire_contacts()
-            .into_iter()
-            .map(|(id, contact)| {
-                if self.element.has_pointer_capture(id) {
-                    let _ = self.element.release_pointer_capture(id);
-                }
-                contact
-            })
-            .collect()
     }
 }
 
@@ -157,9 +139,8 @@ where
             let state = PointerViewState {
                 listeners,
                 registration,
-                element: el.clone(),
                 thunk: ctx.message_thunk(),
-                input: BrowserInput::default(),
+                input: CapturedBrowserInput::for_viewport(el.clone()),
                 child_state,
             };
             (element, state)
@@ -185,10 +166,11 @@ where
 
             if el.flags.was_created() {
                 state.listeners.clear();
-                let retired = state.retire();
+                let retired = state.input.retire_contacts();
                 state.registration = Rc::new(());
-                state.element = el.node.as_ref().clone();
-                state.listeners = build_event_listeners(ctx, &state.element, &state.registration);
+                let element = el.node.as_ref();
+                state.input = CapturedBrowserInput::for_viewport(element.clone());
+                state.listeners = build_event_listeners(ctx, element, &state.registration);
                 for contact in retired {
                     state
                         .thunk
@@ -207,7 +189,7 @@ where
         ctx.with_id(POINTER_VIEW_ID, |ctx| {
             view_state.listeners.clear();
             // The view is gone, so there is no surviving callback to notify.
-            let _ = view_state.retire();
+            let _ = view_state.input.retire_contacts();
             self.child
                 .teardown(&mut view_state.child_state, ctx, element);
         });
@@ -232,25 +214,16 @@ where
                     if !Rc::ptr_eq(&registration, &view_state.registration) {
                         return MessageResult::Stale;
                     }
-                    let Some(translated) = view_state.input.viewport_pointer(&event) else {
+                    let Some(translated) = view_state.input.pointer(&event) else {
                         return MessageResult::Stale;
                     };
-                    // Capture only accepted logical presses, before invoking
-                    // the callback that may replace this DOM node.
-                    if event.type_() == "pointerdown"
-                        && matches!(translated, PointerEvent::Down(_))
-                        && let Err(error) =
-                            view_state.element.set_pointer_capture(event.pointer_id())
-                    {
-                        web_sys::console::warn_1(&error);
-                    }
                     translated
                 }
                 PointerDelivery::Blur(registration) => {
                     if !Rc::ptr_eq(&registration, &view_state.registration) {
                         return MessageResult::Stale;
                     }
-                    let mut retired = view_state.retire().into_iter();
+                    let mut retired = view_state.input.retire_contacts().into_iter();
                     let Some(first) = retired.next() else {
                         return MessageResult::Stale;
                     };

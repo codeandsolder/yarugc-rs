@@ -146,8 +146,11 @@ after release preserves completed tap history and late releases/chords do not
 resurrect cancelled contacts. HTML/SVG pointer views retire contacts and release
 physical capture on owner-window blur, element replacement or teardown.
 Surviving views receive each stable cancellation identity; late events from
-the retired registration cannot affect the replacement. Platform hosts retain
-physical capture, focus and event-loop ownership.
+the retired registration cannot affect the replacement. CapturedBrowserInput
+ties physical capture leases to the accepted logical contact lifetime for both
+HTML/SVG and managed GPU canvas hosts. Reset, coordinate invalidation and
+surface loss release the same leases, without a second host-side contact set.
+Hosts retain listener, focus and event-loop ownership.
 
 ## Retained animation timing
 
