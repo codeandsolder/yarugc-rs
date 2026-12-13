@@ -56,6 +56,27 @@ impl PlacedWindow<'_> {
     }
 }
 
+/// Result of a host pointer dispatch, including window ownership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerDispatch {
+    /// Root selected by capture or visible hit testing.
+    pub target: Option<WidgetId>,
+    /// Whether a widget handled the event.
+    pub handled: Handled,
+    cancelled_contact: bool,
+}
+
+impl PointerDispatch {
+    /// Whether this event belongs to the UI rather than the underlying scene.
+    ///
+    /// An occluding window owns its hit even if no widget handles it. Capture
+    /// and cancellation also remain owned outside the visible clip.
+    #[must_use = "Use ownership to route the event to the host scene."]
+    pub const fn consumed(self) -> bool {
+        self.target.is_some() || self.handled.is_handled() || self.cancelled_contact
+    }
+}
+
 /// Routes host input to composited widget roots without owning the host's windows.
 ///
 /// Capture remains authoritative in Masonry. The router owns only cross-window
@@ -64,9 +85,21 @@ impl PlacedWindow<'_> {
 #[derive(Debug, Default)]
 pub struct InputRouter {
     focused: Option<WidgetId>,
+    retain_focus_on_miss: bool,
 }
 
 impl InputRouter {
+    /// Route a modal that retains keyboard focus when a press misses its roots.
+    ///
+    /// The host must still suppress scene input for the entire modal lifetime.
+    #[must_use = "Use this router for the modal roots."]
+    pub const fn modal() -> Self {
+        Self {
+            focused: None,
+            retain_focus_on_miss: true,
+        }
+    }
+
     /// The root currently receiving keyboard, clipboard and IME events.
     #[must_use = "Inspect the focused root."]
     pub const fn focused(&self) -> Option<WidgetId> {
@@ -79,7 +112,9 @@ impl InputRouter {
         self.focused = target.filter(|id| windows.iter().any(|w| w.root.root_id() == *id));
         // Blur old roots before activating the next IME session.
         for window in windows.iter_mut() {
-            if Some(window.root.root_id()) != self.focused && window.root.window_focused() {
+            if Some(window.root.root_id()) != self.focused
+                && (window.root.window_focused() || window.root.pointer_capture_target().is_some())
+            {
                 window
                     .root
                     .handle_text_event(&TextEvent::WindowFocusChange(false));
@@ -116,20 +151,32 @@ impl InputRouter {
     /// Dispatch a pointer event expressed in host physical pixels.
     ///
     /// A captured interaction stays with its root outside the clip. Otherwise
-    /// the topmost visible window receives the event; an unhandled event is
-    /// returned to the host, never sent through an occluding window.
-    pub fn pointer(&mut self, windows: &mut [PlacedWindow<'_>], event: PointerEvent) -> Handled {
-        if is_unidentified_button_edge(&event) {
-            return Handled::No;
-        }
+    /// the topmost visible window receives the event. Ownership and widget
+    /// handling are reported separately, so a blank overlay cannot click through.
+    pub fn pointer(
+        &mut self,
+        windows: &mut [PlacedWindow<'_>],
+        event: PointerEvent,
+    ) -> PointerDispatch {
         let (pointer, state) = pointer_event_state(&event);
         let position = state.map(PointerState::physical_point);
-        if matches!(&event, PointerEvent::Cancel(info) if info.pointer_id.is_none()) {
+        let cancel_all = matches!(&event, PointerEvent::Cancel(info) if info.pointer_id.is_none());
+        let cancelled_contact = matches!(&event, PointerEvent::Cancel(_))
+            && windows.iter().any(|w| {
+                (cancel_all && w.root.pointer_capture_target().is_some())
+                    || w.root.captures_pointer(&pointer)
+                    || w.root.has_pointer_position_for(pointer)
+            });
+        if cancel_all {
             let mut handled = false;
             for window in windows.iter_mut() {
                 handled |= window.root.handle_pointer_event(&event).is_handled();
             }
-            return Handled::from(handled);
+            return PointerDispatch {
+                target: None,
+                handled: Handled::from(handled),
+                cancelled_contact,
+            };
         }
         let capture = windows
             .iter()
@@ -137,7 +184,26 @@ impl InputRouter {
         let hit = position.and_then(|point| windows.iter().rposition(|w| w.visible_at(point)));
         let target = capture.or(hit);
         let target_id = target.map(|i| windows[i].root.root_id());
-        if matches!(&event, PointerEvent::Down(_)) {
+        let result = |handled| PointerDispatch {
+            target: target_id,
+            handled,
+            cancelled_contact,
+        };
+        if is_unidentified_button_edge(&event) {
+            // Unknown edges cannot activate widgets, but must not pass through
+            // a window that owns the contact or occludes its position.
+            return result(Handled::No);
+        }
+        // A press on an already captured root is not a new focus request.
+        // Nor may a second contact blur a different root's active capture:
+        // root blur cancels its interaction. Independent roots can still
+        // receive pointer input while keyboard focus stays with the first.
+        if matches!(&event, PointerEvent::Down(_))
+            && (target_id.is_some() || !self.retain_focus_on_miss)
+            && !windows
+                .iter()
+                .any(|w| w.root.pointer_capture_target().is_some())
+        {
             self.focus(windows, target_id);
         }
         let mut handled = false;
@@ -155,25 +221,29 @@ impl InputRouter {
             }
         }
         let Some(index) = target else {
-            return Handled::from(handled);
+            return result(Handled::from(handled));
         };
         let window = &mut windows[index];
         let Some(transform) = window.host_to_local() else {
             // A collapsed placement cannot provide coordinates to a capture.
-            return window
-                .root
-                .handle_pointer_event(&PointerEvent::Cancel(pointer));
+            return result(
+                window
+                    .root
+                    .handle_pointer_event(&PointerEvent::Cancel(pointer)),
+            );
         };
         if window.root.pointer_capture_target().is_some() && !window.root.captures_pointer(&pointer)
         {
-            return Handled::from(handled);
+            return result(Handled::from(handled));
         }
         // A captured window can be obscured by a higher window as well as
         // clipped by its own placement. Neither should receive a hidden click.
         if position.is_some_and(|point| !(transform * point).is_finite()) {
-            return window
-                .root
-                .handle_pointer_event(&PointerEvent::Cancel(pointer));
+            return result(
+                window
+                    .root
+                    .handle_pointer_event(&PointerEvent::Cancel(pointer)),
+            );
         }
         let visible = hit == Some(index);
         let local = map_event(event, transform, window.root.scale_factor());
@@ -181,7 +251,7 @@ impl InputRouter {
             .root
             .handle_pointer_event_with_visibility(&local, visible)
             .is_handled();
-        Handled::from(handled)
+        result(Handled::from(handled))
     }
 }
 

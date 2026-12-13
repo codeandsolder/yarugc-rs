@@ -26,7 +26,7 @@ pub use yarugc_web_input as web_input;
 
 pub use compositor::{Composition, CompositionCache, CompositionError, Compositor, Layer, Surface};
 pub use geometry::{Placement, SlotGeometry};
-pub use input::{InputRouter, PlacedWindow};
+pub use input::{InputRouter, PlacedWindow, PointerDispatch};
 #[cfg(feature = "readouts")]
 pub use readout::{
     GpuGlyphCell, GpuTextBatch, GpuTextOutput, ReadoutBatch, ReadoutError, ReadoutRasterStats,

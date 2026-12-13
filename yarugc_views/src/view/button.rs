@@ -84,9 +84,12 @@ pub fn button<
 > {
     Button {
         child,
-        callback: move |state: &mut State, button| match button {
-            None | Some(PointerButton::Primary) => MessageResult::Action(callback(state)),
-            _ => MessageResult::Nop,
+        callback: move |state: &mut State, button| {
+            if (ButtonPress { button }).is_primary_activation() {
+                MessageResult::Action(callback(state))
+            } else {
+                MessageResult::Nop
+            }
         },
         disabled: false,
         phantom: PhantomData,
@@ -114,7 +117,8 @@ pub fn text_button<State: 'static, Action>(
 /// the specific mouse button.
 ///
 /// Note that the callback may be called with `None` as the pointer, which indicates
-/// that the button was activated with the keyboard or a touch screen (see also [`ButtonPress`]).
+/// that the button was activated with the keyboard or accessibility input (see also [`ButtonPress`]).
+/// Touch contacts report the primary button.
 /// There is not currently any support for detecting when <kbd>≣ Menu</kbd> was pressed
 /// (so as to treat that as a right click, for example).
 /// Similarly, there is not currently long-press support.

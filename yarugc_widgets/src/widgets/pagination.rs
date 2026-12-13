@@ -8,8 +8,8 @@ use tracing::{Span, trace_span};
 
 use crate::core::{
     AccessCtx, ActionCtx, ChildrenIds, ErasedAction, FromDynWidget, LayoutCtx, MeasureCtx,
-    MutateCtx, NewWidget, PaintCtx, PointerButton, PropertiesMut, PropertiesRef, RegisterCtx,
-    Update, UpdateCtx, Widget, WidgetId, WidgetMut, WidgetPod,
+    MutateCtx, NewWidget, PaintCtx, PropertiesMut, PropertiesRef, RegisterCtx, Update, UpdateCtx,
+    Widget, WidgetId, WidgetMut, WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Point, Size};
@@ -308,10 +308,7 @@ impl Widget for Pagination {
                 .find(|button| button.widget.id() == source)
         {
             ctx.set_handled();
-            if matches!(press.button, None | Some(PointerButton::Primary))
-                && !button.stashed
-                && !button.disabled
-            {
+            if press.is_primary_activation() && !button.stashed && !button.disabled {
                 self.active_page = button.page_idx;
                 self.sync_buttons(ctx);
                 ctx.submit_action::<Self::Action>(PageChanged(self.active_page));
@@ -470,6 +467,7 @@ impl_sync_ctx!(MutateCtx, ActionCtx, UpdateCtx);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::PointerButton;
 
     #[test]
     fn page_selection_matches_priority_order() {
