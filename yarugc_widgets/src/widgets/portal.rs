@@ -125,7 +125,7 @@ impl<W: Widget + ?Sized> Portal<W> {
     /// The first layout clamps it to the measured content and viewport,
     /// including constrained axes, before any paint or hit testing.
     #[must_use = "Use the returned portal."]
-    pub fn with_viewport_pos(mut self, position: Point) -> Self {
+    pub const fn with_viewport_pos(mut self, position: Point) -> Self {
         if position.x.is_finite() && position.y.is_finite() {
             self.viewport_pos = position;
         }
