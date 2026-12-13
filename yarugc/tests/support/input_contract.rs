@@ -170,6 +170,7 @@ pub(super) fn exercise_input() {
     );
     verify_unknown_edge(&mut router, &mut windows, front_id);
     verify_contact_and_focus(&mut router, &mut windows, &front_actions, &back_actions);
+    verify_independent_contacts(&mut router, &mut windows, &front_actions, &back_actions);
 }
 
 fn verify_unknown_edge(
@@ -238,4 +239,70 @@ fn verify_contact_and_focus(
     router.text(windows, &TextEvent::WindowFocusChange(false));
     assert_eq!(router.focused(), None, "host blur clears routed focus");
     assert!(!windows[1].root.window_focused(), "host blur reaches root");
+}
+
+fn verify_independent_contacts(
+    router: &mut InputRouter,
+    windows: &mut [PlacedWindow<'_>],
+    front_actions: &Cell<u32>,
+    back_actions: &Cell<u32>,
+) {
+    let other = PointerInfo {
+        pointer_id: PointerId::new(8),
+        pointer_type: PointerType::Touch,
+        ..MOUSE
+    };
+    let front_id = windows[1].root.root_id();
+    let back_id = windows[0].root.root_id();
+    let front_before = front_actions.get();
+    let back_before = back_actions.get();
+    router.pointer(windows, press(MOUSE, [190.0, 160.0], true));
+    let outside = router.pointer(windows, press(other, [400.0, 400.0], true));
+    assert!(
+        !outside.consumed(),
+        "outside contact belongs to the host scene"
+    );
+    assert_eq!(
+        router.focused(),
+        Some(front_id),
+        "outside contact does not blur active capture"
+    );
+    router.pointer(windows, press(other, [400.0, 400.0], false));
+    router.pointer(windows, press(other, [120.0, 160.0], true));
+    assert_eq!(
+        router.focused(),
+        Some(front_id),
+        "independent contact cannot cancel capture through focus transfer"
+    );
+    assert!(
+        windows[1].root.captures_pointer(&MOUSE),
+        "original capture survives independent press"
+    );
+    assert!(
+        windows[0].root.captures_pointer(&other),
+        "independent root captures its own contact"
+    );
+    router.pointer(windows, press(other, [120.0, 160.0], false));
+    router.pointer(windows, press(MOUSE, [190.0, 160.0], false));
+    assert_eq!(
+        front_actions.get(),
+        front_before + 1,
+        "original interaction completes"
+    );
+    assert_eq!(
+        back_actions.get(),
+        back_before + 1,
+        "independent interaction completes"
+    );
+    router.pointer(windows, press(other, [120.0, 160.0], true));
+    assert_eq!(
+        router.focused(),
+        Some(back_id),
+        "focus transfers after captures finish"
+    );
+    router.text(windows, &TextEvent::WindowFocusChange(false));
+    assert!(
+        windows[0].root.pointer_capture_target().is_none(),
+        "explicit host blur still cancels capture"
+    );
 }

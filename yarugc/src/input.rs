@@ -180,7 +180,15 @@ impl InputRouter {
             // a window that owns the contact or occludes its position.
             return result(Handled::No);
         }
-        if matches!(&event, PointerEvent::Down(_)) {
+        // A press on an already captured root is not a new focus request.
+        // Nor may a second contact blur a different root's active capture:
+        // root blur cancels its interaction. Independent roots can still
+        // receive pointer input while keyboard focus stays with the first.
+        if matches!(&event, PointerEvent::Down(_))
+            && !windows
+                .iter()
+                .any(|w| w.root.pointer_capture_target().is_some())
+        {
             self.focus(windows, target_id);
         }
         let mut handled = false;
