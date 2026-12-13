@@ -39,12 +39,9 @@ fn read_state(
         },
     )?;
     let snapshot = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = snapshot.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok(pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("articulated snapshot unfinished"))?)
+    Ok(yarugc_engine_tools::read_snapshots(
+        device, queue, recording, snapshot,
+    )?)
 }
 
 fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) -> Result<()> {
@@ -113,7 +110,7 @@ fn suspension(device: &wgpu::Device, queue: &wgpu::Queue, terrain: &TerrainGpu) 
     let contacts = physics.encode_contacts(device, commands, terrain, batch)?;
     let snapshot = physics.snapshot(device, commands)?;
     let (states, events) =
-        yarugc_engine_tools::read_pair(device, queue, recording, snapshot, contacts)?;
+        yarugc_engine_tools::read_snapshots(device, queue, recording, (snapshot, contacts))?;
     let compression = 1.0 + states[1].position[2] - states[0].position[2];
     let force = events
         .last()
@@ -288,12 +285,7 @@ fn reverse_hinge(
         },
     )?;
     let snapshot = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = snapshot.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    let states = pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing reversed hinge"))?;
+    let states = yarugc_engine_tools::read_snapshots(device, queue, recording, snapshot)?;
     let reversed = angle(states[1]) - angle(states[0]);
     println!("GPU_JOINT reversed_rad={reversed:.6}");
     assert!(

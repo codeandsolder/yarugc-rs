@@ -38,6 +38,12 @@ pub const STEP_WGSL: &str = concat!(
     include_str!("physics/static_scene.wgsl")
 );
 
+// All authored physics orientations use the same squared-norm tolerance.
+fn valid_unit_rotation(rotation: [f32; 4]) -> bool {
+    rotation.iter().all(|v| v.is_finite())
+        && (rotation.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-4
+}
+
 /// Oriented ellipsoid relative to the rigid body's center of mass.
 ///
 /// A sphere is the isotropic special case. Semi-axes are positive metres;
@@ -70,8 +76,7 @@ impl Collider {
     fn valid(self) -> bool {
         self.center.iter().all(|v| v.is_finite())
             && self.axes[..3].iter().all(|v| (0.01..=1000.0).contains(v))
-            && self.rotation.iter().all(|v| v.is_finite())
-            && (self.rotation.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-4
+            && valid_unit_rotation(self.rotation)
     }
 }
 
@@ -122,7 +127,6 @@ impl RigidBody {
     fn valid(&self, shape_count: usize, initial_tick: u64) -> bool {
         let finite = [
             self.position,
-            self.rotation,
             self.velocity,
             self.angular,
             self.inverse_inertia,
@@ -130,9 +134,8 @@ impl RigidBody {
         .into_iter()
         .flatten()
         .all(f32::is_finite);
-        let norm = self.rotation.iter().map(|v| v * v).sum::<f32>();
         finite
-            && (norm - 1.0).abs() < 1e-4
+            && valid_unit_rotation(self.rotation)
             && self.position[3] > 0.0
             && self.velocity[3] >= 0.0
             && (0.0..=1.0).contains(&self.angular[3])
@@ -732,6 +735,53 @@ pub use presentation::{POSE_WGSL, PresentationHistory, PresentationTime, RenderP
 mod uniform_tests {
     use super::*;
     use std::mem::offset_of;
+
+    #[test]
+    fn authored_body_and_collider_require_finite_unit_rotations() {
+        let body = RigidBody {
+            position: [0.0, 0.0, 0.0, 1.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            velocity: [0.0; 4],
+            angular: [0.0; 4],
+            inverse_inertia: [1.0, 1.0, 1.0, 0.0],
+            metadata: [0, 1, 0, 0],
+            clock: [0; 4],
+        };
+        for (rotation, expected) in [
+            ([0.0, 0.0, 0.0, 1.0], true),
+            ([0.5; 4], true),
+            ([0.0, 0.0, 0.0, -1.0], true),
+            ([0.0, 0.0, 0.0, 1.000_02], true),
+            ([0.0, 0.0, 0.0, 1.000_1], false),
+            ([0.0; 4], false),
+            ([f32::NAN, 0.0, 0.0, 1.0], false),
+            ([f32::INFINITY, 0.0, 0.0, 1.0], false),
+            ([f32::MAX; 4], false),
+        ] {
+            assert_eq!(
+                Collider::ellipsoid([0.0; 3], [1.0; 3], rotation).valid(),
+                expected,
+                "collider {rotation:?}"
+            );
+            assert_eq!(
+                RigidBody { rotation, ..body }.valid(1, 0),
+                expected,
+                "body {rotation:?}"
+            );
+        }
+        assert!(
+            !Collider::sphere([f32::NAN, 0.0, 0.0], 1.0).valid(),
+            "center must remain finite"
+        );
+        assert!(
+            !RigidBody {
+                velocity: [f32::NAN, 0.0, 0.0, 0.0],
+                ..body
+            }
+            .valid(1, 0),
+            "velocity must remain finite"
+        );
+    }
 
     #[test]
     fn physics_step_uniform_matches_shader_layout() -> anyhow::Result<()> {
