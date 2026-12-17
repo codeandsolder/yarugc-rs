@@ -1959,7 +1959,7 @@ dependencies = [
 [[package]]
 name = "i-love-proland"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/i-love-proland?rev=7823719cf347540e74085a2291e552a4137398b9#7823719cf347540e74085a2291e552a4137398b9"
+source = "git+https://github.com/codeandsolder/i-love-proland?rev=725fa1219864d9f309fd5f152533e5b4de440871#725fa1219864d9f309fd5f152533e5b4de440871"
 
 [[package]]
 name = "icu_collections"
