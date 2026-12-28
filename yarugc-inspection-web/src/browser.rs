@@ -26,7 +26,12 @@ use yarugc_engine::{
     },
 };
 
-use crate::{InspectionControls, controls::orientation_from_rows, surface::BrowserSurface};
+use crate::{
+    InspectionControls,
+    controls::orientation_from_rows,
+    host::capture::{CaptureOutcome, CaptureTarget},
+    surface::BrowserSurface,
+};
 use yarugc::upload::{
     device_health::{DeviceFailure, DeviceHealth, UncapturedErrors},
     swapchain::{Acquisition, Swapchain},
@@ -440,17 +445,18 @@ impl InspectionViewport {
         height: u32,
         scale: f64,
     ) -> Result<bool, JsValue> {
-        self.render_with_presentation(controls, width, height, scale)
+        self.render_with_capture(controls, width, height, scale, false)
             .map(|(again, _)| again)
     }
 
-    pub(crate) fn render_with_presentation(
+    pub(crate) fn render_with_capture(
         &mut self,
         controls: &mut InspectionControls,
         width: u32,
         height: u32,
         scale: f64,
-    ) -> Result<(bool, bool), JsValue> {
+        capture: bool,
+    ) -> Result<(bool, CaptureOutcome), JsValue> {
         check_gpu(&self.health)?;
         let output = InspectionOutput {
             extent: [width, height],
@@ -462,19 +468,19 @@ impl InspectionViewport {
             .with_navigation(|navigation| self.session.prepare(&self.device, navigation, output))
             .map_err(error)?;
         if !drawable {
-            return Ok((false, false));
+            return Ok((false, None));
         }
         let frame = match self.surface.acquire()? {
             Acquisition::Ready(frame) => frame,
-            Acquisition::Timeout => return Ok((true, false)),
+            Acquisition::Timeout => return Ok((true, None)),
             Acquisition::Hidden => {
                 controls.with_navigation(|navigation| self.session.hide(navigation));
-                return Ok((false, false));
+                return Ok((false, None));
             }
             Acquisition::Outdated { retry } => {
                 controls.with_navigation(|navigation| self.session.hide(navigation));
                 if retry {
-                    return Ok((true, false));
+                    return Ok((true, None));
                 }
                 return Err(error(
                     "canvas surface remains outdated after reconfiguration",
@@ -483,13 +489,23 @@ impl InspectionViewport {
             Acquisition::Lost { retry } => {
                 controls.with_navigation(|navigation| self.session.hide(navigation));
                 if retry {
-                    return Ok((true, false));
+                    return Ok((true, None));
                 }
                 return Err(error("canvas surface remains lost after recreation"));
             }
             Acquisition::Validation => return Err(error("canvas acquisition failed validation")),
         };
         let view = frame.view();
+        // WebGPU surfaces advertise only RENDER_ATTACHMENT. For an explicit
+        // capture, render the complete composed frame into a same-format
+        // texture and present that identical pixel grid with ScenePresenter.
+        // Ordinary frames still render straight into the surface.
+        let capture_target =
+            capture.then(|| CaptureTarget::new(&self.adapter, &self.device, frame.texture()));
+        let target_view = capture_target
+            .as_ref()
+            .and_then(|target| target.as_ref().ok())
+            .map_or(&view, CaptureTarget::view);
         let mut recording = Recording::new(
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
@@ -504,9 +520,12 @@ impl InspectionViewport {
                 },
                 controls.navigation(),
                 &mut recording,
-                &view,
+                target_view,
             )
             .map_err(error)?;
+        if let Some(Ok(target)) = &capture_target {
+            target.record(&self.device, recording.encoder(), &view);
+        }
         let submitted = recording.submit(&self.queue);
         check_gpu(&self.health)?;
         let _ = submitted.map_err(error)?;
@@ -514,7 +533,9 @@ impl InspectionViewport {
             .present(&self.queue)
             .map_err(|failure| gpu_error(&failure))?;
         let again = scene_frame.mark_presented().map_err(error)?;
-        Ok((again, true))
+        let captured = capture_target
+            .map(|target| target.and_then(|target| target.begin(self.health.clone())));
+        Ok((again, captured))
     }
 }
 

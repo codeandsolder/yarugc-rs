@@ -14,6 +14,7 @@ use yarugc::inspection::InspectionOutput;
 
 use super::{
     CanvasEvent,
+    capture::CaptureOutcome,
     dom::{self, Listener, ResizeSubscription},
 };
 use crate::{
@@ -43,7 +44,7 @@ struct FrameResult {
     events: Vec<CanvasEvent>,
     again: bool,
     modal_changed: bool,
-    presented: bool,
+    captured: CaptureOutcome,
 }
 
 pub(super) struct Runtime {
@@ -275,7 +276,7 @@ impl Runtime {
         }
     }
 
-    fn render_frame(&self) -> FrameResult {
+    fn render_frame(&self, capture: bool) -> FrameResult {
         let output = self.output();
         let [width, height] = output.extent;
         if self.canvas.width() != width {
@@ -284,24 +285,30 @@ impl Runtime {
         if self.canvas.height() != height {
             self.canvas.set_height(height);
         }
-        self.render(output)
+        self.render(output, capture)
     }
 
     fn draw(&self) {
-        let frame = self.render_frame();
+        let frame = self.render_frame(false);
         self.complete_frame(frame);
     }
 
     pub(super) fn capture_frame(&self) -> Result<Promise, JsValue> {
-        // A WebGPU canvas may have retired its drawing buffer when the click
-        // arrives. Present and start the snapshot in this same browser task,
-        // before any application callback can update the scene or open a dialog.
-        let frame = self.render_frame();
-        let capture = if frame.presented {
-            super::capture::png(&self.canvas)
-        } else {
-            Err(error("No inspection frame could be presented for capture"))
-        };
+        // Encode the capture and actual surface presentation together.
+        // No canvas drawing buffer is read after it has been retired.
+        let mut frame = self.render_frame(true);
+        let capture = frame
+            .captured
+            .take()
+            .ok_or_else(|| error("No inspection frame could be presented for capture"))
+            .and_then(std::convert::identity)
+            .and_then(|captured| {
+                let document = self
+                    .canvas
+                    .owner_document()
+                    .ok_or_else(|| error("canvas document unavailable"))?;
+                Ok(captured.png(document))
+            });
         self.complete_frame(frame);
         capture
     }
@@ -315,12 +322,12 @@ impl Runtime {
         }
     }
 
-    fn render(&self, output: InspectionOutput) -> FrameResult {
+    fn render(&self, output: InspectionOutput, capture: bool) -> FrameResult {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let mut events = Vec::new();
         let mut again = false;
-        let mut presented = false;
+        let mut captured = None;
         let was_modal = state.modal();
         let was_dragging = state.controls.dragging();
         let [width, height] = output.extent;
@@ -328,7 +335,7 @@ impl Runtime {
         state.controls.sync_extent(output.extent);
         if let Some(viewport) = &mut state.viewport {
             let rendered = viewport
-                .render_with_presentation(&mut state.controls, width, height, output.scale)
+                .render_with_capture(&mut state.controls, width, height, output.scale, capture)
                 .and_then(|outcome| Ok((outcome, viewport.take_settings_update()?)));
             match rendered {
                 Ok(((retry, drawn), settings)) => {
@@ -337,7 +344,7 @@ impl Runtime {
                         events.push(CanvasEvent::Settings(snapshot));
                     }
                     again = retry;
-                    presented = drawn;
+                    captured = drawn;
                     if state.draw_failed {
                         events.push(CanvasEvent::Restored);
                     }
@@ -365,7 +372,7 @@ impl Runtime {
             events,
             again,
             modal_changed,
-            presented,
+            captured,
         }
     }
 

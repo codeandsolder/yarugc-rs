@@ -1,3 +1,6 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Native local directory reports and desktop comment prompts.
 use std::{
     backtrace::Backtrace,

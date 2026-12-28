@@ -24,6 +24,8 @@ num-traits.workspace = true
 web-sys = { version = "0.3.107", features = [
     "AddEventListenerOptions",
     "Blob",
+    "CanvasRenderingContext2d",
+    "ImageData",
     "Document",
     "Element",
     "Event",
@@ -44,9 +46,7 @@ kurbo.workspace = true
 peniko.workspace = true
 wasm-bindgen-test = "=0.3.80"
 web-sys = { version = "0.3.107", features = [
-    "CanvasRenderingContext2d",
     "ImageBitmap",
-    "ImageData",
     "Document",
     "Window",
     "HtmlElement",

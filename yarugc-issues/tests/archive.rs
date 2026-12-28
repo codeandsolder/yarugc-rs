@@ -1,3 +1,6 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Portable local report archive contract tests.
 use std::{
     collections::BTreeMap,

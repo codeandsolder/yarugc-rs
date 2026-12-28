@@ -468,14 +468,16 @@ async fn visual_capture_is_a_rendered_png_and_archives_local_context() -> Result
         )?
         .data()
         .0;
-    let first = pixels.get(..4).ok_or_else(|| error("empty decoded PNG"))?;
+    let (pixels, remainder) = pixels.as_chunks::<4>();
+    assert!(remainder.is_empty(), "whole RGBA pixels");
+    let first = pixels.first().ok_or_else(|| error("empty decoded PNG"))?;
     assert!(
-        pixels.chunks_exact(4).any(|pixel| pixel != first),
+        pixels.iter().any(|pixel| pixel != first),
         "captured a blank canvas"
     );
     bitmap.close();
 
-    let archive = fixture.host.visual_report_archive(
+    let archive = InspectionHost::visual_report_archive(
         "Fixture 1",
         "visual test",
         "selected triangle",
@@ -492,12 +494,7 @@ async fn visual_capture_is_a_rendered_png_and_archives_local_context() -> Result
             .any(|data| data == b"selected triangle"),
         "comment preserved"
     );
-    assert!(
-        fixture
-            .host
-            .visual_report_archive("Fixture 1", "", "", "{}", &[])
-            .is_err()
-    );
+    assert!(InspectionHost::visual_report_archive("Fixture 1", "", "", "{}", &[]).is_err());
     assert!(
         fixture.host.settings_snapshot().is_some(),
         "captured settings"

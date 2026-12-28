@@ -4,7 +4,7 @@
 //! Retained browser canvas host. The application supplies models, UI and
 //! persistence; this host owns DOM input, frame scheduling and GPU lifetime.
 
-mod capture;
+pub(crate) mod capture;
 mod dom;
 mod runtime;
 
@@ -165,7 +165,6 @@ impl InspectionHost {
     /// # Errors
     /// Invalid screenshot, JSON metadata, field sizes, or archive encoding.
     pub fn visual_report_archive(
-        &self,
         application: &str,
         details: &str,
         comments: &str,

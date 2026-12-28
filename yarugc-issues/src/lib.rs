@@ -1,3 +1,6 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Local issue bundles. Native applications supply their own capture callback;
 //! browser hosts may package already-captured PNG bytes without accessing the filesystem.
 use std::io;

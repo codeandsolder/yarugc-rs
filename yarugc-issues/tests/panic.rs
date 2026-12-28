@@ -1,3 +1,6 @@
+// Copyright 2026 the YARUGC Authors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Native child-process panic report and detached comment tests.
 #![cfg(unix)]
 use std::{fs, io, os::unix::fs::PermissionsExt, process::Command, time::Duration};
