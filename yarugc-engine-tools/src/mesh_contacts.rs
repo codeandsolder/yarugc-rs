@@ -22,7 +22,7 @@ mod planes;
 mod sweep;
 #[path = "mesh_contacts/timing.rs"]
 mod timing;
-use std::{error::Error, io, time::Instant};
+use std::{error::Error, time::Instant};
 use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::gpu_work::TrackedStorage;
 use yarugc_engine::terrain::mesh_contacts::{
@@ -58,12 +58,9 @@ fn sample<T: bytemuck::Pod>(
     let encoder = &mut recording;
     queries.encode(encoder)?;
     let snapshot = queries.snapshot(device, encoder)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = snapshot.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok(pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("missing mesh query results"))?)
+    Ok(yarugc_engine_tools::read_snapshots(
+        device, queue, recording, snapshot,
+    )?)
 }
 
 struct Geometry {

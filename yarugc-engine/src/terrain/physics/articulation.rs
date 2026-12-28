@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Disjoint articulated rigid-body islands sharing the terrain contact solver.
-use super::{Kernel, RigidBody, invalid};
+use super::{Kernel, RigidBody, invalid, valid_unit_rotation};
 use std::io;
 use yarugc_upload::DeviceUploadExt;
 
@@ -40,11 +40,7 @@ impl JointFrame {
     };
 
     fn valid(self) -> bool {
-        self.anchor
-            .iter()
-            .chain(&self.rotation)
-            .all(|v| v.is_finite())
-            && (self.rotation.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-4
+        self.anchor.iter().all(|v| v.is_finite()) && valid_unit_rotation(self.rotation)
     }
 }
 
@@ -345,5 +341,46 @@ impl Articulation {
             (1 + u64::from(self.count) + u64::try_from(index).map_err(io::Error::other)?) * stride;
         encoder.copy_buffer_to_buffer(&buffer, 0, &self.topology, offset, stride);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joint_frame_requires_finite_pivot_and_unit_rotation() {
+        assert!(JointFrame::IDENTITY.valid(), "identity is valid");
+        assert!(
+            JointFrame {
+                rotation: [0.5; 4],
+                ..JointFrame::IDENTITY
+            }
+            .valid(),
+            "normalized rotation is valid"
+        );
+        for rotation in [
+            [0.0; 4],
+            [0.0, 0.0, 0.0, 1.000_1],
+            [f32::NAN; 4],
+            [f32::INFINITY; 4],
+        ] {
+            assert!(
+                !JointFrame {
+                    rotation,
+                    ..JointFrame::IDENTITY
+                }
+                .valid(),
+                "invalid rotation {rotation:?}"
+            );
+        }
+        assert!(
+            !JointFrame {
+                anchor: [f32::NAN, 0.0, 0.0],
+                ..JointFrame::IDENTITY
+            }
+            .valid(),
+            "pivot must be finite"
+        );
     }
 }

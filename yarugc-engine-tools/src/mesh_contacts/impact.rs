@@ -132,7 +132,7 @@ pub(super) fn check(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
     let output = solver.snapshot_states(device, encoder)?;
     let impacts = solver.snapshot(device, encoder)?;
     let (output, impacts) =
-        yarugc_engine_tools::read_pair(device, queue, recording, output, impacts)?;
+        yarugc_engine_tools::read_snapshots(device, queue, recording, (output, impacts))?;
     validate(&states, &output, &impacts);
     Ok(())
 }

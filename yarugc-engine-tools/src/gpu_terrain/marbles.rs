@@ -5,7 +5,7 @@
 #[path = "marbles/compound.rs"]
 mod compound;
 use super::{Result, encoder};
-use std::{io, time::Instant};
+use std::time::Instant;
 use yarugc_engine::gpu_work::Recording;
 use yarugc_engine::terrain::{
     TerrainGpu,
@@ -62,12 +62,9 @@ fn sample(
         },
     )?;
     let snapshot = physics.snapshot(device, commands)?;
-    let _ = recording.submit(queue)?;
-    let mut pending = snapshot.begin()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    Ok(pending
-        .try_take()?
-        .ok_or_else(|| io::Error::other("marble readback not complete"))?)
+    Ok(yarugc_engine_tools::read_snapshots(
+        device, queue, recording, snapshot,
+    )?)
 }
 
 fn wall() -> [StaticTriangle; 2] {

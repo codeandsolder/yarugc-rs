@@ -58,20 +58,9 @@ fn capture(
         .iter()
         .map(|request| gpu.snapshot(device, commands, request.slot))
         .collect::<io::Result<Vec<_>>>()?;
-    let _ = recording.submit(queue)?;
-    let pending = snapshots
-        .into_iter()
-        .map(yarugc_engine::terrain::TerrainSnapshot::begin)
-        .collect::<io::Result<Vec<_>>>()?;
-    device.poll(wgpu::PollType::wait_indefinitely())?;
-    pending
-        .into_iter()
-        .map(|mut pending| {
-            pending
-                .try_take()?
-                .ok_or_else(|| io::Error::other("regeneration readback unfinished").into())
-        })
-        .collect()
+    Ok(yarugc_engine_tools::read_snapshots(
+        device, queue, recording, snapshots,
+    )?)
 }
 
 #[derive(Default)]
@@ -222,12 +211,7 @@ fn explicit(
             }],
         )?;
         let snapshot = gpu.snapshot_samples(device, commands, 0)?;
-        let _ = recording.submit(queue)?;
-        let mut pending = snapshot.begin()?;
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-        let mut samples = pending
-            .try_take()?
-            .ok_or_else(|| io::Error::other("explicit readback unfinished"))?;
+        let mut samples = yarugc_engine_tools::read_snapshots(device, queue, recording, snapshot)?;
         samples.reverse();
         differences.compare(&grid.samples, &samples);
     }
