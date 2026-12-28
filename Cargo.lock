@@ -3616,7 +3616,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 [[package]]
 name = "planetmap"
 version = "0.1.0"
-source = "git+https://github.com/codeandsolder/planetmap?rev=6e296baa3813756c5e0a48236e867087ffa4f958#6e296baa3813756c5e0a48236e867087ffa4f958"
+source = "git+https://github.com/codeandsolder/planetmap?rev=67bd008030966c3d5afc255055905df56f7c3a59#67bd008030966c3d5afc255055905df56f7c3a59"
 dependencies = [
  "hashbrown 0.17.2",
  "nalgebra",
