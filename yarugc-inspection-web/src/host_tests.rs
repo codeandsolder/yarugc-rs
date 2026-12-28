@@ -475,6 +475,14 @@ async fn visual_capture_is_a_rendered_png_and_archives_local_context() -> Result
         pixels.iter().any(|pixel| pixel != first),
         "captured a blank canvas"
     );
+    assert!(
+        pixels.iter().all(|pixel| pixel[3] == 255),
+        "opaque presentation retained"
+    );
+    assert!(
+        first[0] < first[1] && first[1] < first[2],
+        "expected blue-ordered clear color"
+    );
     bitmap.close();
 
     let archive = InspectionHost::visual_report_archive(
