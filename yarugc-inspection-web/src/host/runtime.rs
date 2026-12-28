@@ -8,12 +8,13 @@ use std::{
     rc::{Rc, Weak},
 };
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use wasm_bindgen_futures::spawn_local;
+use wasm_bindgen_futures::{js_sys::Promise, spawn_local};
 use web_sys::{EventTarget, HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent, Window};
 use yarugc::inspection::InspectionOutput;
 
 use super::{
     CanvasEvent,
+    capture::CaptureOutcome,
     dom::{self, Listener, ResizeSubscription},
 };
 use crate::{
@@ -26,6 +27,7 @@ pub(super) struct State {
     pub(super) controls: InspectionControls,
     pub(super) viewport: Option<InspectionViewport>,
     pub(super) failure: Option<String>,
+    pub(super) settings_snapshot: Option<String>,
     draw_failed: bool,
     last_projection: Option<f64>,
 }
@@ -36,6 +38,13 @@ impl State {
             .as_ref()
             .is_some_and(InspectionViewport::settings_open)
     }
+}
+
+struct FrameResult {
+    events: Vec<CanvasEvent>,
+    again: bool,
+    modal_changed: bool,
+    captured: CaptureOutcome,
 }
 
 pub(super) struct Runtime {
@@ -73,6 +82,7 @@ impl Runtime {
                     controls,
                     viewport: None,
                     failure: None,
+                    settings_snapshot: None,
                     draw_failed: false,
                     last_projection: None,
                 }),
@@ -266,7 +276,7 @@ impl Runtime {
         }
     }
 
-    fn draw(&self) {
+    fn render_frame(&self, capture: bool) -> FrameResult {
         let output = self.output();
         let [width, height] = output.extent;
         if self.canvas.width() != width {
@@ -275,20 +285,49 @@ impl Runtime {
         if self.canvas.height() != height {
             self.canvas.set_height(height);
         }
-        let (events, again, modal_changed) = self.render(output);
-        for event in events {
+        self.render(output, capture)
+    }
+
+    fn draw(&self) {
+        let frame = self.render_frame(false);
+        self.complete_frame(frame);
+    }
+
+    pub(super) fn capture_frame(&self) -> Result<Promise, JsValue> {
+        // Encode the capture and actual surface presentation together.
+        // No canvas drawing buffer is read after it has been retired.
+        let mut frame = self.render_frame(true);
+        let capture = frame
+            .captured
+            .take()
+            .ok_or_else(|| error("No inspection frame could be presented for capture"))
+            .and_then(std::convert::identity)
+            .and_then(|captured| {
+                let document = self
+                    .canvas
+                    .owner_document()
+                    .ok_or_else(|| error("canvas document unavailable"))?;
+                Ok(captured.png(document))
+            });
+        self.complete_frame(frame);
+        capture
+    }
+
+    fn complete_frame(&self, frame: FrameResult) {
+        for event in frame.events {
             self.emit(event);
         }
-        if again || modal_changed {
+        if frame.again || frame.modal_changed {
             self.schedule();
         }
     }
 
-    fn render(&self, output: InspectionOutput) -> (Vec<CanvasEvent>, bool, bool) {
+    fn render(&self, output: InspectionOutput, capture: bool) -> FrameResult {
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let mut events = Vec::new();
         let mut again = false;
+        let mut captured = None;
         let was_modal = state.modal();
         let was_dragging = state.controls.dragging();
         let [width, height] = output.extent;
@@ -296,16 +335,16 @@ impl Runtime {
         state.controls.sync_extent(output.extent);
         if let Some(viewport) = &mut state.viewport {
             let rendered = viewport
-                .render(&mut state.controls, width, height, output.scale)
-                .and_then(|again| {
-                    if let Some(snapshot) = viewport.take_settings_update()? {
+                .render_with_capture(&mut state.controls, width, height, output.scale, capture)
+                .and_then(|outcome| Ok((outcome, viewport.take_settings_update()?)));
+            match rendered {
+                Ok(((retry, drawn), settings)) => {
+                    if let Some(snapshot) = settings {
+                        state.settings_snapshot = Some(snapshot.clone());
                         events.push(CanvasEvent::Settings(snapshot));
                     }
-                    Ok(again)
-                });
-            match rendered {
-                Ok(retry) => {
                     again = retry;
+                    captured = drawn;
                     if state.draw_failed {
                         events.push(CanvasEvent::Restored);
                     }
@@ -329,7 +368,12 @@ impl Runtime {
             state.last_projection = projection;
             events.push(CanvasEvent::Projection(projection));
         }
-        (events, again, modal_changed)
+        FrameResult {
+            events,
+            again,
+            modal_changed,
+            captured,
+        }
     }
 
     pub(super) fn set_settings_open(&self, open: bool) -> Result<(), JsValue> {

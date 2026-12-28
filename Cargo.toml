@@ -9,6 +9,7 @@ members = [
     "yarugc-native-input",
     "yarugc-engine-tools",
     "yarugc-profiler",
+    "yarugc-issues",
     "benchmarks/renderer-comparisons",
     "yarugc_app",
     "yarugc_view_core",

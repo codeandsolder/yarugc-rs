@@ -6741,6 +6741,7 @@ dependencies = [
  "wgpu",
  "yarugc",
  "yarugc-engine",
+ "yarugc-issues",
 ]
 
 [[package]]
@@ -6753,6 +6754,14 @@ dependencies = [
  "ui-events-winit",
  "winit",
  "yarugc_ui_core",
+]
+
+[[package]]
+name = "yarugc-issues"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tar",
 ]
 
 [[package]]

@@ -427,3 +427,86 @@ async fn managed_canvas_owns_frames_input_loss_and_cleanup() -> Result<(), JsVal
     );
     Ok(())
 }
+
+#[wasm_bindgen_test]
+async fn visual_capture_is_a_rendered_png_and_archives_local_context() -> Result<(), JsValue> {
+    let fixture = Fixture::new()?;
+    // The host initializes asynchronously; there must be no partial capture.
+    assert!(
+        fixture.host.capture_frame().is_err(),
+        "capture before GPU setup"
+    );
+    until("ready for capture", || fixture.host.gpu_ready()).await?;
+    frame().await?;
+    let snapshot = fixture.host.capture_frame()?;
+    let blob: web_sys::Blob = JsFuture::from(snapshot).await?.dyn_into()?;
+    let bytes =
+        wasm_bindgen_futures::js_sys::Uint8Array::new(&JsFuture::from(blob.array_buffer()).await?)
+            .to_vec();
+    let bitmap: web_sys::ImageBitmap =
+        JsFuture::from(window()?.create_image_bitmap_with_blob(&blob)?)
+            .await?
+            .dyn_into()?;
+    assert_eq!(bitmap.width(), fixture.canvas.0.width());
+    assert_eq!(bitmap.height(), fixture.canvas.0.height());
+
+    let doc = window()?.document().ok_or_else(|| error("no document"))?;
+    let copy: HtmlCanvasElement = doc.create_element("canvas")?.dyn_into()?;
+    copy.set_width(bitmap.width());
+    copy.set_height(bitmap.height());
+    let ctx: web_sys::CanvasRenderingContext2d = copy
+        .get_context("2d")?
+        .ok_or_else(|| error("no 2D context"))?
+        .dyn_into()?;
+    ctx.draw_image_with_image_bitmap(&bitmap, 0.0, 0.0)?;
+    let pixels = ctx
+        .get_image_data(
+            0.0,
+            0.0,
+            f64::from(bitmap.width()),
+            f64::from(bitmap.height()),
+        )?
+        .data()
+        .0;
+    let (pixels, remainder) = pixels.as_chunks::<4>();
+    assert!(remainder.is_empty(), "whole RGBA pixels");
+    let first = pixels.first().ok_or_else(|| error("empty decoded PNG"))?;
+    assert!(
+        pixels.iter().any(|pixel| pixel != first),
+        "captured a blank canvas"
+    );
+    assert!(
+        pixels.iter().all(|pixel| pixel[3] == 255),
+        "opaque presentation retained"
+    );
+    assert!(
+        first[0] < first[1] && first[1] < first[2],
+        "expected blue-ordered clear color"
+    );
+    bitmap.close();
+
+    let archive = InspectionHost::visual_report_archive(
+        "Fixture 1",
+        "visual test",
+        "selected triangle",
+        r#"{"triangle":31}"#,
+        &bytes,
+    )?;
+    assert!(
+        archive.windows(bytes.len()).any(|data| data == bytes),
+        "PNG preserved"
+    );
+    assert!(
+        archive
+            .windows(b"selected triangle".len())
+            .any(|data| data == b"selected triangle"),
+        "comment preserved"
+    );
+    assert!(InspectionHost::visual_report_archive("Fixture 1", "", "", "{}", &[]).is_err());
+    assert!(
+        fixture.host.settings_snapshot().is_some(),
+        "captured settings"
+    );
+    fixture.assert_healthy();
+    Ok(())
+}

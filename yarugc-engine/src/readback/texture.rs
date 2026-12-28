@@ -170,6 +170,28 @@ impl PendingTextureReadback {
         self.map.try_read(|bytes| decode(self.layout.rows(bytes)))
     }
 
+    /// Await the submitted texture map and decode the unpadded rows.
+    ///
+    /// Browser device progress is automatic; native callers must keep polling
+    /// the device from their runtime.
+    ///
+    /// # Errors
+    /// Reports mapping failure, disconnection or repeated consumption.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::future_not_send,
+            reason = "WebGPU mapped buffers are local to the JavaScript thread."
+        )
+    )]
+    pub async fn read<R>(
+        self,
+        decode: impl FnOnce(TextureRows<'_>) -> io::Result<R> + Send,
+    ) -> io::Result<R> {
+        let layout = self.layout;
+        self.map.read(move |bytes| decode(layout.rows(bytes))).await
+    }
+
     /// Wait for a diagnostic readback on native targets, then decode its rows.
     /// # Errors
     /// Reports device polling or mapping errors.

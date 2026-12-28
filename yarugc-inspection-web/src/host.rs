@@ -4,13 +4,14 @@
 //! Retained browser canvas host. The application supplies models, UI and
 //! persistence; this host owns DOM input, frame scheduling and GPU lifetime.
 
+pub(crate) mod capture;
 mod dom;
 mod runtime;
 
 use std::{fmt, rc::Rc};
 
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
-use wasm_bindgen_futures::js_sys::{Array, Function};
+use wasm_bindgen_futures::js_sys::{Array, Function, Promise};
 use web_sys::HtmlCanvasElement;
 use yarugc_engine::inspection::InspectionHit;
 
@@ -140,6 +141,46 @@ impl InspectionHost {
     /// The browser rejected frame scheduling.
     pub fn invalidate(&self) -> Result<(), JsValue> {
         self.runtime.invalidate()
+    }
+
+    /// Capture the freshly presented inspection canvas as a PNG Blob. The
+    /// screenshot is requested before a host comment dialog can obscure it.
+    ///
+    /// # Errors
+    /// GPU unavailable, no presented frame, or browser PNG encoding failure.
+    pub fn capture_frame(&self) -> Result<Promise, JsValue> {
+        self.runtime.capture_frame()
+    }
+
+    /// The last accepted graphics and shortcut settings, even if persistence
+    /// was unavailable. Read after requesting a capture to describe that frame.
+    #[must_use = "Include accepted settings in reproducible visual reports."]
+    pub fn settings_snapshot(&self) -> Option<String> {
+        self.runtime.state.borrow().settings_snapshot.clone()
+    }
+
+    /// Encode a complete local issue TAR using the shared native report schema.
+    /// No browser download or network action happens here.
+    ///
+    /// # Errors
+    /// Invalid screenshot, JSON metadata, field sizes, or archive encoding.
+    pub fn visual_report_archive(
+        application: &str,
+        details: &str,
+        comments: &str,
+        metadata_json: &str,
+        screenshot_png: &[u8],
+    ) -> Result<Vec<u8>, JsValue> {
+        yarugc_issues::VisualReport {
+            application,
+            platform: "browser WebGPU",
+            details,
+            comments,
+            metadata_json,
+            screenshot_png,
+        }
+        .archive()
+        .map_err(crate::browser::error)
     }
 
     /// Replace one resident GPU mesh and request presentation.
