@@ -440,6 +440,17 @@ impl InspectionViewport {
         height: u32,
         scale: f64,
     ) -> Result<bool, JsValue> {
+        self.render_with_presentation(controls, width, height, scale)
+            .map(|(again, _)| again)
+    }
+
+    pub(crate) fn render_with_presentation(
+        &mut self,
+        controls: &mut InspectionControls,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> Result<(bool, bool), JsValue> {
         check_gpu(&self.health)?;
         let output = InspectionOutput {
             extent: [width, height],
@@ -451,19 +462,19 @@ impl InspectionViewport {
             .with_navigation(|navigation| self.session.prepare(&self.device, navigation, output))
             .map_err(error)?;
         if !drawable {
-            return Ok(false);
+            return Ok((false, false));
         }
         let frame = match self.surface.acquire()? {
             Acquisition::Ready(frame) => frame,
-            Acquisition::Timeout => return Ok(true),
+            Acquisition::Timeout => return Ok((true, false)),
             Acquisition::Hidden => {
                 controls.with_navigation(|navigation| self.session.hide(navigation));
-                return Ok(false);
+                return Ok((false, false));
             }
             Acquisition::Outdated { retry } => {
                 controls.with_navigation(|navigation| self.session.hide(navigation));
                 if retry {
-                    return Ok(true);
+                    return Ok((true, false));
                 }
                 return Err(error(
                     "canvas surface remains outdated after reconfiguration",
@@ -472,7 +483,7 @@ impl InspectionViewport {
             Acquisition::Lost { retry } => {
                 controls.with_navigation(|navigation| self.session.hide(navigation));
                 if retry {
-                    return Ok(true);
+                    return Ok((true, false));
                 }
                 return Err(error("canvas surface remains lost after recreation"));
             }
@@ -502,7 +513,8 @@ impl InspectionViewport {
         frame
             .present(&self.queue)
             .map_err(|failure| gpu_error(&failure))?;
-        scene_frame.mark_presented().map_err(error)
+        let again = scene_frame.mark_presented().map_err(error)?;
+        Ok((again, true))
     }
 }
 
