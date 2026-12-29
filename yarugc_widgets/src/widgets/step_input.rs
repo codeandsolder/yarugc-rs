@@ -1369,7 +1369,7 @@ impl<T: Steppable> Widget for StepInput<T> {
         if !ctx.is_focus_target() {
             return;
         }
-        if let TextEvent::Keyboard(ke) = event {
+        if let Some(ke) = event.command_key() {
             let mut value_changed = false;
 
             // Snap based on modifier

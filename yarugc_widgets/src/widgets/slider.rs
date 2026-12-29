@@ -447,7 +447,7 @@ impl Widget for Slider {
         _props: &mut PropertiesMut<'_>,
         event: &TextEvent,
     ) {
-        let TextEvent::Keyboard(event) = event else {
+        let Some(event) = event.command_key() else {
             return;
         };
         if !ctx.is_focus_target() || event.state.is_up() {

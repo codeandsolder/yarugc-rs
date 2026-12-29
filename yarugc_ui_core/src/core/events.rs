@@ -209,6 +209,19 @@ pub enum Handled {
 // --- MARK: IMPLS
 
 impl TextEvent {
+    /// Return a keyboard event eligible for ordinary widget commands.
+    ///
+    /// An IME owns composing key events. They may be observed by the focused
+    /// control for cancellation, but must not activate commands, scroll, or
+    /// navigate focus. Committed text arrives separately as an IME event.
+    #[must_use = "Dispatch ordinary keyboard commands only for eligible keys."]
+    pub const fn command_key(&self) -> Option<&KeyboardEvent> {
+        match self {
+            Self::Keyboard(key) if !key.is_composing => Some(key),
+            _ => None,
+        }
+    }
+
     /// Constructor for keyboard events with [`KeyState::Down`].
     ///
     /// The key code will be marked as [`Code::Unidentified`].

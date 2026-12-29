@@ -87,7 +87,11 @@ impl Activation {
         if matches!(event, TextEvent::WindowFocusChange(false)) {
             self.pressed = None;
         }
-        let TextEvent::Keyboard(event) = event else {
+        if matches!(event, TextEvent::Keyboard(key) if key.is_composing) {
+            self.pressed = None;
+            return false;
+        }
+        let Some(event) = event.command_key() else {
             return false;
         };
         if !ctx.is_focus_target() {

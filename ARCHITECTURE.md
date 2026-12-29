@@ -168,7 +168,12 @@ Winit's widget host and the profiler consume the same translation while
 retaining their own shortcut and committed-text routing policies.
 The same native text service maps editor paste shortcuts and root IME/
 clipboard commands to the actual selected display. It is independent of
-GPU resource ownership.
+GPU resource ownership. Nonempty native IME preedit owns
+keyboard events until cleared, committed, disabled or focus is lost;
+the adapter marks both edges composing and excludes accompanying key text.
+The retained root confines composing keys to the focused control for
+cancellation, not ancestor navigation or global shortcuts. Ordinary widget
+commands use TextEvent::command_key; text insertion uses IME commits.
 
 ## Retained animation timing
 
