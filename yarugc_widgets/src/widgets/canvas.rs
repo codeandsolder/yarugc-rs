@@ -4,13 +4,13 @@
 use accesskit::{Node, Role};
 use tracing::{Span, trace_span};
 
+use crate::core::ScrollPolicy;
 use crate::core::pointer::PointerButton;
 use crate::core::{
     AccessCtx, ArcStr, ChildrenIds, DragTracker, EventCtx, LayoutCtx, MeasureCtx, MutateCtx,
     PaintCtx, PointerButtonEvent, PointerEvent, PointerScrollEvent, PropertiesMut, PropertiesRef,
     RegisterCtx, Widget, WidgetId, WidgetMut, actual_pointer_samples,
 };
-use crate::dpi::{LogicalPosition, PhysicalPosition};
 use crate::imaging::{Painter, record::Scene};
 use crate::kurbo::{Axis, Point, Size, Vec2};
 use crate::layout::{LenReq, Length};
@@ -122,7 +122,7 @@ pub enum CanvasInput {
     Scroll {
         /// Pointer position.
         position: Point,
-        /// Wheel delta (positive axes follow the platform scroll event).
+        /// Wheel delta in logical content-motion units, normalized across hosts.
         delta: Vec2,
     },
 }
@@ -202,16 +202,16 @@ impl Widget for Canvas {
                 return;
             }
             PointerEvent::Scroll(PointerScrollEvent { state, delta, .. }) => {
-                let scale = ctx.scale_factor();
-                let size = ctx.content_box().size();
-                let line = PhysicalPosition::new(120.0 * scale, 120.0 * scale);
-                let page = PhysicalPosition::new(size.width * scale, size.height * scale);
-                let LogicalPosition { x, y } =
-                    delta.to_pixel_delta(line, page).to_logical::<f64>(scale);
-                CanvasInput::Scroll {
-                    position: ctx.local_position(state.position),
-                    delta: Vec2::new(x, y),
+                let Some(delta) = ScrollPolicy::widget(ctx.content_box().size())
+                    .logical(*delta, ctx.scale_factor())
+                else {
+                    return;
+                };
+                let position = ctx.local_position(state.position);
+                if !position.is_finite() {
+                    return;
                 }
+                CanvasInput::Scroll { position, delta }
             }
             _ => return,
         };
@@ -285,6 +285,7 @@ impl Widget for Canvas {
 // --- MARK: TESTS
 #[cfg(test)]
 mod tests {
+    use crate::dpi::PhysicalPosition;
     use yarugc_ui_testing::assert_render_snapshot;
 
     use super::*;
@@ -360,6 +361,48 @@ mod tests {
                 position: Point::new(46., 56.),
                 delta: Vec2::new(0., 40.),
             })
+        );
+    }
+
+    #[test]
+    fn invalid_wheel_never_emits_an_action_or_poison_next_scroll() {
+        use crate::core::{PointerState, ScrollDelta};
+        use crate::testing::PRIMARY_MOUSE;
+        let mut harness = TestHarness::create_with_size(
+            DefaultProperties::default(),
+            Canvas::default().interactive(true).prepare(),
+            (200, 200),
+        );
+        let _ = harness.pop_action::<CanvasAction>().unwrap();
+        let scroll = |delta| {
+            PointerEvent::Scroll(PointerScrollEvent {
+                pointer: PRIMARY_MOUSE,
+                state: PointerState {
+                    position: PhysicalPosition::new(25., 35.),
+                    ..Default::default()
+                },
+                delta,
+            })
+        };
+        for delta in [
+            ScrollDelta::LineDelta(f32::NAN, 1.),
+            ScrollDelta::PageDelta(0., f32::INFINITY),
+            ScrollDelta::PixelDelta(PhysicalPosition::new(f64::NAN, 0.)),
+        ] {
+            harness.process_pointer_event(&scroll(delta));
+            assert!(
+                harness.pop_action::<CanvasAction>().unwrap().is_none(),
+                "invalid scroll cannot publish a gesture"
+            );
+        }
+        harness.process_pointer_event(&scroll(ScrollDelta::LineDelta(0., 1.)));
+        assert_eq!(
+            harness.pop_action::<CanvasAction>().unwrap().unwrap().0,
+            CanvasAction::Input(CanvasInput::Scroll {
+                position: Point::new(25., 35.),
+                delta: Vec2::new(0., 120.)
+            }),
+            "valid scroll after rejected input retains the standard line policy"
         );
     }
 

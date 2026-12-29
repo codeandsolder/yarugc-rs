@@ -20,10 +20,9 @@ use yarugc_engine::{
 use yarugc_ui_core::{
     core::{
         DragTracker, PointerButton, PointerEvent, PointerGesture, PointerInfo, PointerState,
-        PointerUpdate, actual_pointer_samples, keyboard::Modifiers, same_pointer,
+        PointerUpdate, ScrollPolicy, actual_pointer_samples, keyboard::Modifiers, same_pointer,
     },
-    dpi::PhysicalPosition,
-    kurbo::Point,
+    kurbo::{Point, Size, Vec2},
 };
 
 const CLICK_SLOP: f64 = 4.;
@@ -381,15 +380,14 @@ impl InspectionNavigation {
             return NavigationEffect::None;
         }
         let [_, _, width, height] = viewport.rect().map(f64::from);
-        let delta = event.delta.to_pixel_delta(
-            PhysicalPosition::new(16. * scale, 16. * scale),
-            PhysicalPosition::new(width, height),
+        let policy = ScrollPolicy::new(
+            Vec2::new(16., 16.),
+            Size::new(width / scale, height / scale),
         );
-        let logical = delta.y / scale;
-        if !logical.is_finite() {
+        let Some(delta) = policy.logical(event.delta, scale) else {
             return NavigationEffect::None;
-        }
-        self.zoom((logical * ZOOM_PER_PIXEL).clamp(-100., 100.).exp())
+        };
+        self.zoom((delta.y * ZOOM_PER_PIXEL).clamp(-100., 100.).exp())
     }
 
     /// Dispatch the same core pointer event used by retained widgets.

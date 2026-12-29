@@ -161,6 +161,39 @@ mod tests {
     }
 
     #[test]
+    fn native_line_and_pixel_wheel_share_content_motion_at_hidpi() {
+        use winit::event::{MouseScrollDelta, TouchPhase};
+        use yarugc_ui_core::{
+            core::ScrollPolicy,
+            kurbo::{Size, Vec2},
+        };
+        let mut input = NativeInput::default();
+        for scale in [1., 2., 4.] {
+            for delta in [
+                MouseScrollDelta::LineDelta(-1., 2.),
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(-120. * scale, 240. * scale)),
+            ] {
+                let raw = WindowEvent::MouseWheel {
+                    device_id: DeviceId::dummy(),
+                    delta,
+                    phase: TouchPhase::Moved,
+                };
+                let Some(NativeEvent::Pointer(PointerEvent::Scroll(scroll))) =
+                    input.reduce(scale, &raw)
+                else {
+                    panic!("native wheel did not translate");
+                };
+                assert_eq!(
+                    ScrollPolicy::widget(Size::new(300., 240.))
+                        .logical(scroll.delta, scroll.state.scale_factor),
+                    Some(Vec2::new(-120., 240.)),
+                    "native wheel preserves logical content motion at different DPI"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ime_preserves_utf8_cursor_and_committed_text() {
         let mut input = NativeInput::default();
         for (raw, expected) in [
