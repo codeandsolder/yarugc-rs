@@ -3,11 +3,9 @@
 
 //! Generate canonical grid pages directly into consumer-owned storage.
 
-use super::{TerrainGpu, TerrainRequest, TerrainSample, invalid, lattice, storage};
+use super::{SAMPLE_BYTES, TerrainGpu, TerrainRequest, invalid, lattice, storage};
 use crate::gpu_work::{Recording, StorageAccess, TrackedStorage};
 use std::{io, num::NonZeroU64};
-
-const SAMPLE_BYTES: u64 = size_of::<TerrainSample>() as u64;
 
 // A destination is a sample index relative to the bound output window,
 // not a visual slot. Both resident and externally addressed grids use this ABI.
@@ -126,8 +124,7 @@ impl TerrainGpu {
             destination,
             offset,
         } = request;
-        let points = u64::from(self.samples_per_slot());
-        let stride = points * SAMPLE_BYTES;
+        let stride = self.slot_bytes();
         let count = u64::try_from(origins.len()).map_err(io::Error::other)?;
         let size = count
             .checked_mul(stride)
@@ -213,7 +210,7 @@ impl TerrainGpu {
             ..
         } = request;
         let direct = scratch.is_none();
-        let stride = u64::from(self.samples_per_slot()) * SAMPLE_BYTES;
+        let stride = self.slot_bytes();
         let mut origins = origins.iter();
         // Prebuild all bindings before reserving the destination. A rejected
         // request cannot leave partially initialized tracked storage.

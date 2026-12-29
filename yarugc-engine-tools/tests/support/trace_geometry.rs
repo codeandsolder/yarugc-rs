@@ -10,7 +10,7 @@ use std::{
 };
 use yarugc_engine::{
     gpu_work::GpuContext,
-    readback::PendingMap,
+    readback::TextureReadback,
     trace::{
         FrameBoundary, GpuTraceRing, Interval, RecorderConfig, TraceChunk, TraceGeometry,
         TraceGpuView, TraceHistory, TraceHit, TraceLaneRows, TracePick, TraceScene,
@@ -110,7 +110,7 @@ fn render(
     gpu: GpuContext<'_>,
     geometry: &mut TraceGeometry,
     encoder: &mut wgpu::CommandEncoder,
-) -> Result<wgpu::Buffer> {
+) -> Result<TextureReadback> {
     render_extent(gpu, geometry, encoder, EXTENT)
 }
 
@@ -119,7 +119,7 @@ fn render_extent(
     geometry: &mut TraceGeometry,
     encoder: &mut wgpu::CommandEncoder,
     extent: [u32; 2],
-) -> Result<wgpu::Buffer> {
+) -> Result<TextureReadback> {
     geometry.encode(gpu, encoder, None)?;
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("direct trace pixel target"),
@@ -152,36 +152,22 @@ fn render_extent(
         });
         geometry.draw(&mut pass);
     }
-    let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("trace pixel diagnostic"),
-        size: u64::from(extent[0] * extent[1] * 4),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &output,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(extent[0] * 4),
-                rows_per_image: Some(extent[1]),
-            },
-        },
-        texture.size(),
-    );
+    let output = TextureReadback::new(gpu.device, texture.as_image_copy(), texture.size())?;
+    output.record(encoder);
     Ok(output)
 }
 
 fn pixels(
     gpu: GpuContext<'_>,
     encoder: wgpu::CommandEncoder,
-    output: &wgpu::Buffer,
+    output: &TextureReadback,
     history: &mut TraceHistory,
 ) -> Result<Vec<u8>> {
     let _ = yarugc_engine::upload::submit_commands(gpu.queue, [encoder.finish()])?;
     history.retire_after_submit();
-    Ok(PendingMap::begin(output, 0..output.size())?.wait(gpu.device, <[u8]>::to_vec)?)
+    Ok(output
+        .begin()?
+        .wait(gpu.device, |rows| rows.to_dense_vec())?)
 }
 
 fn pixel(bytes: &[u8], x: usize, y: usize) -> &[u8] {

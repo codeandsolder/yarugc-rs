@@ -8,7 +8,7 @@
 //! The chart lattice is integer-addressed (1/16 m), not camera-relative.
 use i_love_proland::terrain::TERRAIN_TICKS_PER_METRE as TICKS_PER_METRE;
 use i_love_proland::terrain::{REFINEMENT_AMPLITUDES, Region, RegionChart};
-use std::io;
+use std::{io, ops::Range};
 use yarugc_upload::DeviceUploadExt;
 mod lattice;
 mod pages;
@@ -68,6 +68,9 @@ pub struct TerrainSample {
     /// 0 dry, 1 standing water, 2 river.
     pub water_kind: u32,
 }
+
+const SAMPLE_BYTES: u64 = size_of::<TerrainSample>() as u64;
+const _: () = assert!(SAMPLE_BYTES == 16, "TerrainSample must match the WGSL ABI");
 
 /// Square grid request in 1/16 metre chart ticks.
 ///
@@ -304,7 +307,7 @@ impl TerrainGpu {
             padding: [0; 3],
             relief: REFINEMENT_AMPLITUDES.map(|v| v as f32),
         };
-        let stride = u64::from(side).pow(2) * 16;
+        let stride = u64::from(side).pow(2) * SAMPLE_BYTES;
         let bytes = stride * u64::from(slots);
         let limits = device.limits();
         if u64::from(side).pow(2) * u64::from(slots) > u64::from(u32::MAX)
@@ -356,6 +359,51 @@ impl TerrainGpu {
         self.side() * self.side()
     }
 
+    /// Byte stride of each resident slot or canonical page.
+    #[must_use = "Use the stride when addressing terrain storage"]
+    pub const fn slot_bytes(&self) -> u64 {
+        self.samples_per_slot() as u64 * SAMPLE_BYTES
+    }
+
+    // Validate the entire batch before touching the slot reservations. Grid
+    // and explicit-point producers differ only in their payload validation.
+    fn prepare_resident_batch<R>(
+        &mut self,
+        device: &wgpu::Device,
+        submission: &Submission,
+        requests: &[R],
+        slot: impl Fn(&R) -> u32,
+        valid: impl Fn(&Self, &R) -> bool,
+    ) -> io::Result<u32> {
+        let count = u32::try_from(requests.len()).map_err(io::Error::other)?;
+        if count > device.limits().max_compute_workgroups_per_dimension
+            || !requests
+                .windows(2)
+                .all(|pair| slot(&pair[0]) < slot(&pair[1]))
+            || requests.iter().any(|request| {
+                slot(request) as usize >= self.resident.len() || !valid(self, request)
+            })
+        {
+            return Err(invalid("invalid resident terrain request batch"));
+        }
+        for request in requests {
+            self.resident[slot(request) as usize].prepare_write(submission)?;
+        }
+        Ok(count)
+    }
+
+    fn record_resident_batch(
+        &mut self,
+        submission: &Submission,
+        residents: impl Iterator<Item = (u32, Resident)>,
+    ) {
+        for (slot, resident) in residents {
+            self.resident[slot as usize]
+                .contents
+                .record(submission, Some(resident));
+        }
+    }
+
     /// The canonical outward-facing solid grid topology.
     ///
     /// Reuse one index buffer for all slots having the same side length.
@@ -381,16 +429,15 @@ impl TerrainGpu {
         if requests.is_empty() {
             return Ok(());
         }
-        let count = u32::try_from(requests.len()).map_err(io::Error::other)?;
-        if count > device.limits().max_compute_workgroups_per_dimension
-            || !requests.windows(2).all(|pair| pair[0].slot < pair[1].slot)
-            || requests.iter().any(|request| !self.valid_request(*request))
-        {
-            return Err(invalid("invalid GPU terrain request batch"));
-        }
-        for request in requests {
-            self.resident[request.slot as usize].prepare_write(encoder.submission())?;
-        }
+        let count = self.prepare_resident_batch(
+            device,
+            encoder.submission(),
+            requests,
+            |request| request.slot,
+            |terrain, request| {
+                lattice::request_fits(*request, terrain.side(), terrain.config.extent_ticks)
+            },
+        )?;
         let jobs = requests
             .iter()
             .map(|request| pages::GridJob {
@@ -406,17 +453,13 @@ impl TerrainGpu {
             &bind,
             [self.samples_per_slot().div_ceil(64), count, 1],
         );
-        for request in requests {
-            self.resident[request.slot as usize]
-                .contents
-                .record(encoder.submission(), Some(Resident::Grid(*request)));
-        }
+        self.record_resident_batch(
+            encoder.submission(),
+            requests
+                .iter()
+                .map(|request| (request.slot, Resident::Grid(*request))),
+        );
         Ok(())
-    }
-
-    fn valid_request(&self, request: TerrainRequest) -> bool {
-        (request.slot as usize) < self.resident.len()
-            && lattice::request_fits(request, self.side(), self.config.extent_ticks)
     }
 
     fn resident_in(
@@ -463,18 +506,10 @@ impl TerrainGpu {
         slot: u32,
         index: u32,
     ) -> io::Result<RecordedReadback<TerrainSample>> {
-        if index >= self.samples_per_slot() {
-            return Err(invalid("terrain sample index out of range"));
-        }
-        self.read_slot(slot, encoder.submission())?;
-        let offset = (u64::from(slot) * u64::from(self.samples_per_slot()) + u64::from(index)) * 16;
-        Ok(RecordedReadback::copy(
-            device,
-            encoder,
-            &self.samples,
-            offset,
-            16,
-        ))
+        let end = index
+            .checked_add(1)
+            .ok_or_else(|| invalid("terrain sample index out of range"))?;
+        self.snapshot_range(device, encoder, slot, index..end)
     }
 
     /// Capture raw samples from either kind of resident slot, in request order.
@@ -487,13 +522,32 @@ impl TerrainGpu {
         encoder: &mut Recording,
         slot: u32,
     ) -> io::Result<RecordedReadback<TerrainSample>> {
+        self.snapshot_range(device, encoder, slot, 0..self.samples_per_slot())
+    }
+
+    /// Capture a nonempty contiguous range of raw samples within one resident
+    /// slot. Indices are in the producer's sample order.
+    ///
+    /// # Errors
+    /// Rejects empty or out-of-range intervals and unavailable resident slots.
+    pub fn snapshot_range(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut Recording,
+        slot: u32,
+        range: Range<u32>,
+    ) -> io::Result<RecordedReadback<TerrainSample>> {
+        if range.is_empty() || range.end > self.samples_per_slot() {
+            return Err(invalid("terrain sample range out of bounds"));
+        }
         self.read_slot(slot, encoder.submission())?;
-        let bytes = u64::from(self.samples_per_slot()) * 16;
+        let offset = u64::from(slot) * self.slot_bytes() + u64::from(range.start) * SAMPLE_BYTES;
+        let bytes = u64::from(range.end - range.start) * SAMPLE_BYTES;
         Ok(RecordedReadback::copy(
             device,
             encoder,
             &self.samples,
-            u64::from(slot) * bytes,
+            offset,
             bytes,
         ))
     }

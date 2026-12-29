@@ -38,6 +38,9 @@ pub fn read_pair<A: bytemuck::Pod, B: bytemuck::Pod>(
     ))
 }
 
+mod texture_capture;
+pub use texture_capture::capture_texture;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +211,48 @@ mod tests {
                 }
             })?;
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn texture_capture_preserves_odd_byte_rows_across_layers() -> Result<()> {
+        let (device, queue) = vulkan_device()?;
+        let extent = wgpu::Extent3d {
+            width: 3,
+            height: 2,
+            depth_or_array_layers: 2,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("odd byte row fixture"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let pixels = [17, 24, 3, 42, 87, 11, 45, 99, 210, 8, 77, 13];
+        queue.upload_texture(
+            texture.as_image_copy(),
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(3),
+                rows_per_image: Some(2),
+            },
+            extent,
+        )?;
+        let recording = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        assert_eq!(
+            capture_texture(&device, &queue, recording, &texture)?,
+            pixels,
+            "all layers and the final short mapped row are preserved"
+        );
         Ok(())
     }
 
@@ -858,6 +903,193 @@ mod tests {
         assert_ne!(
             before.samples, explicit,
             "Submitted replacement really changes GPU contents"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn terrain_ranges_share_slot_layout_for_grid_and_points() -> Result<()> {
+        use yarugc_engine::terrain::{TerrainGpu, TerrainPointRequest, TerrainRequest};
+        let (device, queue) = vulkan_device()?;
+        let mut terrain = TerrainGpu::new(&device, &regional_fixture()?, 9, 2)?;
+        let grid = TerrainRequest {
+            origin_ticks: [160, 320],
+            spacing_ticks: 16,
+            slot: 0,
+        };
+        let addresses: Vec<_> = (0..81_u32)
+            .map(|i| [3200 + 16 * (i % 9), 3200 + 16 * (i / 9)])
+            .collect();
+        let recording = || {
+            Recording::new(
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+            )
+        };
+        let mut initial = recording();
+        terrain.encode(&device, &mut initial, &[grid])?;
+        terrain.encode_points(
+            &device,
+            &mut initial,
+            &[TerrainPointRequest {
+                slot: 1,
+                addresses: &addresses,
+            }],
+        )?;
+        let _ = initial.submit(&queue)?;
+        let mut rejected = recording();
+        for (slot, range) in [(0, 0..0), (0, 80..82), (0, 81..81), (2, 0..1)] {
+            assert!(
+                terrain
+                    .snapshot_range(&device, &mut rejected, slot, range)
+                    .is_err(),
+                "invalid range or slot is rejected"
+            );
+        }
+        assert!(
+            terrain
+                .snapshot_sample(&device, &mut rejected, 1, u32::MAX)
+                .is_err(),
+            "overflowing index is rejected"
+        );
+        let mut read = recording();
+        // Rejected reads in another still-live recording must not reserve either slot.
+        terrain.encode(&device, &mut read, &[grid])?;
+        terrain.encode_points(
+            &device,
+            &mut read,
+            &[TerrainPointRequest {
+                slot: 1,
+                addresses: &addresses,
+            }],
+        )?;
+        let mut copies = Vec::new();
+        for slot in 0..2 {
+            copies.push(terrain.snapshot_samples(&device, &mut read, slot)?);
+            copies.push(terrain.snapshot_range(&device, &mut read, slot, 7..19)?);
+            copies.push(terrain.snapshot_sample(&device, &mut read, slot, 80)?);
+        }
+        let _ = read.submit(&queue)?;
+        let mut maps = copies
+            .into_iter()
+            .map(RecordedReadback::begin)
+            .collect::<io::Result<Vec<_>>>()?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        let data = maps
+            .iter_mut()
+            .map(|map| {
+                map.try_take()?
+                    .ok_or_else(|| io::Error::other("missing terrain range"))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        for group in data.chunks_exact(3) {
+            assert_eq!(group[0].len(), 81, "whole slot contains all samples");
+            assert_eq!(
+                group[1],
+                group[0][7..19],
+                "range retains exact sample ordering"
+            );
+            assert_eq!(
+                group[2],
+                group[0][80..81],
+                "last index stays within its slot"
+            );
+        }
+        assert_ne!(
+            data[0], data[3],
+            "distinct grid and point addresses must not alias"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan adapter"]
+    fn invalid_resident_batches_publish_no_partial_slot_metadata() -> Result<()> {
+        use yarugc_engine::terrain::{TerrainGpu, TerrainPointRequest, TerrainRequest};
+        let (device, queue) = vulkan_device()?;
+        let mut terrain = TerrainGpu::new(&device, &regional_fixture()?, 9, 2)?;
+        let grid = TerrainRequest {
+            origin_ticks: [160, 320],
+            spacing_ticks: 16,
+            slot: 0,
+        };
+        let addresses = [[3200, 3200]; 81];
+        let point = TerrainPointRequest {
+            slot: 0,
+            addresses: &addresses,
+        };
+        let grid_at = |slot| TerrainRequest { slot, ..grid };
+        let point_at = |slot| TerrainPointRequest { slot, ..point };
+        let mut record = Recording::new(
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+        );
+        for slots in [[0, 0], [1, 0], [0, 2]] {
+            assert!(
+                terrain
+                    .encode(&device, &mut record, &slots.map(grid_at))
+                    .is_err(),
+                "invalid grid batch order or destination"
+            );
+            assert!(
+                terrain
+                    .encode_points(&device, &mut record, &slots.map(point_at))
+                    .is_err(),
+                "invalid point batch order or destination"
+            );
+        }
+        assert!(
+            terrain
+                .encode(
+                    &device,
+                    &mut record,
+                    &[
+                        grid,
+                        TerrainRequest {
+                            slot: 1,
+                            spacing_ticks: 0,
+                            ..grid
+                        }
+                    ]
+                )
+                .is_err(),
+            "invalid grid payload"
+        );
+        assert!(
+            terrain
+                .encode_points(
+                    &device,
+                    &mut record,
+                    &[
+                        point,
+                        TerrainPointRequest {
+                            slot: 1,
+                            addresses: &addresses[..80]
+                        }
+                    ]
+                )
+                .is_err(),
+            "invalid point payload"
+        );
+        for slot in 0..2 {
+            assert!(
+                terrain
+                    .snapshot_samples(&device, &mut record, slot)
+                    .is_err(),
+                "rejected batch did not publish any slot"
+            );
+        }
+        terrain.encode(&device, &mut record, &[grid])?;
+        terrain.encode_points(&device, &mut record, &[point_at(1)])?;
+        let _ = record.submit(&queue)?;
+        assert_eq!(
+            terrain.grid_request(0, None)?,
+            Some(grid),
+            "valid grid retry publishes"
+        );
+        assert_eq!(
+            terrain.grid_request(1, None)?,
+            None,
+            "point slot is not a collision grid"
         );
         Ok(())
     }
