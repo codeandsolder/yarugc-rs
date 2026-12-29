@@ -41,11 +41,7 @@ pub struct MeshPicker {
     triangles: Vec<Triangle>,
 }
 
-fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-use super::{cross, dot};
+use super::vector::{cross, dot, sub};
 
 fn bounds_hit(node: &Node, origin: [f64; 3], direction: [f64; 3], mut far: f64) -> bool {
     let mut near = 0.0_f64;
@@ -73,14 +69,14 @@ fn bounds_hit(node: &Node, origin: [f64; 3], direction: [f64; 3], mut far: f64) 
 impl Triangle {
     fn hit(self, origin: [f64; 3], direction: [f64; 3], maximum: f64, faces: Faces) -> Option<Hit> {
         let [first, second, third] = self.vertices.map(|weight_c| weight_c.map(f64::from));
-        let ab = subtract(second, first);
-        let ac = subtract(third, first);
+        let ab = sub(second, first);
+        let ac = sub(third, first);
         let direction_cross = cross(direction, ac);
         let det = dot(ab, direction_cross);
         if det == 0.0 || matches!(faces, Faces::Front) && det < 0.0 {
             return None;
         }
-        let offset = subtract(origin, first);
+        let offset = sub(origin, first);
         let weight_b = dot(offset, direction_cross) / det;
         if !(0.0..=1.0).contains(&weight_b) {
             return None;

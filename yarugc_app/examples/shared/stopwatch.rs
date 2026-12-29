@@ -110,7 +110,7 @@ fn app_logic(
 ) -> impl WidgetView<Stopwatch> + use<> {
     fork(
         flex_col((
-            FlexSpacer::Fixed(5.px()),
+            FlexSpacer::new(5.px()),
             flex_row((
                 data.tree
                     .as_ref()
@@ -121,7 +121,7 @@ fn app_logic(
             .cross_axis_alignment(CrossAxisAlignment::Center),
             flex_row((lap_reset_button(data), start_stop_button(data)))
                 .main_axis_alignment(MainAxisAlignment::Center),
-            FlexSpacer::Fixed(1.px()),
+            FlexSpacer::new(1.px()),
             laps_section(data),
         )),
         data.active.then(|| {
@@ -171,11 +171,11 @@ fn single_lap(
     total_dur: Duration,
 ) -> impl WidgetView<Stopwatch> {
     flex_row((
-        FlexSpacer::Flex(1.0),
+        FlexSpacer::new(1.0),
         label(format!("Lap {}", lap_id + 1)),
         label(get_formatted_duration(split_dur)),
         label(get_formatted_duration(total_dur)),
-        FlexSpacer::Flex(1.0),
+        FlexSpacer::new(1.0),
     ))
     .cross_axis_alignment(CrossAxisAlignment::Center)
     .main_axis_alignment(MainAxisAlignment::Start)

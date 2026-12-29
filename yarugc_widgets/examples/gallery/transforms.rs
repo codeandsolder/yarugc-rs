@@ -94,13 +94,13 @@ impl DemoPage for TransformsDemo {
         let controls = Flex::row()
             .cross_axis_alignment(CrossAxisAlignment::Center)
             .with_fixed(NewWidget::new(Button::with_text("⟲")).with_tag(self.btn_rotate_left))
-            .with_fixed_spacer(SIDEBAR_GAP)
+            .with_spacer(SIDEBAR_GAP)
             .with_fixed(NewWidget::new(Button::with_text("⟳")).with_tag(self.btn_rotate_right))
-            .with_fixed_spacer(SIDEBAR_GAP)
+            .with_spacer(SIDEBAR_GAP)
             .with_fixed(NewWidget::new(Button::with_text("−")).with_tag(self.btn_scale_down))
-            .with_fixed_spacer(SIDEBAR_GAP)
+            .with_spacer(SIDEBAR_GAP)
             .with_fixed(NewWidget::new(Button::with_text("+")).with_tag(self.btn_scale_up))
-            .with_fixed_spacer(SIDEBAR_GAP)
+            .with_spacer(SIDEBAR_GAP)
             .with_fixed(NewWidget::new(Button::with_text("Reset")).with_tag(self.btn_reset));
 
         let target = NewWidget::new(
@@ -121,9 +121,9 @@ impl DemoPage for TransformsDemo {
         let body = Flex::column()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .with_fixed(state)
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(controls.prepare())
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(target);
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

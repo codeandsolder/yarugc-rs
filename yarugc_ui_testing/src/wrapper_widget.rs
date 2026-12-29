@@ -41,8 +41,7 @@ impl WrapperWidget {
 
     /// Replaces the container's child widget with a `WidgetPod`.
     pub fn set_child_pod(this: &mut WidgetMut<'_, Self>, child: WidgetPod<dyn Widget>) {
-        let old_child = std::mem::replace(&mut this.widget.child, child);
-        this.ctx.remove_child(old_child);
+        this.ctx.replace_child(&mut this.widget.child, child);
     }
 }
 

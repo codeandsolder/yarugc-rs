@@ -35,7 +35,8 @@ use yarugc_dom::svg::kurbo::{Cap, Circle, Join, Line, Rect};
 use yarugc_dom::svg::peniko::color::palette;
 use yarugc_dom::ui_events::pointer::{PointerButton, PointerButtons, PointerId};
 use yarugc_dom::{
-    App, DomFragment, PointerEvent as SharedPointerEvent, document_body, get_element_by_id,
+    App, DomFragment, DomView as _, PointerEvent as SharedPointerEvent, document_body,
+    get_element_by_id,
 };
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -49,6 +50,7 @@ struct State {
     pointer_events: String,
     pointer_ids: Vec<PointerId>,
     requests: Rc<RefCell<Requests>>,
+    hooks: Rc<RefCell<Vec<(&'static str, String)>>>,
 }
 
 #[derive(Default)]
@@ -156,6 +158,33 @@ fn record_pointer(state: &mut State, event: SharedPointerEvent) {
     let _ = write!(state.pointer_events, "{kind}{label}:{mask};");
 }
 
+fn lifecycle_fixture(
+    phase: usize,
+    hooks: Rc<RefCell<Vec<(&'static str, String)>>>,
+) -> impl DomFragment<State> {
+    (phase < 2).then(|| {
+        html::div(())
+            .attr("data-phase", phase.to_string())
+            .after_build(|state: &mut State, node| {
+                state
+                    .hooks
+                    .borrow_mut()
+                    .push(("build", node.get_attribute("data-phase").unwrap_throw()));
+            })
+            .after_rebuild(|state: &mut State, node| {
+                state
+                    .hooks
+                    .borrow_mut()
+                    .push(("rebuild", node.get_attribute("data-phase").unwrap_throw()));
+            })
+            .before_teardown(move |node| {
+                hooks
+                    .borrow_mut()
+                    .push(("teardown", node.get_attribute("data-phase").unwrap_throw()));
+            })
+    })
+}
+
 fn view(state: &mut State) -> impl DomFragment<State> + use<> {
     let tag = if state.phase == 0 { "button" } else { "span" };
     let event = if state.phase == 2 {
@@ -170,6 +199,7 @@ fn view(state: &mut State) -> impl DomFragment<State> + use<> {
     };
 
     let requests = Rc::clone(&state.requests);
+    let lifecycle = lifecycle_fixture(state.phase, Rc::clone(&state.hooks));
     yarugc_dom::core::fork(
         html::div((
             html::button("advance")
@@ -214,6 +244,7 @@ fn view(state: &mut State) -> impl DomFragment<State> + use<> {
             html::div(state.output.clone()).id("request-output"),
             geometry_fixture(state.phase),
             form_fixture(state.phase),
+            lifecycle,
             custom_element(tag, "pointer")
                 .id("pointer-target")
                 .pointer(record_pointer),
@@ -669,6 +700,7 @@ async fn exercise_requests(requests: &Rc<RefCell<Requests>>) -> Result<(), JsVal
 async fn browser_lifecycle() -> Result<(), JsValue> {
     let state = State::default();
     let requests = Rc::clone(&state.requests);
+    let hooks = Rc::clone(&state.hooks);
     App::new(
         document_body().map_err(|error| JsValue::from_str(&error.to_string()))?,
         state,
@@ -677,6 +709,14 @@ async fn browser_lifecycle() -> Result<(), JsValue> {
     .map_err(|error| JsValue::from_str(&error.to_string()))?
     .run();
     until(|| requests.borrow().resolvers.contains_key(&0)).await?;
+    assert_eq!(
+        hooks
+            .borrow()
+            .first()
+            .map(|(phase, value)| (*phase, value.as_str())),
+        Some(("build", "0")),
+        "build hook sees applied inner properties"
+    );
     let old = node::<HtmlElement>("target");
     assert_eq!(old.tag_name(), "BUTTON", "initial custom element");
     assert_eq!(
@@ -703,6 +743,14 @@ async fn browser_lifecycle() -> Result<(), JsValue> {
         "shadowed boolean change"
     );
     forms.after_advance()?;
+    assert_eq!(
+        hooks
+            .borrow()
+            .last()
+            .map(|(phase, value)| (*phase, value.as_str())),
+        Some(("rebuild", "1")),
+        "rebuild hook sees the newly applied value"
+    );
     geometry.retained()?;
     let current = replacement_and_events(&old, &pointer).await?;
     exercise_pointer_blur().await?;
@@ -717,6 +765,14 @@ async fn browser_lifecycle() -> Result<(), JsValue> {
         "changed outermost boolean"
     );
     forms.cleared();
+    assert_eq!(
+        hooks
+            .borrow()
+            .last()
+            .map(|(phase, value)| (*phase, value.as_str())),
+        Some(("teardown", "1")),
+        "teardown hook sees the last retained DOM value"
+    );
     changed_event(&current).await?;
     exercise_requests(&requests).await
 }

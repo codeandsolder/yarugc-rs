@@ -7,8 +7,8 @@ use alloc::boxed::Box;
 use core::any::Any;
 
 use crate::{
-    AnyElement, MessageCtx, MessageResult, Mut, View, ViewElement, ViewId, ViewMarker,
-    ViewPathTracker,
+    AnyElement, MessageCtx, MessageResult, Mut, View, ViewElement, ViewMarker, ViewPathTracker,
+    view_ctx::RouteGeneration,
 };
 
 /// A view which can have any view type where the [`View::Element`] is compatible with
@@ -81,9 +81,8 @@ where
         ctx: &mut Context,
         app_state: &mut State,
     ) -> (DynamicElement, AnyViewState) {
-        let generation = 0;
-        let (element, view_state) =
-            ctx.with_id(ViewId::new(generation), |ctx| self.build(ctx, app_state));
+        let generation = RouteGeneration::INITIAL;
+        let (element, view_state) = ctx.with_id(generation.id(), |ctx| self.build(ctx, app_state));
         (
             DynamicElement::upcast(ctx, element),
             AnyViewState {
@@ -107,7 +106,7 @@ where
             .zip(dyn_state.inner_state.downcast_mut())
         {
             let (original, matched) = DynamicElement::with_downcast(element, |element| {
-                ctx.with_id(ViewId::new(dyn_state.generation), |ctx| {
+                ctx.with_id(dyn_state.generation.id(), |ctx| {
                     self.rebuild(previous_view, state, ctx, element, app_state);
                 });
             });
@@ -119,10 +118,9 @@ where
 
         // Replace the retained element after a variant or element-type change.
         element = prev.dyn_teardown(dyn_state, ctx, element);
-        dyn_state.generation = dyn_state.generation.wrapping_add(1);
-        let (new_element, state) = ctx.with_id(ViewId::new(dyn_state.generation), |ctx| {
-            self.build(ctx, app_state)
-        });
+        dyn_state.generation.advance();
+        let (new_element, state) =
+            ctx.with_id(dyn_state.generation.id(), |ctx| self.build(ctx, app_state));
         dyn_state.inner_state = Box::new(state);
         DynamicElement::replace_inner(element, new_element);
     }
@@ -139,7 +137,7 @@ where
 
         // We only need to teardown the inner value - there's no other state to cleanup in this widget
         let (element, matched) = DynamicElement::with_downcast(element, |element| {
-            ctx.with_id(ViewId::new(dyn_state.generation), |ctx| {
+            ctx.with_id(dyn_state.generation.id(), |ctx| {
                 self.teardown(state, ctx, element);
             });
         });
@@ -159,11 +157,7 @@ where
         let Some(state) = dyn_state.inner_state.downcast_mut() else {
             return MessageResult::Stale;
         };
-        let Some(first) = message.take_first() else {
-            return MessageResult::Stale;
-        };
-        if first.routing_id() != dyn_state.generation {
-            // Do we want to log something here?
+        if !dyn_state.generation.accept(message) {
             return MessageResult::Stale;
         }
         DynamicElement::with_downcast_val(element, |element| {
@@ -179,7 +173,7 @@ where
 pub struct AnyViewState {
     inner_state: Box<dyn Any>,
     /// The generation is the value which is shown
-    generation: u64,
+    generation: RouteGeneration,
 }
 
 // Auto-trait combinations differ only in their object bounds.

@@ -53,7 +53,7 @@ impl DemoPage for RadioButtonsDemo {
                 )
                 .with_tag(self.state_label),
             )
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(NewWidget::new(group));
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

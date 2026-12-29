@@ -1296,7 +1296,7 @@ mod tests {
                     .with_tag(inner)
                     .with_props(Dimensions::fixed(100.px(), 100.px())),
             )
-            .with_fixed_spacer(300.px())
+            .with_spacer(300.px())
             .prepare()
             .with_props(Gap::new(Length::ZERO));
         let mut harness = TestHarness::create_with_size(

@@ -164,20 +164,8 @@ where
     }
 }
 
-/// This view can be used, when there's no access to the `State`, other than in event callbacks
-pub struct Frozen<InitView, State, Action> {
-    init_view: InitView,
-    phantom: PhantomData<fn() -> (State, Action)>,
-}
-
-impl<InitView, State, Action> Debug for Frozen<InitView, State, Action> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Frozen").finish_non_exhaustive()
-    }
-}
-
 /// This view can be used, when the view returned by `init_view` doesn't access the `State`, other than in event callbacks
-/// It only evaluates the `init_view` once, when it's being created.
+/// It evaluates `init_view` at creation and again only when the child requests a rebuild.
 ///
 /// # Examples
 ///
@@ -190,94 +178,13 @@ impl<InitView, State, Action> Debug for Frozen<InitView, State, Action> {
 /// ```
 pub fn frozen<State, Action, Context, V, InitView>(
     init_view: InitView,
-) -> Frozen<InitView, State, Action>
+) -> Memoize<(), impl Fn(&()) -> V, State, Action, Context>
 where
     State: 'static,
     Action: 'static,
-    Context: ViewPathTracker,
-    V: View<State, Action, Context>,
-    InitView: Fn() -> V,
-{
-    const {
-        assert!(size_of::<InitView>() == 0, "{}", NON_CAPTURING_CLOSURE);
-    }
-    Frozen {
-        init_view,
-        phantom: PhantomData,
-    }
-}
-
-impl<InitView, State, Action> ViewMarker for Frozen<InitView, State, Action> {}
-impl<State, Action, Context, V, InitView> View<State, Action, Context>
-    for Frozen<InitView, State, Action>
-where
-    State: 'static,
-    Action: 'static,
-    Context: ViewPathTracker,
+    Context: ViewPathTracker + 'static,
     V: View<State, Action, Context>,
     InitView: Fn() -> V + 'static,
 {
-    type Element = V::Element;
-
-    type ViewState = MemoizeState<V, V::ViewState>;
-
-    fn build(&self, ctx: &mut Context, app_state: &mut State) -> (Self::Element, Self::ViewState) {
-        let view = (self.init_view)();
-        let (element, view_state) = view.build(ctx, app_state);
-        let memoize_state = MemoizeState {
-            view,
-            view_state,
-            dirty: false,
-        };
-        (element, memoize_state)
-    }
-
-    fn rebuild(
-        &self,
-        _prev: &Self,
-        view_state: &mut Self::ViewState,
-        ctx: &mut Context,
-        element: Mut<'_, Self::Element>,
-        app_state: &mut State,
-    ) {
-        if core::mem::take(&mut view_state.dirty) {
-            let view = (self.init_view)();
-            view_state.view.rebuild(
-                &view_state.view,
-                &mut view_state.view_state,
-                ctx,
-                element,
-                app_state,
-            );
-            view_state.view = view;
-        }
-    }
-
-    fn teardown(
-        &self,
-        view_state: &mut Self::ViewState,
-        ctx: &mut Context,
-        element: Mut<'_, Self::Element>,
-    ) {
-        view_state
-            .view
-            .teardown(&mut view_state.view_state, ctx, element);
-    }
-
-    fn message(
-        &self,
-        view_state: &mut Self::ViewState,
-        message: &mut MessageCtx,
-        element: Mut<'_, Self::Element>,
-        app_state: &mut State,
-    ) -> MessageResult<Action> {
-        let message_result =
-            view_state
-                .view
-                .message(&mut view_state.view_state, message, element, app_state);
-        if matches!(message_result, MessageResult::RequestRebuild) {
-            view_state.dirty = true;
-        }
-        message_result
-    }
+    memoize((), move |()| init_view())
 }

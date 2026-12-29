@@ -75,9 +75,9 @@ fn border_box<State: 'static, Action: 'static>(
     inner: impl WidgetView<State, Action>,
 ) -> impl WidgetView<State, Action> {
     flex_row((
-        FlexSpacer::Flex(1.),
-        flex_col((FlexSpacer::Flex(1.), inner, FlexSpacer::Flex(1.))),
-        FlexSpacer::Flex(1.),
+        FlexSpacer::new(1.),
+        flex_col((FlexSpacer::new(1.), inner, FlexSpacer::new(1.))),
+        FlexSpacer::new(1.),
     ))
     .dims((450.px(), 200.px()))
     .border(Color::WHITE, 2.px())

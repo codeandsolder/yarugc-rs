@@ -4,9 +4,10 @@
 //! Actual instanced source-mesh and multi-angle impostor rendering.
 //! Consumes compacted GPU buffers without reading back their contents.
 
+use crate::gpu_work::Recording;
 use crate::vegetation::gpu::{
-    CandidatePatch, CandidateUpdate, CompactedBin, CompactionPipeline, GpuCompactor, GpuView,
-    IndexedDraw, MeshLods, PackedInstance,
+    CandidatePatch, CandidatePlan, CandidateUpdate, CompactedBin, CompactionPipeline, GpuCompactor,
+    GpuView, IndexedDraw, MeshLods, PackedInstance,
 };
 use crate::vegetation::{
     Error, Result,
@@ -16,7 +17,6 @@ use crate::vegetation::{
     material::{linear_to_srgb, srgb_to_linear},
     wind::{WindFrame, WindParameters},
 };
-use crate::{buffer::DenseTransfer, gpu_work::Recording};
 use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 /// Number of evenly spaced azimuth views.
@@ -1763,17 +1763,11 @@ impl TreeRenderer {
         queue: &wgpu::Queue,
         candidates: &[PackedInstance],
     ) -> Result<bool> {
-        self.validate_render_models(candidates.iter())?;
-        if self.compactor.set_candidates(queue, candidates)? {
-            self.instance_bindings = instance_bindings(
-                self.pipelines.device(),
-                &self.pipelines.instance_layout,
-                &self.compactor,
-            )?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        let plan = self.compactor.plan_upload(candidates, None)?;
+        Ok(self
+            .apply_candidate_plan(queue, None, plan)?
+            .buffer
+            .reallocated)
     }
 
     /// Update the resident population using the engine's transfer planner.
@@ -1789,23 +1783,18 @@ impl TreeRenderer {
         candidates: &[PackedInstance],
         patches: Option<&[CandidatePatch]>,
     ) -> Result<CandidateUpdate> {
-        let transfer = self.compactor.plan_upload(candidates, patches)?;
-        match &transfer {
-            DenseTransfer::Replace => self.validate_render_models(candidates.iter())?,
-            DenseTransfer::Span(range) => self.validate_render_models(
-                candidates[range.start as usize..range.end as usize].iter(),
-            )?,
-            DenseTransfer::Sparse => self.validate_render_models(
-                patches
-                    .unwrap_or_default()
-                    .iter()
-                    .map(CandidatePatch::candidate),
-            )?,
-            DenseTransfer::CountOnly => {}
-        }
-        let update = self
-            .compactor
-            .apply_upload(queue, encoder, candidates, patches, transfer)?;
+        let plan = self.compactor.plan_upload(candidates, patches)?;
+        self.apply_candidate_plan(queue, Some(encoder), plan)
+    }
+
+    fn apply_candidate_plan(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: Option<&mut Recording>,
+        plan: CandidatePlan<'_>,
+    ) -> Result<CandidateUpdate> {
+        self.validate_render_models(plan.records())?;
+        let update = self.compactor.apply_upload(queue, encoder, plan)?;
         if update.buffer.reallocated {
             self.instance_bindings = instance_bindings(
                 self.pipelines.device(),

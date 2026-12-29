@@ -34,7 +34,7 @@ impl DemoPage for TextInputDemo {
                     .with_style(StyleProperty::FontSize(14.0))
                     .prepare(),
             )
-            .with_fixed_spacer(yarugc_widgets::layout::length!(8.0))
+            .with_spacer(yarugc_widgets::layout::length!(8.0))
             .with_fixed(
                 SizedBox::new(
                     TextInput::new("")

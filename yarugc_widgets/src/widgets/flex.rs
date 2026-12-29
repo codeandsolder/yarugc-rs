@@ -7,6 +7,8 @@ use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
+use super::collection::ChildSlot;
+
 use crate::core::{
     AccessCtx, ChildrenIds, CollectionWidget, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
     PropertiesRef, RegisterCtx, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut, WidgetPod,
@@ -93,6 +95,35 @@ pub struct FlexParams {
     alignment: Option<CrossAxisAlignment>,
 }
 
+/// A spacer's fixed main-axis basis and relative share of remaining space.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct SpacerParams {
+    basis: Length,
+    flex: f64,
+}
+
+impl SpacerParams {
+    /// Creates a spacer with both a fixed basis and a flex factor.
+    ///
+    /// The factor must be finite and non-negative when used in a container.
+    #[must_use = "Use the configured spacer parameters."]
+    pub const fn new(basis: Length, flex: f64) -> Self {
+        Self { basis, flex }
+    }
+}
+
+impl From<Length> for SpacerParams {
+    fn from(basis: Length) -> Self {
+        Self::new(basis, 0.)
+    }
+}
+
+impl From<f64> for SpacerParams {
+    fn from(flex: f64) -> Self {
+        Self::new(Length::ZERO, flex)
+    }
+}
+
 /// Returns the in-effect basis.
 ///
 /// Either unwraps the given `basis`, or gives a reasonable default.
@@ -106,34 +137,85 @@ fn effective_basis(basis: Option<FlexBasis>, flex: f64) -> FlexBasis {
     })
 }
 
-// TODO: Remove these ephemeral scratch spaces, they are a real foot-gun.
-//       Currently it's fine because we always write to them before reading.
-//       However, having the compiler enforce that by using a local variable would be much better.
-//       Problems arise if e.g. measure() writes and then layout() reads-before-writing.
+/// A slot's configuration is independent of whether it hosts a widget.
 #[derive(Debug)]
-enum Child {
+pub(super) struct Child {
+    kind: ChildKind,
+    flex: f64,
+    // Both measurement and layout resolve this before consuming it.
+    basis_resolved: Length,
+}
+
+#[derive(Debug)]
+enum ChildKind {
     Widget {
         widget: WidgetPod<dyn Widget>,
         alignment: Option<CrossAxisAlignment>,
-        flex: f64,
         basis: Option<FlexBasis>,
-        /// Ephemeral resolved basis.
-        ///
-        /// It is a logic error to read this value before writing to it in the same method.
-        basis_resolved: Length,
     },
     Spacer {
-        flex: f64,
         basis: Length,
-        /// Ephemeral resolved basis.
-        ///
-        /// It is a logic error to read this value before writing to it in the same method.
-        basis_resolved: Length,
-        /// Ephemeral resolved length.
-        ///
-        /// It is a logic error to read this value before writing to it in the same method.
-        length_resolved: Length,
     },
+}
+
+/// Normalized flex weights. Normalizing only when the sum overflows keeps
+/// ordinary layouts on the single-pass fast path.
+#[derive(Clone, Copy, Debug)]
+struct FlexWeights {
+    scale: f64,
+    total: f64,
+}
+
+impl FlexWeights {
+    fn new(children: &[Child], total: f64, largest: f64) -> Self {
+        if total.is_finite() {
+            Self { scale: 1., total }
+        } else {
+            Self {
+                scale: largest,
+                total: children.iter().map(|child| child.flex / largest).sum(),
+            }
+        }
+    }
+
+    const fn share(self, flex: f64) -> f64 {
+        if self.total == 0. {
+            0.
+        } else {
+            (flex / self.scale) / self.total
+        }
+    }
+}
+
+/// Shared intrinsic bases and flex weights, resolved in one pass.
+#[derive(Clone, Copy, Debug)]
+struct MainSizing {
+    bases: Length,
+    weights: FlexWeights,
+}
+
+impl MainSizing {
+    const fn allocate(self, available: Length) -> MainAllocation {
+        MainAllocation {
+            free: available.saturating_sub(self.bases),
+            weights: self.weights,
+        }
+    }
+}
+
+/// The common constrained main-axis allocation for layout and cross measurement.
+#[derive(Clone, Copy, Debug)]
+struct MainAllocation {
+    free: Length,
+    weights: FlexWeights,
+}
+
+impl MainAllocation {
+    fn length(self, child: &Child) -> Length {
+        child
+            .basis_resolved
+            .saturating_add((self.free.get() * self.weights.share(child.flex)).px())
+    }
 }
 
 // --- MARK: BUILDERS
@@ -184,10 +266,8 @@ impl Flex {
     ///
     /// Convenient for assembling a group of widgets in a single expression.
     #[must_use = "Use the returned value."]
-    pub fn with_fixed(mut self, child: NewWidget<impl Widget + ?Sized>) -> Self {
-        let child = new_child(0., child.erased().into_pod());
-        self.children.push(child);
-        self
+    pub fn with_fixed(self, child: NewWidget<impl Widget + ?Sized>) -> Self {
+        self.with(child, 0.)
     }
 
     /// Builder-style method to add a flexible child to the container.
@@ -202,39 +282,14 @@ impl Flex {
         self
     }
 
-    /// Builder-style method for adding a fixed-size spacer child to the container.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
-    #[must_use = "Use the returned value."]
-    pub fn with_fixed_spacer(mut self, len: Length) -> Self {
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        self.children.push(new_child);
-        self
-    }
-
-    /// Builder-style method for adding a `flex` spacer child to the container.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
+    /// Adds a spacer specified by a fixed length, flex factor, or both.
     ///
     /// # Panics
     ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
+    /// Panics for an invalid flex factor when debug assertions are enabled.
     #[must_use = "Use the returned value."]
-    pub fn with_spacer(mut self, flex: f64) -> Self {
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        self.children.push(new_child);
+    pub fn with_spacer(mut self, params: impl Into<SpacerParams>) -> Self {
+        self.children.push(new_spacer(params));
         self
     }
 }
@@ -265,323 +320,116 @@ impl Flex {
     ///
     /// [`with_fixed`]: Flex::with_fixed
     pub fn add_fixed(this: &mut WidgetMut<'_, Self>, child: NewWidget<impl Widget + ?Sized>) {
-        let child = new_child(0., child.erased().into_pod());
-        this.widget.children.push(child);
-        this.ctx.children_changed();
+        Self::add(this, child, 0.);
     }
 
-    /// Adds an empty spacer child with the given size.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
-    pub fn add_fixed_spacer(this: &mut WidgetMut<'_, Self>, len: Length) {
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.push(new_child);
-        this.ctx.request_layout();
-    }
-
-    /// Adds an empty spacer child with a specific `flex` factor.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
+    /// Appends a spacer specified by a fixed length, flex factor, or both.
     ///
     /// # Panics
     ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
-    pub fn add_spacer(this: &mut WidgetMut<'_, Self>, flex: f64) {
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.push(new_child);
-        this.ctx.request_layout();
+    /// Panics for an invalid flex factor when debug assertions are enabled.
+    pub fn add_spacer(this: &mut WidgetMut<'_, Self>, params: impl Into<SpacerParams>) {
+        super::collection::append(this, new_spacer(params));
     }
 
-    /// Inserts a non-flex child widget at the given index.
+    /// Inserts a spacer at the given index.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// Returns an error if `idx` is larger than the number of children.
-    pub fn insert_fixed(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-    ) -> Result<(), crate::core::CollectionError> {
-        Self::insert(this, idx, child, 0.)
-    }
-
-    /// Inserts an empty spacer child with the given size at the given index.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
+    /// Panics for an invalid flex factor when debug assertions are enabled.
     ///
     /// # Errors
     ///
     /// Returns an error if the index exceeds the number of children.
-    pub fn insert_fixed_spacer(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        len: Length,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.insert(idx, new_child);
-        this.ctx.request_layout();
-        Ok(())
-    }
-
-    /// Adds an empty spacer child with a specific `flex` factor.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
     pub fn insert_spacer(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
-        flex: f64,
+        params: impl Into<SpacerParams>,
     ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        this.widget.children.insert(idx, new_child);
-        this.ctx.request_layout();
-        Ok(())
+        super::collection::insert(this, idx, || new_spacer(params))
     }
 
-    /// Replaces the child widget at the given index with a new non-flex one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    pub fn set_fixed(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-    ) -> Result<(), crate::core::CollectionError> {
-        Self::set(this, idx, child, 0.)
-    }
-
-    /// Replaces the child widget at the given index with an empty spacer.
-    ///
-    /// A good default is [`DEFAULT_SPACER_LEN`](crate::theme::DEFAULT_SPACER_LEN).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    pub fn set_fixed_spacer(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        len: Length,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let new_child = Child::Spacer {
-            flex: 0.,
-            basis: len,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        let old_child = std::mem::replace(&mut this.widget.children[idx], new_child);
-        if let Child::Widget { widget, .. } = old_child {
-            this.ctx.remove_child(widget);
-        }
-        this.ctx.request_layout();
-        Ok(())
-    }
-
-    /// Replaces the child widget at the given index
-    /// with an empty spacer with a specific `flex` factor.
-    ///
-    /// The `flex` factor must be finite and non-negative.
-    /// Non-finite or negative flex factor will fall back to zero with a logged warning.
+    /// Replaces the child at the given index with a spacer.
     ///
     /// # Panics
     ///
-    /// Panics if `flex` is non-finite or negative and debug assertions are enabled.
+    /// Panics for an invalid flex factor when debug assertions are enabled.
     ///
     /// # Errors
     ///
-    /// Returns an error if `idx` is out of bounds.
+    /// Returns an error if the index is out of bounds.
     pub fn set_spacer(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
-        flex: f64,
+        params: impl Into<SpacerParams>,
     ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let flex = flex.sanitize("spacer flex factor");
-        let new_child = Child::Spacer {
-            flex,
-            basis: Length::ZERO,
-            basis_resolved: Length::ZERO,
-            length_resolved: Length::ZERO,
-        };
-        let old_child = std::mem::replace(&mut this.widget.children[idx], new_child);
-        if let Child::Widget { widget, .. } = old_child {
-            this.ctx.remove_child(widget);
+        super::collection::replace(this, idx, || new_spacer(params))
+    }
+}
+
+impl ChildSlot for Child {
+    fn widget(&self) -> Option<&WidgetPod<dyn Widget>> {
+        match &self.kind {
+            ChildKind::Widget { widget, .. } => Some(widget),
+            ChildKind::Spacer { .. } => None,
         }
-        this.ctx.request_layout();
-        Ok(())
+    }
+
+    fn widget_mut(&mut self) -> Option<&mut WidgetPod<dyn Widget>> {
+        match &mut self.kind {
+            ChildKind::Widget { widget, .. } => Some(widget),
+            ChildKind::Spacer { .. } => None,
+        }
+    }
+
+    fn into_widget(self) -> Option<WidgetPod<dyn Widget>> {
+        match self.kind {
+            ChildKind::Widget { widget, .. } => Some(widget),
+            ChildKind::Spacer { .. } => None,
+        }
     }
 }
 
 // --- MARK: COLLECTIONWIDGET
+impl super::collection::SlotCollection for Flex {
+    type Slot = Child;
+    type Params = FlexParams;
+
+    fn slots(&self) -> &[Self::Slot] {
+        &self.children
+    }
+
+    fn slots_mut(&mut self) -> &mut Vec<Self::Slot> {
+        &mut self.children
+    }
+
+    fn make_slot(child: NewWidget<impl Widget + ?Sized>, params: Self::Params) -> Self::Slot {
+        new_child(params, child.erased().into_pod())
+    }
+}
+
 impl CollectionWidget<FlexParams> for Flex {
-    collection_accessors!(child => match child { Child::Widget { widget, .. } => widget.id(), Child::Spacer { .. } => return None });
+    collection_methods!(FlexParams);
 
-    /// Appends a child widget to the collection.
-    fn add(
-        this: &mut WidgetMut<'_, Self>,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<FlexParams>,
-    ) {
-        let child = child.erased().into_pod();
-        let child = new_child(params, child);
-
-        this.widget.children.push(child);
-        this.ctx.children_changed();
-    }
-
-    /// Inserts a child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is larger than the number of children.
-    fn insert(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<FlexParams>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_insert_slot(idx, this.widget.children.len())?;
-        let child = child.erased().into_pod();
-        let child = new_child(params, child);
-        this.widget.children.insert(idx, child);
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Replaces the child widget at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn set(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-        child: NewWidget<impl Widget + ?Sized>,
-        params: impl Into<FlexParams>,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = child.erased().into_pod();
-        let child = new_child(params, child);
-        let old_child = std::mem::replace(&mut this.widget.children[idx], child);
-        if let Child::Widget { widget, .. } = old_child {
-            this.ctx.remove_child(widget);
-        }
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Sets the child params at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    ///
-    /// Returns an error if `idx` contains a spacer instead of a widget.
     fn set_params(
         this: &mut WidgetMut<'_, Self>,
         idx: usize,
         params: impl Into<FlexParams>,
     ) -> Result<(), crate::core::CollectionError> {
         crate::check_slot(idx, this.widget.children.len())?;
-        let Child::Widget {
-            alignment,
-            flex,
-            basis,
-            basis_resolved,
-            ..
-        } = &mut this.widget.children[idx]
+        let child = &mut this.widget.children[idx];
+        let ChildKind::Widget {
+            alignment, basis, ..
+        } = &mut child.kind
         else {
             return Err(crate::core::CollectionError::Spacer { index: idx });
         };
         let params = params.into();
         *alignment = params.alignment;
-        *flex = params.flex;
         *basis = params.basis;
-        *basis_resolved = Length::ZERO;
+        child.flex = params.flex;
         this.ctx.request_layout();
         Ok(())
-    }
-
-    /// Swaps the index of two children.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `a` or `b` are out of bounds.
-    fn swap(
-        this: &mut WidgetMut<'_, Self>,
-        a: usize,
-        b: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::swap_slots(&mut this.widget.children, a, b)?;
-        this.ctx.children_changed();
-        Ok(())
-    }
-
-    /// Removes the child at the given index.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `idx` is out of bounds.
-    fn remove(
-        this: &mut WidgetMut<'_, Self>,
-        idx: usize,
-    ) -> Result<(), crate::core::CollectionError> {
-        crate::check_slot(idx, this.widget.children.len())?;
-        let child = this.widget.children.remove(idx);
-        if let Child::Widget { widget, .. } = child {
-            this.ctx.remove_child(widget);
-        } else {
-            // We need to explicitly request layout in case of spacer removal
-            this.ctx.request_layout();
-        }
-        Ok(())
-    }
-
-    /// Removes all children.
-    fn clear(this: &mut WidgetMut<'_, Self>) {
-        if !this.widget.children.is_empty() {
-            for child in this.widget.children.drain(..) {
-                if let Child::Widget { widget, .. } = child {
-                    this.ctx.remove_child(widget);
-                }
-            }
-            // We need to explicitly request layout in case we had any spacers
-            this.ctx.request_layout();
-        }
     }
 }
 
@@ -635,35 +483,38 @@ impl From<CrossAxisAlignment> for FlexParams {
 }
 
 impl Child {
+    const fn new(kind: ChildKind, flex: f64) -> Self {
+        Self {
+            kind,
+            flex,
+            basis_resolved: Length::ZERO,
+        }
+    }
+
     const fn is_widget(&self) -> bool {
-        matches!(self, Self::Widget { .. })
-    }
-
-    fn widget_mut(&mut self) -> Option<&mut WidgetPod<dyn Widget>> {
-        match self {
-            Self::Widget { widget, .. } => Some(widget),
-            Self::Spacer { .. } => None,
-        }
-    }
-
-    fn widget(&self) -> Option<&WidgetPod<dyn Widget>> {
-        match self {
-            Self::Widget { widget, .. } => Some(widget),
-            Self::Spacer { .. } => None,
-        }
+        matches!(self.kind, ChildKind::Widget { .. })
     }
 }
 
-/// Creates a new [`Child::Widget`].
-fn new_child(params: impl Into<FlexParams>, child: WidgetPod<dyn Widget>) -> Child {
+fn new_spacer(params: impl Into<SpacerParams>) -> Child {
+    let SpacerParams { basis, flex } = params.into();
+    Child::new(
+        ChildKind::Spacer { basis },
+        flex.sanitize("spacer flex factor"),
+    )
+}
+
+/// Creates a widget slot.
+fn new_child(params: impl Into<FlexParams>, widget: WidgetPod<dyn Widget>) -> Child {
     let params = params.into();
-    Child::Widget {
-        widget: child,
-        alignment: params.alignment,
-        flex: params.flex,
-        basis: params.basis,
-        basis_resolved: Length::ZERO,
-    }
+    Child::new(
+        ChildKind::Widget {
+            widget,
+            alignment: params.alignment,
+            basis: params.basis,
+        },
+        params.flex,
+    )
 }
 
 /// Calculates `(space_before, space_between)` from the `extra` space given the `child_count`.
@@ -691,22 +542,20 @@ fn get_spacing(alignment: MainAxisAlignment, extra: f64, child_count: usize) -> 
 }
 
 impl Flex {
-    fn layout_children(&mut self, ctx: &mut LayoutCtx<'_>, size: Size, gap_length: f64) -> Length {
+    fn layout_children(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        size: Size,
+        gap_length: f64,
+    ) -> (MainAllocation, Length) {
         let main = self.direction;
         let cross = main.cross();
         let cross_space = size.get_coord(cross).px();
         let cross_alignment = self.cross_alignment;
-        let gap_count = self.children.len().saturating_sub(1);
-        let mut main_space = (crate::layout_count(gap_count))
-            .mul_add(-gap_length, size.get_coord(main))
-            .max(0.)
-            .px();
-        let mut flex_sum = 0.;
-
         // Helper function to calculate child size when main length is decided
         let compute_child_size =
             |ctx: &mut LayoutCtx<'_>,
-             child: &mut WidgetPod<dyn Widget + 'static>,
+             child: &WidgetPod<dyn Widget>,
              child_main_length: Length,
              alignment: &Option<CrossAxisAlignment>| {
                 let cross_auto = match alignment.unwrap_or(cross_alignment) {
@@ -727,7 +576,7 @@ impl Flex {
                 main.pack_size(child_main_length.get(), child_cross_length.get())
             };
 
-        self.resolve_bases(|widget| {
+        let sizing = self.resolve_bases(gap_length, |widget| {
             ctx.compute_length(
                 widget,
                 LenDef::MaxContent,
@@ -736,61 +585,27 @@ impl Flex {
                 Some(cross_space),
             )
         });
+        let allocation = sizing.allocate(size.get_coord(main).px());
+        let mut remaining = allocation.free;
+
         for child in &self.children {
-            let (flex, basis) = match child {
-                Child::Widget {
-                    flex,
-                    basis_resolved,
-                    ..
-                }
-                | Child::Spacer {
-                    flex,
-                    basis_resolved,
-                    ..
-                } => (*flex, *basis_resolved),
-            };
-            main_space = main_space.saturating_sub(basis);
-            flex_sum += flex;
-        }
-
-        // Calculate the flex fraction, i.e. the amount of space per one flex factor
-        let flex_fraction = if flex_sum > 0. {
-            main_space.get() / flex_sum
-        } else {
-            0.
-        };
-
-        // Every child's final size consists of its base and its share of free space.
-        for child in &mut self.children {
-            match child {
-                Child::Widget {
-                    widget,
-                    alignment,
-                    flex,
-                    basis_resolved,
-                    ..
-                } => {
-                    let extra = (*flex * flex_fraction).px();
-                    let child_main_length = basis_resolved.saturating_add(extra);
-                    let child_size = compute_child_size(ctx, widget, child_main_length, alignment);
-                    ctx.run_layout(widget, child_size);
-                    main_space = main_space
-                        .saturating_sub(child_main_length.saturating_sub(*basis_resolved));
-                }
-                Child::Spacer {
-                    flex,
-                    basis_resolved,
-                    length_resolved,
-                    ..
-                } => {
-                    *length_resolved = basis_resolved.saturating_add((*flex * flex_fraction).px());
-                    main_space =
-                        main_space.saturating_sub(length_resolved.saturating_sub(*basis_resolved));
-                }
+            let length = allocation.length(child);
+            if let ChildKind::Widget {
+                widget, alignment, ..
+            } = &child.kind
+            {
+                let child_size = compute_child_size(ctx, widget, length, alignment);
+                ctx.run_layout(widget, child_size);
             }
+            remaining = remaining.saturating_sub(length.saturating_sub(child.basis_resolved));
         }
+        (allocation, remaining)
+    }
 
-        main_space
+    fn total_gap(&self, gap_length: f64) -> Length {
+        (crate::layout_count(self.children.len().saturating_sub(1)) * gap_length)
+            .min(f64::MAX)
+            .px()
     }
 
     fn alignment_baselines(&self, ctx: &LayoutCtx<'_>) -> (Option<f64>, Option<f64>) {
@@ -802,8 +617,8 @@ impl Flex {
         let mut alignment_descent: Option<f64> = None;
         if main == Axis::Horizontal {
             for child in &self.children {
-                match child {
-                    Child::Widget {
+                match &child.kind {
+                    ChildKind::Widget {
                         widget, alignment, ..
                     } => {
                         let alignment = alignment.unwrap_or(self.cross_alignment);
@@ -832,7 +647,7 @@ impl Flex {
                             _ => (),
                         }
                     }
-                    Child::Spacer { .. } => (),
+                    ChildKind::Spacer { .. } => (),
                 }
             }
         }
@@ -841,195 +656,95 @@ impl Flex {
     }
 
     // Both measurement and layout resolve the same bases against the main axis.
-    fn resolve_bases(&mut self, mut compute: impl FnMut(&WidgetPod<dyn Widget>) -> Length) {
+    fn resolve_bases(
+        &mut self,
+        gap_length: f64,
+        mut compute: impl FnMut(&WidgetPod<dyn Widget>) -> Length,
+    ) -> MainSizing {
+        let mut bases = self.total_gap(gap_length);
+        let mut total_weight = 0.;
+        let mut largest_weight = 0_f64;
         for child in &mut self.children {
-            match child {
-                Child::Widget {
-                    widget,
-                    flex,
-                    basis,
-                    basis_resolved,
-                    ..
-                } => {
-                    *basis_resolved = match effective_basis(*basis, *flex) {
+            child.basis_resolved = match &child.kind {
+                ChildKind::Widget { widget, basis, .. } => {
+                    match effective_basis(*basis, child.flex) {
                         FlexBasis::Auto => compute(widget),
                         FlexBasis::Zero => Length::ZERO,
-                    };
+                    }
                 }
-                Child::Spacer {
-                    basis,
-                    basis_resolved,
-                    ..
-                } => *basis_resolved = *basis,
-            }
+                ChildKind::Spacer { basis } => *basis,
+            };
+            bases = bases.saturating_add(child.basis_resolved);
+            total_weight += child.flex;
+            largest_weight = largest_weight.max(child.flex);
+        }
+        MainSizing {
+            bases,
+            weights: FlexWeights::new(&self.children, total_weight, largest_weight),
         }
     }
 
     fn measure_main(
-        &mut self,
+        &self,
         ctx: &mut MeasureCtx<'_>,
         len_req: LenReq,
         context_size: LayoutSize,
         cross_space: Option<Length>,
-        gap_length: f64,
+        sizing: MainSizing,
     ) -> Length {
         let main = self.direction;
-        let gap_count = self.children.len().saturating_sub(1);
-        let mut length = Length::ZERO;
-        // Calculate the main axis length
-
-        // Find the largest desired flex fraction
-        let mut flex_fraction: f64 = 0.;
+        let weights = sizing.weights;
         let main_auto = len_req.into();
+        let mut required_free = Length::ZERO;
 
-        for child in &mut self.children {
-            let desired_flex_fraction = match child {
-                Child::Widget {
-                    widget,
-                    flex,
-                    basis,
-                    ..
-                } => {
-                    if *flex > 0. {
-                        match effective_basis(*basis, *flex) {
-                            FlexBasis::Auto => {
-                                // Auto basis is always MaxContent, so this child doesn't want
-                                // any extra flex space regardless if the request is Min or Max.
-                                0.
-                            }
-                            FlexBasis::Zero => {
-                                let child_length = ctx.compute_length(
-                                    widget,
-                                    main_auto,
-                                    context_size,
-                                    main,
-                                    cross_space,
-                                );
-                                // Flexible children with a zero basis want to reach
-                                // their target length purely with flex space.
-                                child_length.get() / *flex
-                            }
-                        }
-                    } else {
-                        // Inflexible children remain at their basis size,
-                        // and don't want any extra flex space.
-                        0.
-                    }
-                }
-                Child::Spacer { .. } => {
-                    // Spacer basis fully covers its preferred size,
-                    // so spacers don't want any extra flex space.
-                    0.
-                }
+        for child in &self.children {
+            let ChildKind::Widget { widget, basis, .. } = &child.kind else {
+                continue;
             };
-            flex_fraction = flex_fraction.max(desired_flex_fraction);
+            // Auto-basis and fixed children are already covered by their bases.
+            if child.flex == 0. || effective_basis(*basis, child.flex) != FlexBasis::Zero {
+                continue;
+            }
+            let preferred = ctx.compute_length(widget, main_auto, context_size, main, cross_space);
+            if preferred == Length::ZERO {
+                continue;
+            }
+            // Every zero-basis widget must receive its preferred size from its
+            // share of free space. Measure the required total, not a possibly
+            // unrepresentable length per unit weight.
+            let required = (preferred.get() / weights.share(child.flex))
+                .min(f64::MAX)
+                .px();
+            required_free = required_free.max(required);
         }
-
-        // Calculate the total space needed for all children
-        let total_space_needed = self
-            .children
-            .iter()
-            .map(|child| match child {
-                Child::Widget {
-                    flex,
-                    basis_resolved,
-                    ..
-                }
-                | Child::Spacer {
-                    flex,
-                    basis_resolved,
-                    ..
-                } => f64::mul_add(*flex, flex_fraction, basis_resolved.get()),
-            })
-            .sum::<f64>();
-        length = length.saturating_add(total_space_needed.px());
-
-        // Add all the gap lengths
-        let gap_lengths = crate::layout_count(gap_count) * gap_length;
-        length = length.saturating_add(gap_lengths.px());
-        length
+        sizing.bases.saturating_add(required_free)
     }
 
     fn measure_cross(
-        &mut self,
+        &self,
         ctx: &mut MeasureCtx<'_>,
         len_req: LenReq,
         context_size: LayoutSize,
-        main_space: Option<Length>,
-        gap_length: f64,
+        allocation: Option<MainAllocation>,
     ) -> Length {
         let cross = self.direction.cross();
-        let gap_count = self.children.len().saturating_sub(1);
-        let mut length = Length::ZERO;
-        // Calculate the cross axis length
+        // Width-sensitive children must see the same main-axis lengths during
+        // measurement as they will during layout.
+        let cross_auto = len_req.into();
 
-        // If we know the main axis space then we can distribute it to children.
-        // This is important, because some widgets need it for accurate measurement.
-        // For example text uses it to set max advance.
-        let flex_fraction = main_space.map(|mut main_space| {
-            // Sum flex factors and subtract bases from main space.
-            let mut flex_sum = 0.;
-            for child in &mut self.children {
-                match child {
-                    Child::Widget {
-                        flex,
-                        basis_resolved,
-                        ..
-                    }
-                    | Child::Spacer {
-                        flex,
-                        basis_resolved,
-                        ..
-                    } => {
-                        flex_sum += *flex;
-                        main_space = main_space.saturating_sub(*basis_resolved);
-                    }
-                }
-            }
-
-            // Subtract gap lengths
-            let gap_lengths = crate::layout_count(gap_count) * gap_length;
-            main_space = main_space.saturating_sub(gap_lengths.px());
-
-            // Calculate the flex fraction, i.e. the amount of space per one flex factor
-            if flex_sum > 0. {
-                main_space.get() / flex_sum
-            } else {
-                0.
-            }
-        });
-
-        // Calculate the total space needed for all children
-        for child in &mut self.children {
-            match child {
-                Child::Widget {
+        self.children
+            .iter()
+            .filter_map(|child| {
+                let widget = child.widget()?;
+                Some(ctx.compute_length(
                     widget,
-                    flex,
-                    basis_resolved,
-                    ..
-                } => {
-                    let child_main_length = flex_fraction.map(|flex_fraction| {
-                        basis_resolved.saturating_add((*flex * flex_fraction).px())
-                    });
-                    let cross_auto = len_req.into();
-
-                    let child_cross_length = ctx.compute_length(
-                        widget,
-                        cross_auto,
-                        context_size,
-                        cross,
-                        child_main_length,
-                    );
-
-                    length = length.max(child_cross_length);
-                }
-                // Spacers don't contribute to cross length
-                Child::Spacer { .. } => (),
-            }
-        }
-
-        // Gaps don't contribute to the cross axis
-        length
+                    cross_auto,
+                    context_size,
+                    cross,
+                    allocation.map(|allocation| allocation.length(child)),
+                ))
+            })
+            .fold(Length::ZERO, Length::max)
     }
 }
 
@@ -1040,9 +755,7 @@ impl Widget for Flex {
     type Action = NoAction;
 
     fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
-        for child in self.children.iter_mut().filter_map(|x| x.widget_mut()) {
-            ctx.register_child(child);
-        }
+        super::collection::register(self, ctx);
     }
 
     fn property_changed(&mut self, ctx: &mut UpdateCtx<'_>, property_type: TypeId) {
@@ -1082,16 +795,18 @@ impl Widget for Flex {
             LenReq::Fit(space) => (LenReq::Min, space),
         };
 
-        // Without a main constraint, cross measurement does not consume resolved bases.
-        if measure_axis == main || main_space.is_some() {
-            self.resolve_bases(|widget| {
+        let mut resolve = |this: &mut Self| {
+            this.resolve_bases(gap_length, |widget| {
                 ctx.compute_length(widget, LenDef::MaxContent, context_size, main, cross_space)
-            });
-        }
+            })
+        };
         let length = if measure_axis == main {
-            self.measure_main(ctx, len_req, context_size, cross_space, gap_length)
+            let sizing = resolve(self);
+            self.measure_main(ctx, len_req, context_size, cross_space, sizing)
         } else {
-            self.measure_cross(ctx, len_req, context_size, main_space, gap_length)
+            // Without a main constraint, cross measurement does not consume bases.
+            let allocation = main_space.map(|space| resolve(self).allocate(space));
+            self.measure_cross(ctx, len_req, context_size, allocation)
         };
 
         min_result.max(length)
@@ -1105,7 +820,7 @@ impl Widget for Flex {
         let cross = main.cross();
         let cross_space = size.get_coord(cross).px();
 
-        let main_space = self.layout_children(ctx, size, gap_length);
+        let (allocation, main_space) = self.layout_children(ctx, size, gap_length);
 
         // We only distribute free space around widgets, not spacers.
         let widget_count = self
@@ -1121,9 +836,9 @@ impl Widget for Flex {
         // Distribute free space and place children
         let mut main_offset = space_before;
         let mut previous_was_widget = false;
-        for child in &mut self.children {
-            match child {
-                Child::Widget {
+        for child in &self.children {
+            match &child.kind {
+                ChildKind::Widget {
                     widget, alignment, ..
                 } => {
                     if previous_was_widget {
@@ -1160,10 +875,8 @@ impl Widget for Flex {
                     main_offset += gap_length;
                     previous_was_widget = true;
                 }
-                Child::Spacer {
-                    length_resolved, ..
-                } => {
-                    main_offset += length_resolved.get();
+                ChildKind::Spacer { .. } => {
+                    main_offset += allocation.length(child).get();
                     main_offset += gap_length;
                     previous_was_widget = false;
                 }
@@ -1228,11 +941,7 @@ impl Widget for Flex {
     }
 
     fn children_ids(&self) -> ChildrenIds {
-        self.children
-            .iter()
-            .filter_map(|child| child.widget())
-            .map(WidgetPod::id)
-            .collect()
+        super::collection::children_ids(self)
     }
 
     fn make_trace_span(&self, id: WidgetId) -> Span {
@@ -1779,6 +1488,105 @@ mod tests {
     }
 
     #[test]
+    fn spacer_basis_and_flex_share_are_additive() {
+        let marker = || SizedBox::empty().width(10.px()).height(10.px()).prepare();
+        let widget = Flex::row()
+            .with_fixed(marker())
+            .with_spacer(SpacerParams::new(20.px(), 1.))
+            .with_fixed(marker())
+            .with_spacer(1.)
+            .with_fixed(marker())
+            .prepare()
+            .with_props(Gap::new(0.px()));
+        let mut harness = TestHarness::create_with_size(test_property_set(), widget, (100, 50));
+        let positions = |harness: &TestHarness<Flex>| {
+            harness
+                .root_widget()
+                .unwrap()
+                .children()
+                .iter()
+                .map(|child| {
+                    child
+                        .ctx()
+                        .local_to_window(child.ctx().border_box().origin())
+                        .x
+                })
+                .collect::<Vec<_>>()
+        };
+        // Three 10px widgets and a 20px basis leave 50px, split equally.
+        assert_eq!(positions(&harness), [0., 55., 90.]);
+        harness
+            .edit_root_widget(|mut flex| {
+                Flex::set_spacer(&mut flex, 1, 20.px()).unwrap();
+            })
+            .unwrap();
+        // The entire remainder now goes to the second spacer.
+        assert_eq!(positions(&harness), [0., 30., 90.]);
+    }
+
+    #[test]
+    fn extreme_flex_weights_still_distribute_space_proportionally() {
+        for weight in [f64::MAX, f64::MIN_POSITIVE, f64::from_bits(1)] {
+            let widget = Flex::row()
+                .with(SizedBox::empty().prepare(), weight)
+                .with_spacer(weight)
+                .with(SizedBox::empty().prepare(), weight)
+                .prepare()
+                .with_props(Gap::new(0.px()));
+            let harness = TestHarness::create_with_size(test_property_set(), widget, (90, 50));
+            let root = harness.root_widget().unwrap();
+            let children = root.children();
+            assert_eq!(
+                children[0].ctx().border_box().width(),
+                30.,
+                "first child weight {weight}"
+            );
+            assert_eq!(
+                children[1].ctx().border_box().width(),
+                30.,
+                "second child weight {weight}"
+            );
+            assert_eq!(
+                children[1]
+                    .ctx()
+                    .local_to_window(children[1].ctx().border_box().origin())
+                    .x,
+                60.,
+                "spacer must receive its equal share for weight {weight}",
+            );
+        }
+    }
+
+    #[test]
+    fn constrained_cross_measurement_matches_layout_with_mixed_spacers() {
+        // A widget whose preferred height is exactly the offered width.
+        let square = ModularWidget::new(())
+            .measure_fn(|(), _, _, axis, _, cross| match axis {
+                Axis::Horizontal => 0.px(),
+                Axis::Vertical => cross.unwrap_or_else(|| 0.px()),
+            })
+            .prepare();
+        let row = Flex::row()
+            .with_fixed(SizedBox::empty().width(10.px()).prepare())
+            .with_spacer(SpacerParams::new(10.px(), 1.))
+            .with(square, 2.)
+            .prepare()
+            .with_props(Gap::new(5.px()));
+        let outer = Flex::column()
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .with_fixed(row)
+            .prepare()
+            .with_props(Gap::new(0.px()));
+        let harness = TestHarness::create_with_size(test_property_set(), outer, (90, 100));
+        let root = harness.root_widget().unwrap();
+        let row = root.children()[0];
+        let square = row.children()[1];
+        // 90 - 10 fixed - 10 spacer basis - 10 gaps = 60; two thirds = 40.
+        assert_eq!(row.ctx().border_box().height(), 40.);
+        assert_eq!(square.ctx().border_box().size(), Size::new(40., 40.));
+    }
+
+    #[test]
     fn edit_flex_container() {
         let window_size = (50, 300);
 
@@ -1796,7 +1604,7 @@ mod tests {
 
             harness
                 .edit_root_widget(|mut flex| {
-                    Flex::set_fixed(&mut flex, 0, Label::new("a").prepare()).unwrap();
+                    Flex::set(&mut flex, 0, Label::new("a").prepare(), 0.).unwrap();
                     // -> abwd
                     Flex::set(&mut flex, 2, Label::new("c").prepare(), 0.).unwrap();
                     // -> abcd
@@ -1806,15 +1614,15 @@ mod tests {
                     // -> acdx
                     Flex::add(&mut flex, Label::new("y").prepare(), 2.0);
                     // -> acdxy
-                    Flex::add_fixed_spacer(&mut flex, 5.px());
+                    Flex::add_spacer(&mut flex, 5.px());
                     // -> acdxy_
                     Flex::add_spacer(&mut flex, 1.0);
                     // -> acdxy__
-                    Flex::insert_fixed(&mut flex, 2, Label::new("i").prepare()).unwrap();
+                    Flex::insert(&mut flex, 2, Label::new("i").prepare(), 0.).unwrap();
                     // -> acidxy__
                     Flex::insert(&mut flex, 2, Label::new("j").prepare(), 2.0).unwrap();
                     // -> acjidxy__
-                    Flex::insert_fixed_spacer(&mut flex, 2, 5.px()).unwrap();
+                    Flex::insert_spacer(&mut flex, 2, 5.px()).unwrap();
                     // -> ac_jidxy__
                     Flex::insert_spacer(&mut flex, 2, 1.0).unwrap();
                     // -> ac__jidxy__
@@ -1829,13 +1637,13 @@ mod tests {
                 .with_fixed(Label::new("a").prepare())
                 .with_fixed(Label::new("c").prepare())
                 .with_spacer(1.0)
-                .with_fixed_spacer(5.px())
+                .with_spacer(5.px())
                 .with(Label::new("j").prepare(), 2.0)
                 .with_fixed(Label::new("i").prepare())
                 .with_fixed(Label::new("d").prepare())
                 .with_fixed(Label::new("x").prepare())
                 .with(Label::new("y").prepare(), 2.0)
-                .with_fixed_spacer(5.px())
+                .with_spacer(5.px())
                 .with_spacer(1.0)
                 .prepare();
 
@@ -1853,7 +1661,7 @@ mod tests {
         let widget = Flex::column()
             .with_fixed(Label::new("hello").prepare())
             .with_fixed(Label::new("world").prepare())
-            .with_fixed_spacer(1.px())
+            .with_spacer(1.px())
             .prepare();
 
         let mut harness = TestHarness::create_with_size(test_property_set(), widget, (200, 150));

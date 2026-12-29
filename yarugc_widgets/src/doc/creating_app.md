@@ -46,7 +46,7 @@ fn main() {
                     .with(TextInput::new(""), 1.0)
                     .with_fixed(Button::new("Add task")),
             )
-            .with_fixed_spacer(VERTICAL_WIDGET_SPACING),
+            .with_spacer(VERTICAL_WIDGET_SPACING),
     );
 
     // ...
@@ -195,7 +195,7 @@ fn main() {
                     .with(TextInput::new(""), 1.0)
                     .with_fixed(Button::new("Add task")),
             )
-            .with_fixed_spacer(VERTICAL_WIDGET_SPACING),
+            .with_spacer(VERTICAL_WIDGET_SPACING),
     );
 
     use yarugc_widgets::core::{ErasedAction, WidgetId};

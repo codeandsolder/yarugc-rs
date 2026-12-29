@@ -8,6 +8,7 @@
 //! visual model is baked independently in its original local source frame;
 //! the canonical tree ID never changes with LOD or camera angle.
 
+use crate::geometry::vector::cross;
 use crate::vegetation::{
     Error, Result,
     atlas_bake::{BakeSurface, bake_scene},
@@ -21,14 +22,6 @@ const fn module_hash(mut value: u32) -> u32 {
     value = (value ^ (value >> 16)).wrapping_mul(0x7feb_352d);
     value = (value ^ (value >> 15)).wrapping_mul(0x846c_a68b);
     value ^ (value >> 16)
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1].mul_add(b[2], -a[2] * b[1]),
-        a[2].mul_add(b[0], -a[0] * b[2]),
-        a[0].mul_add(b[1], -a[1] * b[0]),
-    ]
 }
 
 fn unit(vector: [f32; 3]) -> Result<[f32; 3]> {

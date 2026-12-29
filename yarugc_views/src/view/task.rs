@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::future::Future;
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -11,39 +10,23 @@ use tokio::task::JoinHandle;
 use crate::ViewCtx;
 
 use crate::core::anymore::AnyDebug;
-use crate::core::{
-    MessageCtx, MessageProxy, MessageResult, Mut, NoElement, View, ViewId, ViewMarker,
-    ViewPathTracker,
-};
+use crate::core::{CancelTask, MessageProxy, NoElement, View, ViewId, ViewPathTracker, task_view};
 
-/// Owns the lifetime of a spawned view task.
-///
-/// Dropping the view state cancels the task even if normal teardown was skipped.
-/// A task that has already finished may still have a message queued in the
-/// event loop, so completion alone does not invalidate its route.
-#[derive(Debug, Default)]
-pub struct TaskLifetime(Option<JoinHandle<()>>);
+/// Cancellation handle for a task running on the host's Tokio runtime.
+#[derive(Debug)]
+pub struct NativeTask(JoinHandle<()>);
 
-impl TaskLifetime {
-    pub(super) const fn new(handle: JoinHandle<()>) -> Self {
-        Self(Some(handle))
-    }
-
-    pub(super) const fn is_active(&self) -> bool {
-        self.0.is_some()
-    }
-
-    pub(super) fn cancel(&mut self) {
-        if let Some(handle) = self.0.take() {
-            handle.abort();
-        }
+impl CancelTask for NativeTask {
+    fn cancel(self) {
+        self.0.abort();
     }
 }
 
-impl Drop for TaskLifetime {
-    fn drop(&mut self) {
-        self.cancel();
-    }
+/// Retained registration of a native task or worker.
+pub type TaskLifetime = crate::core::TaskLifetime<NativeTask>;
+
+pub(super) const fn retain_task(handle: JoinHandle<()>) -> TaskLifetime {
+    TaskLifetime::new(NativeTask(handle))
 }
 
 /// Launch a task which will run until the view is no longer in the tree.
@@ -65,13 +48,14 @@ pub fn task<M, F, H, State, Action, Fut>(
     runtime: &Handle,
     init_future: F,
     on_event: H,
-) -> Task<State, Action, F, H, M>
+) -> impl View<State, Action, ViewCtx, Element = NoElement, ViewState = TaskLifetime> + std::fmt::Debug + use<M, F, H, State, Action, Fut>
 where
-    F: Fn(MessageProxy<M>, &mut State) -> Fut,
+    F: Fn(MessageProxy<M>, &mut State) -> Fut + 'static,
     Fut: Future<Output = ()> + Send + 'static,
     H: Fn(&mut State, M) -> Action + 'static,
     M: AnyDebug + Send + 'static,
     State: 'static,
+    Action: 'static,
 {
     const {
         assert!(
@@ -80,12 +64,7 @@ where
             To ignore this warning, use `task_raw`."
         );
     };
-    Task {
-        runtime: runtime.clone(),
-        init_future,
-        on_event,
-        message: PhantomData,
-    }
+    task_raw(runtime, init_future, on_event)
 }
 
 /// Launch a task which will run until the view is no longer in the tree.
@@ -96,96 +75,25 @@ pub fn task_raw<M, F, H, State, Action, Fut>(
     runtime: &Handle,
     init_future: F,
     on_event: H,
-) -> Task<State, Action, F, H, M>
+) -> impl View<State, Action, ViewCtx, Element = NoElement, ViewState = TaskLifetime> + std::fmt::Debug + use<M, F, H, State, Action, Fut>
 where
-    F: Fn(MessageProxy<M>, &mut State) -> Fut,
-    Fut: Future<Output = ()> + Send + 'static,
-    H: Fn(&mut State, M) -> Action + 'static,
-    M: AnyDebug + Send + 'static,
-    State: 'static,
-{
-    Task {
-        runtime: runtime.clone(),
-        init_future,
-        on_event,
-        message: PhantomData,
-    }
-}
-
-/// A view representing a task which will run until the view is no longer in the tree.
-pub struct Task<State, Action, F, H, M> {
-    runtime: Handle,
-    init_future: F,
-    on_event: H,
-    message: PhantomData<fn(State) -> (Action, M)>,
-}
-
-crate::core::impl_view_debug!(Task<State, Action, F, H, M> {
-    types { init_future_type: F, on_event_type: H, message_type: M }
-    fields { runtime }
-});
-
-impl<State, Action, F, H, M> ViewMarker for Task<State, Action, F, H, M> {}
-impl<State, Action, F, H, M, Fut> View<State, Action, ViewCtx> for Task<State, Action, F, H, M>
-where
-    State: 'static,
-    Action: 'static,
     F: Fn(MessageProxy<M>, &mut State) -> Fut + 'static,
     Fut: Future<Output = ()> + Send + 'static,
     H: Fn(&mut State, M) -> Action + 'static,
     M: AnyDebug + Send + 'static,
+    State: 'static,
+    Action: 'static,
 {
-    type Element = NoElement;
-
-    type ViewState = TaskLifetime;
-
-    fn build(&self, ctx: &mut ViewCtx, state: &mut State) -> (Self::Element, Self::ViewState) {
+    let runtime = runtime.clone();
+    task_view(move |ctx: &mut ViewCtx, state: &mut State| {
         let path: Arc<[ViewId]> = ctx.view_path().into();
-
         let proxy = ctx.proxy();
         let future = {
-            let _runtime_context = self.runtime.enter();
-            (self.init_future)(MessageProxy::new(proxy, path), state)
+            let _runtime_context = runtime.enter();
+            init_future(MessageProxy::new(proxy, path), state)
         };
-        let handle = self.runtime.spawn(future);
-        (NoElement, TaskLifetime::new(handle))
-    }
-
-    fn rebuild(
-        &self,
-        _: &Self,
-        _: &mut Self::ViewState,
-        _: &mut ViewCtx,
-        (): Mut<'_, Self::Element>,
-        _: &mut State,
-    ) {
-        // Nothing to do
-    }
-
-    fn teardown(
-        &self,
-        join_handle: &mut Self::ViewState,
-        _: &mut ViewCtx,
-        (): Mut<'_, Self::Element>,
-    ) {
-        join_handle.cancel();
-    }
-
-    fn message(
-        &self,
-        lifetime: &mut Self::ViewState,
-        message: &mut MessageCtx,
-        _element: Mut<'_, Self::Element>,
-        app_state: &mut State,
-    ) -> MessageResult<Action> {
-        if !lifetime.is_active() {
-            return MessageResult::Stale;
-        }
-        let Some(message) = message.take_message::<M>() else {
-            return MessageResult::Stale;
-        };
-        MessageResult::Action((self.on_event)(app_state, *message))
-    }
+        retain_task(runtime.spawn(future))
+    }, on_event)
 }
 
 #[cfg(test)]
@@ -244,7 +152,7 @@ mod tests {
                 started_tx.send(()).unwrap();
                 pending::<()>().await;
             });
-            let lifetime = TaskLifetime::new(handle);
+            let lifetime = retain_task(handle);
             started_rx.await.unwrap();
             drop(lifetime);
             assert!(

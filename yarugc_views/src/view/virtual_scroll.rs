@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use yarugc_widgets::widgets;
 
-use crate::core::{MessageCtx, MessageResult, Mut, View, ViewId, ViewMarker, ViewPathTracker};
+use crate::core::{MessageCtx, MessageResult, Mut, RouteGeneration, View, ViewId, ViewMarker, ViewPathTracker};
 use crate::{Pod, ViewCtx, WidgetView};
 
 pub use widgets::{ScrollDirection, ViewportRange};
@@ -189,7 +189,7 @@ pub use private::VirtualScrollState;
 mod private {
     use std::{collections::BTreeMap, ops::Range};
 
-    use super::{MessageResult, widgets};
+    use super::{MessageResult, RouteGeneration, widgets};
 
     pub(super) const fn do_nothing<State: 'static, Action>(
         _: &mut State,
@@ -202,7 +202,7 @@ mod private {
     pub struct VirtualScrollState<View, State> {
         pub(super) pending_action: Option<widgets::VirtualScrollFetchAction>,
         pub(super) children: BTreeMap<usize, ChildState<View, State>>,
-        pub(super) next_generation: u64,
+        pub(super) next_generation: RouteGeneration,
     }
 
     impl<View, State> std::fmt::Debug for VirtualScrollState<View, State> {
@@ -220,7 +220,7 @@ mod private {
     pub(super) struct ChildState<View, State> {
         pub(super) view: View,
         pub(super) state: State,
-        pub(super) generation: u64,
+        pub(super) generation: RouteGeneration,
     }
 }
 
@@ -233,11 +233,11 @@ const fn view_id_for_index(idx: usize) -> ViewId {
 fn with_child_path<R>(
     ctx: &mut ViewCtx,
     idx: usize,
-    generation: u64,
+    generation: RouteGeneration,
     f: impl FnOnce(&mut ViewCtx) -> R,
 ) -> R {
     ctx.with_id(view_id_for_index(idx), |ctx| {
-        ctx.with_id(ViewId::new(generation), f)
+        ctx.with_id(generation.id(), f)
     })
 }
 
@@ -311,7 +311,7 @@ where
             VirtualScrollState {
                 pending_action: None,
                 children: BTreeMap::default(),
-                next_generation: 0,
+                next_generation: RouteGeneration::INITIAL,
             },
         )
     }
@@ -378,7 +378,7 @@ where
                 }
                 let view = (self.func)(app_state, idx);
                 let generation = view_state.next_generation;
-                view_state.next_generation = generation.wrapping_add(1);
+                view_state.next_generation.advance();
                 let (child, state) =
                     with_child_path(ctx, idx, generation, |ctx| view.build(ctx, app_state));
                 if !fetch.add_child(idx, child.new_widget.erased()) {
@@ -441,7 +441,7 @@ where
             let Some(target) = view_state.children.get_mut(&idx) else {
                 return MessageResult::Stale;
             };
-            if message.take_first() != Some(ViewId::new(target.generation)) {
+            if !target.generation.accept(message) {
                 return MessageResult::Stale;
             }
             let Some(child) = widgets::VirtualScroll::child_mut(&mut element, idx) else {
@@ -599,7 +599,7 @@ mod tests {
         }).unwrap();
         let generation = state.children[&1].generation;
         let retained = state.children[&0].generation;
-        let stale_message = || MessageCtx::new(Environment::default(), vec![view_id_for_index(1), ViewId::new(generation)], DynMessage::new(()));
+        let stale_message = || MessageCtx::new(Environment::default(), vec![view_id_for_index(1), generation.id()], DynMessage::new(()));
         root.edit_base_layer(|mut element: yarugc_widgets::core::WidgetMut<'_, widgets::VirtualScroll>| {
             smaller.rebuild(&original, &mut state, &mut ctx, element.reborrow_mut(), &mut ());
             original.rebuild(&smaller, &mut state, &mut ctx, element.reborrow_mut(), &mut ());

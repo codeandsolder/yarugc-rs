@@ -4,12 +4,12 @@
 //! GPU-only timestamp resolution, using the same fixed interval layout as
 //! native CPU recording but retaining the independent device tick domain.
 
-use super::{DepthCounts, Interval, register_site};
+use super::{DepthCounts, Interval, frame_directory::FrameDirectory, register_site};
 use crate::{gpu_work::GpuContext, kernel::Kernel, timing::TimestampPeriod};
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::{HashMap, VecDeque},
-    num::NonZeroU32,
+    collections::HashMap,
+    num::{NonZeroU32, NonZeroUsize},
 };
 use yarugc_upload::QueueUploadExt;
 
@@ -91,12 +91,11 @@ pub struct GpuTraceRing {
     kernel: Kernel,
     binding: wgpu::BindGroup,
     pairs: u32,
-    slots: u32,
     period: TimestampPeriod,
     encoder_timestamps: bool,
     scopes: Vec<ScopeMeta>,
     labels: HashMap<&'static str, u32>,
-    frames: VecDeque<GpuTraceBlock>,
+    frames: FrameDirectory<GpuTraceBlock>,
     depths: DepthCounts,
     retained_records: u64,
     last_epoch: Option<u64>,
@@ -193,14 +192,15 @@ impl GpuTraceRing {
             kernel,
             binding,
             pairs,
-            slots,
             period,
             encoder_timestamps: device
                 .features()
                 .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
             scopes: Vec::with_capacity(pairs as usize),
             labels: HashMap::new(),
-            frames: VecDeque::with_capacity(slots as usize),
+            frames: FrameDirectory::new(
+                NonZeroUsize::new(slots as usize).context("zero GPU trace frame capacity")?,
+            )?,
             depths: DepthCounts::default(),
             retained_records: 0,
             last_epoch: None,
@@ -230,16 +230,13 @@ impl GpuTraceRing {
     pub fn frames(
         &self,
     ) -> impl DoubleEndedIterator<Item = GpuTraceBlock> + ExactSizeIterator + '_ {
-        self.frames.iter().copied()
+        self.frames.frames().iter().copied()
     }
 
     /// Look up a retained GPU frame without scanning all descriptors.
     #[must_use = "Use the retained GPU frame directory entry"]
     pub fn frame(&self, epoch: u64) -> Option<GpuTraceBlock> {
-        self.frames
-            .binary_search_by_key(&epoch, |frame| frame.epoch)
-            .ok()
-            .map(|index| self.frames[index])
+        self.frames.find(epoch)
     }
 
     /// Maximum nesting depth in retained GPU frames.
@@ -256,11 +253,9 @@ impl GpuTraceRing {
 
     /// Drop descriptors whose CPU frame history has expired.
     pub fn expire_before(&mut self, epoch: u64) {
-        while self.frames.front().is_some_and(|frame| frame.epoch < epoch) {
-            if let Some(frame) = self.frames.pop_front() {
-                self.depths.remove(frame.max_depth);
-                self.retained_records -= u64::from(frame.records);
-            }
+        for frame in self.frames.expire_before(epoch, |_| false) {
+            self.depths.remove(frame.max_depth);
+            self.retained_records -= u64::from(frame.records);
         }
     }
 
@@ -425,7 +420,7 @@ impl<'a> GpuTraceFrame<'a> {
         let active = ring.active.context("missing GPU trace frame")?;
         ensure!(active.depth == 0, "unclosed GPU trace region");
         let count = u32::try_from(ring.scopes.len())?;
-        let slot = u32::try_from(active.epoch % u64::from(ring.slots))?;
+        let slot = u32::try_from(ring.frames.slot(active.epoch))?;
         let base = slot * (ring.pairs + 1);
         let block = GpuTraceBlock {
             epoch: active.epoch,
@@ -500,11 +495,11 @@ impl ResolvedGpuTrace<'_> {
     /// resolve encoder; do not submit abandoned frame commands later.
     pub fn publish_after_submit(self) {
         let ring = self.ring;
-        ring.expire_before(self.block.epoch.saturating_sub(u64::from(ring.slots) - 1));
+        ring.expire_before(ring.frames.oldest_for(self.block.epoch));
         ring.last_epoch = Some(self.block.epoch);
         ring.active = None;
         ring.depths.insert(self.block.max_depth);
         ring.retained_records += u64::from(self.block.records);
-        ring.frames.push_back(self.block);
+        ring.frames.push(self.block);
     }
 }

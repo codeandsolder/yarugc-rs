@@ -7,6 +7,7 @@
 //! combiner, flushed into its current mapped allocation. Frame publication
 //! exchanges ownership of buffers rather than parsing or collecting events.
 
+mod frame_directory;
 mod geometry;
 mod gpu;
 pub use gpu::{

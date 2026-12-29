@@ -15,22 +15,12 @@ use std::future::Future;
 use yarugc_upload::{DeviceUploadExt, QueueUploadExt};
 
 use crate::{
+    geometry::vector::{cross, dot},
     readback::PendingMap,
     scene::{SceneAttachments, SceneConfig, Viewport},
 };
 
 type Vec3 = [f32; 3];
-
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
-}
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1].mul_add(b[2], -a[2] * b[1]),
-        a[2].mul_add(b[0], -a[0] * b[2]),
-        a[0].mul_add(b[1], -a[1] * b[0]),
-    ]
-}
 
 /// Right-handed model orientation relative to the inspection axes.
 ///

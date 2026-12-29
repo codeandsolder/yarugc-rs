@@ -331,6 +331,31 @@ impl_context_method!(
 // --- MARK: WIDGET_MUT
 // Methods to get a child WidgetMut from a parent.
 impl MutateCtx<'_> {
+    /// Replace a required child and retire its previous registration.
+    pub fn replace_child<W: Widget + ?Sized>(
+        &mut self,
+        slot: &mut WidgetPod<W>,
+        replacement: WidgetPod<W>,
+    ) {
+        self.remove_child(std::mem::replace(slot, replacement));
+    }
+
+    /// Replace, insert, or clear an optional child in one structural edit.
+    ///
+    /// An empty-to-empty edit is a no-op. Removing an existing child also
+    /// invalidates registration and layout for its replacement.
+    pub fn replace_optional_child<W: Widget + ?Sized>(
+        &mut self,
+        slot: &mut Option<WidgetPod<W>>,
+        replacement: Option<WidgetPod<W>>,
+    ) {
+        if let Some(old) = std::mem::replace(slot, replacement) {
+            self.remove_child(old);
+        } else if slot.is_some() {
+            self.children_changed();
+        }
+    }
+
     /// Returns a typed mutable handle to a direct child by its identifier.
     /// Returns None when the child is absent or of another widget type.
     ///

@@ -2,24 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Mesh, MeshSource, Node, Triangle, invalid};
+use crate::geometry::vector::{cross, dot, sub};
 use std::io;
 
 const LEAF: usize = 8;
 type V = [f64; 3];
-
-fn sub(a: V, b: V) -> V {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-fn dot(a: V, b: V) -> f64 {
-    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
-}
-fn cross(a: V, b: V) -> V {
-    [
-        a[1].mul_add(b[2], -a[2] * b[1]),
-        a[2].mul_add(b[0], -a[0] * b[2]),
-        a[0].mul_add(b[1], -a[1] * b[0]),
-    ]
-}
 
 impl Triangle {
     fn points(self) -> [V; 3] {

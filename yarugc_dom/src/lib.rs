@@ -110,9 +110,7 @@ pub mod modifiers;
 pub mod props;
 pub mod svg;
 
-pub use self::after_update::{
-    AfterBuild, AfterRebuild, BeforeTeardown, after_build, after_rebuild, before_teardown,
-};
+pub use self::after_update::{after_build, after_rebuild, before_teardown};
 pub use self::app::App;
 pub use self::attribute_value::{AttributeValue, IntoAttributeValue};
 pub use self::context::{MessageThunk, ViewCtx};
@@ -185,7 +183,7 @@ pub trait DomView<State: 'static, Action = ()>:
     }
 
     /// See [`after_build`](`after_update::after_build`)
-    fn after_build<F>(self, callback: F) -> AfterBuild<State, Action, Self, F>
+    fn after_build<F>(self, callback: F) -> impl DomView<State, Action, DomNode = Self::DomNode>
     where
         Action: 'static,
         Self: Sized,
@@ -195,7 +193,7 @@ pub trait DomView<State: 'static, Action = ()>:
     }
 
     /// See [`after_rebuild`](`after_update::after_rebuild`)
-    fn after_rebuild<F>(self, callback: F) -> AfterRebuild<State, Action, Self, F>
+    fn after_rebuild<F>(self, callback: F) -> impl DomView<State, Action, DomNode = Self::DomNode>
     where
         Action: 'static,
         Self: Sized,
@@ -205,7 +203,7 @@ pub trait DomView<State: 'static, Action = ()>:
     }
 
     /// See [`before_teardown`](`after_update::before_teardown`)
-    fn before_teardown<F>(self, callback: F) -> BeforeTeardown<State, Action, Self, F>
+    fn before_teardown<F>(self, callback: F) -> impl DomView<State, Action, DomNode = Self::DomNode>
     where
         Action: 'static,
         Self: Sized,

@@ -69,7 +69,7 @@ macro_rules! rebuild_variant {
 
 macro_rules! teardown_variant {
     ($view:expr, $state:ident, $ctx:ident, $element:ident, $context:ident) => {
-        $ctx.with_id(ViewId::new($state.generation), |ctx| {
+        $ctx.with_id($state.generation.id(), |ctx| {
             match ($view, &mut $state.inner_state) {
                 (OneOf::A(view), OneOf::A(state)) => {
                     let _ = $context::with_downcast_a(&mut $element, |element| {
@@ -123,7 +123,8 @@ macro_rules! teardown_variant {
 }
 
 use crate::{
-    MessageCtx, MessageResult, Mut, View, ViewElement, ViewId, ViewMarker, ViewPathTracker,
+    MessageCtx, MessageResult, Mut, View, ViewElement, ViewMarker, ViewPathTracker,
+    view_ctx::RouteGeneration,
 };
 
 /// This trait allows, specifying a type as `ViewElement`, which should never be constructed or used.
@@ -381,10 +382,9 @@ where
 
     #[doc(hidden)]
     fn build(&self, ctx: &mut Context, app_state: &mut State) -> (Self::Element, Self::ViewState) {
-        let generation = 0;
-        let (element, state) = ctx.with_id(ViewId::new(generation), |ctx| {
-            build_variant!(self, ctx, app_state)
-        });
+        let generation = RouteGeneration::INITIAL;
+        let (element, state) =
+            ctx.with_id(generation.id(), |ctx| build_variant!(self, ctx, app_state));
         (
             ctx.upcast_one_of_element(element),
             OneOfState {
@@ -403,7 +403,7 @@ where
         mut element: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) {
-        let id = ViewId::new(view_state.generation);
+        let id = view_state.generation.id();
         // Rebuild in place only when the view, state and element all agree.
         if rebuild_variant!(
             self, prev, &mut view_state.inner_state, Context, id, ctx, &mut element, app_state;
@@ -417,11 +417,10 @@ where
         // The old generation is still active during teardown.
         teardown_variant!(prev, view_state, ctx, element, Context);
 
-        // Overflow handling: u64 can never realistically overflow
-        view_state.generation = view_state.generation.wrapping_add(1);
+        view_state.generation.advance();
 
         // And rebuild the new one
-        let new_id = ViewId::new(view_state.generation);
+        let new_id = view_state.generation.id();
         let (new_element, state) = ctx.with_id(new_id, |ctx| build_variant!(self, ctx, app_state));
         view_state.inner_state = state;
         Context::update_one_of_element_mut(&mut element, new_element);
@@ -445,10 +444,7 @@ where
         mut element: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        let Some(start) = message.take_first() else {
-            return MessageResult::Stale;
-        };
-        if start.routing_id() != view_state.generation {
+        if !view_state.generation.accept(message) {
             return MessageResult::Stale;
         }
         match (self, &mut view_state.inner_state) {
@@ -498,7 +494,7 @@ where
 #[doc(hidden)]
 mod hidden {
     use super::PhantomElementCtx;
-    use crate::{MessageCtx, Mut, View, ViewMarker};
+    use crate::{MessageCtx, Mut, View, ViewMarker, view_ctx::RouteGeneration};
 
     use core::convert::Infallible;
 
@@ -551,6 +547,6 @@ mod hidden {
         /// the generation is incremented and used as `ViewId` in the `id_path`,
         /// to avoid (possibly async) messages reaching the wrong view,
         /// See the implementations of other `ViewSequence`s for more details
-        pub(super) generation: u64,
+        pub(super) generation: RouteGeneration,
     }
 }

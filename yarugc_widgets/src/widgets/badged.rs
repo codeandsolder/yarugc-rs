@@ -6,8 +6,8 @@ use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
 use crate::core::{
-    AccessCtx, ChildrenIds, FromDynWidget, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx,
-    PropertiesRef, RegisterCtx, Widget, WidgetId, WidgetMut, WidgetPod,
+    AccessCtx, ChildrenIds, LayoutCtx, MeasureCtx, NewWidget, NoAction, PaintCtx, PropertiesRef,
+    RegisterCtx, Widget, WidgetId, WidgetMut, WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Point, Size, Vec2};
@@ -115,22 +115,8 @@ impl Badged {
 
 // --- MARK: WIDGETMUT
 impl Badged {
-    /// Replaces the content widget with a new one.
-    pub fn set_content(this: &mut WidgetMut<'_, Self>, content: NewWidget<impl Widget + ?Sized>) {
-        this.ctx.remove_child(std::mem::replace(
-            &mut this.widget.content,
-            content.erased().into_pod(),
-        ));
-    }
-
-    /// Replaces the badge widget with a new one.
-    pub fn set_badge(this: &mut WidgetMut<'_, Self>, badge: NewWidget<impl Widget + ?Sized>) {
-        if let Some(old) = this.widget.badge.replace(badge.erased().into_pod()) {
-            this.ctx.remove_child(old);
-        } else {
-            this.ctx.children_changed();
-        }
-    }
+    child_accessors!(content, set_content, content_mut, erased);
+    optional_child_accessors!(badge, set_badge, clear_badge, badge_mut);
 
     /// Sets where the badge is placed relative to the content.
     pub fn set_badge_placement(this: &mut WidgetMut<'_, Self>, placement: BadgePlacement) {
@@ -146,30 +132,6 @@ impl Badged {
             this.widget.offset = offset;
             this.ctx.request_layout();
         }
-    }
-
-    /// Removes the badge entirely.
-    pub fn clear_badge(this: &mut WidgetMut<'_, Self>) {
-        if let Some(old) = this.widget.badge.take() {
-            this.ctx.remove_child(old);
-        }
-    }
-
-    /// Returns a mutable reference to the content widget.
-    pub fn content_mut<'t, W: Widget + FromDynWidget + ?Sized>(
-        this: &'t mut WidgetMut<'_, Self>,
-    ) -> Option<WidgetMut<'t, W>> {
-        this.ctx.get_mut(this.widget.content.id())
-    }
-
-    /// Returns a mutable reference to the badge widget.
-    pub fn badge_mut<'t, W: Widget + FromDynWidget + ?Sized>(
-        this: &'t mut WidgetMut<'_, Self>,
-    ) -> Option<WidgetMut<'t, W>> {
-        this.widget
-            .badge
-            .as_ref()
-            .and_then(|badge| this.ctx.get_mut(badge.id()))
     }
 }
 

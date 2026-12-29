@@ -923,7 +923,7 @@ mod tests {
                 .width(180.px())
                 .prepare(),
             )
-            .with_fixed_spacer(20.px())
+            .with_spacer(20.px())
             .with_fixed(
                 SizedBox::new(
                     Label::new("The quick brown fox jumps over the lazy dog")
@@ -933,7 +933,7 @@ mod tests {
                 .width(180.px())
                 .prepare(),
             )
-            .with_fixed_spacer(20.px())
+            .with_spacer(20.px())
             .with_fixed(
                 SizedBox::new(
                     Label::new("The quick brown fox jumps over the lazy dog")

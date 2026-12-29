@@ -8,6 +8,7 @@
 //! or provide its own atlas with the same 32-view convention. Supersampling,
 //! per-view depth, and independent padded cells are deterministic.
 
+use crate::geometry::vector::dot;
 use crate::vegetation::impostor::{AZIMUTH_VIEWS, AtlasImage, ELEVATION_VIEWS, TreeVertex};
 use crate::vegetation::material::{SourceImage, linear_to_srgb};
 use crate::vegetation::{Error, Result, billboard::Billboard};
@@ -55,10 +56,6 @@ struct PreparedSurface<'a> {
     texels: Vec<[f32; 4]>,
     alpha_cutoff: f32,
     billboard: Option<Billboard>,
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
 }
 
 fn basis(azimuth: u16, elevation: u16) -> ([f32; 3], [f32; 3], [f32; 3]) {

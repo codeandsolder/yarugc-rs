@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{Receiver, Sender};
 use tokio::task::JoinSet;
 
-use super::TaskLifetime;
+use super::{TaskLifetime, task::retain_task};
 
 use crate::ViewCtx;
 use crate::core::anymore::AnyDebug;
@@ -205,7 +205,7 @@ where
             (self.init_future)(MessageProxy::new(proxy, path), rx)
         };
         let handle = self.runtime.spawn(future);
-        (NoElement, TaskLifetime::new(handle))
+        (NoElement, retain_task(handle))
     }
 
     fn rebuild(
@@ -232,14 +232,7 @@ where
         _element: Mut<'_, Self::Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        if !view_state.is_active() {
-            return MessageResult::Stale;
-        }
-        message
-            .take_message::<M>()
-            .map_or(MessageResult::Stale, |message| {
-                MessageResult::Action((self.on_response)(app_state, *message))
-            })
+        view_state.dispatch(message, app_state, &self.on_response)
     }
 }
 
@@ -315,7 +308,7 @@ mod tests {
             }
 
             let proxy = MessageProxy::<()>::new(Arc::new(ClosedProxy), Arc::from([]));
-            let task = TaskLifetime::new(tokio::spawn(process_requests(
+            let task = retain_task(tokio::spawn(process_requests(
                 proxy,
                 rx,
                 NonZeroUsize::MIN.saturating_add(1),

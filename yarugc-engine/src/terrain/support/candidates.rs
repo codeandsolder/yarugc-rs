@@ -2,16 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Conservative directional broad phase for the currently displayed terrain cut.
+use crate::geometry::vector::dot;
 use anyhow::{Result, ensure};
 use planetmap::Chunk;
 
-// Three rounded products and two additions in a unit-vector dot product,
+// Conservatively allow for three rounded products and two additions,
 // plus rounding of the computed norm and cosine.
 const DOT_ROUNDING: f64 = 8.0 * f64::EPSILON;
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a.into_iter().zip(b).map(|(x, y)| x * y).sum()
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Candidate {

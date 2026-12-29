@@ -1,36 +1,71 @@
 // Copyright 2024 the Xilem Authors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Statically typed alternatives to the type-erased [`AnyWidgetView`](`crate::any_view::AnyWidgetView`).
+//! Typed alternatives use the same single-child host as type-erased views.
 
-use yarugc_widgets::accesskit::{Node, Role};
-use yarugc_widgets::core::{
-    AccessCtx, ChildrenIds, FromDynWidget, LayoutCtx, MeasureCtx, NoAction, PaintCtx,
-    PropertiesRef, RegisterCtx, Widget, WidgetPod,
-};
-use yarugc_widgets::imaging::Painter;
-use yarugc_widgets::kurbo::{Axis, Point, Size};
-use yarugc_widgets::layout::{LenReq, Length};
+use yarugc_widgets::core::{FromDynWidget, NewWidget, Widget};
+use yarugc_widgets::widgets::Passthrough;
 
 use crate::core::Mut;
 use crate::core::one_of::OneOf;
 use crate::{Pod, ViewCtx};
 
+/// Native widget host for a typed alternative.
+///
+/// The metadata is the zero-based variant index, independent of the child's
+/// concrete widget type. The host therefore remains the same type and size
+/// for all alternatives, while retaining checked variant downcasts.
+pub type OneOfWidget = Passthrough<u8>;
+
+// Keep the mapping from alternatives to slot indices in one place.
+macro_rules! alternatives {
+    ($callback:ident) => {
+        $callback!(
+            (with_downcast_a, A, 0),
+            (with_downcast_b, B, 1),
+            (with_downcast_c, C, 2),
+            (with_downcast_d, D, 3),
+            (with_downcast_e, E, 4),
+            (with_downcast_f, F, 5),
+            (with_downcast_g, G, 6),
+            (with_downcast_h, H, 7),
+            (with_downcast_i, I, 8),
+        );
+    };
+}
+
 macro_rules! one_of_downcasts {
-    ($(($method:ident, $variant:ident)),* $(,)?) => {
+    ($(($method:ident, $variant:ident, $index:literal)),* $(,)?) => {
         $(
             fn $method<R>(
                 elem: &mut Mut<'_, Self::OneOfElement>,
                 f: impl FnOnce(Mut<'_, Pod<$variant>>) -> R,
             ) -> Option<R> {
-                match elem.widget {
-                    OneOfWidget::$variant(child) => elem.ctx.get_mut(child.id()).map(f),
-                    _ => None,
+                if *elem.widget.data() != $index {
+                    return None;
                 }
+                Passthrough::child_mut(elem).map(f)
             }
         )*
     };
 }
+
+type PodAlternatives<A, B, C, D, E, F, G, H, I> =
+    OneOf<Pod<A>, Pod<B>, Pod<C>, Pod<D>, Pod<E>, Pod<F>, Pod<G>, Pod<H>, Pod<I>>;
+
+macro_rules! erase_alternative {
+    ($(($method:ident, $variant:ident, $index:literal)),* $(,)?) => {
+        fn erase<
+            $($variant: Widget + FromDynWidget + ?Sized),*
+        >(elem: PodAlternatives<$($variant),*>) -> (NewWidget<dyn Widget>, u8) {
+            match elem {
+                $(OneOf::$variant(child) => (child.new_widget.erased(), $index)),*
+            }
+        }
+    };
+}
+
+alternatives!(erase_alternative);
 
 impl<
     A: Widget + FromDynWidget + ?Sized,
@@ -55,63 +90,24 @@ impl<
         Pod<I>,
     > for ViewCtx
 {
-    type OneOfElement = Pod<OneOfWidget<A, B, C, D, E, F, G, H, I>>;
+    type OneOfElement = Pod<OneOfWidget>;
 
-    one_of_downcasts!(
-        (with_downcast_a, A),
-        (with_downcast_b, B),
-        (with_downcast_c, C),
-        (with_downcast_d, D),
-        (with_downcast_e, E),
-        (with_downcast_f, F),
-        (with_downcast_g, G),
-        (with_downcast_h, H),
-        (with_downcast_i, I),
-    );
+    alternatives!(one_of_downcasts);
+
     fn upcast_one_of_element(
         &mut self,
-        elem: OneOf<Pod<A>, Pod<B>, Pod<C>, Pod<D>, Pod<E>, Pod<F>, Pod<G>, Pod<H>, Pod<I>>,
+        elem: PodAlternatives<A, B, C, D, E, F, G, H, I>,
     ) -> Self::OneOfElement {
-        match elem {
-            OneOf::A(w) => Pod::new(OneOfWidget::A(w.new_widget.into_pod())),
-            OneOf::B(w) => Pod::new(OneOfWidget::B(w.new_widget.into_pod())),
-            OneOf::C(w) => Pod::new(OneOfWidget::C(w.new_widget.into_pod())),
-            OneOf::D(w) => Pod::new(OneOfWidget::D(w.new_widget.into_pod())),
-            OneOf::E(w) => Pod::new(OneOfWidget::E(w.new_widget.into_pod())),
-            OneOf::F(w) => Pod::new(OneOfWidget::F(w.new_widget.into_pod())),
-            OneOf::G(w) => Pod::new(OneOfWidget::G(w.new_widget.into_pod())),
-            OneOf::H(w) => Pod::new(OneOfWidget::H(w.new_widget.into_pod())),
-            OneOf::I(w) => Pod::new(OneOfWidget::I(w.new_widget.into_pod())),
-        }
+        let (child, variant) = erase(elem);
+        Pod::new(Passthrough::with_data(child, variant))
     }
 
     fn update_one_of_element_mut(
-        elem_mut: &mut Mut<'_, Self::OneOfElement>,
-        new_elem: OneOf<Pod<A>, Pod<B>, Pod<C>, Pod<D>, Pod<E>, Pod<F>, Pod<G>, Pod<H>, Pod<I>>,
+        elem: &mut Mut<'_, Self::OneOfElement>,
+        new_elem: PodAlternatives<A, B, C, D, E, F, G, H, I>,
     ) {
-        let new_inner = match new_elem {
-            OneOf::A(w) => OneOfWidget::A(w.new_widget.into_pod()),
-            OneOf::B(w) => OneOfWidget::B(w.new_widget.into_pod()),
-            OneOf::C(w) => OneOfWidget::C(w.new_widget.into_pod()),
-            OneOf::D(w) => OneOfWidget::D(w.new_widget.into_pod()),
-            OneOf::E(w) => OneOfWidget::E(w.new_widget.into_pod()),
-            OneOf::F(w) => OneOfWidget::F(w.new_widget.into_pod()),
-            OneOf::G(w) => OneOfWidget::G(w.new_widget.into_pod()),
-            OneOf::H(w) => OneOfWidget::H(w.new_widget.into_pod()),
-            OneOf::I(w) => OneOfWidget::I(w.new_widget.into_pod()),
-        };
-        let old_inner = std::mem::replace(elem_mut.widget, new_inner);
-        match old_inner {
-            OneOfWidget::A(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::B(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::C(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::D(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::E(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::F(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::G(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::H(w) => elem_mut.ctx.remove_child(w),
-            OneOfWidget::I(w) => elem_mut.ctx.remove_child(w),
-        }
+        let (child, variant) = erase(new_elem);
+        Passthrough::replace(elem, child, variant);
     }
 }
 
@@ -119,186 +115,55 @@ impl crate::core::one_of::PhantomElementCtx for ViewCtx {
     type PhantomElement = Pod<dyn Widget>;
 }
 
-/// Widget element used by the statically typed alternatives in [`yarugc_view_core::one_of`].
-pub enum OneOfWidget<
-    A: Widget + ?Sized,
-    B: Widget + ?Sized,
-    C: Widget + ?Sized,
-    D: Widget + ?Sized,
-    E: Widget + ?Sized,
-    F: Widget + ?Sized,
-    G: Widget + ?Sized,
-    H: Widget + ?Sized,
-    I: Widget + ?Sized,
-> {
-    /// The active widget for alternative `A`.
-    A(WidgetPod<A>),
-    /// The active widget for alternative `B`.
-    B(WidgetPod<B>),
-    /// The active widget for alternative `C`.
-    C(WidgetPod<C>),
-    /// The active widget for alternative `D`.
-    D(WidgetPod<D>),
-    /// The active widget for alternative `E`.
-    E(WidgetPod<E>),
-    /// The active widget for alternative `F`.
-    F(WidgetPod<F>),
-    /// The active widget for alternative `G`.
-    G(WidgetPod<G>),
-    /// The active widget for alternative `H`.
-    H(WidgetPod<H>),
-    /// The active widget for alternative `I`.
-    I(WidgetPod<I>),
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{View, one_of::Either};
+    use crate::test_support::{render_root, view_context};
+    use crate::view::{Label, label};
 
-impl<
-    A: Widget + ?Sized,
-    B: Widget + ?Sized,
-    C: Widget + ?Sized,
-    D: Widget + ?Sized,
-    E: Widget + ?Sized,
-    F: Widget + ?Sized,
-    G: Widget + ?Sized,
-    H: Widget + ?Sized,
-    I: Widget + ?Sized,
-> std::fmt::Debug for OneOfWidget<A, B, C, D, E, F, G, H, I>
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::A(child) => f.debug_tuple("A").field(child).finish(),
-            Self::B(child) => f.debug_tuple("B").field(child).finish(),
-            Self::C(child) => f.debug_tuple("C").field(child).finish(),
-            Self::D(child) => f.debug_tuple("D").field(child).finish(),
-            Self::E(child) => f.debug_tuple("E").field(child).finish(),
-            Self::F(child) => f.debug_tuple("F").field(child).finish(),
-            Self::G(child) => f.debug_tuple("G").field(child).finish(),
-            Self::H(child) => f.debug_tuple("H").field(child).finish(),
-            Self::I(child) => f.debug_tuple("I").field(child).finish(),
-        }
-    }
-}
+    #[test]
+    fn typed_alternatives_with_identical_widget_types_replace_on_variant_change() {
+        let mut ctx = view_context();
+        let a: Either<Label, Label> = Either::A(label("first"));
+        let next: Either<Label, Label> = Either::A(label("updated"));
+        let b: Either<Label, Label> = Either::B(label("second"));
+        let (pod, mut state) = View::<(), (), ViewCtx>::build(&a, &mut ctx, &mut ());
+        let (mut root, _receiver) = render_root(pod.new_widget, (100, 100));
+        let original = root.get_layer_root(0).unwrap().children()[0].id();
 
-impl<
-    A: Widget + FromDynWidget + ?Sized,
-    B: Widget + FromDynWidget + ?Sized,
-    C: Widget + FromDynWidget + ?Sized,
-    D: Widget + FromDynWidget + ?Sized,
-    E: Widget + FromDynWidget + ?Sized,
-    F: Widget + FromDynWidget + ?Sized,
-    G: Widget + FromDynWidget + ?Sized,
-    H: Widget + FromDynWidget + ?Sized,
-    I: Widget + FromDynWidget + ?Sized,
-> Widget for OneOfWidget<A, B, C, D, E, F, G, H, I>
-{
-    type Action = NoAction;
-
-    fn register_children(&mut self, ctx: &mut RegisterCtx<'_>) {
-        match self {
-            Self::A(w) => ctx.register_child(w),
-            Self::B(w) => ctx.register_child(w),
-            Self::C(w) => ctx.register_child(w),
-            Self::D(w) => ctx.register_child(w),
-            Self::E(w) => ctx.register_child(w),
-            Self::F(w) => ctx.register_child(w),
-            Self::G(w) => ctx.register_child(w),
-            Self::H(w) => ctx.register_child(w),
-            Self::I(w) => ctx.register_child(w),
-        }
-    }
-
-    fn measure(
-        &mut self,
-        ctx: &mut MeasureCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        axis: Axis,
-        _len_req: LenReq,
-        cross_length: Option<Length>,
-    ) -> Length {
-        match self {
-            Self::A(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::B(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::C(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::D(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::E(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::F(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::G(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::H(w) => ctx.redirect_measurement(w, axis, cross_length),
-            Self::I(w) => ctx.redirect_measurement(w, axis, cross_length),
-        }
-    }
-
-    fn layout(&mut self, ctx: &mut LayoutCtx<'_>, _props: &PropertiesRef<'_>, size: Size) {
-        match self {
-            Self::A(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::B(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::C(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::D(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::E(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::F(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::G(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::H(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-            Self::I(w) => {
-                ctx.run_layout(w, size);
-                ctx.place_child(w, Point::ORIGIN);
-            }
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _ctx: &mut PaintCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        _painter: &mut Painter<'_>,
-    ) {
-    }
-
-    fn accessibility_role(&self) -> Role {
-        Role::GenericContainer
-    }
-
-    fn accessibility(
-        &mut self,
-        _ctx: &mut AccessCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        _node: &mut Node,
-    ) {
-    }
-
-    fn children_ids(&self) -> ChildrenIds {
-        match self {
-            Self::A(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::B(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::C(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::D(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::E(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::F(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::G(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::H(w) => ChildrenIds::from_slice(&[w.id()]),
-            Self::I(w) => ChildrenIds::from_slice(&[w.id()]),
-        }
+        root.edit_base_layer(|element| {
+            View::<(), (), ViewCtx>::rebuild(&next, &a, &mut state, &mut ctx, element, &mut ());
+        })
+        .unwrap();
+        assert_eq!(
+            root.get_layer_root(0).unwrap().children()[0].id(),
+            original,
+            "same alternative must retain its widget"
+        );
+        root.edit_base_layer(|element| {
+            View::<(), (), ViewCtx>::rebuild(&b, &next, &mut state, &mut ctx, element, &mut ());
+        })
+        .unwrap();
+        let host = root.get_layer_root(0).unwrap();
+        let child = host.children()[0];
+        assert_ne!(
+            child.id(),
+            original,
+            "variant change must replace even identical widget types"
+        );
+        assert!(
+            root.get_widget(original).is_none(),
+            "retired child must leave the tree"
+        );
+        assert_eq!(
+            child
+                .downcast::<yarugc_widgets::widgets::Label>()
+                .unwrap()
+                .text()
+                .to_string(),
+            "second",
+            "replacement has the new variant's content"
+        );
     }
 }

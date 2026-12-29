@@ -17,6 +17,8 @@ pub mod position;
 pub mod projection;
 /// Stable dense GPU instance slots with transactional cut planning.
 pub mod residency;
+/// Array vector operations with fused products, shared by geometry and inspection.
+pub mod vector;
 use crate::kernel::Kernel;
 use bytemuck::{Pod, Zeroable};
 use std::{io, ops::Range};
@@ -30,18 +32,6 @@ pub const CULL_WGSL: &str = concat!(include_str!("cluster.wgsl"), include_str!("
 
 const WORKGROUP_SIZE: u32 = 64;
 const INDIRECT_STRIDE: u64 = size_of::<wgpu::util::DrawIndexedIndirectArgs>() as u64;
-
-fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0].mul_add(right[0], left[1].mul_add(right[1], left[2] * right[2]))
-}
-
-fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|i| {
-        let j = (i + 1) % 3;
-        let k = (i + 2) % 3;
-        left[j].mul_add(right[k], -left[k] * right[j])
-    })
-}
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)

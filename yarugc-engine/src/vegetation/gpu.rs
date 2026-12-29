@@ -14,7 +14,7 @@ use crate::{
 };
 use i_love_proland::Instance;
 use std::num::NonZeroU64;
-use yarugc_upload::{DeviceUploadExt, QueueUploadExt, record_buffer};
+use yarugc_upload::{DeviceUploadExt, record_buffer};
 
 /// Complete WGSL source for instance classification and compaction.
 pub const WGSL_COMPACTION: &str = concat!(
@@ -26,6 +26,7 @@ mod patch;
 mod upload;
 pub use patch::CandidatePatch;
 use patch::{PatchPipeline, PatchStorage};
+pub(super) use upload::CandidatePlan;
 pub use upload::CandidateUpdate;
 
 const INSTANCE_BYTES: u64 = size_of::<PackedInstance>() as u64;
@@ -1113,29 +1114,6 @@ impl GpuCompactor {
             indirect_offset: index * size_of::<IndexedDraw>() as u64,
             index_count: template.index_count,
         })
-    }
-
-    /// Replace the resident candidate batch, growing storage if necessary.
-    /// A smaller or empty batch cannot expose stale records.
-    ///
-    /// # Errors
-    /// Rejects candidate batches beyond the device storage/dispatch limits.
-    pub fn set_candidates(
-        &mut self,
-        queue: &wgpu::Queue,
-        candidates: &[PackedInstance],
-    ) -> Result<bool> {
-        self.ensure_not_recording()?;
-        let count = u32::try_from(candidates.len())
-            .map_err(|_| Error::InvalidConfiguration("too many GPU instances"))?;
-        let grew = self.reserve(count)?;
-        if count != 0 {
-            queue.upload_buffer(&self.input, 0, bytemuck::cast_slice(candidates));
-        }
-        self.count = count;
-        self.pending_sparse = None;
-        self.classification = None;
-        Ok(grew)
     }
 
     /// Number of input records available for subsequent classifications.

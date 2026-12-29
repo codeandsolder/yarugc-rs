@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::{
-    AppendVec, Count, ElementSplice, MessageCtx, MessageResult, ViewElement, ViewId,
-    ViewPathTracker, ViewSequence,
+    AppendVec, Count, ElementSplice, MessageCtx, MessageResult, ViewElement, ViewPathTracker,
+    ViewSequence, view_ctx::RouteGeneration,
 };
 
 /// A sequence whose identity is reset whenever its key changes.
@@ -29,7 +29,7 @@ pub const fn reset_on_key<Key, Seq>(key: Key, seq: Seq) -> ResetOnKey<Key, Seq> 
 #[derive(Debug)]
 pub struct ResetOnKeyState<S> {
     inner: S,
-    generation: u64,
+    generation: RouteGeneration,
 }
 
 impl<State, Action, Context, Element, Key, Seq> ViewSequence<State, Action, Context, Element>
@@ -51,8 +51,8 @@ where
         elements: &mut AppendVec<Element>,
         app_state: &mut State,
     ) -> Self::SeqState {
-        let generation = 0;
-        let inner = ctx.with_id(ViewId::new(generation), |ctx| {
+        let generation = RouteGeneration::INITIAL;
+        let inner = ctx.with_id(generation.id(), |ctx| {
             self.seq.seq_build(ctx, elements, app_state)
         });
         ResetOnKeyState { inner, generation }
@@ -67,16 +67,16 @@ where
         app_state: &mut State,
     ) {
         if self.key == prev.key {
-            ctx.with_id(ViewId::new(state.generation), |ctx| {
+            ctx.with_id(state.generation.id(), |ctx| {
                 self.seq
                     .seq_rebuild(&prev.seq, &mut state.inner, ctx, elements, app_state);
             });
         } else {
-            ctx.with_id(ViewId::new(state.generation), |ctx| {
+            ctx.with_id(state.generation.id(), |ctx| {
                 prev.seq.seq_teardown(&mut state.inner, ctx, elements);
             });
-            state.generation = state.generation.wrapping_add(1);
-            state.inner = ctx.with_id(ViewId::new(state.generation), |ctx| {
+            state.generation.advance();
+            state.inner = ctx.with_id(state.generation.id(), |ctx| {
                 elements.with_scratch(|elements| self.seq.seq_build(ctx, elements, app_state))
             });
         }
@@ -88,7 +88,7 @@ where
         ctx: &mut Context,
         elements: &mut impl ElementSplice<Element>,
     ) {
-        ctx.with_id(ViewId::new(state.generation), |ctx| {
+        ctx.with_id(state.generation.id(), |ctx| {
             self.seq.seq_teardown(&mut state.inner, ctx, elements);
         });
     }
@@ -100,7 +100,7 @@ where
         elements: &mut impl ElementSplice<Element>,
         app_state: &mut State,
     ) -> MessageResult<Action> {
-        if message.take_first() != Some(ViewId::new(state.generation)) {
+        if !state.generation.accept(message) {
             return MessageResult::Stale;
         }
         self.seq

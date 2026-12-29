@@ -67,9 +67,9 @@ impl DemoPage for KitchenSinkDemo {
         let body = Flex::column()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .with_fixed(header)
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(grid)
-            .with_fixed_spacer(CONTENT_GAP)
+            .with_spacer(CONTENT_GAP)
             .with_fixed(stack);
 
         wrap_in_shell(self.shell, NewWidget::new(body).erased())

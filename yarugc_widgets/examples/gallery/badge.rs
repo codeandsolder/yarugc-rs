@@ -200,55 +200,55 @@ impl DemoPage for BadgeDemo {
                     .with_style(StyleProperty::FontSize(14.0))
                     .prepare(),
             )
-            .with_fixed_spacer(GAP)
+            .with_spacer(GAP)
             .with_fixed(
                 Flex::row()
                     .with_fixed(new_badge.prepare())
-                    .with_fixed_spacer(GAP)
+                    .with_spacer(GAP)
                     .with_fixed(beta_badge)
-                    .with_fixed_spacer(GAP)
+                    .with_spacer(GAP)
                     .with_fixed(outline_badge)
                     .prepare(),
             );
 
         let body = body
-            .with_fixed_spacer(SECTION_GAP)
+            .with_spacer(SECTION_GAP)
             .with_fixed(
                 Label::new("Decorate other widgets with Badged:")
                     .with_style(StyleProperty::FontSize(14.0))
                     .prepare(),
             )
-            .with_fixed_spacer(GAP)
+            .with_spacer(GAP)
             .with_fixed(
                 Flex::row()
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .with_fixed(inbox)
-                    .with_fixed_spacer(yarugc_widgets::layout::length!(12.0))
+                    .with_spacer(yarugc_widgets::layout::length!(12.0))
                     .with_fixed(inbox_zero)
-                    .with_fixed_spacer(yarugc_widgets::layout::length!(12.0))
+                    .with_spacer(yarugc_widgets::layout::length!(12.0))
                     .with_fixed(inbox_overflow)
-                    .with_fixed_spacer(yarugc_widgets::layout::length!(18.0))
+                    .with_spacer(yarugc_widgets::layout::length!(18.0))
                     .with_fixed(avatar_with_status)
                     .prepare(),
             );
 
         let body = body
-            .with_fixed_spacer(SECTION_GAP)
+            .with_spacer(SECTION_GAP)
             .with_fixed(
                 Label::new("Interactive count (0 hides, 10 shows 9+):")
                     .with_style(StyleProperty::FontSize(14.0))
                     .prepare(),
             )
-            .with_fixed_spacer(GAP)
+            .with_spacer(GAP)
             .with_fixed(
                 Flex::row()
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .with_fixed(decrement_btn)
-                    .with_fixed_spacer(yarugc_widgets::layout::length!(6.0))
+                    .with_spacer(yarugc_widgets::layout::length!(6.0))
                     .with_fixed(increment_btn)
-                    .with_fixed_spacer(yarugc_widgets::layout::length!(10.0))
+                    .with_spacer(yarugc_widgets::layout::length!(10.0))
                     .with_fixed(count_label)
-                    .with_fixed_spacer(yarugc_widgets::layout::length!(18.0))
+                    .with_spacer(yarugc_widgets::layout::length!(18.0))
                     .with_fixed(interactive_inbox)
                     .prepare(),
             );
