@@ -1,10 +1,11 @@
 // Copyright 2019 the Xilem Authors and the Druid Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use accesskit::{ActionData, Node, Role};
+use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 
+use super::range_access::{NumericAdjustment, RangeAccess, RangeActions};
 use crate::core::keyboard::{Key, NamedKey};
 use crate::core::{
     AccessCtx, AccessEvent, ChildrenIds, CursorIcon, EventCtx, FromDynWidget, LayoutCtx,
@@ -586,20 +587,13 @@ where
             return;
         }
         let geometry = self.geometry(ctx.content_box().size().get_coord(self.axis));
-        let first = match event.action {
-            accesskit::Action::Increment => geometry.first + geometry.step(),
-            accesskit::Action::Decrement => geometry.first - geometry.step(),
-            accesskit::Action::SetValue => match &event.data {
-                Some(ActionData::NumericValue(value)) => *value,
-                Some(ActionData::Value(value)) => {
-                    let Ok(value) = value.parse() else {
-                        return;
-                    };
-                    value
-                }
-                _ => return,
-            },
-            _ => return,
+        let Some(adjustment) = NumericAdjustment::from_event(event) else {
+            return;
+        };
+        let first = match adjustment {
+            NumericAdjustment::Increment => geometry.first + geometry.step(),
+            NumericAdjustment::Decrement => geometry.first - geometry.step(),
+            NumericAdjustment::Set(value) => value,
         };
         self.move_split(ctx, geometry, first);
         ctx.set_handled();
@@ -764,24 +758,14 @@ where
     ) {
         let geometry = self.geometry(ctx.content_box().size().get_coord(self.axis));
 
-        node.set_orientation(match self.axis {
-            Axis::Horizontal => accesskit::Orientation::Horizontal,
-            Axis::Vertical => accesskit::Orientation::Vertical,
-        });
-        node.set_value(geometry.first.to_string());
-        node.set_numeric_value(geometry.first);
-        node.set_min_numeric_value(geometry.min);
-        node.set_max_numeric_value(geometry.max);
-        node.set_numeric_value_step(geometry.step());
-
-        if self.draggable && !ctx.is_disabled() && geometry.movable() {
-            node.add_action(accesskit::Action::SetValue);
-            if geometry.first < geometry.max {
-                node.add_action(accesskit::Action::Increment);
-            }
-            if geometry.first > geometry.min {
-                node.add_action(accesskit::Action::Decrement);
-            }
+        let range = RangeAccess {
+            min: geometry.min,
+            max: geometry.max,
+            value: geometry.first,
+        };
+        range.describe(node, self.axis, Some(geometry.step()));
+        if self.draggable && !ctx.is_disabled() {
+            range.add_actions(node, RangeActions::Settable);
         }
     }
 

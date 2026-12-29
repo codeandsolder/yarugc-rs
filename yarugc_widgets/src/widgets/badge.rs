@@ -66,6 +66,66 @@ impl Default for BadgeCountOverflow {
     }
 }
 
+/// The displayed content of a text or numeric badge.
+///
+/// Counts are resolved to their visible value before allocating text, so
+/// different counts above the same cap compare equal.
+#[derive(Clone, PartialEq, Eq)]
+pub enum BadgeLabel {
+    /// Literal text.
+    Text(Arc<str>),
+    /// A resolved numeric value and optional overflow suffix.
+    Count {
+        /// Value actually displayed.
+        value: u32,
+        /// Whether the value is followed by a plus sign.
+        plus: bool,
+    },
+}
+
+impl std::fmt::Debug for BadgeLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(text) => f
+                .debug_struct("BadgeLabel::Text")
+                .field("text_bytes", &text.len())
+                .finish(),
+            Self::Count { value, plus } => f
+                .debug_struct("BadgeLabel::Count")
+                .field("value", value)
+                .field("plus", plus)
+                .finish(),
+        }
+    }
+}
+
+impl BadgeLabel {
+    /// Resolve a count according to the supplied overflow policy.
+    #[must_use = "Use the resolved badge label."]
+    pub const fn count(count: u32, overflow: BadgeCountOverflow) -> Self {
+        match overflow {
+            BadgeCountOverflow::Cap { max, show_plus } if count > max => Self::Count {
+                value: max,
+                plus: show_plus,
+            },
+            _ => Self::Count {
+                value: count,
+                plus: false,
+            },
+        }
+    }
+
+    /// Materialize the visible label text.
+    #[must_use = "Use the text for the badge label."]
+    pub fn text(&self) -> Arc<str> {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Count { value, plus: true } => format!("{value}+").into(),
+            Self::Count { value, plus: false } => value.to_string().into(),
+        }
+    }
+}
+
 // --- MARK: BUILDERS
 impl Badge {
     /// Creates a new badge with the provided child.
@@ -107,21 +167,7 @@ impl Badge {
     /// Creates a badge displaying a numeric count, with explicit overflow formatting.
     #[must_use = "Use the returned value."]
     pub fn count_with_overflow(count: u32, overflow: BadgeCountOverflow) -> Self {
-        let text: Arc<str> = match overflow {
-            BadgeCountOverflow::Exact => Arc::from(count.to_string().into_boxed_str()),
-            BadgeCountOverflow::Cap { max, show_plus } => {
-                if count > max {
-                    if show_plus {
-                        Arc::from(format!("{max}+").into_boxed_str())
-                    } else {
-                        Arc::from(max.to_string().into_boxed_str())
-                    }
-                } else {
-                    Arc::from(count.to_string().into_boxed_str())
-                }
-            }
-        };
-        Self::with_text(text)
+        Self::with_text(BadgeLabel::count(count, overflow).text())
     }
 
     /// Creates a numeric badge only when `count` is non-zero.
@@ -206,6 +252,43 @@ mod tests {
         let mut harness = TestHarness::create_with(test_property_set(), widget, params);
 
         assert_render_snapshot!(harness, "badge_with_text");
+    }
+
+    #[test]
+    fn numeric_badge_displays_the_selected_overflow_policy() {
+        for (count, overflow, expected) in [
+            (0, BadgeCountOverflow::default(), "0"),
+            (99, BadgeCountOverflow::default(), "99"),
+            (100, BadgeCountOverflow::default(), "99+"),
+            (u32::MAX, BadgeCountOverflow::Exact, "4294967295"),
+            (
+                10,
+                BadgeCountOverflow::Cap {
+                    max: 0,
+                    show_plus: false,
+                },
+                "0",
+            ),
+            (
+                10,
+                BadgeCountOverflow::Cap {
+                    max: 3,
+                    show_plus: true,
+                },
+                "3+",
+            ),
+        ] {
+            let badge = Badge::count_with_overflow(count, overflow).prepare();
+            let harness = TestHarness::create_with_size(test_property_set(), badge, (120, 60));
+            let root = harness.root_widget().unwrap();
+            let children = root.children();
+            let label = children[0].downcast::<Label>().unwrap();
+            assert_eq!(label.text().as_ref(), expected, "visible badge count");
+        }
+        assert!(
+            Badge::count_nonzero(0).is_none(),
+            "zero count may be hidden"
+        );
     }
 
     #[test]

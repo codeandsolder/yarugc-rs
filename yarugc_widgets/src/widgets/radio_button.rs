@@ -3,15 +3,13 @@
 
 use std::any::TypeId;
 
-use accesskit::{Node, Role, Toggled};
 use include_doc_path::include_doc_path;
-use tracing::{Span, trace_span};
 
 use super::selection_control::{indicator_border, indicator_side};
 use crate::core::{
-    AccessCtx, ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx,
-    PropertiesMut, PropertiesRef, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetId,
-    WidgetMut, WidgetPod,
+    ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx, PropertiesMut,
+    PropertiesRef, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetId, WidgetMut,
+    WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, Circle, Size, Stroke};
@@ -214,39 +212,11 @@ impl Widget for RadioButton {
         }
     }
 
-    fn accessibility_role(&self) -> Role {
-        Role::RadioButton
-    }
-
-    fn accessibility(
-        &mut self,
-        _ctx: &mut AccessCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        node: &mut Node,
-    ) {
-        node.add_action(accesskit::Action::Click);
-        if self.selected {
-            node.set_toggled(Toggled::True);
-        } else {
-            node.set_toggled(Toggled::False);
-        }
-    }
-
     fn children_ids(&self) -> ChildrenIds {
         ChildrenIds::from_slice(&[self.label.id()])
     }
 
-    fn make_trace_span(&self, id: WidgetId) -> Span {
-        trace_span!("RadioButton", id = id.trace())
-    }
-
-    fn get_debug_text(&self) -> Option<String> {
-        if self.selected {
-            Some("(X)".to_string())
-        } else {
-            Some("( )".to_string())
-        }
-    }
+    super::selection_control::toggle_metadata!(RadioButton, selected, "RadioButton", "(X)", "( )");
 }
 
 // --- MARK: TESTS
@@ -258,6 +228,7 @@ mod tests {
     use crate::testing::{TestHarness, assert_render_snapshot};
     use crate::theme::{ACCENT_COLOR, default_property_set};
     use crate::widgets::Flex;
+    use accesskit::Toggled;
 
     fn check_state(harness: &mut TestHarness<RadioGroup>, ids: &[WidgetId], expected: &[bool]) {
         let _ = harness.redraw();

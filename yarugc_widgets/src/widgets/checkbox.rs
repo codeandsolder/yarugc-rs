@@ -3,15 +3,13 @@
 
 use std::any::TypeId;
 
-use accesskit::{Node, Role, Toggled};
 use include_doc_path::include_doc_path;
-use tracing::{Span, trace_span};
 
 use super::selection_control::{indicator_border, indicator_side};
 use crate::core::{
-    AccessCtx, ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx,
-    PropertiesMut, PropertiesRef, Property, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget,
-    WidgetId, WidgetMut, WidgetPod,
+    ArcStr, ChildrenIds, EventCtx, LayoutCtx, MeasureCtx, NewWidget, PaintCtx, PropertiesMut,
+    PropertiesRef, Property, RegisterCtx, Update, UpdateCtx, UsesProperty, Widget, WidgetMut,
+    WidgetPod,
 };
 use crate::imaging::Painter;
 use crate::kurbo::{Axis, BezPath, Cap, Dashes, Join, Size, Stroke};
@@ -208,39 +206,11 @@ impl Widget for Checkbox {
         }
     }
 
-    fn accessibility_role(&self) -> Role {
-        Role::CheckBox
-    }
-
-    fn accessibility(
-        &mut self,
-        _ctx: &mut AccessCtx<'_>,
-        _props: &PropertiesRef<'_>,
-        node: &mut Node,
-    ) {
-        node.add_action(accesskit::Action::Click);
-        if self.checked {
-            node.set_toggled(Toggled::True);
-        } else {
-            node.set_toggled(Toggled::False);
-        }
-    }
-
     fn children_ids(&self) -> ChildrenIds {
         ChildrenIds::from_slice(&[self.label.id()])
     }
 
-    fn make_trace_span(&self, id: WidgetId) -> Span {
-        trace_span!("Checkbox", id = id.trace())
-    }
-
-    fn get_debug_text(&self) -> Option<String> {
-        if self.checked {
-            Some("[X]".to_string())
-        } else {
-            Some("[ ]".to_string())
-        }
-    }
+    super::selection_control::toggle_metadata!(CheckBox, checked, "Checkbox", "[X]", "[ ]");
 }
 
 // --- MARK: TESTS

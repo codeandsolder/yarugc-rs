@@ -3,11 +3,12 @@
 
 use std::any::TypeId;
 
-use accesskit::{ActionData, Node, Orientation, Role};
+use accesskit::{Node, Role};
 use include_doc_path::include_doc_path;
 use tracing::{Span, trace_span};
 use yarugc_ui_core::debug_panic;
 
+use super::range_access::{NumericAdjustment, RangeAccess, RangeActions};
 use crate::core::keyboard::{Key, NamedKey};
 use crate::core::pointer::PointerButton;
 use crate::core::{
@@ -490,20 +491,13 @@ impl Widget for Slider {
         if ctx.target() != ctx.widget_id() {
             return;
         }
-        let value = match event.action {
-            accesskit::Action::Increment => self.state.increment(1.0),
-            accesskit::Action::Decrement => self.state.increment(-1.0),
-            accesskit::Action::SetValue => match &event.data {
-                Some(ActionData::NumericValue(value)) => *value,
-                Some(ActionData::Value(value)) => {
-                    let Ok(value) = value.parse() else {
-                        return;
-                    };
-                    value
-                }
-                _ => return,
-            },
-            _ => return,
+        let Some(adjustment) = NumericAdjustment::from_event(event) else {
+            return;
+        };
+        let value = match adjustment {
+            NumericAdjustment::Increment => self.state.increment(1.0),
+            NumericAdjustment::Decrement => self.state.increment(-1.0),
+            NumericAdjustment::Set(value) => value,
         };
         self.emit_value(ctx, value);
     }
@@ -665,23 +659,13 @@ impl Widget for Slider {
         _props: &PropertiesRef<'_>,
         node: &mut Node,
     ) {
-        node.set_orientation(Orientation::Horizontal);
-        node.set_value(self.state.value.to_string());
-        node.set_numeric_value(self.state.value);
-        node.set_min_numeric_value(self.state.min);
-        node.set_max_numeric_value(self.state.max);
-        if let Some(step) = self.state.step {
-            node.set_numeric_value_step(step);
-        }
-        if self.state.min < self.state.max {
-            node.add_action(accesskit::Action::SetValue);
-        }
-        if self.state.value < self.state.max {
-            node.add_action(accesskit::Action::Increment);
-        }
-        if self.state.value > self.state.min {
-            node.add_action(accesskit::Action::Decrement);
-        }
+        let range = RangeAccess {
+            min: self.state.min,
+            max: self.state.max,
+            value: self.state.value,
+        };
+        range.describe(node, Axis::Horizontal, self.state.step);
+        range.add_actions(node, RangeActions::Settable);
     }
 
     fn children_ids(&self) -> ChildrenIds {
