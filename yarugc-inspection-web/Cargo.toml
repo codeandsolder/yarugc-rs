@@ -44,7 +44,7 @@ imaging.workspace = true
 imaging_vello_hybrid.workspace = true
 kurbo.workspace = true
 peniko.workspace = true
-wasm-bindgen-test = "=0.3.80"
+wasm-bindgen-test = "=0.3.81"
 web-sys = { version = "0.3.107", features = [
     "ImageBitmap",
     "Document",
